@@ -1518,6 +1518,8 @@
     "manual_sort": "手動の並び順",
     "expand_all": "すべて展開",
     "collapse_all": "すべて折りたたむ",
+    "empty_value": "空の値",
+    "move_group": "グループ {{name}} を移動",
     "move_row": "{{title}} を移動",
     "move_row_hint": "ドラッグ、または Alt + 上下キーで移動",
     "manual_sort_hint": "手動の並び順に切り替えると行を移動できます",

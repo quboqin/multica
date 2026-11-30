@@ -80,6 +80,10 @@ export function filtersToProperties(
       out[field.id] = [{ op: filter.op }];
       continue;
     }
+    if (field && filter.value === null && ["exact", "neq"].includes(filter.op)) {
+      out[field.id] = [{ op: filter.op === "neq" ? "not_empty" : "is_empty" }];
+      continue;
+    }
     if (!field || filter.value === "" || filter.value == null) continue;
     let value: unknown = filter.value;
     if (filter.op === "exact" || filter.op === "neq") {
@@ -228,14 +232,18 @@ function FilterValue({
   if (field.type === "select" || field.type === "multi_select")
     return (
       <Select
-        items={field.config.options.map((option) => ({ value: option.id, label: option.name }))}
-        value={typeof filter.value === "string" ? filter.value : ""}
-        onValueChange={(next) => onChange(next ?? "")}
+        items={[
+          { value: "__empty__", label: t(($) => $.cortex_table.empty_value) },
+          ...field.config.options.map((option) => ({ value: option.id, label: option.name })),
+        ]}
+        value={filter.value === null ? "__empty__" : typeof filter.value === "string" ? filter.value : ""}
+        onValueChange={(next) => onChange(next === "__empty__" ? null : next ?? "")}
       >
         <SelectTrigger size="sm" aria-label={label} className="min-w-32">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
+          <SelectItem value="__empty__">{t(($) => $.cortex_table.empty_value)}</SelectItem>
           {field.config.options.map((option) => (
             <SelectItem key={option.id} value={option.id}>
               <OptionChip name={option.name} color={option.color} />
@@ -248,16 +256,18 @@ function FilterValue({
     return (
       <Select
         items={[
+          { value: "__empty__", label: t(($) => $.cortex_table.empty_value) },
           { value: "true", label: t(($) => $.pickers.custom_property.true_label) },
           { value: "false", label: t(($) => $.pickers.custom_property.false_label) },
         ]}
-        value={filter.value === true || filter.value === "true" ? "true" : "false"}
-        onValueChange={(next) => onChange(next === "true")}
+        value={filter.value === null ? "__empty__" : filter.value === "" || filter.value === undefined ? "" : filter.value === true || filter.value === "true" ? "true" : "false"}
+        onValueChange={(next) => onChange(next === "__empty__" ? null : next == null ? "" : next === "true")}
       >
         <SelectTrigger size="sm" aria-label={label} className="min-w-24">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
+          <SelectItem value="__empty__">{t(($) => $.cortex_table.empty_value)}</SelectItem>
           <SelectItem value="true">{t(($) => $.pickers.custom_property.true_label)}</SelectItem>
           <SelectItem value="false">{t(($) => $.pickers.custom_property.false_label)}</SelectItem>
         </SelectContent>
@@ -295,7 +305,7 @@ export function FilterPopover({
   const unused = filterable.filter(
     (field) => !filters.some((filter) => filter.field === field.id),
   );
-  const active = filters.filter((filter) => ["is_empty", "not_empty"].includes(filter.op) || (filter.value !== "" && filter.value != null)).length;
+  const active = filters.filter((filter) => ["is_empty", "not_empty"].includes(filter.op) || (filter.value !== "" && filter.value !== undefined)).length;
   const opLabel = (op: string) =>
     t(($) => $.cortex_table.operators[op as "exact"]) || op;
   return (

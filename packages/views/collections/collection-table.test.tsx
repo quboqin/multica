@@ -89,7 +89,7 @@ describe("field entry points", () => {
     ...overrides,
   });
 
-  it("loads expanded branches independently and collapses nested rows", async () => {
+  it("opens every descendant and page by default and still allows collapsing a branch", async () => {
     const record = (id: string, title: string, child_count = 0) => ({ id, title, child_count, workspace_id: "ws-1", collection_id: "c-1", fields: {}, links: {}, revision: 1, created_at: "" });
     api.listCollectionRecords.mockImplementation(async (_id, query, cursor) => ({
       records: query.parent_id === "parent"
@@ -100,12 +100,8 @@ describe("field entry points", () => {
     }));
     withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{}} commands={commands} actions={actions()} selectedRecordId={null} />);
     await screen.findByRole("button", { name: "Rename Parent" });
-    expect(api.listCollectionRecords).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Expand children of Parent" }));
     await screen.findByRole("button", { name: "Rename Child" });
-    fireEvent.click(screen.getByRole("button", { name: "Load more children of Parent" }));
     await screen.findByRole("button", { name: "Rename Sibling" });
-    fireEvent.click(screen.getByRole("button", { name: "Expand children of Child" }));
     await screen.findByRole("button", { name: "Rename Grandchild" });
     fireEvent.click(screen.getByRole("button", { name: "Collapse children of Parent" }));
     expect(screen.queryByRole("button", { name: "Rename Child" })).not.toBeInTheDocument();
@@ -120,7 +116,9 @@ describe("field entry points", () => {
       total: 2, groups: [], next_cursor: query.parent_id === "parent" && !cursor ? "next" : null,
     }));
     withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{}} commands={commands} actions={actions()} selectedRecordId={null} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Expand all" }));
+    await screen.findByRole("button", { name: "Rename grandchild" });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
     await screen.findByRole("button", { name: "Rename grandchild" });
     await screen.findByRole("button", { name: "Rename sibling" });
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
@@ -151,7 +149,6 @@ describe("field entry points", () => {
       total: 2, groups: [], next_cursor: query.parent_id === "root" && !cursor ? "next-root" : null,
     }));
     withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{}} commands={commands} actions={actions()} selectedRecordId={null} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Expand all" }));
     await screen.findByRole("button", { name: "Rename nested" });
     expect(api.listCollectionRecords).toHaveBeenCalledWith("c-1", { parent_id: "root" }, "next-root", expect.anything(), "ws-1");
   });

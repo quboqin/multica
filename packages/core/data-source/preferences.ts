@@ -18,6 +18,8 @@ export interface DataViewPreferences {
   /** Table columns hidden in this view. */
   hiddenFields: string[];
   groupBy: string;
+  /** Manual group keys, independently ordered for each grouping field. */
+  groupOrder?: Record<string, string[]>;
   sortBy: string;
   sortDir: "asc" | "desc";
   filters: DataViewFilter[];
@@ -30,6 +32,7 @@ export const defaultDataViewPreferences: DataViewPreferences = {
   displayedFields: [],
   hiddenFields: [],
   groupBy: "",
+  groupOrder: {},
   sortBy: "",
   sortDir: "asc",
   filters: [],
@@ -81,6 +84,9 @@ export function parseDataViewPreferences(
     displayedFields: strings(display.displayedFields),
     hiddenFields: strings(display.hiddenFields),
     groupBy: typeof display.groupBy === "string" ? display.groupBy : "",
+    groupOrder: display.groupOrder && typeof display.groupOrder === "object" && !Array.isArray(display.groupOrder)
+      ? Object.fromEntries(Object.entries(display.groupOrder).map(([field, keys]) => [field, strings(keys)]))
+      : {},
     sortBy: typeof display.sortBy === "string" ? display.sortBy : "",
     sortDir: display.sortDir === "desc" ? "desc" : "asc",
     filters: Array.isArray(display.filters)

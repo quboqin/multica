@@ -9,6 +9,7 @@ test.describe("Collection hierarchy and contact fields", () => {
   test.afterEach(async () => { await api.cleanup(); });
 
   test("pins selection first, creates nested rows and persists Email and URL values", async ({ page }, info) => {
+    page.setDefaultTimeout(15000);
     const table = await api.createCollection("Hierarchy acceptance");
     const create = async (path: string, body: unknown) => {
       const result = await api.cortexRequest(`/api/collections/${table.id}/${path}`, "POST", body);
@@ -24,8 +25,6 @@ test.describe("Collection hierarchy and contact fields", () => {
     const headers = page.locator("thead th");
     await expect(headers.first()).toHaveAttribute("data-column-id", "__select");
     await expect(headers.nth(1)).toHaveAttribute("data-column-id", "title");
-    await expect(page.getByRole("button", { name: "Rename Cloud", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Expand children of Oracle" }).click();
     await expect(page.getByRole("button", { name: "Rename Cloud", exact: true })).toBeVisible();
     let rejected = false;
     await page.route(/\/api\/collections\/[^/]+\/records$/, async (route) => {
@@ -34,6 +33,9 @@ test.describe("Collection hierarchy and contact fields", () => {
         await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Could not save child" }) });
       } else await route.continue();
     });
+    await page.getByRole("button", { name: "Rename Cloud", exact: true }).locator("xpath=ancestor::tr").hover({ position: { x: 5, y: 5 } });
+    await expect(page.getByRole("button", { name: "Add child row to Cloud" })).toHaveCSS("pointer-events", "auto");
+    await page.screenshot({ path: info.outputPath("collection-hover-actions.png"), fullPage: true });
     await page.getByRole("button", { name: "Add child row to Cloud" }).click();
     await page.getByLabel("Record title", { exact: true }).fill("Database");
     await page.getByRole("button", { name: "Add child row", exact: true }).click();
@@ -56,8 +58,6 @@ test.describe("Collection hierarchy and contact fields", () => {
     await page.getByRole("button", { name: "Collapse children of Oracle" }).click();
     await expect(page.getByRole("button", { name: "Rename Database", exact: true })).toHaveCount(0);
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Expand children of Oracle" }).click();
-    await page.getByRole("button", { name: "Expand children of Cloud" }).click();
     await expect(page.getByRole("button", { name: "Rename Database", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Email: Cloud", exact: true })).toContainText("cloud@example.com");
   });

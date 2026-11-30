@@ -42,6 +42,14 @@ describe("collection filters", () => {
     });
   });
 
+  it("maps explicit empty equality and inequality without treating unfinished input as empty", () => {
+    expect(filtersToProperties([
+      { field: "m", op: "neq", value: null },
+      { field: "n", op: "exact", value: null },
+      { field: "t", op: "neq", value: "" },
+    ], fields)).toEqual({ m: [{ op: "not_empty" }], n: [{ op: "is_empty" }] });
+  });
+
   it("drops incomplete conditions and fields that no longer exist", () => {
     expect(
       filtersToProperties(

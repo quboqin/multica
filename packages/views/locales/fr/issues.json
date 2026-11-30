@@ -1583,6 +1583,8 @@
     "manual_sort": "Ordre manuel",
     "expand_all": "Tout développer",
     "collapse_all": "Tout réduire",
+    "empty_value": "Vide",
+    "move_group": "Déplacer le groupe {{name}}",
     "move_row": "Déplacer {{title}}",
     "move_row_hint": "Glisser ou Alt + Haut/Bas pour déplacer",
     "manual_sort_hint": "Passez à l’ordre manuel pour déplacer les lignes",

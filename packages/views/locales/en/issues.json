@@ -1583,6 +1583,8 @@
     "manual_sort": "Manual order",
     "expand_all": "Expand all",
     "collapse_all": "Collapse all",
+    "empty_value": "Empty",
+    "move_group": "Move group {{name}}",
     "move_row": "Move {{title}}",
     "move_row_hint": "Drag to reorder; Alt + Up/Down to move with the keyboard",
     "manual_sort_hint": "Switch to manual order to move rows",
