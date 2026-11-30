@@ -149,13 +149,13 @@ it("deletes a saved collection view only after success and retains records", asy
   await user.click(await screen.findByRole("tab", { name: "My saved view" }));
   await user.click(screen.getByRole("button", { name: "Delete view My saved view" }));
   const dialog = screen.getByRole("alertdialog");
-  await user.click(within(dialog).getByRole("button", { name: "Delete view", exact: true }));
-  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Delete view", exact: true })).toBeEnabled());
+  await user.click(within(dialog).getByRole("button", { name: "Delete view" }));
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Delete view" })).toBeEnabled());
   expect(screen.getByRole("tab", { name: "My saved view" })).toHaveAttribute("aria-selected", "true");
-  await user.click(within(dialog).getByRole("button", { name: "Delete view", exact: true }));
+  await user.click(within(dialog).getByRole("button", { name: "Delete view" }));
   expect(api.deleteIssueView).toHaveBeenCalledWith("view-1");
   expect(screen.getByRole("alertdialog")).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "Delete view", exact: true })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Delete view" })).toBeDisabled();
   api.listIssueViews.mockResolvedValue([]);
   finish();
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
