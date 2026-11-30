@@ -259,6 +259,21 @@ export function useCollectionCommands(
     onSuccess: () => refresh(),
   });
 
+  const moveRecord = useMutation({
+    mutationFn: ({ recordId, targetId, placement }: { recordId: string; targetId: string; placement: "before" | "after" }) =>
+      api.moveCollectionRecord(collectionId, recordId, targetId, placement),
+    onSuccess: () => refresh(),
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
+  const addOption = useCallback(async (fieldId: string, name: string) => {
+    const field = await api.addCollectionFieldOption(collectionId, fieldId, name);
+    const option = field.config.options.find((item) => item.name.toLowerCase() === name.trim().toLowerCase());
+    if (!option) throw new Error("Invalid option response");
+    await refresh();
+    return option.id;
+  }, [collectionId, refresh]);
+
   const updateField = useMutation({
     mutationFn: ({
       fieldId,
@@ -292,6 +307,8 @@ export function useCollectionCommands(
     deleteRecord,
     restoreRecord,
     createField,
+    moveRecord,
+    addOption,
     updateField,
     renameCollection,
     renameTitleColumn,

@@ -2346,7 +2346,10 @@
       "lt": "<",
       "lte": "≤",
       "before": "早於",
-      "after": "晚於"
+      "after": "晚於",
+      "neq": "不等於",
+      "is_empty": "為空",
+      "not_empty": "不為空"
     },
     "conflict_title": "保存前這一格已被他人修改",
     "conflict_current": "當前值：{{value}}",
@@ -2375,7 +2378,15 @@
     "convert_adds_field": "表格會新增「{{name}}」字段來保存這條關聯。",
     "convert_needs_field": "這張表還沒有關聯任務的字段，需要表格創建者或工作區管理員先添加。",
     "converted_to_task": "已創建 {{identifier}} 並關聯到這條記錄",
-    "converted_unlinked": "已創建 {{identifier}}，但關聯失敗，請在記錄裏手動關聯。"
+    "converted_unlinked": "已創建 {{identifier}}，但關聯失敗，請在記錄裏手動關聯。",
+    "manual_sort": "手動排序",
+    "expand_all": "全部展開",
+    "collapse_all": "全部摺疊",
+    "move_row": "移動 {{title}}",
+    "move_row_hint": "拖曳排序；按 Alt + 上下方向鍵移動",
+    "manual_sort_hint": "切換到手動排序後可移動列",
+    "create_option": "建立 \"{{name}}\"",
+    "delete_view_named": "刪除視圖 {{name}}"
   },
   "cortex_bulk": {
     "settings": "表格設置",

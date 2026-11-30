@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import {
   collectionRecordPageOptions,
@@ -13,6 +13,7 @@ interface Expansion {
   scope: string;
   expanded: Set<string>;
   cursors: Record<string, (string | null)[]>;
+  all?: boolean;
 }
 
 /** Each expanded branch has independent pages; collapsing never loses edits. */
@@ -29,29 +30,52 @@ export function useCollectionHierarchy(
   });
   const empty: Expansion = { scope, expanded: new Set(), cursors: {} };
   const current = state.scope === scope ? state : empty;
-  const requests = enabled
+  const requests = useMemo(() => enabled
     ? [...current.expanded].flatMap((parentId) =>
         (current.cursors[parentId] ?? [null]).map((cursor) => ({ parentId, cursor })),
       )
-    : [];
+    : [], [enabled, current.expanded, current.cursors]);
   const pages = useQueries({
     queries: requests.map(({ parentId, cursor }) =>
       collectionRecordPageOptions(wsId, collectionId, { ...query, parent_id: parentId }, cursor),
     ),
   });
-  const children = new Map<string, CollectionRecord[]>();
-  requests.forEach(({ parentId }, index) => {
-    const records = children.get(parentId) ?? [];
-    records.push(...(pages[index]?.data?.records ?? []));
-    children.set(parentId, records);
-  });
+  const children = useMemo(() => {
+    const children = new Map<string, CollectionRecord[]>();
+    requests.forEach(({ parentId }, index) => {
+      const records = children.get(parentId) ?? [];
+      records.push(...(pages[index]?.data?.records ?? []));
+      children.set(parentId, records);
+    });
+    return children;
+  }, [requests, pages]);
+  useEffect(() => {
+    if (!enabled || !current.all) return;
+    const parents = [...roots, ...children.values()].flat().filter((record) => record.child_count);
+    const additions = parents.filter((record) => !current.expanded.has(record.id));
+    const nextPages = requests.flatMap(({ parentId }, index) => {
+      const cursor = pages[index]?.data?.next_cursor;
+      return cursor && !(current.cursors[parentId] ?? []).includes(cursor) ? [{ parentId, cursor }] : [];
+    });
+    if (!additions.length && !nextPages.length) return;
+    setState((previous) => {
+      if (previous.scope !== scope || !previous.all) return previous;
+      const expanded = new Set(previous.expanded);
+      additions.forEach((record) => expanded.add(record.id));
+      const cursors = { ...previous.cursors };
+      nextPages.forEach(({ parentId, cursor }) => {
+        cursors[parentId] = [...new Set([...(cursors[parentId] ?? [null]), cursor])];
+      });
+      return { ...previous, expanded, cursors };
+    });
+  }, [enabled, current.all, current.expanded, current.cursors, roots, children, requests, pages, scope]);
   const toggle = (parentId: string, open?: boolean) =>
     setState((previous) => {
       const base = previous.scope === scope ? previous : empty;
       const expanded = new Set(base.expanded);
       if (open ?? !expanded.has(parentId)) expanded.add(parentId);
       else expanded.delete(parentId);
-      return { ...base, expanded };
+      return { ...base, expanded, all: false };
     });
   const branch = (parentId: string) => {
     const indices = requests.flatMap((request, index) => request.parentId === parentId ? [index] : []);
@@ -80,5 +104,9 @@ export function useCollectionHierarchy(
   return {
     ...(enabled ? flattenCollectionTree(roots, current.expanded, children) : { records: roots, depths: new Map<string, number>() }),
     branch, toggle,
+    allExpanded: !!current.all,
+    loading: pages.some((page) => page.isFetching),
+    expandAll: () => setState({ ...current, all: true }),
+    collapseAll: () => setState({ scope, expanded: new Set(), cursors: {}, all: false }),
   };
 }

@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { ColumnDef, ColumnSizingState } from "@tanstack/react-table";
-import { ChevronRight, Loader2, Maximize2, Plus, Trash2 } from "@multica/ui/icons";
+import { ChevronRight, GripVertical, Loader2, Maximize2, Plus, Trash2 } from "@multica/ui/icons";
 import {
   collectionRecordOptions,
   collectionRecordsOptions,
@@ -120,6 +120,13 @@ export function CollectionTable({
     [pages.data],
   );
   const hierarchy = useCollectionHierarchy(wsId, collectionId, query, roots, hierarchical);
+  useEffect(() => {
+    if (hierarchy.allExpanded && pages.hasNextPage && !pages.isFetching && !pages.isFetchNextPageError)
+      void pages.fetchNextPage();
+  }, [hierarchy.allExpanded, pages]);
+  const draggedId = useRef<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const canMove = !actions.readOnly && !actions.sortBy && editing === null && !!commands.moveRecord && !commands.moveRecord.isPending;
   const hierarchyRef = useRef(hierarchy);
   hierarchyRef.current = hierarchy;
   const loaded = hierarchy.records;
@@ -195,6 +202,29 @@ export function CollectionTable({
             className="flex min-w-0 items-center gap-1"
             style={{ paddingLeft: Math.min(tree.depths.get(row.original.id) ?? 0, 12) * 16 }}
           >
+            {!actions.readOnly && <Button
+              variant="ghost"
+              size="icon-xs"
+              draggable={canMove}
+              disabled={!canMove}
+              className="shrink-0 cursor-grab touch-none active:cursor-grabbing"
+              aria-label={t(($) => $.cortex_table.move_row, { title: row.original.title })}
+              title={t(($) => actions.sortBy ? $.cortex_table.manual_sort_hint : $.cortex_table.move_row_hint)}
+              onDragStart={(event) => {
+                draggedId.current = row.original.id;
+                event.dataTransfer.setData("text/plain", row.original.id);
+                event.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={() => { draggedId.current = null; setDropTarget(null); }}
+              onKeyDown={(event) => {
+                if (!canMove || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+                event.preventDefault();
+                const siblings = selectionRows.current.filter((item) => (item.parent_id ?? null) === (row.original.parent_id ?? null));
+                const index = siblings.findIndex((item) => item.id === row.original.id);
+                const target = siblings[index + (event.key === "ArrowUp" ? -1 : 1)];
+                if (target) commands.moveRecord.mutate({ recordId: row.original.id, targetId: target.id, placement: event.key === "ArrowUp" ? "before" : "after" });
+              }}
+            ><GripVertical /></Button>}
             {hierarchical && <Button
               type="button"
               variant="ghost"
@@ -307,6 +337,7 @@ export function CollectionTable({
               readOnly={actions.readOnly}
               record={row.original}
               field={field}
+              onCreateOption={actions.canManage && commands.addOption ? (name) => commands.addOption(field.id, name) : undefined}
               open={editing === key}
               onOpenChange={(open) => setEditing(open ? key : null)}
               onChange={(value) =>
@@ -349,7 +380,7 @@ export function CollectionTable({
       cell: ({row}) => <input type="checkbox" aria-label={t($=>$.cortex_bulk.select_row,{title:row.original.title})} checked={actions.selection!.rows.some(r=>r.id===row.original.id)} onChange={e=>actions.selection!.toggle(row.original,e.target.checked)}/>
     }] : [];
     return [...selectionColumns, titleColumn, ...fieldColumns, addColumn];
-  }, [titleName, fields, actions, commands, editing, renaming, t, hierarchical, wsId, collectionId, canCreate]);
+  }, [titleName, fields, actions, commands, editing, renaming, t, hierarchical, wsId, collectionId, canCreate, canMove]);
 
   const total = pages.data?.pages[0]?.total ?? 0;
   return (
@@ -361,11 +392,37 @@ export function CollectionTable({
         data-selected-record={selectedRecordId ?? undefined}
       >
         {!hierarchical && <p className="px-4 py-1 text-caption text-muted-foreground">{t(($) => $.cortex_table.hierarchy_flat_hint)}</p>}
+        {hierarchical && roots.some((record) => record.child_count) && <div className="flex items-center gap-1 px-4 py-1">
+          <Button variant="ghost" size="xs" disabled={editing !== null || hierarchy.allExpanded} aria-busy={hierarchy.allExpanded && (hierarchy.loading || pages.isFetching)} onClick={hierarchy.expandAll}>
+            {hierarchy.allExpanded && (hierarchy.loading || pages.isFetching) && <Loader2 className="animate-spin" />}
+            {t(($) => $.cortex_table.expand_all)}
+          </Button>
+          <Button variant="ghost" size="xs" disabled={editing !== null} onClick={hierarchy.collapseAll}>{t(($) => $.cortex_table.collapse_all)}</Button>
+        </div>}
         <DataViewTable
           sourceIdentity={identity}
           rows={rows}
           rowId={(row) => row.id}
           columns={columns}
+          getRowProps={(row) => ({
+            className: dropTarget === row.original.id ? "outline outline-2 outline-ring" : undefined,
+            onDragOver: (event) => {
+              const active = rows.find((item) => item.id === draggedId.current);
+              if (!canMove || !active || active.id === row.original.id || (active.parent_id ?? null) !== (row.original.parent_id ?? null)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              setDropTarget(row.original.id);
+            },
+            onDrop: (event) => {
+              const active = rows.find((item) => item.id === draggedId.current);
+              draggedId.current = null;
+              setDropTarget(null);
+              if (!canMove || !active || active.id === row.original.id || (active.parent_id ?? null) !== (row.original.parent_id ?? null)) return;
+              event.preventDefault();
+              const bounds = event.currentTarget.getBoundingClientRect();
+              commands.moveRecord.mutate({ recordId: active.id, targetId: row.original.id, placement: event.clientY < bounds.top + bounds.height / 2 ? "before" : "after" });
+            },
+          })}
           visibleColumnIds={fields.map((field) => field.id)}
           columnSizing={sizing}
           onColumnSizingChange={setSizing}

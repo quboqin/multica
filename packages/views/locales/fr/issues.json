@@ -1547,7 +1547,10 @@
       "lt": "<",
       "lte": "≤",
       "before": "avant",
-      "after": "après"
+      "after": "après",
+      "neq": "Différent de",
+      "is_empty": "Est vide",
+      "not_empty": "N’est pas vide"
     },
     "conflict_title": "Cette cellule a changé avant l’enregistrement",
     "conflict_current": "Valeur actuelle : {{value}}",
@@ -1576,7 +1579,15 @@
     "convert_adds_field": "La table reçoit un champ « {{name}} » pour conserver le lien.",
     "convert_needs_field": "Cette table n’a pas encore de champ lié aux tâches. Demandez à son créateur ou à un administrateur de l’espace de travail d’en ajouter un.",
     "converted_to_task": "{{identifier}} créée et liée à cet enregistrement",
-    "converted_unlinked": "{{identifier}} créée, mais le lien a échoué. Liez-la depuis l’enregistrement."
+    "converted_unlinked": "{{identifier}} créée, mais le lien a échoué. Liez-la depuis l’enregistrement.",
+    "manual_sort": "Ordre manuel",
+    "expand_all": "Tout développer",
+    "collapse_all": "Tout réduire",
+    "move_row": "Déplacer {{title}}",
+    "move_row_hint": "Glisser ou Alt + Haut/Bas pour déplacer",
+    "manual_sort_hint": "Passez à l’ordre manuel pour déplacer les lignes",
+    "create_option": "Créer « {{name}} »",
+    "delete_view_named": "Supprimer la vue {{name}}"
   },
   "cortex_bulk": {
     "settings": "Réglages du tableau",

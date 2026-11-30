@@ -159,6 +159,7 @@ export function CollectionFieldEditor({
   field,
   onChange,
   relation,
+  onCreateOption,
   open,
   onOpenChange,
   readOnly = false,
@@ -169,6 +170,7 @@ export function CollectionFieldEditor({
   onChange: (value: unknown) => void;
   /** Required for relation fields to be editable; without it they only display. */
   relation?: RelationActions;
+  onCreateOption?: (name: string) => Promise<string>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   readOnly?: boolean;
@@ -239,6 +241,7 @@ export function CollectionFieldEditor({
   return (
     <CustomPropertyValueInput
       property={fieldAsProperty(field)}
+      onCreateOption={onCreateOption}
       value={value}
       open={open}
       onOpenChange={onOpenChange}

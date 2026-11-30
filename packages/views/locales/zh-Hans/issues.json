@@ -1482,7 +1482,10 @@
       "lt": "<",
       "lte": "≤",
       "before": "早于",
-      "after": "晚于"
+      "after": "晚于",
+      "neq": "不等于",
+      "is_empty": "为空",
+      "not_empty": "不为空"
     },
     "conflict_title": "保存前这一格已被他人修改",
     "conflict_current": "当前值：{{value}}",
@@ -1511,7 +1514,15 @@
     "convert_adds_field": "表格会新增「{{name}}」字段来保存这条关联。",
     "convert_needs_field": "这张表还没有关联任务的字段，需要表格创建者或工作区管理员先添加。",
     "converted_to_task": "已创建 {{identifier}} 并关联到这条记录",
-    "converted_unlinked": "已创建 {{identifier}}，但关联失败，请在记录里手动关联。"
+    "converted_unlinked": "已创建 {{identifier}}，但关联失败，请在记录里手动关联。",
+    "manual_sort": "手动排序",
+    "expand_all": "全部展开",
+    "collapse_all": "全部折叠",
+    "move_row": "移动 {{title}}",
+    "move_row_hint": "拖动排序；按 Alt + 上下方向键移动",
+    "manual_sort_hint": "切换到手动排序后可移动行",
+    "create_option": "创建 \"{{name}}\"",
+    "delete_view_named": "删除视图 {{name}}"
   },
   "cortex_bulk": {
     "settings": "表格设置",

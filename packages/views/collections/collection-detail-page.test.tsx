@@ -26,6 +26,7 @@ const { api, ApiError } = vi.hoisted(() => {
       listCollectionTrash: vi.fn(),
       listIssueViews: vi.fn(),
       listMembers: vi.fn(),
+      deleteIssueView: vi.fn(),
     },
   };
 });
@@ -137,6 +138,30 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+it("deletes a saved collection view only after success and retains records", async () => {
+  const user = userEvent.setup();
+  api.listIssueViews.mockResolvedValue([{ id: "view-1", name: "My saved view", owner_id: "user-1", visibility: "private", query: {}, display: {}, revision: 1 }]);
+  let finish!: () => void;
+  api.deleteIssueView.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+  api.deleteIssueView.mockRejectedValueOnce(new Error("Could not delete"));
+  mount({ layout: "table", fields: [] });
+  await user.click(await screen.findByRole("tab", { name: "My saved view" }));
+  await user.click(screen.getByRole("button", { name: "Delete view My saved view" }));
+  const dialog = screen.getByRole("alertdialog");
+  await user.click(within(dialog).getByRole("button", { name: "Delete view", exact: true }));
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Delete view", exact: true })).toBeEnabled());
+  expect(screen.getByRole("tab", { name: "My saved view" })).toHaveAttribute("aria-selected", "true");
+  await user.click(within(dialog).getByRole("button", { name: "Delete view", exact: true }));
+  expect(api.deleteIssueView).toHaveBeenCalledWith("view-1");
+  expect(screen.getByRole("alertdialog")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Delete view", exact: true })).toBeDisabled();
+  api.listIssueViews.mockResolvedValue([]);
+  finish();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("tab", { name: "All records" })).toHaveAttribute("aria-selected", "true"));
+  expect(screen.queryByRole("tab", { name: "My saved view" })).not.toBeInTheDocument();
+});
 
 // A table left in a layout without column headers used to offer no way to add
 // or edit a field: the board only said which field it was missing.

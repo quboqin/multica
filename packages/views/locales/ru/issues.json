@@ -2635,7 +2635,10 @@
       "lt": "<",
       "lte": "≤",
       "before": "before",
-      "after": "after"
+      "after": "after",
+      "neq": "Не равно",
+      "is_empty": "Пусто",
+      "not_empty": "Не пусто"
     },
     "conflict_title": "This cell changed before your edit was saved",
     "conflict_current": "Current value: {{value}}",
@@ -2672,7 +2675,15 @@
     "row_count_few": "{{count}} rows · {{loaded}} loaded",
     "row_count_many": "{{count}} rows · {{loaded}} loaded",
     "trash_few": "Trash {{count}} (kept {{days}} days)",
-    "trash_many": "Trash {{count}} (kept {{days}} days)"
+    "trash_many": "Trash {{count}} (kept {{days}} days)",
+    "manual_sort": "Ручной порядок",
+    "expand_all": "Развернуть всё",
+    "collapse_all": "Свернуть всё",
+    "move_row": "Переместить {{title}}",
+    "move_row_hint": "Перетащите или нажмите Alt + Вверх/Вниз",
+    "manual_sort_hint": "Для перемещения строк выберите ручной порядок",
+    "create_option": "Создать «{{name}}»",
+    "delete_view_named": "Удалить представление {{name}}"
   },
   "cortex_bulk": {
     "settings": "Table settings",

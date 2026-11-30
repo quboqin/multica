@@ -137,7 +137,7 @@ export interface CollectionQuery {
   properties?: Record<string, unknown[]>;
   group_by?: string;
   group_key?: string;
-  /** A field id, "title" or "created_at". */
+  /** A field id, "title", "created_at" or "position" (manual sibling order). */
   sort_by?: string;
   sort_dir?: "asc" | "desc";
 }
