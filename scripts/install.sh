@@ -456,7 +456,7 @@ run_default() {
   printf "\n"
   printf "  ${BOLD}Next: configure your environment${RESET}\n"
   printf "\n"
-  printf "     ${CYAN}multica setup self-host --server-url https://multica.magicefire.xyz:18444 --app-url https://multica.magicefire.xyz:18443${RESET}\n"
+  printf "     ${CYAN}multica setup self-host --server-url https://multica-api.magicefire.xyz:18444 --app-url https://multica.magicefire.xyz:18443${RESET}\n"
   printf "     ${CYAN}multica setup self-host${RESET}       # Connect to a self-hosted server\n"
   printf "\n"
   print_remote_server_token_hint

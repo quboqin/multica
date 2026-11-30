@@ -52,8 +52,8 @@ describe("loadRuntimeConfig", () => {
       ok: true,
       config: {
         schemaVersion: 1,
-        apiUrl: "https://multica.magicefire.xyz:18444",
-        wsUrl: "wss://multica.magicefire.xyz:18444/ws",
+        apiUrl: "https://multica-api.magicefire.xyz:18444",
+        wsUrl: "wss://multica-api.magicefire.xyz:18444/ws",
         appUrl: "https://multica.magicefire.xyz:18443",
       },
     });

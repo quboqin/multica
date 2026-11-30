@@ -106,8 +106,8 @@ tag to apply this policy retroactively.
 | Backend / web images | `ghcr.io/quboqin/multica-backend`, `ghcr.io/quboqin/multica-web` |
 | Helm | `oci://ghcr.io/quboqin/charts/multica` |
 | Desktop web origin | `https://multica.magicefire.xyz:18443` |
-| Desktop API origin | `https://multica.magicefire.xyz:18444` |
-| Desktop WebSocket | `wss://multica.magicefire.xyz:18444/ws` |
+| Desktop API origin | `https://multica-api.magicefire.xyz:18444` |
+| Desktop WebSocket | `wss://multica-api.magicefire.xyz:18444/ws` |
 
 The packaged Desktop reads `~/.multica/desktop.json` when present; otherwise it
 uses these fork defaults. Dev `VITE_*` overrides remain development-only. App
@@ -119,7 +119,7 @@ Connect a standalone CLI with:
 
 ```sh
 multica setup self-host \
-  --server-url https://multica.magicefire.xyz:18444 \
+  --server-url https://multica-api.magicefire.xyz:18444 \
   --app-url https://multica.magicefire.xyz:18443
 ```
 

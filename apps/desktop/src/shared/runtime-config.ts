@@ -15,8 +15,8 @@ export type RuntimeConfigResult =
 
 export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = Object.freeze({
   schemaVersion: 1,
-  apiUrl: "https://multica.magicefire.xyz:18444",
-  wsUrl: "wss://multica.magicefire.xyz:18444/ws",
+  apiUrl: "https://multica-api.magicefire.xyz:18444",
+  wsUrl: "wss://multica-api.magicefire.xyz:18444/ws",
   appUrl: "https://multica.magicefire.xyz:18443",
 });
 

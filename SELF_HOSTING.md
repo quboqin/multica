@@ -5,7 +5,7 @@
 > To connect to this fork's hosted service after installing the CLI:
 >
 > ```sh
-> multica setup self-host --server-url https://multica.magicefire.xyz:18444 --app-url https://multica.magicefire.xyz:18443
+> multica setup self-host --server-url https://multica-api.magicefire.xyz:18444 --app-url https://multica.magicefire.xyz:18443
 > ```
 
 Deploy Multica on your own infrastructure in minutes.
