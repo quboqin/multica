@@ -26,9 +26,9 @@ export function useCollectionHierarchy(
 ) {
   const scope = JSON.stringify([wsId, collectionId, query]);
   const [state, setState] = useState<Expansion>({
-    scope, expanded: new Set(), cursors: {},
+    scope, expanded: new Set(), cursors: {}, all: true,
   });
-  const empty: Expansion = { scope, expanded: new Set(), cursors: {} };
+  const empty = useMemo<Expansion>(() => ({ scope, expanded: new Set(), cursors: {}, all: true }), [scope]);
   const current = state.scope === scope ? state : empty;
   const requests = useMemo(() => enabled
     ? [...current.expanded].flatMap((parentId) =>
@@ -59,16 +59,17 @@ export function useCollectionHierarchy(
     });
     if (!additions.length && !nextPages.length) return;
     setState((previous) => {
-      if (previous.scope !== scope || !previous.all) return previous;
-      const expanded = new Set(previous.expanded);
+      const base = previous.scope === scope ? previous : empty;
+      if (!base.all) return previous;
+      const expanded = new Set(base.expanded);
       additions.forEach((record) => expanded.add(record.id));
-      const cursors = { ...previous.cursors };
+      const cursors = { ...base.cursors };
       nextPages.forEach(({ parentId, cursor }) => {
         cursors[parentId] = [...new Set([...(cursors[parentId] ?? [null]), cursor])];
       });
-      return { ...previous, expanded, cursors };
+      return { ...base, expanded, cursors };
     });
-  }, [enabled, current.all, current.expanded, current.cursors, roots, children, requests, pages, scope]);
+  }, [enabled, current.all, current.expanded, current.cursors, roots, children, requests, pages, scope, empty]);
   const toggle = (parentId: string, open?: boolean) =>
     setState((previous) => {
       const base = previous.scope === scope ? previous : empty;
@@ -104,7 +105,7 @@ export function useCollectionHierarchy(
   return {
     ...(enabled ? flattenCollectionTree(roots, current.expanded, children) : { records: roots, depths: new Map<string, number>() }),
     branch, toggle,
-    allExpanded: !!current.all,
+    allExpanded: enabled && !!current.all,
     loading: pages.some((page) => page.isFetching),
     expandAll: () => setState({ ...current, all: true }),
     collapseAll: () => setState({ scope, expanded: new Set(), cursors: {}, all: false }),

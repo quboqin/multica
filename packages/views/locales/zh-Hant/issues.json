@@ -2382,6 +2382,8 @@
     "manual_sort": "手動排序",
     "expand_all": "全部展開",
     "collapse_all": "全部摺疊",
+    "empty_value": "空值",
+    "move_group": "移動群組 {{name}}",
     "move_row": "移動 {{title}}",
     "move_row_hint": "拖曳排序；按 Alt + 上下方向鍵移動",
     "manual_sort_hint": "切換到手動排序後可移動列",

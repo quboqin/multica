@@ -522,10 +522,11 @@ function TitleCell({
     );
   return (
     <ContextMenu>
-      <ContextMenuTrigger className="flex min-w-0 items-center gap-1">
+      <ContextMenuTrigger className="relative flex min-w-0 items-center">
         <button
           type="button"
           className="min-w-0 flex-1 truncate text-left text-body"
+          title={record.title}
           aria-label={t(($) => readOnly ? $.cortex_table.open_record : $.cortex_table.rename_record, { title: record.title })}
           onClick={() => {
             if(readOnly) {onOpen();return;}
@@ -539,6 +540,7 @@ function TitleCell({
             </span>
           )}
         </button>
+        <div className="pointer-events-none absolute right-0 flex items-center gap-1 bg-background opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
         {!readOnly && onAddChild && <DialogTrigger render={
           <Button
             variant="ghost"
@@ -549,15 +551,15 @@ function TitleCell({
           />
         }><Plus /></DialogTrigger>}
         <Button
-          variant="outline"
-          size="xs"
-          className="h-6 shrink-0 gap-1 px-1.5 text-caption opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          variant="ghost"
+          size="icon-xs"
+          className="shrink-0"
           aria-label={t(($) => $.cortex_table.open_record, { title: record.title })}
           onClick={onOpen}
         >
           <Maximize2 className="size-3" />
-          {t(($) => $.cortex_table.open)}
         </Button>
+        </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-44">
         <ContextMenuItem onClick={onOpen}>

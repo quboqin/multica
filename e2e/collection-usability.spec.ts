@@ -21,7 +21,6 @@ test("deletes views, reorders siblings, expands trees, filters blanks and create
     const beta = await create("records", { title: "Beta" });
     const slug = await loginAsDefault(page);
     await page.goto(`/${slug}/collections/${table.id}`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Expand all", exact: true }).click();
     await expect(page.getByRole("button", { name: "Rename Grandchild", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("collection-expanded.png"), fullPage: true });
 

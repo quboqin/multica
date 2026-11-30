@@ -23,12 +23,14 @@ export function collectionGroupValue(
 export function collectionGroups(
   field: CollectionField,
   groups: { key: string; count: number; value?: unknown }[],
+  order: string[] = [],
 ) {
   const keys =
     field.type === "select"
       ? [...field.config.options.map((option) => option.id), "__none__"]
       : [...groups.map((group) => group.key), "__none__"];
-  return [...new Set([...keys, ...groups.map((group) => group.key)])].map(
+  const available = [...new Set([...keys, ...groups.map((group) => group.key)])];
+  return [...new Set([...order.filter((key) => available.includes(key)), ...available])].map(
     (key) => ({
       key,
       count: groups.find((group) => group.key === key)?.count ?? 0,
@@ -77,4 +79,12 @@ export function CollectionGroupLabel({
   group: { key: string; value?: unknown };
 }) {
   return <>{useCollectionGroupLabel(field, group)}</>;
+}
+
+/** Keep unknown and newly introduced groups in their existing relative order. */
+export function reorderCollectionGroups(keys: string[], active: string, target: string, placement: "before" | "after"): string[] {
+  if (active === target || !keys.includes(active) || !keys.includes(target)) return keys;
+  const next = keys.filter((key) => key !== active);
+  next.splice(next.indexOf(target) + (placement === "after" ? 1 : 0), 0, active);
+  return next;
 }

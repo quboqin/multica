@@ -50,7 +50,8 @@ import { CollectionNavigator } from "../cortex";
 import { DataViewCalendar, DataViewGallery } from "../data-view";
 import { AppLink, useNavigation } from "../navigation";
 import { useLocale, useT } from "../i18n";
-import { CollectionGroupLabel, collectionGroups, collectionGroupValue } from "./collection-grouping";
+import { collectionGroups, collectionGroupValue, reorderCollectionGroups } from "./collection-grouping";
+import { CollectionGroupSection } from "./collection-group-section";
 import { CollectionBoard } from "./collection-board";
 import {
   CollectionFieldPanel,
@@ -516,24 +517,20 @@ export function CollectionDetailPage({
       );
     if (groupField && summary.isError)
       return <Button variant="outline" onClick={() => void summary.refetch()}>{t(($) => $.table.load_failed_retry)}</Button>;
-    if (groupField)
+    if (groupField) {
+      const groups = collectionGroups(groupField, summary.data?.pages[0]?.groups ?? [], prefs.groupOrder?.[groupField.id]);
+      const keys = groups.map((group) => group.key);
       return (
         <div className="min-h-0 flex-1 overflow-auto">
-          {collectionGroups(groupField, summary.data?.pages[0]?.groups ?? []).map((group) => {
+          {groups.map((group) => {
             const key = group.key;
-            const option = groupField.config.options.find((item) => item.id === key);
             return (
-              <section key={key}>
-                <h2 className="sticky left-0 flex items-center gap-2 px-4 pb-1 pt-4 text-label font-medium">
-                  <span
-                    className={cn("size-2.5 rounded-full", !option && "border border-muted-foreground")}
-                    style={option?.color ? { backgroundColor: option.color } : undefined}
-                  />
-                  <CollectionGroupLabel field={groupField} group={group} />
-                  <span className="text-caption font-normal text-muted-foreground tabular-nums">
-                    {group.count}
-                  </span>
-                </h2>
+              <CollectionGroupSection
+                key={key} field={groupField} group={group} keys={keys}
+                onReorder={canEdit ? (active, target, placement) => update({
+                  groupOrder: { ...prefs.groupOrder, [groupField.id]: reorderCollectionGroups([...new Set([...(prefs.groupOrder?.[groupField.id] ?? []), ...keys])], active, target, placement) },
+                }) : undefined}
+              >
                 <CollectionTable
                   collectionId={id}
                   titleName={titleName}
@@ -545,11 +542,12 @@ export function CollectionDetailPage({
                   canCreate={!["formula", "relation"].includes(groupField.type)}
                   newRecordFields={!["formula", "relation"].includes(groupField.type) && groupField.id !== "title" && key !== "__none__" ? { [groupField.id]: collectionGroupValue(groupField, key) } : undefined}
                 />
-              </section>
+              </CollectionGroupSection>
             );
           })}
         </div>
       );
+    }
     return (
       <CollectionTable
         collectionId={id}

@@ -1518,6 +1518,8 @@
     "manual_sort": "수동 정렬",
     "expand_all": "모두 펼치기",
     "collapse_all": "모두 접기",
+    "empty_value": "빈 값",
+    "move_group": "그룹 {{name}} 이동",
     "move_row": "{{title}} 이동",
     "move_row_hint": "드래그하거나 Alt + 위/아래 키로 이동",
     "manual_sort_hint": "행을 이동하려면 수동 정렬로 전환하세요",
