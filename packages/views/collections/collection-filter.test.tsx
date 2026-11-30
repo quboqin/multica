@@ -18,10 +18,10 @@ it.each(["select", "multi_select"])("offers explicit empty values for %s equalit
   }
   renderWithI18n(<Harness />);
   await user.click(screen.getByRole("combobox", { name: "Filter value" }));
-  await user.click(screen.getByRole("option", { name: "Empty" }));
+  await user.click(await screen.findByRole("option", { name: "Empty" }));
   expect(screen.getByRole("combobox", { name: "Operator" })).toHaveTextContent("Does not equal");
   await waitFor(() => expect(screen.getByLabelText("Query")).toHaveTextContent('{"device":[{"op":"not_empty"}]}'));
   await user.click(screen.getByRole("combobox", { name: "Operator" }));
-  await user.click(screen.getByRole("option", { name: "is" }));
+  await user.click(await screen.findByRole("option", { name: "is" }));
   expect(screen.getByLabelText("Query")).toHaveTextContent('{"device":[{"op":"is_empty"}]}');
 });
