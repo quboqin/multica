@@ -392,7 +392,7 @@ export function CollectionTable({
         data-selected-record={selectedRecordId ?? undefined}
       >
         {!hierarchical && <p className="px-4 py-1 text-caption text-muted-foreground">{t(($) => $.cortex_table.hierarchy_flat_hint)}</p>}
-        {hierarchical && roots.some((record) => record.child_count) && <div className="flex items-center gap-1 px-4 py-1">
+        {hierarchical && (roots.some((record) => record.child_count) || pages.hasNextPage) && <div className="flex items-center gap-1 px-4 py-1">
           <Button variant="ghost" size="xs" disabled={editing !== null || hierarchy.allExpanded} aria-busy={hierarchy.allExpanded && (hierarchy.loading || pages.isFetching)} onClick={hierarchy.expandAll}>
             {hierarchy.allExpanded && (hierarchy.loading || pages.isFetching) && <Loader2 className="animate-spin" />}
             {t(($) => $.cortex_table.expand_all)}

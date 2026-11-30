@@ -97,7 +97,7 @@ func TestCollectionEmptyInequalityAndPartialFilters(t *testing.T) {
 	}{
 		{map[string]any{"op": "is_empty"}, 4}, {map[string]any{"op": "not_empty"}, 2},
 		{map[string]any{"op": "neq", "value": "Beta"}, 5}, {map[string]any{"op": "neq", "value": nil}, 2},
-		{map[string]any{"op": "contains", "value": "50%"}, 1}, {nil, 4},
+		{map[string]any{"op": "contains", "value": "50%"}, 1}, {nil, 4}, {[]any{}, 4},
 	} {
 		encoded, _ := json.Marshal(map[string][]any{f: {tc.value}})
 		var page struct{ Total int }

@@ -144,6 +144,18 @@ describe("field entry points", () => {
     expect(await screen.findByRole("button", { name: "Move A" })).toBeDisabled();
   });
 
+  it("finds expandable parents on unloaded root pages", async () => {
+    const record = (id: string, child_count = 0) => ({ id, title: id, child_count, fields: {}, links: {}, revision: 1, created_at: "" });
+    api.listCollectionRecords.mockImplementation(async (_id, query, cursor) => ({
+      records: query.parent_id === "root" ? cursor ? [record("parent", 1)] : [record("flat-root")] : [record("nested")],
+      total: 2, groups: [], next_cursor: query.parent_id === "root" && !cursor ? "next-root" : null,
+    }));
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{}} commands={commands} actions={actions()} selectedRecordId={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Expand all" }));
+    await screen.findByRole("button", { name: "Rename nested" });
+    expect(api.listCollectionRecords).toHaveBeenCalledWith("c-1", { parent_id: "root" }, "next-root", expect.anything(), "ws-1");
+  });
+
   it("preserves a new child's title on failure and expands its parent after success", async () => {
     const user = userEvent.setup();
     api.listCollectionRecords.mockResolvedValue({ records: [{ id: "parent", title: "Parent", fields: {}, links: {}, revision: 1, created_at: "" }], total: 1, groups: [], next_cursor: null });

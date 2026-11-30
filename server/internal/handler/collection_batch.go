@@ -641,6 +641,9 @@ func collectionValuePredicate(w http.ResponseWriter, key string, raw json.RawMes
 	if text, ok := value.(string); ok && (text == "" || text == "__none__") {
 		return empty(), true
 	}
+	if list, ok := value.([]any); ok && len(list) == 0 {
+		return empty(), true
+	}
 	switch value.(type) {
 	case float64, bool, []any:
 		encoded, _ := json.Marshal(map[string]any{key: value})

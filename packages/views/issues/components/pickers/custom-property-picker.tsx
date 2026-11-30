@@ -216,6 +216,7 @@ export function CustomPropertyValueInput({
     <PickerItem
       emptyValue
       selected={!hasValue}
+      disabled={creatingOption}
       onClick={() => {
         clear();
         setOpen(false);
