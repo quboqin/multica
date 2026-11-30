@@ -16,14 +16,14 @@ test("defaults to expanded trees, fills title cells, filters select blanks and s
     const device = await create("fields", { name: "Device", type: "select", config: { options: [{ name: "Watch", color: "#2563eb" }, { name: "Phone", color: "#dc2626" }] } });
     const [watch, phone] = device.config.options;
     const parent = await create("records", { title: "Ultra Mobile", fields: { [device.id]: phone.id } });
-    const child = await create("records", { title: "2792453415", parent_id: parent.id, fields: { [device.id]: phone.id } });
-    await create("records", { title: "17721414530", fields: { [device.id]: watch.id } });
+    const child = await create("records", { title: "12025550100", parent_id: parent.id, fields: { [device.id]: phone.id } });
+    await create("records", { title: "12025550101", fields: { [device.id]: watch.id } });
     await create("records", { title: "Empty device" });
     await create("records", { title: "Grandchild", parent_id: child.id });
     const slug = await loginAsDefault(page);
     await page.goto(`/${slug}/collections/${table.id}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: "Rename Grandchild", exact: true })).toBeVisible();
-    const title = page.getByRole("button", { name: "Rename 2792453415", exact: true });
+    const title = page.getByRole("button", { name: "Rename 12025550100", exact: true });
     await expect(title).toBeVisible();
     expect(await title.evaluate((element) => element.clientWidth >= element.scrollWidth)).toBe(true);
     await page.getByRole("button", { name: "Collapse all", exact: true }).click();
