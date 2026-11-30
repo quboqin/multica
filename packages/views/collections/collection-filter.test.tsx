@@ -9,7 +9,7 @@ import { FilterPopover, filtersToProperties } from "./collection-view-bar";
 
 afterEach(cleanup);
 
-it.each(["select", "multi_select"])("offers explicit empty values for %s equality and inequality", async (type) => {
+it.each(["select", "multi_select", "checkbox"])("offers explicit empty values for %s equality and inequality", async (type) => {
   const user = userEvent.setup();
   const field: CollectionField = { id: "device", name: "Device", type, position: 0, config: { options: [{ id: "phone", name: "Phone", color: "#000000" }] } };
   function Harness() {

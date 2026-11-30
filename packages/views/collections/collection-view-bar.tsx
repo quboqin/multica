@@ -256,16 +256,18 @@ function FilterValue({
     return (
       <Select
         items={[
+          { value: "__empty__", label: t(($) => $.cortex_table.empty_value) },
           { value: "true", label: t(($) => $.pickers.custom_property.true_label) },
           { value: "false", label: t(($) => $.pickers.custom_property.false_label) },
         ]}
-        value={filter.value === true || filter.value === "true" ? "true" : "false"}
-        onValueChange={(next) => onChange(next === "true")}
+        value={filter.value === null ? "__empty__" : filter.value === "" || filter.value === undefined ? "" : filter.value === true || filter.value === "true" ? "true" : "false"}
+        onValueChange={(next) => onChange(next === "__empty__" ? null : next == null ? "" : next === "true")}
       >
         <SelectTrigger size="sm" aria-label={label} className="min-w-24">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
+          <SelectItem value="__empty__">{t(($) => $.cortex_table.empty_value)}</SelectItem>
           <SelectItem value="true">{t(($) => $.pickers.custom_property.true_label)}</SelectItem>
           <SelectItem value="false">{t(($) => $.pickers.custom_property.false_label)}</SelectItem>
         </SelectContent>
