@@ -2443,7 +2443,10 @@
       "lt": "<",
       "lte": "≤",
       "before": "before",
-      "after": "after"
+      "after": "after",
+      "neq": "No es igual a",
+      "is_empty": "Está vacío",
+      "not_empty": "No está vacío"
     },
     "conflict_title": "This cell changed before your edit was saved",
     "conflict_current": "Current value: {{value}}",
@@ -2472,7 +2475,15 @@
     "convert_adds_field": "The table gets a “{{name}}” field to hold the link.",
     "convert_needs_field": "This table has no field that links to issues yet. Ask its creator or a workspace admin to add one.",
     "converted_to_task": "Created {{identifier}} and linked it to this record",
-    "converted_unlinked": "Created {{identifier}}, but linking it failed. Link it from the record."
+    "converted_unlinked": "Created {{identifier}}, but linking it failed. Link it from the record.",
+    "manual_sort": "Orden manual",
+    "expand_all": "Expandir todo",
+    "collapse_all": "Contraer todo",
+    "move_row": "Mover {{title}}",
+    "move_row_hint": "Arrastra o pulsa Alt + Arriba/Abajo para mover",
+    "manual_sort_hint": "Cambia al orden manual para mover filas",
+    "create_option": "Crear \"{{name}}\"",
+    "delete_view_named": "Eliminar vista {{name}}"
   },
   "cortex_bulk": {
     "settings": "Table settings",

@@ -652,6 +652,8 @@ func (h *Handler) collectionSortExpression(w http.ResponseWriter, r *http.Reques
 		return "lower(r.title)", true
 	case "created_at":
 		return "r.created_at", true
+	case "position":
+		return "r.position", true
 	}
 	id, ok := parseUUIDOrBadRequest(w, sortBy, "sort_by")
 	if !ok {

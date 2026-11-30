@@ -36,7 +36,7 @@ const RESIZE_DRAG_THRESHOLD = 4;
 // data row (custom rows from `renderRow` carry their own).
 export type DataTableRowProps = {
   className?: string;
-} & { [attribute: `data-${string}`]: string | undefined };
+} & Pick<React.ComponentPropsWithoutRef<"tr">, "onDragOver" | "onDrop"> & { [attribute: `data-${string}`]: string | undefined };
 
 interface DataTableProps<TData> extends React.ComponentProps<"div"> {
   table: TanstackTable<TData>;

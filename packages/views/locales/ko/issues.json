@@ -1482,7 +1482,10 @@
       "lt": "<",
       "lte": "≤",
       "before": "이전",
-      "after": "이후"
+      "after": "이후",
+      "neq": "같지 않음",
+      "is_empty": "비어 있음",
+      "not_empty": "비어 있지 않음"
     },
     "conflict_title": "저장하기 전에 이 셀이 변경되었습니다",
     "conflict_current": "현재 값: {{value}}",
@@ -1511,7 +1514,15 @@
     "convert_adds_field": "연결을 저장하기 위해 테이블에 ‘{{name}}’ 필드가 추가됩니다.",
     "convert_needs_field": "이 테이블에는 아직 태스크에 연결하는 필드가 없습니다. 테이블을 만든 사람이나 워크스페이스 관리자에게 추가를 요청하세요.",
     "converted_to_task": "{{identifier}}을(를) 만들고 이 레코드에 연결했습니다",
-    "converted_unlinked": "{{identifier}}을(를) 만들었지만 연결하지 못했습니다. 레코드에서 직접 연결하세요."
+    "converted_unlinked": "{{identifier}}을(를) 만들었지만 연결하지 못했습니다. 레코드에서 직접 연결하세요.",
+    "manual_sort": "수동 정렬",
+    "expand_all": "모두 펼치기",
+    "collapse_all": "모두 접기",
+    "move_row": "{{title}} 이동",
+    "move_row_hint": "드래그하거나 Alt + 위/아래 키로 이동",
+    "manual_sort_hint": "행을 이동하려면 수동 정렬로 전환하세요",
+    "create_option": "\"{{name}}\" 만들기",
+    "delete_view_named": "{{name}} 보기 삭제"
   },
   "cortex_bulk": {
     "settings": "테이블 설정",

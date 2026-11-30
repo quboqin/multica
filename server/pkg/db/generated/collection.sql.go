@@ -274,6 +274,35 @@ func (q *Queries) GetCollectionField(ctx context.Context, arg GetCollectionField
 	return i, err
 }
 
+const getCollectionRecord = `-- name: GetCollectionRecord :one
+SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id FROM record WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL
+`
+
+type GetCollectionRecordParams struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	CollectionID pgtype.UUID `json:"collection_id"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) GetCollectionRecord(ctx context.Context, arg GetCollectionRecordParams) (Record, error) {
+	row := q.db.QueryRow(ctx, getCollectionRecord, arg.WorkspaceID, arg.CollectionID, arg.ID)
+	var i Record
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.CollectionID,
+		&i.Title,
+		&i.Fields,
+		&i.Revision,
+		&i.Position,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ParentID,
+	)
+	return i, err
+}
+
 const listArchivedCollectionFields = `-- name: ListArchivedCollectionFields :many
 SELECT id, workspace_id, collection_id, name, type, config, position, archived_at FROM collection_field WHERE workspace_id=$1 AND collection_id=$2 AND archived_at IS NOT NULL ORDER BY position,id
 `

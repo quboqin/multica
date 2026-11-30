@@ -1,6 +1,7 @@
 "use client";
 
 import { toast } from "sonner";
+import { useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,8 +26,9 @@ export function DeleteViewDialog({
   onConfirm: (view: IssueView) => Promise<void>;
 }) {
   const { t } = useT("issues");
+  const [pending, setPending] = useState(false);
   return (
-    <AlertDialog open={!!view} onOpenChange={(open) => !open && onOpenChange(false)}>
+    <AlertDialog open={!!view} onOpenChange={(open) => !open && !pending && onOpenChange(false)}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{t(($) => $.views.delete_title)}</AlertDialogTitle>
@@ -37,17 +39,19 @@ export function DeleteViewDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{t(($) => $.views.cancel)}</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{t(($) => $.views.cancel)}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
+            disabled={pending}
+            aria-busy={pending}
             onClick={() => {
               const target = view;
-              onOpenChange(false);
-              if (!target) return;
+              if (!target || pending) return;
+              setPending(true);
               void onConfirm(target).then(
-                () => toast.success(t(($) => $.views.toast_deleted)),
+                () => { onOpenChange(false); toast.success(t(($) => $.views.toast_deleted)); },
                 () => toast.error(t(($) => $.views.toast_delete_failed)),
-              );
+              ).finally(() => setPending(false));
             }}
           >
             {t(($) => $.views.delete)}

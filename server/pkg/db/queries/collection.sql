@@ -35,6 +35,9 @@ INSERT INTO record (workspace_id,collection_id,title,fields,parent_id) VALUES($1
 -- name: CountCollectionRecordChildren :one
 SELECT count(*) FROM record WHERE workspace_id=$1 AND collection_id=$2 AND parent_id=$3 AND deleted_at IS NULL;
 
+-- name: GetCollectionRecord :one
+SELECT * FROM record WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL;
+
 -- name: SoftDeleteCollectionRecord :one
 UPDATE record SET deleted_at=now(),revision=revision+1,updated_at=now()
 WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL RETURNING *;

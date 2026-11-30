@@ -18,9 +18,9 @@ const fields = [
 
 describe("collection filters", () => {
   it("offers operators the record query supports for each type", () => {
-    expect(filterOperators("number")).toEqual(["exact", "gt", "gte", "lt", "lte"]);
+    expect(filterOperators("number")).toEqual(["exact", "neq", "gt", "gte", "lt", "lte", "is_empty", "not_empty"]);
     expect(filterOperators("text")).toContain("contains");
-    expect(filterOperators("select")).toEqual(["exact"]);
+    expect(filterOperators("select")).toEqual(["exact", "neq", "is_empty", "not_empty"]);
   });
 
   it("encodes values in the shape the server matches", () => {
@@ -53,5 +53,15 @@ describe("collection filters", () => {
         fields,
       ),
     ).toBeUndefined();
+  });
+
+  it("encodes typed inequality and value-free empty predicates", () => {
+    expect(filtersToProperties([
+      { field: "n", op: "neq", value: "4" },
+      { field: "m", op: "neq", value: "option" },
+      { field: "t", op: "is_empty", value: "" },
+      { field: "c", op: "not_empty", value: null },
+    ], fields)).toEqual({ n: [{ op: "neq", value: 4 }], m: [{ op: "neq", value: ["option"] }], t: [{ op: "is_empty" }], c: [{ op: "not_empty" }] });
+    expect(filtersToProperties([{ field: "n", op: "neq", value: "invalid" }], fields)).toBeUndefined();
   });
 });

@@ -1482,7 +1482,10 @@
       "lt": "<",
       "lte": "≤",
       "before": "より前",
-      "after": "より後"
+      "after": "より後",
+      "neq": "等しくない",
+      "is_empty": "空である",
+      "not_empty": "空でない"
     },
     "conflict_title": "保存前にこのセルが変更されました",
     "conflict_current": "現在の値：{{value}}",
@@ -1511,7 +1514,15 @@
     "convert_adds_field": "リンクを保存するため、テーブルに「{{name}}」フィールドが追加されます。",
     "convert_needs_field": "このテーブルにはタスクにリンクするフィールドがまだありません。テーブルの作成者かワークスペース管理者に追加を依頼してください。",
     "converted_to_task": "{{identifier}} を作成し、このレコードにリンクしました",
-    "converted_unlinked": "{{identifier}} を作成しましたが、リンクできませんでした。レコードからリンクしてください。"
+    "converted_unlinked": "{{identifier}} を作成しましたが、リンクできませんでした。レコードからリンクしてください。",
+    "manual_sort": "手動の並び順",
+    "expand_all": "すべて展開",
+    "collapse_all": "すべて折りたたむ",
+    "move_row": "{{title}} を移動",
+    "move_row_hint": "ドラッグ、または Alt + 上下キーで移動",
+    "manual_sort_hint": "手動の並び順に切り替えると行を移動できます",
+    "create_option": "「{{name}}」を作成",
+    "delete_view_named": "ビュー {{name}} を削除"
   },
   "cortex_bulk": {
     "settings": "テーブル設定",

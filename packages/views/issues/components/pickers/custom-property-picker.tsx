@@ -147,6 +147,7 @@ export function CustomPropertyValueInput({
   onOpenChange: controlledOnOpenChange,
   trigger,
   triggerRender,
+  onCreateOption,
 }: {
   property: IssueProperty;
   value: IssuePropertyValue | undefined;
@@ -156,10 +157,13 @@ export function CustomPropertyValueInput({
   onOpenChange?: (open: boolean) => void;
   trigger?: React.ReactNode;
   triggerRender?: React.ReactElement<Record<string, unknown>>;
+  onCreateOption?: (name: string) => Promise<string>;
 }) {
   const { t } = useT("issues");
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const [optionSearch, setOptionSearch] = useState("");
+  const [creatingOption, setCreatingOption] = useState(false);
+  const [optionError, setOptionError] = useState<string | null>(null);
   const open = controlledOpen ?? internalOpen;
   const setOpen = controlledOnOpenChange ?? setInternalOpen;
   const hasValue = value !== undefined;
@@ -167,6 +171,30 @@ export function CustomPropertyValueInput({
   const optionQuery = optionSearch.trim().toLowerCase();
   const filteredOptions = options.filter((option) =>
     option.name.toLowerCase().includes(optionQuery) || matchesPinyin(option.name, optionQuery),
+  );
+  const canCreateOption = !!onCreateOption && !!optionQuery &&
+    !options.some((option) => option.name.toLowerCase() === optionQuery);
+  const createOptionRow = (selected: string[] | null) => canCreateOption && (
+    <PickerItem
+      selected={false}
+      disabled={creatingOption || (selected !== null && selected.length >= MAX_ISSUE_PROPERTY_SELECT_VALUES)}
+      onClick={async () => {
+        if (!onCreateOption || creatingOption) return;
+        setCreatingOption(true);
+        setOptionError(null);
+        try {
+          const optionId = await onCreateOption(optionSearch.trim());
+          await onChange(selected === null ? optionId : [...new Set([...selected, optionId])]);
+          if (selected === null) setOpen(false);
+        } catch (cause) {
+          setOptionError(cause instanceof Error ? cause.message : String(cause));
+        } finally {
+          setCreatingOption(false);
+        }
+      }}
+    >
+      {t(($) => $.cortex_table.create_option, { name: optionSearch.trim() })}
+    </PickerItem>
   );
 
   const commit = (next: IssuePropertyValue) => onChange(next);
@@ -188,6 +216,7 @@ export function CustomPropertyValueInput({
     <PickerItem
       emptyValue
       selected={!hasValue}
+      disabled={creatingOption}
       onClick={() => {
         clear();
         setOpen(false);
@@ -225,7 +254,7 @@ export function CustomPropertyValueInput({
           open={open}
           onOpenChange={setOpen}
           align="start"
-          searchable={options.length > 7}
+          searchable={!!onCreateOption || options.length > 7}
           onSearchChange={setOptionSearch}
           trigger={valueTrigger}
           triggerRender={triggerRender}
@@ -235,6 +264,7 @@ export function CustomPropertyValueInput({
             <PickerItem
               key={option.id}
               selected={value === option.id}
+              disabled={creatingOption}
               onClick={() => {
                 commit(option.id);
                 setOpen(false);
@@ -244,7 +274,9 @@ export function CustomPropertyValueInput({
               <span className="truncate">{option.name}</span>
             </PickerItem>
           ))}
-          {filteredOptions.length === 0 && <PickerEmpty />}
+          {createOptionRow(null)}
+          {optionError && <p role="alert" className="px-2 py-1 text-caption text-destructive">{optionError}</p>}
+          {filteredOptions.length === 0 && !canCreateOption && <PickerEmpty />}
         </PropertyPicker>
       );
     }
@@ -263,7 +295,7 @@ export function CustomPropertyValueInput({
           open={open}
           onOpenChange={setOpen}
           align="start"
-          searchable={options.length > 7}
+          searchable={!!onCreateOption || options.length > 7}
           onSearchChange={setOptionSearch}
           trigger={valueTrigger}
           triggerRender={triggerRender}
@@ -273,14 +305,16 @@ export function CustomPropertyValueInput({
             <PickerItem
               key={option.id}
               selected={selected.includes(option.id)}
-              disabled={atCapacity && !selected.includes(option.id)}
+              disabled={creatingOption || (atCapacity && !selected.includes(option.id))}
               onClick={() => toggle(option.id)}
             >
               <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: paletteColor(option.color) }} />
               <span className="truncate">{option.name}</span>
             </PickerItem>
           ))}
-          {filteredOptions.length === 0 && <PickerEmpty />}
+          {createOptionRow(selected)}
+          {optionError && <p role="alert" className="px-2 py-1 text-caption text-destructive">{optionError}</p>}
+          {filteredOptions.length === 0 && !canCreateOption && <PickerEmpty />}
         </PropertyPicker>
       );
     }

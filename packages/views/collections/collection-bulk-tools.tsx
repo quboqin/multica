@@ -26,6 +26,7 @@ export function CollectionBulkTools({
   query,
   selected,
   onSelection,
+  onCreateOption,
 }: {
   id: string;
   wsId: string;
@@ -33,6 +34,7 @@ export function CollectionBulkTools({
   query: CollectionQuery;
   selected: CollectionRecord[];
   onSelection: (rows: CollectionRecord[]) => void;
+  onCreateOption?: (fieldId: string, name: string) => Promise<string>;
 }) {
   const { t } = useT("issues");
   const cache = useQueryClient();
@@ -220,6 +222,7 @@ export function CollectionBulkTools({
               <CollectionFieldEditor
                 record={draft}
                 field={field}
+                onCreateOption={onCreateOption ? (name) => onCreateOption(field.id, name) : undefined}
                 open={editing}
                 onOpenChange={setEditing}
                 onChange={setValue}

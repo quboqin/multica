@@ -58,13 +58,13 @@ export function filterOperators(type: string): string[] {
     case "text":
     case "url":
     case "email":
-      return ["contains", "exact"];
+      return ["contains", "exact", "neq", "is_empty", "not_empty"];
     case "number":
-      return ["exact", "gt", "gte", "lt", "lte"];
+      return ["exact", "neq", "gt", "gte", "lt", "lte", "is_empty", "not_empty"];
     case "date":
-      return ["exact", "before", "after"];
+      return ["exact", "neq", "before", "after", "is_empty", "not_empty"];
     default:
-      return ["exact"];
+      return ["exact", "neq", "is_empty", "not_empty"];
   }
 }
 
@@ -76,12 +76,18 @@ export function filtersToProperties(
   const out: Record<string, unknown[]> = {};
   for (const filter of filters) {
     const field = fields.find((item) => item.id === filter.field);
+    if (field && (filter.op === "is_empty" || filter.op === "not_empty")) {
+      out[field.id] = [{ op: filter.op }];
+      continue;
+    }
     if (!field || filter.value === "" || filter.value == null) continue;
     let value: unknown = filter.value;
-    if (filter.op === "exact") {
+    if (filter.op === "exact" || filter.op === "neq") {
       if (field.type === "number") value = Number(filter.value);
       else if (field.type === "checkbox") value = filter.value === true || filter.value === "true";
       else if (field.type === "multi_select") value = [filter.value];
+      if (field.type === "number" && !Number.isFinite(value)) continue;
+      if (filter.op === "neq") value = { op: "neq", value };
     } else {
       value = { op: filter.op, value: String(filter.value) };
     }
@@ -289,7 +295,7 @@ export function FilterPopover({
   const unused = filterable.filter(
     (field) => !filters.some((filter) => filter.field === field.id),
   );
-  const active = filters.filter((filter) => filter.value !== "" && filter.value != null).length;
+  const active = filters.filter((filter) => ["is_empty", "not_empty"].includes(filter.op) || (filter.value !== "" && filter.value != null)).length;
   const opLabel = (op: string) =>
     t(($) => $.cortex_table.operators[op as "exact"]) || op;
   return (
@@ -344,7 +350,7 @@ export function FilterPopover({
                   ))}
                 </SelectContent>
               </Select>
-              <FilterValue field={field} filter={filter} onChange={(value) => replace({ value })} />
+              {!["is_empty", "not_empty"].includes(filter.op) && <FilterValue field={field} filter={filter} onChange={(value) => replace({ value })} />}
               <Button
                 variant="ghost"
                 size="icon-xs"
@@ -447,7 +453,7 @@ export function SortPopover({
       field.type !== "multi_actor" && field.type !== "actor" && fieldIsQueryable(field),
   );
   const name =
-    sortBy === "title"
+    sortBy === "created_at" ? t(($) => $.cortex_table.sort_created) : sortBy === "title"
       ? titleName
       : sortable.find((field) => field.id === sortBy)?.name;
   return (
@@ -466,18 +472,20 @@ export function SortPopover({
         <div className="flex items-center gap-1.5">
           <Select
             items={[
-              { value: "", label: t(($) => $.cortex_table.sort_created) },
+              { value: "", label: t(($) => $.cortex_table.manual_sort) },
+              { value: "created_at", label: t(($) => $.cortex_table.sort_created) },
               { value: "title", label: titleName },
               ...sortable.map((field) => ({ value: field.id, label: field.name })),
             ]}
             value={name ? sortBy : ""}
-            onValueChange={(next) => onChange(next ?? "", sortDir)}
+            onValueChange={(next) => onChange(next ?? "", next === "created_at" ? "desc" : sortDir)}
           >
             <SelectTrigger size="sm" aria-label={t(($) => $.cortex_table.sort)} className="flex-1">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">{t(($) => $.cortex_table.sort_created)}</SelectItem>
+              <SelectItem value="">{t(($) => $.cortex_table.manual_sort)}</SelectItem>
+              <SelectItem value="created_at">{t(($) => $.cortex_table.sort_created)}</SelectItem>
               <SelectItem value="title">{titleName}</SelectItem>
               {sortable.map((field) => (
                 <SelectItem key={field.id} value={field.id}>

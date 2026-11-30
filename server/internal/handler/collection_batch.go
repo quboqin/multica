@@ -544,7 +544,6 @@ func (h *Handler) collectionFilterPredicate(w http.ResponseWriter, r *http.Reque
 		return "", false
 	}
 	predicates := []string{}
-	plain := map[string][]json.RawMessage{}
 	for key, values := range input {
 		id, ok := parseUUIDOrBadRequest(w, key, "field_id")
 		if !ok {
@@ -560,7 +559,19 @@ func (h *Handler) collectionFilterPredicate(w http.ResponseWriter, r *http.Reque
 			return "", false
 		}
 		if def.Type != fields.TypeRelation {
-			plain[key] = values
+			if len(values) < 1 || len(values) > 50 {
+				writeError(w, 400, "filter needs 1 to 50 values")
+				return "", false
+			}
+			alternatives := []string{}
+			for _, value := range values {
+				predicate, ok := collectionValuePredicate(w, key, value, add)
+				if !ok {
+					return "", false
+				}
+				alternatives = append(alternatives, predicate)
+			}
+			predicates = append(predicates, "("+strings.Join(alternatives, " OR ")+")")
 			continue
 		}
 		if len(values) < 1 || len(values) > 50 {
@@ -588,15 +599,60 @@ func (h *Handler) collectionFilterPredicate(w http.ResponseWriter, r *http.Reque
 		}
 		predicates = append(predicates, "("+strings.Join(alternatives, " OR ")+")")
 	}
-	if len(plain) > 0 {
-		encoded, _ := json.Marshal(plain)
-		filter, ok := parsePropertiesFilterParam(w, string(encoded))
-		if !ok {
+	return strings.Join(predicates, " AND "), true
+}
+
+// Collection emptiness includes historic nulls, empty text and empty lists.
+func collectionValuePredicate(w http.ResponseWriter, key string, raw json.RawMessage, add func(any) string) (string, bool) {
+	var operator struct {
+		Op    string          `json:"op"`
+		Value json.RawMessage `json:"value"`
+	}
+	_ = json.Unmarshal(raw, &operator)
+	empty := func() string {
+		column := "r.fields->" + add(key) + "::text"
+		return "COALESCE(" + column + ",'null'::jsonb) IN ('null'::jsonb,'\"\"'::jsonb,'[]'::jsonb)"
+	}
+	if operator.Op == "is_empty" {
+		return empty(), true
+	}
+	if operator.Op == "not_empty" {
+		return "NOT (" + empty() + ")", true
+	}
+	if operator.Op == "neq" {
+		if len(operator.Value) == 0 {
+			writeError(w, 400, "neq requires a value")
 			return "", false
 		}
-		if len(filter) > 0 {
-			predicates = append(predicates, propertiesFilterPredicate(filter, add, "r.fields"))
-		}
+		predicate, ok := collectionValuePredicate(w, key, operator.Value, add)
+		return "NOT COALESCE((" + predicate + "),false)", ok
 	}
-	return strings.Join(predicates, " AND "), true
+	if operator.Op == "exact" {
+		return collectionValuePredicate(w, key, operator.Value, add)
+	}
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		writeError(w, 400, "invalid filter value")
+		return "", false
+	}
+	if value == nil {
+		return empty(), true
+	}
+	if text, ok := value.(string); ok && (text == "" || text == "__none__") {
+		return empty(), true
+	}
+	if list, ok := value.([]any); ok && len(list) == 0 {
+		return empty(), true
+	}
+	switch value.(type) {
+	case float64, bool, []any:
+		encoded, _ := json.Marshal(map[string]any{key: value})
+		return "r.fields @> " + add(string(encoded)) + "::jsonb", true
+	}
+	encoded, _ := json.Marshal(map[string][]json.RawMessage{key: {raw}})
+	filter, ok := parsePropertiesFilterParam(w, string(encoded))
+	if !ok {
+		return "", false
+	}
+	return propertiesFilterPredicate(filter, add, "r.fields"), true
 }

@@ -183,6 +183,7 @@ export function CollectionRecordPanel({
                         readOnly={readOnly}
                         record={record}
                         field={field}
+                        onCreateOption={canManage && commands.addOption ? (name) => commands.addOption(field.id, name) : undefined}
                         open={editing === field.id}
                         onOpenChange={(open) => setEditing(open ? field.id : null)}
                         onChange={(value) => void commands.setField(record, field.id, value)}

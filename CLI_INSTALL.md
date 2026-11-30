@@ -5,7 +5,7 @@
 > To connect to this fork's hosted service after installing the CLI:
 >
 > ```sh
-> multica setup self-host --server-url https://multica.magicefire.xyz:18444 --app-url https://multica.magicefire.xyz:18443
+> multica setup self-host --server-url https://multica-api.magicefire.xyz:18444 --app-url https://multica.magicefire.xyz:18443
 > ```
 
 > **Audience:** This document is designed for AI agents (Claude Code, Codex, etc.) to read and execute step-by-step. Each step includes the exact shell commands to run, expected outcomes, and error handling.

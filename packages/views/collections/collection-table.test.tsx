@@ -49,6 +49,7 @@ const stage: CollectionField = {
 const commands = {
   createRecord: { mutateAsync: vi.fn(), isPending: false },
   deleteRecord: { mutate: vi.fn() },
+  moveRecord: { mutate: vi.fn(), isPending: false },
   setField: vi.fn(),
   setTitle: vi.fn(),
 } as unknown as CollectionCommands;
@@ -110,6 +111,49 @@ describe("field entry points", () => {
     expect(screen.queryByRole("button", { name: "Rename Child" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Rename Grandchild" })).not.toBeInTheDocument();
     expect(api.listCollectionRecords).toHaveBeenCalledWith("c-1", { parent_id: "parent" }, "page-2", expect.anything(), "ws-1");
+  });
+
+  it("expands every descendant and child page in one click", async () => {
+    const record = (id: string, child_count = 0) => ({ id, title: id, child_count, fields: {}, links: {}, revision: 1, created_at: "" });
+    api.listCollectionRecords.mockImplementation(async (_id, query, cursor) => ({
+      records: query.parent_id === "parent" ? cursor ? [record("sibling")] : [record("child", 1)] : query.parent_id === "child" ? [record("grandchild")] : [record("parent", 2)],
+      total: 2, groups: [], next_cursor: query.parent_id === "parent" && !cursor ? "next" : null,
+    }));
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{}} commands={commands} actions={actions()} selectedRecordId={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Expand all" }));
+    await screen.findByRole("button", { name: "Rename grandchild" });
+    await screen.findByRole("button", { name: "Rename sibling" });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.queryByRole("button", { name: "Rename grandchild" })).not.toBeInTheDocument();
+  });
+
+  it("moves siblings with drag and keyboard, and disables movement under field sorting", async () => {
+    const row = (id: string) => ({ id, title: id, fields: {}, links: {}, revision: 1, created_at: "" });
+    api.listCollectionRecords.mockResolvedValue({ records: [row("A"), row("B")], total: 2, groups: [], next_cursor: null });
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{}} commands={commands} actions={actions()} selectedRecordId={null} />);
+    const a = await screen.findByRole("button", { name: "Move A" });
+    fireEvent.keyDown(a, { altKey: true, key: "ArrowDown" });
+    expect(commands.moveRecord.mutate).toHaveBeenLastCalledWith({ recordId: "A", targetId: "B", placement: "after" });
+    fireEvent.dragStart(a, { dataTransfer: { setData: vi.fn() } });
+    const target = screen.getByRole("button", { name: "Move B" }).closest("tr")!;
+    fireEvent.dragOver(target, { dataTransfer: {} });
+    fireEvent.drop(target, { clientY: 0 });
+    expect(commands.moveRecord.mutate).toHaveBeenCalledTimes(2);
+    cleanup();
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{ sort_by: "title" }} commands={commands} actions={actions({ sortBy: "title" })} selectedRecordId={null} />);
+    expect(await screen.findByRole("button", { name: "Move A" })).toBeDisabled();
+  });
+
+  it("finds expandable parents on unloaded root pages", async () => {
+    const record = (id: string, child_count = 0) => ({ id, title: id, child_count, fields: {}, links: {}, revision: 1, created_at: "" });
+    api.listCollectionRecords.mockImplementation(async (_id, query, cursor) => ({
+      records: query.parent_id === "root" ? cursor ? [record("parent", 1)] : [record("flat-root")] : [record("nested")],
+      total: 2, groups: [], next_cursor: query.parent_id === "root" && !cursor ? "next-root" : null,
+    }));
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{}} commands={commands} actions={actions()} selectedRecordId={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Expand all" }));
+    await screen.findByRole("button", { name: "Rename nested" });
+    expect(api.listCollectionRecords).toHaveBeenCalledWith("c-1", { parent_id: "root" }, "next-root", expect.anything(), "ws-1");
   });
 
   it("preserves a new child's title on failure and expands its parent after success", async () => {

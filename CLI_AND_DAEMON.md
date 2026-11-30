@@ -5,7 +5,7 @@
 > To connect to this fork's hosted service after installing the CLI:
 >
 > ```sh
-> multica setup self-host --server-url https://multica.magicefire.xyz:18444 --app-url https://multica.magicefire.xyz:18443
+> multica setup self-host --server-url https://multica-api.magicefire.xyz:18444 --app-url https://multica.magicefire.xyz:18443
 > ```
 
 The `multica` CLI connects your local machine to Multica. It handles authentication, workspace management, issue tracking, and runs the agent daemon that executes AI tasks locally.

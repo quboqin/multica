@@ -6,7 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Link2, Plus, Save, Search } from "@multica/ui/icons";
+import { Link2, Plus, Save, Search, Trash2 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
@@ -30,7 +30,9 @@ import {
   type DataViewPreferences,
 } from "@multica/core/data-source";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { issueViewKeys } from "@multica/core/issue-views/queries";
+import { canManageIssueView, issueViewKeys } from "@multica/core/issue-views/queries";
+import { useDeleteIssueView } from "@multica/core/issue-views/mutations";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { IssueView } from "@multica/core/api/schemas";
@@ -73,6 +75,7 @@ import {
   filtersToProperties,
 } from "./collection-view-bar";
 import { useCollectionCommands } from "./use-collection-commands";
+import { DeleteViewDialog } from "../issue-views/delete-view-dialog";
 
 const visualCapabilities = {
   layouts: ["calendar", "gallery"],
@@ -99,7 +102,7 @@ export function savedViewPreferences(view: IssueView): DataViewPreferences {
     }
     prefs.filters = legacy;
   }
-  if (!prefs.sortBy && typeof view.query.sort_by === "string") {
+  if (!prefs.sortBy && typeof view.query.sort_by === "string" && view.query.sort_by !== "position") {
     prefs.sortBy = view.query.sort_by;
     prefs.sortDir = view.query.sort_dir === "desc" ? "desc" : "asc";
   }
@@ -123,6 +126,10 @@ export function CollectionDetailPage({
   const locale = useLocale();
   const { data, error } = useQuery(collectionDetailOptions(wsId, id));
   const userId = useAuthStore((state) => state.user?.id);
+  const { data: members = [] } = useQuery({ ...memberListOptions(wsId), enabled: !!wsId && !embedded });
+  const role = members.find((member) => member.user_id === userId)?.role;
+  const deleteView = useDeleteIssueView(wsId);
+  const [deleteTarget, setDeleteTarget] = useState<IssueView | null>(null);
   const { data: projects = [] } = useQuery({
     ...projectListOptions(wsId),
     enabled: !embedded && !!wsId,
@@ -254,7 +261,8 @@ export function CollectionDetailPage({
     ...(filtersToProperties(prefs.filters, allFields)
       ? { properties: filtersToProperties(prefs.filters, allFields) }
       : {}),
-    ...(prefs.sortBy ? { sort_by: prefs.sortBy, sort_dir: prefs.sortDir } : {}),
+    sort_by: prefs.sortBy || "position",
+    sort_dir: prefs.sortBy ? prefs.sortDir : "asc",
   };
   const visualQuery: CollectionQuery = { ...query };
   if (prefs.layout === "calendar" && dateField) {
@@ -558,14 +566,21 @@ export function CollectionDetailPage({
   const viewBar = (
     <div className="flex flex-wrap items-center gap-1 border-b px-4 py-1.5">
       {!embedded && (
-        <div role="tablist" aria-label={t(($) => $.cortex_table.views)} className="flex items-center gap-0.5">
+        <div role="tablist" aria-label={t(($) => $.cortex_table.views)} className="flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto">
           <ViewTab active={!activeView} onClick={() => setActiveViewId(null)}>
             {t(($) => $.cortex_table.all_records)}
           </ViewTab>
           {views.data?.map((view) => (
-            <ViewTab key={view.id} active={activeView?.id === view.id} onClick={() => setActiveViewId(view.id)}>
-              {view.name}
-            </ViewTab>
+            <div key={view.id} className="flex shrink-0 items-center">
+              <ViewTab active={activeView?.id === view.id} onClick={() => setActiveViewId(view.id)}>
+                {view.name}
+              </ViewTab>
+              {canManageIssueView(view, userId ?? null, role) && <Button
+                variant="ghost" size="icon-xs"
+                aria-label={t(($) => $.cortex_table.delete_view_named, { name: view.name })}
+                onClick={() => setDeleteTarget(view)}
+              ><Trash2 /></Button>}
+            </div>
           ))}
           {canEdit && <SaveViewPopover
             pending={saveView.isPending}
@@ -650,6 +665,14 @@ export function CollectionDetailPage({
         embedded && "not-prose text-body",
       )}
     >
+      <DeleteViewDialog
+        view={deleteTarget}
+        onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
+        onConfirm={async (view) => {
+          await deleteView.mutateAsync(view.id);
+          if (activeViewId === view.id) setActiveViewId(null);
+        }}
+      />
       {!embedded && (
         <header className="flex items-center gap-2 border-b px-4 py-2">
           <nav aria-label={t(($) => $.cortex.breadcrumb)} className="flex min-w-0 flex-1 items-center gap-1.5 text-label">
@@ -716,6 +739,7 @@ export function CollectionDetailPage({
         <CollectionBulkTools
           key={id} id={id} wsId={wsId} fields={allFields} query={query}
           selected={batchSelection} onSelection={setBatchSelection}
+          onCreateOption={canManage ? commands.addOption : undefined}
         />
       )}
       {data?.collection.description && (
