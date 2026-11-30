@@ -102,7 +102,7 @@ export function savedViewPreferences(view: IssueView): DataViewPreferences {
     }
     prefs.filters = legacy;
   }
-  if (!prefs.sortBy && typeof view.query.sort_by === "string") {
+  if (!prefs.sortBy && typeof view.query.sort_by === "string" && view.query.sort_by !== "position") {
     prefs.sortBy = view.query.sort_by;
     prefs.sortDir = view.query.sort_dir === "desc" ? "desc" : "asc";
   }

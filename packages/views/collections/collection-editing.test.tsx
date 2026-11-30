@@ -136,6 +136,11 @@ describe("multi-select cells in a collection table", () => {
 });
 
 describe("saved view preferences", () => {
+  it("keeps saved manual order editable instead of treating position as a field sort", () => {
+    const view = { id: "v", display: { sortBy: "", sortDir: "asc" }, query: { sort_by: "position", sort_dir: "asc" } } as unknown as IssueView;
+    expect(savedViewPreferences(view).sortBy).toBe("");
+  });
+
   it("restores filters and sort that earlier builds kept in the query", () => {
     const view = {
       id: "v",

@@ -69,6 +69,7 @@ test("deletes views, reorders siblings, expands trees, filters blanks and create
     await page.getByRole("textbox", { name: "View name", exact: true }).fill("Partial matches");
     await page.getByRole("button", { name: "Save view", exact: true }).last().click();
     await expect(page.getByRole("tab", { name: "Partial matches", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Move Alpha", exact: true })).toBeEnabled();
     await page.getByRole("button", { name: "Delete view Partial matches", exact: true }).click();
     await page.screenshot({ path: info.outputPath("collection-delete-view.png"), fullPage: true });
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete view", exact: true }).click();
