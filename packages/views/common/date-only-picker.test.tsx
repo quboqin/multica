@@ -15,12 +15,14 @@ describe("date picker progressive disclosure", () => {
 
   it("selects a calendar day after loading and closes the picker", async () => {
     const onChange = vi.fn();
-    renderWithI18n(<DateOnlyPicker value="2026-11-05" onChange={onChange} icon={<span />} placeholder="Start date" emptyLabel="No date" defaultOpen />);
+    const today = new Date();
+    const month = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+    renderWithI18n(<DateOnlyPicker value={`${month}-05`} onChange={onChange} icon={<span />} placeholder="Start date" emptyLabel="No date" defaultOpen />);
     await act(() => vi.dynamicImportSettled());
     await screen.findByRole("grid");
-    const target = new Date(2026, 10, 6);
+    const target = new Date(today.getFullYear(), today.getMonth(), 6);
     fireEvent.click(document.querySelector(`button[data-day="${target.toLocaleDateString()}"]`)!);
-    expect(onChange).toHaveBeenCalledWith("2026-11-06");
+    expect(onChange).toHaveBeenCalledWith(`${month}-06`);
     await waitFor(() => expect(screen.queryByRole("grid")).not.toBeInTheDocument());
   });
 });

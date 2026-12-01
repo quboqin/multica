@@ -96,6 +96,15 @@ describe("field panel", () => {
     });
   });
 
+  it("preserves stable related-field bindings when editing a formula", async () => {
+    const commands = commandsWith();
+    const formula = { expression: "{Institution}.{Email}", lookups: { "{Institution}.{Email}": { relation_id: "relation-id", field_id: "email-id" } } };
+    const field: CollectionField = { id: "formula-id", name: "Contact", type: "formula", position: 0, config: { options: [], formula } };
+    renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "field", field }} fields={[field]} fieldCount={1} commands={commands} onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(commands.updateField.mutateAsync).toHaveBeenCalledWith({ fieldId: field.id, patch: { config: { formula } } }));
+  });
+
   it("creates a select field with its options from one panel", async () => {
     const user = userEvent.setup();
     const commands = commandsWith();

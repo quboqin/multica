@@ -141,6 +141,13 @@ func (h *Handler) UpdateCollectionField(w http.ResponseWriter, r *http.Request) 
 	}
 	defer tx.Rollback(r.Context())
 	q := h.Queries.WithTx(tx)
+	if req.Config != nil {
+		if err = q.LockCollectionFormulaGraph(r.Context(), collection.WorkspaceID); err != nil {
+			writeError(w, 500, "failed to lock formula dependencies")
+			return
+		}
+	}
+
 	if _, err = q.LockCollection(r.Context(), db.LockCollectionParams{WorkspaceID: collection.WorkspaceID, ID: collection.ID}); err != nil {
 		writeError(w, 404, "collection not found")
 		return
@@ -191,7 +198,7 @@ func (h *Handler) UpdateCollectionField(w http.ResponseWriter, r *http.Request) 
 			writeError(w, 500, "failed to read fields")
 			return
 		}
-		nextConfig, err = validateFormulaConfig(catalog, collection, uuidToString(fieldID), req.Config)
+		nextConfig, err = newCollectionFormulaCatalog(h, r.Context(), q, collection, catalog, requestUserID(r), requestTaskID(r)).validate(uuidToString(collection.ID), uuidToString(fieldID), req.Config)
 	case req.Config != nil:
 		nextConfig, err = fields.ValidateConfig(targetType, req.Config, 50, validateLabelName, normalizeColor)
 	case targetType != existing.Type:
@@ -316,7 +323,7 @@ func (h *Handler) ListCollectionTrash(w http.ResponseWriter, r *http.Request) {
 		response["deleted_at"] = timestampToString(record.DeletedAt)
 		out = append(out, response)
 	}
-	if err := h.attachFormulaValues(r.Context(), h.Queries, collection.WorkspaceID, collection.ID, out); err != nil {
+	if err := h.attachFormulaValues(r.Context(), h.Queries, requestUserID(r), requestTaskID(r), collection.WorkspaceID, collection.ID, out); err != nil {
 		writeError(w, 500, "failed to evaluate formulas")
 		return
 	}

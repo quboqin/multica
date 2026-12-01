@@ -1,6 +1,7 @@
 "use client";
 
 import { ExternalLink, Mail } from "@multica/ui/icons";
+import { formulaValueText } from "@multica/core/collections";
 import type {
   CollectionField,
   CollectionRecord,
@@ -293,11 +294,7 @@ function FormulaValue({
       </span>
     );
   }
-  return (
-    <CollectionValue
-      field={field}
-      value={recordValue(record, field)}
-      compact={compact}
-    />
-  );
+  const text = formulaValueText(record.fields[field.id]);
+  if (text === undefined || text === "") return compact ? null : empty;
+  return <span className="truncate" title={text}>{text}</span>;
 }

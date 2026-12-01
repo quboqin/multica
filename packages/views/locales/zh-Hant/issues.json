@@ -2449,9 +2449,13 @@
     "help": "每行自動計算。用 {字段名} 引用字段，用雙引號表示文本。空數字按 0 計算，結果只讀。",
     "insert_field": "插入字段",
     "functions": "函數與示例",
-    "error_ref": "引用的字段不存在、已歸檔或類型不受支持。",
+    "error_ref": "參照的欄位或關聯記錄不存在、已封存或無權存取。",
     "error_div": "除數不能爲 0。",
     "error_num": "結果超出支持的數值範圍。",
-    "error_value": "請檢查輸入類型和公式結果長度。"
+    "error_value": "請檢查輸入類型和公式結果長度。",
+    "related_fields": "關聯表格欄位",
+    "select_relation": "選擇關聯欄位",
+    "related_unavailable": "無法存取關聯表格。",
+    "related_help": "關聯欄位傳回清單。用 JOIN 合併文字，用 SUM 加總數字。"
   }
 }

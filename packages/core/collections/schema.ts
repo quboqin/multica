@@ -24,6 +24,19 @@ export const RelationTargetSchema = z.object({
   to_type: z.string(),
   collection_id: z.string().catch(""),
 });
+export const FormulaLookupSchema = z.object({
+  relation_id: z.string(),
+  field_id: z.string(),
+});
+export const FormulaConfigSchema = z.object({
+  expression: z.string(),
+  bindings: z.record(z.string(), z.string()).optional().catch(undefined),
+  lookups: z.record(z.string(), FormulaLookupSchema).optional().catch(undefined),
+});
+export type CollectionFormulaConfig = z.infer<typeof FormulaConfigSchema>;
+const FormulaScalarSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+export const FormulaResultSchema = z.union([FormulaScalarSchema, z.array(FormulaScalarSchema).max(2500)]);
+
 export const CollectionFieldSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -39,16 +52,7 @@ export const CollectionFieldSchema = z.object({
           }),
         )
         .default([]),
-      formula: z
-        .object({
-          expression: z.string(),
-          bindings: z
-            .record(z.string(), z.string())
-            .optional()
-            .catch(undefined),
-        })
-        .optional()
-        .catch(undefined),
+      formula: FormulaConfigSchema.optional().catch(undefined),
       /** Set on relation fields only. */
       relation: RelationTargetSchema.optional().catch(undefined),
     })
@@ -154,7 +158,7 @@ export interface CollectionFieldInput {
   name: string;
   type: string;
   config?:
-    | { formula: { expression: string; bindings?: Record<string, string> } }
+    | { formula: CollectionFormulaConfig }
     | { options: { name: string; color: string }[] }
     /** Relation fields name their target once; it cannot change later. */
     | {
@@ -168,7 +172,7 @@ export interface CollectionFieldPatch {
   type?: string;
   config?:
     | { options: { id?: string; name: string; color: string }[] }
-    | { formula: { expression: string; bindings?: Record<string, string> } };
+    | { formula: CollectionFormulaConfig };
   position?: number;
   archived?: boolean;
 }

@@ -3,21 +3,32 @@
 package formula
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 const MaxExpressionBytes = 4096
+const MaxListItems = 2500
 
 type Config struct {
 	Expression string            `json:"expression"`
 	Bindings   map[string]string `json:"bindings,omitempty"`
+	Lookups    map[string]Lookup `json:"lookups,omitempty"`
+}
+
+// Lookup binds both ends of a relation reference to stable field identities.
+type Lookup struct {
+	RelationID string `json:"relation_id"`
+	FieldID    string `json:"field_id"`
 }
 
 type Program struct {
@@ -41,13 +52,37 @@ var arities = map[string][2]int{
 	"SUM": {1, 50}, "AVG": {1, 50}, "MIN": {1, 50}, "MAX": {1, 50},
 	"ROUND": {1, 2}, "ABS": {1, 1}, "CEIL": {1, 1}, "FLOOR": {1, 1},
 	"CONCAT": {1, 50}, "LEN": {1, 1}, "LOWER": {1, 1}, "UPPER": {1, 1}, "TRIM": {1, 1},
-	"ISBLANK": {1, 1}, "COALESCE": {1, 50}, "VALUE": {1, 1},
+	"JOIN": {2, 50}, "ISBLANK": {1, 1}, "COALESCE": {1, 50}, "VALUE": {1, 1},
 }
 
 // RewriteReferences visits field references outside quoted strings. Backslash
 // escapes allow field names containing braces or backslashes.
-func RewriteReferences(expression string, resolve func(string) (string, error)) (string, error) {
+func RewriteReferences(expression string, resolve func([]string) (string, error)) (string, error) {
 	var out strings.Builder
+	read := func(start int) (string, int, error) {
+		var name strings.Builder
+		i := start + 1
+		for i < len(expression) && expression[i] != '}' {
+			if expression[i] == '\\' {
+				i++
+				if i == len(expression) {
+					return "", i, fmt.Errorf("unterminated field reference")
+				}
+			}
+			name.WriteByte(expression[i])
+			i++
+		}
+		if i == len(expression) {
+			return "", i, fmt.Errorf("unterminated field reference")
+		}
+		return name.String(), i + 1, nil
+	}
+	skipSpace := func(i int) int {
+		for i < len(expression) && strings.ContainsRune(" \t\r\n", rune(expression[i])) {
+			i++
+		}
+		return i
+	}
 	for i := 0; i < len(expression); {
 		c := expression[i]
 		if c == '"' || c == '\'' {
@@ -77,23 +112,44 @@ func RewriteReferences(expression string, resolve func(string) (string, error)) 
 			i++
 			continue
 		}
-		i++
-		var ref strings.Builder
-		for i < len(expression) && expression[i] != '}' {
-			if expression[i] == '\\' {
-				i++
-				if i == len(expression) {
-					return "", fmt.Errorf("unterminated field reference")
-				}
+		name, next, err := read(i)
+		if err != nil {
+			return "", err
+		}
+		path := []string{name}
+		i = next
+		for {
+			dot := skipSpace(i)
+			if dot >= len(expression) || expression[dot] != '.' {
+				break
 			}
-			ref.WriteByte(expression[i])
-			i++
+			cursor := skipSpace(dot + 1)
+			if cursor < len(expression) && expression[cursor] == '{' {
+				name, next, err = read(cursor)
+				if err != nil {
+					return "", err
+				}
+			} else {
+				start := cursor
+				for cursor < len(expression) {
+					r, width := utf8.DecodeRuneInString(expression[cursor:])
+					if !unicode.IsLetter(r) && r != '_' && !(cursor > start && unicode.IsDigit(r)) {
+						break
+					}
+					cursor += width
+				}
+				if cursor == start {
+					return "", fmt.Errorf("expected a field after '.'")
+				}
+				name, next = expression[start:cursor], cursor
+			}
+			path = append(path, name)
+			i = next
+			if len(path) > 8 {
+				return "", fmt.Errorf("field reference is too deep")
+			}
 		}
-		if i == len(expression) {
-			return "", fmt.Errorf("unterminated field reference")
-		}
-		i++
-		value, err := resolve(ref.String())
+		value, err := resolve(path)
 		if err != nil {
 			return "", err
 		}
@@ -102,21 +158,30 @@ func RewriteReferences(expression string, resolve func(string) (string, error)) 
 	return out.String(), nil
 }
 
+// PathReference preserves segment boundaries even when labels contain dots.
+func PathReference(path []string) string {
+	refs := make([]string, len(path))
+	for i, name := range path {
+		refs[i] = Reference(name)
+	}
+	return strings.Join(refs, ".")
+}
+
 func Reference(name string) string {
 	return "{" + strings.NewReplacer("\\", "\\\\", "}", "\\}").Replace(name) + "}"
 }
 
 // Compile resolves every field to a stable identity and rejects unsupported
 // syntax before a formula can be saved. An optional leading '=' is accepted.
-func Compile(expression string, resolve func(string) (string, error)) (*Program, error) {
+func Compile(expression string, resolve func([]string) (string, error)) (*Program, error) {
 	if len(expression) > MaxExpressionBytes {
 		return nil, fmt.Errorf("formula exceeds %d bytes", MaxExpressionBytes)
 	}
 	expression = strings.TrimSpace(expression)
 	expression = strings.TrimPrefix(expression, "=")
 	p := &Program{refs: map[string]string{}}
-	code, err := RewriteReferences(expression, func(name string) (string, error) {
-		id, err := resolve(name)
+	code, err := RewriteReferences(expression, func(path []string) (string, error) {
+		id, err := resolve(path)
 		if err != nil {
 			return "", err
 		}
@@ -200,13 +265,22 @@ func (p *Program) Dependencies() []string {
 	return ids
 }
 
-// Evaluate returns a JSON scalar or nil. Field errors propagate, except through
+// Evaluate returns a JSON scalar, a bounded flat scalar list, or nil. Field errors propagate, except through
 // lazy IF/IFERROR branches. Both expression size and result size are bounded.
 func (p *Program) Evaluate(resolve func(string) (any, error)) (any, error) {
 	return p.eval(p.root, resolve)
 }
 
 func number(v any) (float64, error) {
+	if list, ok := v.([]any); ok {
+		if len(list) == 0 {
+			return 0, nil
+		}
+		if len(list) == 1 {
+			return number(list[0])
+		}
+		return 0, ValueError
+	}
 	if v == nil {
 		return 0, nil
 	}
@@ -226,19 +300,65 @@ func truth(v any) bool {
 		return v != 0
 	case string:
 		return v != ""
+	case []any:
+		for _, item := range v {
+			if truth(item) {
+				return true
+			}
+		}
+		return false
 	default:
 		return false
 	}
 }
 
 func text(v any) string {
+	if list, ok := v.([]any); ok {
+		parts := []string{}
+		for _, item := range list {
+			if item != nil {
+				parts = append(parts, text(item))
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
 	if v == nil {
 		return ""
 	}
 	return fmt.Sprint(v)
 }
 
+func isBlank(v any) bool {
+	if list, ok := v.([]any); ok {
+		for _, item := range list {
+			if !isBlank(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return v == nil || v == ""
+}
+
 func bounded(v any) (any, error) {
+	if list, ok := v.([]any); ok {
+		if len(list) > MaxListItems {
+			return nil, ValueError
+		}
+		for _, item := range list {
+			if _, nested := item.([]any); nested {
+				return nil, ValueError
+			}
+			if _, err := bounded(item); err != nil {
+				return nil, err
+			}
+		}
+		encoded, err := json.Marshal(list)
+		if err != nil || len(encoded) > 8192 {
+			return nil, ValueError
+		}
+		return list, nil
+	}
 	switch v.(type) {
 	case nil, bool, string, float64:
 	default:
@@ -320,11 +440,24 @@ func (p *Program) eval(expr ast.Expr, resolve func(string) (any, error)) (any, e
 		if n.Op == token.LAND || n.Op == token.LOR {
 			return truth(b), nil
 		}
+		// One linked value behaves like its scalar in ordinary expressions.
+		scalar := func(v any) any {
+			if list, ok := v.([]any); ok {
+				if len(list) == 0 {
+					return nil
+				}
+				if len(list) == 1 {
+					return list[0]
+				}
+			}
+			return v
+		}
+		a, b = scalar(a), scalar(b)
 		if n.Op == token.EQL {
-			return a == b, nil
+			return reflect.DeepEqual(a, b), nil
 		}
 		if n.Op == token.NEQ {
-			return a != b, nil
+			return !reflect.DeepEqual(a, b), nil
 		}
 		if aText, ok := a.(string); ok {
 			bText, ok := b.(string)
@@ -407,7 +540,7 @@ func (p *Program) eval(expr ast.Expr, resolve func(string) (any, error)) (any, e
 			if name == "OR" && truth(v) {
 				return true, nil
 			}
-			if name == "COALESCE" && v != nil && v != "" {
+			if name == "COALESCE" && !isBlank(v) {
 				return v, nil
 			}
 			values = append(values, v)
@@ -422,7 +555,7 @@ func (p *Program) eval(expr ast.Expr, resolve func(string) (any, error)) (any, e
 		case "NOT":
 			return !truth(values[0]), nil
 		case "ISBLANK":
-			return values[0] == nil || values[0] == "", nil
+			return isBlank(values[0]), nil
 		case "CONCAT":
 			var s strings.Builder
 			for _, v := range values {
@@ -432,7 +565,28 @@ func (p *Program) eval(expr ast.Expr, resolve func(string) (any, error)) (any, e
 				}
 			}
 			return s.String(), nil
+		case "JOIN":
+			separator, ok := values[0].(string)
+			if !ok {
+				return nil, ValueError
+			}
+			parts := []string{}
+			for _, v := range values[1:] {
+				if list, ok := v.([]any); ok {
+					for _, item := range list {
+						if item != nil {
+							parts = append(parts, text(item))
+						}
+					}
+				} else if v != nil {
+					parts = append(parts, text(v))
+				}
+			}
+			return bounded(strings.Join(parts, separator))
 		case "LEN":
+			if list, ok := values[0].([]any); ok {
+				return float64(len(list)), nil
+			}
 			return float64(utf8.RuneCountInString(text(values[0]))), nil
 		case "LOWER":
 			return bounded(strings.ToLower(text(values[0])))
@@ -446,6 +600,27 @@ func (p *Program) eval(expr ast.Expr, resolve func(string) (any, error)) (any, e
 				return nil, ValueError
 			}
 			return bounded(v)
+		}
+		if name == "SUM" || name == "AVG" || name == "MIN" || name == "MAX" {
+			flattened := []any{}
+			for _, v := range values {
+				if list, ok := v.([]any); ok {
+					for _, item := range list {
+						if item != nil {
+							flattened = append(flattened, item)
+						}
+					}
+				} else {
+					flattened = append(flattened, v)
+				}
+			}
+			values = flattened
+			if len(values) == 0 {
+				if name == "SUM" {
+					return float64(0), nil
+				}
+				return nil, nil
+			}
 		}
 		numbers := make([]float64, len(values))
 		for i, v := range values {

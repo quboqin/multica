@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { CollectionQuery } from "./schema";
 export * from "./schema";
 export * from "./import";
+export * from "./formula";
 export { collectionHasHierarchy, flattenCollectionTree } from "./hierarchy";
 
 export const collectionKeys = {

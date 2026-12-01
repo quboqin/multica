@@ -483,6 +483,61 @@ func (q *Queries) ListDeletedCollectionRecords(ctx context.Context, arg ListDele
 	return items, nil
 }
 
+const listFormulaRecords = `-- name: ListFormulaRecords :many
+SELECT r.id, r.workspace_id, r.collection_id, r.title, r.fields, r.revision, r.position, r.deleted_at, r.created_at, r.updated_at, r.parent_id FROM record r
+JOIN collection c ON c.id=r.collection_id AND c.workspace_id=r.workspace_id AND c.archived_at IS NULL
+WHERE r.workspace_id=$1 AND r.collection_id=$2 AND r.id=ANY($3::uuid[]) AND r.deleted_at IS NULL
+ AND collection_can_read(c.id,$4::uuid)
+ AND ($5::uuid IS NULL OR collection_can_read(c.id,$5::uuid))
+`
+
+type ListFormulaRecordsParams struct {
+	WorkspaceID  pgtype.UUID   `json:"workspace_id"`
+	CollectionID pgtype.UUID   `json:"collection_id"`
+	RecordIds    []pgtype.UUID `json:"record_ids"`
+	UserID       pgtype.UUID   `json:"user_id"`
+	OriginatorID pgtype.UUID   `json:"originator_id"`
+}
+
+// Formula lookups load one authorized target collection in a batch.
+func (q *Queries) ListFormulaRecords(ctx context.Context, arg ListFormulaRecordsParams) ([]Record, error) {
+	rows, err := q.db.Query(ctx, listFormulaRecords,
+		arg.WorkspaceID,
+		arg.CollectionID,
+		arg.RecordIds,
+		arg.UserID,
+		arg.OriginatorID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Record{}
+	for rows.Next() {
+		var i Record
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.CollectionID,
+			&i.Title,
+			&i.Fields,
+			&i.Revision,
+			&i.Position,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCollection = `-- name: LockCollection :one
 SELECT id, workspace_id, project_id, name, description, icon, created_by, revision, archived_at, created_at, updated_at, title_name FROM collection WHERE workspace_id=$1 AND id=$2 AND archived_at IS NULL FOR UPDATE
 `
@@ -510,6 +565,17 @@ func (q *Queries) LockCollection(ctx context.Context, arg LockCollectionParams) 
 		&i.TitleName,
 	)
 	return i, err
+}
+
+const lockCollectionFormulaGraph = `-- name: LockCollectionFormulaGraph :exec
+SELECT pg_advisory_xact_lock(hashtextextended('collection-formula:' || $1::uuid::text,0))
+`
+
+// Formula edits in separate tables share this transaction lock, preventing
+// concurrent A -> B / B -> A writes from each validating an outdated graph.
+func (q *Queries) LockCollectionFormulaGraph(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockCollectionFormulaGraph, workspaceID)
+	return err
 }
 
 const restoreCollection = `-- name: RestoreCollection :one

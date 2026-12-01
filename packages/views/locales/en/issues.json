@@ -1650,10 +1650,14 @@
     "help": "Calculates each row automatically. Reference fields with {name}; use double quotes for text. Blank numbers count as 0. Results are read-only.",
     "insert_field": "Insert field",
     "functions": "Functions and examples",
-    "error_ref": "A referenced field is missing, archived or unsupported.",
+    "error_ref": "A referenced field or linked record is missing, archived, or inaccessible.",
     "error_div": "Cannot divide by zero.",
     "error_num": "The result is outside the supported number range.",
-    "error_value": "Check the input types and formula result length."
+    "error_value": "Check the input types and formula result length.",
+    "related_fields": "Related table fields",
+    "select_relation": "Choose a relation",
+    "related_unavailable": "Related table is unavailable.",
+    "related_help": "Linked fields return lists. Use JOIN for text or SUM for numbers."
   },
   "wakeups": {
     "title": "Wakeups",

@@ -2546,9 +2546,13 @@
     "help": "Calculates each row automatically. Reference fields with {name}; use double quotes for text. Blank numbers count as 0. Results are read-only.",
     "insert_field": "Insert field",
     "functions": "Functions and examples",
-    "error_ref": "A referenced field is missing, archived or unsupported.",
+    "error_ref": "El campo o registro relacionado no existe, está archivado o no es accesible.",
     "error_div": "Cannot divide by zero.",
     "error_num": "The result is outside the supported number range.",
-    "error_value": "Check the input types and formula result length."
+    "error_value": "Check the input types and formula result length.",
+    "related_fields": "Campos de la tabla relacionada",
+    "select_relation": "Seleccionar relación",
+    "related_unavailable": "No se puede acceder a la tabla relacionada.",
+    "related_help": "Los campos relacionados devuelven listas. Usa JOIN para texto o SUM para números."
   }
 }

@@ -28,6 +28,7 @@ import {
   fieldHasOptions,
   safeFieldConversions,
 } from "./collection-fields";
+import { CollectionFormulaFields } from "./collection-formula-fields";
 import type { CollectionCommands } from "./use-collection-commands";
 
 interface OptionDraft {
@@ -51,7 +52,7 @@ const TASKS = "issue";
 const FORMULA_FUNCTIONS = [
   "IF", "IFERROR", "AND", "OR", "NOT", "SUM", "AVG", "MIN", "MAX", "ROUND",
   "ABS", "CEIL", "FLOOR", "CONCAT", "LEN", "LOWER", "UPPER", "TRIM",
-  "ISBLANK", "COALESCE", "VALUE",
+  "ISBLANK", "COALESCE", "VALUE", "JOIN",
 ];
 
 /** What the panel edits. */
@@ -250,6 +251,7 @@ function FieldForm({
               ...(field?.config.formula?.bindings
                 ? { bindings: field.config.formula.bindings }
                 : {}),
+              ...(field?.config.formula?.lookups ? { lookups: field.config.formula.lookups } : {}),
             },
           }
         : showOptions
@@ -398,60 +400,15 @@ function FieldForm({
           >
             {t(($) => $.cortex_formula.help)}
           </p>
-          <div
-            role="group"
-            className="flex max-h-28 flex-wrap gap-1 overflow-y-auto"
-            aria-label={t(($) => $.cortex_formula.insert_field)}
-          >
-            {[
-              { id: "title", name: "title", type: "text" },
-              ...fields.filter(
-                (f) =>
-                  f.id !== field?.id &&
-                  [
-                    "text",
-                    "number",
-                    "checkbox",
-                    "date",
-                    "url",
-                    "select",
-                    "formula",
-                  ].includes(f.type),
-              ),
-            ].map((f) => (
-              <Button
-                key={f.id}
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  const reference =
-                    "{" +
-                    (f.name === "title" ? f.id : f.name)
-                      .replaceAll("\\", "\\\\")
-                      .replaceAll("}", "\\}") +
-                    "}";
-                  const start =
-                    formulaInput.current?.selectionStart ?? expression.length;
-                  const end = formulaInput.current?.selectionEnd ?? start;
-                  setExpression(
-                    expression.slice(0, start) +
-                      reference +
-                      expression.slice(end),
-                  );
-                  requestAnimationFrame(() => {
-                    formulaInput.current?.focus();
-                    formulaInput.current?.setSelectionRange(
-                      start + reference.length,
-                      start + reference.length,
-                    );
-                  });
-                }}
-              >
-                {f.name}
-              </Button>
-            ))}
-          </div>
+          <CollectionFormulaFields fields={fields} currentFieldId={field?.id} onInsert={(reference) => {
+            const start = formulaInput.current?.selectionStart ?? expression.length;
+            const end = formulaInput.current?.selectionEnd ?? start;
+            setExpression(expression.slice(0, start) + reference + expression.slice(end));
+            requestAnimationFrame(() => {
+              formulaInput.current?.focus();
+              formulaInput.current?.setSelectionRange(start + reference.length, start + reference.length);
+            });
+          }} />
           <details className="text-caption text-muted-foreground">
             <summary className="cursor-pointer">
               {t(($) => $.cortex_formula.functions)}

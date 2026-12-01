@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
-import { CollectionFieldEditor } from "./collection-cell";
+import { CollectionFieldEditor, RecordValue } from "./collection-cell";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -19,4 +19,13 @@ it.each([ ["email", "person@example.com", "email"], ["url", "https://example.com
   fireEvent.submit(input.closest("form")!);
   expect(onChange).toHaveBeenCalledWith(value);
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+
+it("renders related numeric and boolean formula results without dropping zero or false", () => {
+  renderWithI18n(<RecordValue
+    record={{ id: "r", workspace_id: "w", collection_id: "c", title: "Row", fields: { computed: [0, false, null, "Contact"] }, links: {}, revision: 1, created_at: "" }}
+    field={{ id: "computed", name: "Computed", type: "formula", config: { options: [] }, position: 0 }}
+  />);
+  expect(screen.getByText("0, false, Contact")).toHaveAttribute("title", "0, false, Contact");
 });

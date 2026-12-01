@@ -112,3 +112,16 @@ SELECT * FROM collection_field WHERE workspace_id=$1 AND collection_id=$2 AND ar
 -- name: RestoreCollectionField :one
 UPDATE collection_field SET archived_at=NULL
 WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND archived_at IS NOT NULL RETURNING *;
+
+-- name: ListFormulaRecords :many
+-- Formula lookups load one authorized target collection in a batch.
+SELECT r.* FROM record r
+JOIN collection c ON c.id=r.collection_id AND c.workspace_id=r.workspace_id AND c.archived_at IS NULL
+WHERE r.workspace_id=$1 AND r.collection_id=$2 AND r.id=ANY(sqlc.arg(record_ids)::uuid[]) AND r.deleted_at IS NULL
+ AND collection_can_read(c.id,sqlc.arg(user_id)::uuid)
+ AND (sqlc.narg(originator_id)::uuid IS NULL OR collection_can_read(c.id,sqlc.narg(originator_id)::uuid));
+
+-- name: LockCollectionFormulaGraph :exec
+-- Formula edits in separate tables share this transaction lock, preventing
+-- concurrent A -> B / B -> A writes from each validating an outdated graph.
+SELECT pg_advisory_xact_lock(hashtextextended('collection-formula:' || sqlc.arg(workspace_id)::uuid::text,0));
