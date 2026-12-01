@@ -70,7 +70,7 @@ func (h *Handler) collectionGroupExpression(w http.ResponseWriter, r *http.Reque
 		return "", nil, false
 	}
 	if def.Type == "formula" {
-		err = h.attachFormulaValues(r.Context(), q, requestUserID(r), requestTaskID(r), collection.WorkspaceID, collection.ID, records)
+		_, err = h.attachFormulaValues(r.Context(), q, requestUserID(r), requestTaskID(r), collection.WorkspaceID, collection.ID, records)
 	} else {
 		err = h.attachRecordLinks(r.Context(), q, requestUserID(r), collection.WorkspaceID, ids, records)
 	}

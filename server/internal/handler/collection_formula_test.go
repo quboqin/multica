@@ -100,7 +100,7 @@ func TestCollectionFormulaLifecycle(t *testing.T) {
 	testutil.Call(t, testHandler.ImportCollectionCSV, withURLParam(newRequest("POST", "/", map[string]any{"csv": "title,总价\nx,123\n", "dry_run": true}), "collectionID", c)).Want(400)
 	testutil.Call(t, testHandler.ListCollectionRecords, withURLParam(newRequest("GET", "/?sort_by="+total, nil), "collectionID", c)).Want(400)
 	filter := url.QueryEscape(fmt.Sprintf(`{%q:[1]}`, total))
-	testutil.Call(t, testHandler.ListCollectionRecords, withURLParam(newRequest("GET", "/?properties="+filter, nil), "collectionID", c)).Want(400)
+	testutil.Call(t, testHandler.ListCollectionRecords, withURLParam(newRequest("GET", "/?properties="+filter, nil), "collectionID", c)).Want(200)
 }
 
 func TestCollectionFormulaValidatesSourcesAndScope(t *testing.T) {

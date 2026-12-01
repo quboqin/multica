@@ -323,7 +323,7 @@ func (h *Handler) ListCollectionTrash(w http.ResponseWriter, r *http.Request) {
 		response["deleted_at"] = timestampToString(record.DeletedAt)
 		out = append(out, response)
 	}
-	if err := h.attachFormulaValues(r.Context(), h.Queries, requestUserID(r), requestTaskID(r), collection.WorkspaceID, collection.ID, out); err != nil {
+	if _, err := h.attachFormulaValues(r.Context(), h.Queries, requestUserID(r), requestTaskID(r), collection.WorkspaceID, collection.ID, out); err != nil {
 		writeError(w, 500, "failed to evaluate formulas")
 		return
 	}

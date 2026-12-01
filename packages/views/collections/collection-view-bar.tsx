@@ -43,7 +43,8 @@ import {
 } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
-import { FieldTypeIcon, OptionChip, fieldIsQueryable } from "./collection-fields";
+import { RelationFilterValue } from "./collection-relation-filter";
+import { FieldTypeIcon, OptionChip, fieldIsSortable, fieldIsFilterable } from "./collection-fields";
 
 const LAYOUTS: { layout: DataViewLayout; icon: typeof Table2 }[] = [
   { layout: "table", icon: Table2 },
@@ -59,6 +60,8 @@ export function filterOperators(type: string): string[] {
     case "url":
     case "email":
       return ["contains", "exact", "neq", "is_empty", "not_empty"];
+    case "formula":
+      return ["contains", "exact", "neq", "gt", "gte", "lt", "lte", "is_empty", "not_empty"];
     case "number":
       return ["exact", "neq", "gt", "gte", "lt", "lte", "is_empty", "not_empty"];
     case "date":
@@ -93,7 +96,12 @@ export function filtersToProperties(
       if (field.type === "number" && !Number.isFinite(value)) continue;
       if (filter.op === "neq") value = { op: "neq", value };
     } else {
-      value = { op: filter.op, value: String(filter.value) };
+      let text = String(filter.value);
+      if (["number", "formula"].includes(field.type) && ["gt", "gte", "lt", "lte"].includes(filter.op)) {
+        if ((typeof filter.value !== "number" && typeof filter.value !== "string") || text.trim() === "" || !Number.isFinite(Number(text))) continue;
+        text = String(Number(text));
+      }
+      value = { op: filter.op, value: text };
     }
     if (field.type === "number" && filter.op === "exact" && Number.isNaN(value)) continue;
     // One condition per field: alternatives on the same field are OR-ed by
@@ -229,6 +237,7 @@ function FilterValue({
 }) {
   const { t } = useT("issues");
   const label = t(($) => $.cortex.filter_value);
+  if (field.type === "relation") return <RelationFilterValue field={field} value={filter.value} onChange={onChange} />;
   if (field.type === "select" || field.type === "multi_select")
     return (
       <Select
@@ -277,7 +286,7 @@ function FilterValue({
     <Input
       aria-label={label}
       className="h-7 w-36"
-      type={field.type === "date" ? "date" : field.type === "number" ? "number" : "text"}
+      type={field.type === "date" ? "date" : field.type === "number" || field.type === "formula" && ["gt", "gte", "lt", "lte"].includes(filter.op) ? "number" : "text"}
       value={filter.value == null ? "" : String(filter.value)}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -298,14 +307,11 @@ export function FilterPopover({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useT("issues");
-  const filterable = fields.filter(
-    (field) =>
-      field.type !== "actor" && field.type !== "multi_actor" && fieldIsQueryable(field),
-  );
+  const filterable = fields.filter(fieldIsFilterable);
   const unused = filterable.filter(
     (field) => !filters.some((filter) => filter.field === field.id),
   );
-  const active = filters.filter((filter) => ["is_empty", "not_empty"].includes(filter.op) || (filter.value !== "" && filter.value !== undefined)).length;
+  const active = Object.keys(filtersToProperties(filters, fields) ?? {}).length;
   const opLabel = (op: string) =>
     t(($) => $.cortex_table.operators[op as "exact"]) || op;
   return (
@@ -460,7 +466,7 @@ export function SortPopover({
   const { t } = useT("issues");
   const sortable = fields.filter(
     (field) =>
-      field.type !== "multi_actor" && field.type !== "actor" && fieldIsQueryable(field),
+      field.type !== "multi_actor" && field.type !== "actor" && fieldIsSortable(field),
   );
   const name =
     sortBy === "created_at" ? t(($) => $.cortex_table.sort_created) : sortBy === "title"

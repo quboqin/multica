@@ -573,6 +573,13 @@ describe("ApiClient schema fallback", () => {
   });
 
   describe("searchIssues", () => {
+    it("pins relation-filter task searches to the requested workspace", async () => {
+      stubFetchJson({ issues: [] });
+      const client = new ApiClient("https://api.example.test");
+      await client.searchIssues({ q: "match", workspaceId: "ws-filter" });
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]?.headers).toMatchObject({ "X-Workspace-ID": "ws-filter" });
+    });
+
     it("falls back to an empty result when the response is malformed", async () => {
       stubFetchJson({ issues: "not-an-array", total: 0 });
       const client = new ApiClient("https://api.example.test");

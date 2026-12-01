@@ -401,7 +401,7 @@ func (h *Handler) respondCollectionRecord(w http.ResponseWriter, r *http.Request
 	if children, err := h.Queries.CountCollectionRecordChildren(r.Context(), db.CountCollectionRecordChildrenParams{WorkspaceID: record.WorkspaceID, CollectionID: record.CollectionID, ParentID: record.ID}); err == nil {
 		response["child_count"] = children
 	}
-	if err := h.attachFormulaValues(r.Context(), h.Queries, requestUserID(r), requestTaskID(r), record.WorkspaceID, record.CollectionID, []map[string]any{response}); err != nil {
+	if _, err := h.attachFormulaValues(r.Context(), h.Queries, requestUserID(r), requestTaskID(r), record.WorkspaceID, record.CollectionID, []map[string]any{response}); err != nil {
 		slog.Warn("read formula values failed", "error", err)
 	}
 	// The write has already happened, so a failed link read must not turn it
@@ -446,14 +446,16 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 	if search := r.URL.Query().Get("search"); search != "" {
 		where = append(where, "r.title ILIKE "+add("%"+escapeLikePattern(search)+"%"))
 	}
+	var formulaFilters []collectionFormulaFilter
 	if raw := r.URL.Query().Get("properties"); raw != "" {
-		predicate, ok := h.collectionFilterPredicate(w, r, collection, raw, add)
+		predicate, computed, ok := h.collectionFilterPredicate(w, r, collection, raw, add)
 		if !ok {
 			return
 		}
 		if predicate != "" {
 			where = append(where, predicate)
 		}
+		formulaFilters = computed
 	}
 	if raw := r.URL.Query().Get("date_field"); raw != "" {
 		fieldID, ok := parseUUIDOrBadRequest(w, raw, "date_field")
@@ -486,6 +488,13 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 	if _, err = tx.Exec(r.Context(), "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"); err != nil {
 		writeError(w, 500, "failed to read snapshot")
 		return
+	}
+	if len(formulaFilters) > 0 {
+		predicate, ok := h.collectionFormulaFilterPredicate(w, r, tx, collection, where, &args, formulaFilters)
+		if !ok {
+			return
+		}
+		where = append(where, predicate)
 	}
 	groupExpr, groupValues, ok := h.collectionGroupExpression(w, r, tx, collection, where, &args)
 	if !ok {
@@ -644,7 +653,7 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 		encoded := base64.RawURLEncoding.EncodeToString(raw)
 		next = &encoded
 	}
-	if err := h.attachFormulaValues(r.Context(), h.Queries.WithTx(tx), requestUserID(r), requestTaskID(r), collection.WorkspaceID, collection.ID, records); err != nil {
+	if _, err := h.attachFormulaValues(r.Context(), h.Queries.WithTx(tx), requestUserID(r), requestTaskID(r), collection.WorkspaceID, collection.ID, records); err != nil {
 		writeError(w, 500, "failed to evaluate formulas")
 		return
 	}

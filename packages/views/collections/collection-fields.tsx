@@ -97,11 +97,16 @@ export function relatesToTasks(field: CollectionField): boolean {
 }
 
 /**
- * Relation and formula cells are excluded from scalar query controls:
- * their values live outside the persisted record value bag.
+ * Relation and formula cells remain excluded from stored-value sort controls.
+ * Filtering has a separate capability because it resolves computed values.
  */
-export function fieldIsQueryable(field: CollectionField): boolean {
+export function fieldIsSortable(field: CollectionField): boolean {
   return !isRelation(field) && field.type !== "formula";
+}
+
+/** Field types with a value editor and server-side filter support. */
+export function fieldIsFilterable(field: CollectionField): boolean {
+  return COLLECTION_FIELD_TYPES.includes(field.type) && field.type !== "actor" && field.type !== "multi_actor";
 }
 
 const NO_LINKS: RecordLink[] = [];
