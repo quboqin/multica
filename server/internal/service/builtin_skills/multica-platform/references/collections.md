@@ -317,11 +317,20 @@ multica collection field update Orders Total --expression 'ROUND({Quantity} * {P
 Use `{field name}` (or `{field UUID}`), `{title}` for the first column, double-quoted
 strings, and `==` for equality. References bind to IDs and survive renaming.
 Supported functions: IF, IFERROR, AND, OR, NOT, SUM, AVG, MIN, MAX, ROUND, ABS,
-CEIL, FLOOR, CONCAT, LEN, LOWER, UPPER, TRIM, ISBLANK, COALESCE, VALUE. SUM/AVG
-operate on arguments from the same row, not a whole column. Blank numeric inputs
+CEIL, FLOOR, CONCAT, JOIN, LEN, LOWER, UPPER, TRIM, ISBLANK, COALESCE, VALUE.
+Use `{Institution}.{Email}` to read a field through a record relation. Related
+values are lists: JOIN combines text and SUM/AVG aggregate numeric entries. Blank numeric inputs
 count as zero. Use VALUE for explicit text-to-number conversion.
 
 Record reads return formula results with other cells, including #REF!, #DIV/0!,
 #VALUE! or #NUM! for failing formulas. Never write or unset a formula cell, or
 include it in a CSV import. Change its inputs or its expression instead. Formula
-sort/filter/group, cross-record rollup and Excel formula translation are not supported.
+sorting and Excel formula translation are not supported. Web/Desktop filtering
+and grouping use computed results. Filters support equality, inequality, literal
+case-insensitive text containment, numeric comparisons and blank checks. A
+positive comparison matches any list member; inequality requires no matching
+member. Errors match no value/blank condition. Filtering runs before pagination
+and group counts, respects the reader and delegated originator permissions, and
+fails explicitly if calculation budgets prevent a complete result. Relation
+filters choose a task/record target identity and support equality, inequality
+and empty/populated conditions.

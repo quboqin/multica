@@ -14,6 +14,8 @@ const fields = [
   field("t", "text"),
   field("m", "multi_select"),
   field("c", "checkbox"),
+  field("r", "relation"),
+  field("f", "formula"),
 ];
 
 describe("collection filters", () => {
@@ -21,6 +23,19 @@ describe("collection filters", () => {
     expect(filterOperators("number")).toEqual(["exact", "neq", "gt", "gte", "lt", "lte", "is_empty", "not_empty"]);
     expect(filterOperators("text")).toContain("contains");
     expect(filterOperators("select")).toEqual(["exact", "neq", "is_empty", "not_empty"]);
+  });
+
+  it("supports computed filters without opening unsupported formula sorting", () => {
+    expect(filterOperators("relation")).toEqual(["exact", "neq", "is_empty", "not_empty"]);
+    expect(filterOperators("formula")).toEqual(["contains", "exact", "neq", "gt", "gte", "lt", "lte", "is_empty", "not_empty"]);
+    expect(filtersToProperties([
+      { field: "r", op: "neq", value: "target-id" },
+      { field: "f", op: "gt", value: "2e1" },
+    ], fields)).toEqual({ r: [{ op: "neq", value: "target-id" }], f: [{ op: "gt", value: "20" }] });
+    expect(filtersToProperties([{ field: "f", op: "gt", value: "not numeric" }], fields)).toBeUndefined();
+    expect(filtersToProperties([{ field: "f", op: "gt", value: " " }], fields)).toBeUndefined();
+    expect(filtersToProperties([{ field: "f", op: "exact", value: false }], fields)).toEqual({ f: [false] });
+    expect(filtersToProperties([{ field: "f", op: "exact", value: null }], fields)).toEqual({ f: [{ op: "is_empty" }] });
   });
 
   it("encodes values in the shape the server matches", () => {

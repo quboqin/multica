@@ -294,14 +294,14 @@ describe("field entry points", () => {
     expect(screen.getByRole("menuitem", { name: "Ascending" })).toBeInTheDocument();
   });
 
-  it("allows grouping relations while keeping scalar query controls hidden", async () => {
+  it.each(["relation", "formula"])("allows grouping and filtering %s fields while keeping sorting hidden", async (type) => {
     const user = userEvent.setup();
     const relation: CollectionField = {
       id: "tasks",
       name: "Implementation",
-      type: "relation",
+      type,
       position: 1,
-      config: { options: [], relation: { to_type: "issue", collection_id: "" } },
+      config: type === "relation" ? { options: [], relation: { to_type: "issue", collection_id: "" } } : { options: [], formula: { expression: "1" } },
     };
     const tableActions = actions({ fieldCount: 1 });
     withQuery(
@@ -317,10 +317,14 @@ describe("field entry points", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Implementation" }));
     expect(await screen.findByRole("menuitem", { name: /Group by this field/ })).toBeVisible();
-    // Relation grouping resolves link targets; scalar sort/filter stay unavailable.
-    expect(await screen.findByRole("menuitem", { name: /Edit field/ })).toHaveTextContent("Relation");
-    expect(screen.queryByRole("menuitem", { name: /Ascending|Descending|Filter/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("menuitem", { name: "Hide in this view" }));
+    expect(await screen.findByRole("menuitem", { name: /Edit field/ })).toHaveTextContent(type === "relation" ? "Relation" : "Formula");
+    expect(screen.queryByRole("menuitem", { name: /Ascending|Descending/ })).not.toBeInTheDocument();
+    const filterAction = screen.getByRole("menuitem", { name: "Filter by this field" });
+    await user.click(filterAction);
+    expect(tableActions.onFilter).toHaveBeenCalledWith("tasks");
+    await waitFor(() => expect(filterAction).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Implementation" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Hide in this view" }));
     expect(tableActions.onHide).toHaveBeenCalledWith("tasks");
   });
 

@@ -1437,7 +1437,7 @@ export class ApiClient {
     );
   }
 
-  async searchIssues(params: { kind?: string; q: string; limit?: number; offset?: number; include_closed?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
+  async searchIssues(params: { kind?: string; q: string; limit?: number; offset?: number; include_closed?: boolean; signal?: AbortSignal; workspaceId?: string }): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams({ q: params.q });
     if ("kind" in params && typeof params.kind === "string") search.set("kind",params.kind);
     if (params.limit !== undefined) search.set("limit", String(params.limit));
@@ -1445,7 +1445,7 @@ export class ApiClient {
     if (params.include_closed) search.set("include_closed", "true");
     const raw = await this.fetch<unknown>(
       `/api/issues/search?${search}`,
-      params.signal ? { signal: params.signal } : undefined,
+      { signal: params.signal, headers: params.workspaceId ? { "X-Workspace-ID": params.workspaceId } : undefined },
     );
     return parseWithFallback(raw, SearchIssuesResponseSchema, EMPTY_SEARCH_ISSUES_RESPONSE, {
       endpoint: "GET /api/issues/search",

@@ -35,6 +35,7 @@ type collectionFormulaEvaluator struct {
 	errors                         map[string]error
 	visiting                       map[string]bool
 	relatedRows, evaluations       int
+	resourceLimited                bool
 	originatorID                   pgtype.UUID
 }
 
@@ -129,6 +130,7 @@ func (e *collectionFormulaEvaluator) prepare(roots []*formulaRow) error {
 						e.attempted[attemptKey] = true
 						if depth == maxFormulaLookupDepth || e.relatedRows >= maxFormulaRelatedRows {
 							e.limited[attemptKey] = true
+							e.resourceLimited = true
 							continue
 						}
 						pending = append(pending, parseUUID(id))
@@ -280,6 +282,7 @@ func (e *collectionFormulaEvaluator) resolve(row *formulaRow, id string) (any, e
 		return nil, formula.ReferenceError
 	}
 	if e.evaluations >= maxFormulaEvaluations {
+		e.resourceLimited = true
 		return nil, formula.ValueError
 	}
 	e.evaluations++
@@ -308,10 +311,12 @@ func (e *collectionFormulaEvaluator) resolve(row *formulaRow, id string) (any, e
 }
 
 // Values are computed for this reader and response, never stored in record.fields.
-func (h *Handler) attachFormulaValues(ctx context.Context, q *db.Queries, userID, taskID string, workspaceID, collectionID pgtype.UUID, responses []map[string]any) error {
+// The boolean reports traversal/evaluation budget exhaustion, so filtering can
+// reject incomplete projections instead of returning partial counts.
+func (h *Handler) attachFormulaValues(ctx context.Context, q *db.Queries, userID, taskID string, workspaceID, collectionID pgtype.UUID, responses []map[string]any) (bool, error) {
 	catalog, err := q.ListCollectionFields(ctx, db.ListCollectionFieldsParams{WorkspaceID: workspaceID, CollectionID: collectionID})
 	if err != nil {
-		return err
+		return false, err
 	}
 	formulaIDs := []string{}
 	for _, field := range catalog {
@@ -320,7 +325,7 @@ func (h *Handler) attachFormulaValues(ctx context.Context, q *db.Queries, userID
 		}
 	}
 	if len(formulaIDs) == 0 {
-		return nil
+		return false, nil
 	}
 	sort.Strings(formulaIDs)
 	c := newCollectionFormulaCatalog(h, ctx, q, db.Collection{ID: collectionID, WorkspaceID: workspaceID}, catalog, userID, taskID)
@@ -339,7 +344,7 @@ func (h *Handler) attachFormulaValues(ctx context.Context, q *db.Queries, userID
 		e.attempted[row.collectionID+":"+id] = true
 	}
 	if err = e.prepare(roots); err != nil {
-		return err
+		return false, err
 	}
 	for index, row := range roots {
 		values := formulaValues(responses[index]["fields"])
@@ -356,5 +361,5 @@ func (h *Handler) attachFormulaValues(ctx context.Context, q *db.Queries, userID
 		responses[index]["fields"] = values
 		responses[index]["formula_errors"] = issues
 	}
-	return nil
+	return e.resourceLimited || c.resourceLimited, nil
 }

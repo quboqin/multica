@@ -36,7 +36,7 @@ import { DataViewColumnHeader, DataViewTable, useFrozenRows } from "../data-view
 import { useT } from "../i18n";
 import { CollectionFieldEditor } from "./collection-cell";
 import { CollectionFieldMenu, CollectionTitleMenu } from "./collection-field-menu";
-import { FieldTypeIcon, fieldIsQueryable, isRelation } from "./collection-fields";
+import { FieldTypeIcon, fieldIsSortable, fieldIsFilterable, isRelation } from "./collection-fields";
 import type { CollectionCommands } from "./use-collection-commands";
 import { useCollectionHierarchy } from "./use-collection-hierarchy";
 
@@ -290,7 +290,7 @@ export function CollectionTable({
             fillCell
             label={field.name}
             icon={<FieldTypeIcon type={field.type} />}
-            sortField={fieldIsQueryable(field) ? field.id : undefined}
+            sortField={fieldIsSortable(field) ? field.id : undefined}
             sortBy={actions.sortBy}
             sortDirection={actions.sortDir}
             onSort={(id, direction) => actions.onSort(id, direction)}
@@ -310,7 +310,7 @@ export function CollectionTable({
                   )
                 }
                 onSort={
-                  fieldIsQueryable(field)
+                  fieldIsSortable(field)
                     ? (direction) => actions.onSort(field.id, direction)
                     : undefined
                 }
@@ -318,7 +318,7 @@ export function CollectionTable({
                   () => actions.onGroup(field.id)
                 }
                 onFilter={
-                  fieldIsQueryable(field)
+                  fieldIsFilterable(field)
                     ? () => actions.onFilter(field.id)
                     : undefined
                 }

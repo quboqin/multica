@@ -22,13 +22,14 @@ type formulaTable struct {
 }
 
 type collectionFormulaCatalog struct {
-	h              *Handler
-	ctx            context.Context
-	q              *db.Queries
-	workspaceID    pgtype.UUID
-	userID, taskID string
-	tables         map[string]*formulaTable
-	unavailable    map[string]bool
+	h               *Handler
+	ctx             context.Context
+	q               *db.Queries
+	workspaceID     pgtype.UUID
+	userID, taskID  string
+	tables          map[string]*formulaTable
+	unavailable     map[string]bool
+	resourceLimited bool
 }
 
 func newCollectionFormulaCatalog(h *Handler, ctx context.Context, q *db.Queries, collection db.Collection, catalog []db.CollectionField, userID, taskID string) *collectionFormulaCatalog {
@@ -54,6 +55,7 @@ func (c *collectionFormulaCatalog) table(id string) (*formulaTable, error) {
 		return nil, formula.ReferenceError
 	}
 	if len(c.tables)+len(c.unavailable) >= maxFormulaTables {
+		c.resourceLimited = true
 		return nil, formula.ValueError
 	}
 	parsed := pgtype.UUID{}
