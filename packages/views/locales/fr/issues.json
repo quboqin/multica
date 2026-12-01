@@ -1650,10 +1650,14 @@
     "help": "Calcul automatique par ligne. Référencez les champs avec {nom} et utilisez des guillemets doubles pour le texte. Les nombres vides valent 0. Résultats en lecture seule.",
     "insert_field": "Insérer un champ",
     "functions": "Fonctions et exemples",
-    "error_ref": "Un champ référencé est absent, archivé ou non pris en charge.",
+    "error_ref": "Le champ ou l’enregistrement lié est absent, archivé ou inaccessible.",
     "error_div": "Division par zéro impossible.",
     "error_num": "Le résultat dépasse la plage numérique prise en charge.",
-    "error_value": "Vérifiez les types des entrées et la longueur du résultat."
+    "error_value": "Vérifiez les types des entrées et la longueur du résultat.",
+    "related_fields": "Champs de la table liée",
+    "select_relation": "Choisir une relation",
+    "related_unavailable": "La table liée est inaccessible.",
+    "related_help": "Les champs liés renvoient des listes. Utilisez JOIN pour le texte ou SUM pour les nombres."
   },
   "wakeups": {
     "title": "Réveils",

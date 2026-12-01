@@ -51,3 +51,11 @@ JOIN collection c ON c.id=l.collection_id AND c.workspace_id=l.workspace_id AND 
 JOIN collection_field f ON f.id=l.from_field_id AND f.workspace_id=l.workspace_id AND f.archived_at IS NULL
 WHERE l.workspace_id=$1 AND l.to_type=$2 AND l.to_id=$3 AND collection_can_read(c.id,sqlc.arg(user_id)::uuid)
 ORDER BY lower(c.name),lower(r.title),l.id LIMIT 200;
+
+-- name: ListFormulaRecordLinks :many
+-- The evaluator checks each configured target collection's effective permission
+-- before loading any values. Edges retain missing targets for #REF! results.
+SELECT from_record_id,from_field_id,to_id FROM record_link
+WHERE workspace_id=$1 AND from_record_id=ANY(sqlc.arg(record_ids)::uuid[])
+ AND from_field_id=ANY(sqlc.arg(field_ids)::uuid[]) AND to_type='record'
+ORDER BY created_at,id;

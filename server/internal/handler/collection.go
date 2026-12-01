@@ -140,10 +140,11 @@ func (h *Handler) GetCollection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "failed to list fields")
 		return
 	}
+	formulas := newCollectionFormulaCatalog(h, r.Context(), h.Queries, collection, fields, requestUserID(r), requestTaskID(r))
 	result := make([]map[string]any, 0, len(fields))
 	for _, field := range fields {
 		if field.Type == "formula" {
-			field.Config = formulaDisplayConfig(field.Config, fields)
+			field.Config = formulas.display(field.Config, uuidToString(collection.ID))
 		}
 		result = append(result, collectionFieldResponse(field))
 	}
@@ -199,6 +200,13 @@ func (h *Handler) CreateCollectionField(w http.ResponseWriter, r *http.Request) 
 	}
 	defer tx.Rollback(r.Context())
 	q := h.Queries.WithTx(tx)
+	if req.Type == fields.TypeFormula {
+		if err = q.LockCollectionFormulaGraph(r.Context(), collection.WorkspaceID); err != nil {
+			writeError(w, 500, "failed to lock formula dependencies")
+			return
+		}
+	}
+
 	if _, err = q.LockCollection(r.Context(), db.LockCollectionParams{WorkspaceID: collection.WorkspaceID, ID: collection.ID}); err != nil {
 		writeError(w, 404, "collection not found")
 		return
@@ -213,7 +221,7 @@ func (h *Handler) CreateCollectionField(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if req.Type == fields.TypeFormula {
-		config, err = validateFormulaConfig(catalog, collection, "new", req.Config)
+		config, err = newCollectionFormulaCatalog(h, r.Context(), q, collection, catalog, requestUserID(r), requestTaskID(r)).validate(uuidToString(collection.ID), "new", req.Config)
 		if err != nil {
 			writeError(w, 400, err.Error())
 			return
@@ -393,7 +401,7 @@ func (h *Handler) respondCollectionRecord(w http.ResponseWriter, r *http.Request
 	if children, err := h.Queries.CountCollectionRecordChildren(r.Context(), db.CountCollectionRecordChildrenParams{WorkspaceID: record.WorkspaceID, CollectionID: record.CollectionID, ParentID: record.ID}); err == nil {
 		response["child_count"] = children
 	}
-	if err := h.attachFormulaValues(r.Context(), h.Queries, record.WorkspaceID, record.CollectionID, []map[string]any{response}); err != nil {
+	if err := h.attachFormulaValues(r.Context(), h.Queries, requestUserID(r), requestTaskID(r), record.WorkspaceID, record.CollectionID, []map[string]any{response}); err != nil {
 		slog.Warn("read formula values failed", "error", err)
 	}
 	// The write has already happened, so a failed link read must not turn it
@@ -636,7 +644,7 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 		encoded := base64.RawURLEncoding.EncodeToString(raw)
 		next = &encoded
 	}
-	if err := h.attachFormulaValues(r.Context(), h.Queries.WithTx(tx), collection.WorkspaceID, collection.ID, records); err != nil {
+	if err := h.attachFormulaValues(r.Context(), h.Queries.WithTx(tx), requestUserID(r), requestTaskID(r), collection.WorkspaceID, collection.ID, records); err != nil {
 		writeError(w, 500, "failed to evaluate formulas")
 		return
 	}

@@ -149,6 +149,47 @@ func (q *Queries) GetRecordLinkEdge(ctx context.Context, arg GetRecordLinkEdgePa
 	return i, err
 }
 
+const listFormulaRecordLinks = `-- name: ListFormulaRecordLinks :many
+SELECT from_record_id,from_field_id,to_id FROM record_link
+WHERE workspace_id=$1 AND from_record_id=ANY($2::uuid[])
+ AND from_field_id=ANY($3::uuid[]) AND to_type='record'
+ORDER BY created_at,id
+`
+
+type ListFormulaRecordLinksParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	RecordIds   []pgtype.UUID `json:"record_ids"`
+	FieldIds    []pgtype.UUID `json:"field_ids"`
+}
+
+type ListFormulaRecordLinksRow struct {
+	FromRecordID pgtype.UUID `json:"from_record_id"`
+	FromFieldID  pgtype.UUID `json:"from_field_id"`
+	ToID         pgtype.UUID `json:"to_id"`
+}
+
+// The evaluator checks each configured target collection's effective permission
+// before loading any values. Edges retain missing targets for #REF! results.
+func (q *Queries) ListFormulaRecordLinks(ctx context.Context, arg ListFormulaRecordLinksParams) ([]ListFormulaRecordLinksRow, error) {
+	rows, err := q.db.Query(ctx, listFormulaRecordLinks, arg.WorkspaceID, arg.RecordIds, arg.FieldIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFormulaRecordLinksRow{}
+	for rows.Next() {
+		var i ListFormulaRecordLinksRow
+		if err := rows.Scan(&i.FromRecordID, &i.FromFieldID, &i.ToID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecordLinks = `-- name: ListRecordLinks :many
 SELECT l.id,l.from_record_id,l.from_field_id,l.to_type,l.to_id,
  i.number AS issue_number,i.title AS issue_title,i.status AS issue_status,
