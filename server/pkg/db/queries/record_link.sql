@@ -59,3 +59,14 @@ SELECT from_record_id,from_field_id,to_id FROM record_link
 WHERE workspace_id=$1 AND from_record_id=ANY(sqlc.arg(record_ids)::uuid[])
  AND from_field_id=ANY(sqlc.arg(field_ids)::uuid[]) AND to_type='record'
 ORDER BY created_at,id;
+
+-- name: GetRecordLinkByID :one
+SELECT * FROM record_link WHERE workspace_id=$1 AND collection_id=$2 AND from_record_id=$3 AND id=$4;
+
+-- name: GetCollectionRelationField :one
+-- Archived fields retain their paired links so restoring a column is lossless.
+SELECT * FROM collection_field WHERE workspace_id=$1 AND collection_id=$2 AND id=$3;
+
+-- name: LockRecordLinkEndpoints :many
+-- Both directions take the same lock order, including trashed targets for unlink.
+SELECT * FROM record WHERE workspace_id=$1 AND id=ANY(sqlc.arg(record_ids)::uuid[]) ORDER BY id FOR UPDATE;

@@ -23,6 +23,7 @@ export const CollectionSchema = z.object({
 export const RelationTargetSchema = z.object({
   to_type: z.string(),
   collection_id: z.string().catch(""),
+  reciprocal_field_id: z.string().optional().catch(undefined),
 });
 export const FormulaLookupSchema = z.object({
   relation_id: z.string(),
@@ -155,6 +156,8 @@ export interface CollectionPatch {
   archived?: true;
 }
 export interface CollectionFieldInput {
+  /** Create a paired field in the target table in the same transaction. */
+  reverse_relation?: { name: string };
   name: string;
   type: string;
   config?:

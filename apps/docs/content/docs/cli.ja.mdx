@@ -581,3 +581,7 @@ multica collection field list Customers --archived
 multica collection field restore Customers Notes
 multica record list Customers --filter "Seats>=10" --sort Stage
 ```
+
+## テーブルの双方向の関連
+
+Web・デスクトップアプリで他のテーブルへの関連フィールドを作成すると、**逆方向の関連も作成**が既定で有効になります。逆方向のフィールド名を指定するか、この設定を無効にして一方向の関連を作成できます。作成には両方のテーブルの編集権限が必要です。どちら側でリンクを追加・解除しても、CLI の操作を含めて両側に同期されます。各セルの上限は 50 件です。既存の一方向フィールドと CLI によるフィールド作成の動作は変わりません。

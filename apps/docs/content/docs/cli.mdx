@@ -616,3 +616,7 @@ multica collection field list Customers --archived
 multica collection field restore Customers Notes
 multica record list Customers --filter "Seats>=10" --sort Stage
 ```
+
+## Bidirectional table relations
+
+In the web and desktop apps, creating a relation to a table enables **Create reverse relation** by default. Choose the reverse field name or disable this option for a one-way relation. Creating the pair requires edit access to both tables. Adding or removing links from either paired field (including CLI link/unlink) synchronizes both sides; each cell allows up to 50 links. Existing one-way fields and CLI field creation retain their behavior.

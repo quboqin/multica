@@ -167,9 +167,10 @@ func (h *Handler) CreateCollectionField(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		Name   string          `json:"name"`
-		Type   string          `json:"type"`
-		Config *PropertyConfig `json:"config"`
+		Name            string                `json:"name"`
+		Type            string                `json:"type"`
+		Config          *PropertyConfig       `json:"config"`
+		ReverseRelation *reverseRelationInput `json:"reverse_relation"`
 	}
 	if !decodeCollectionBody(w, r, &req) {
 		return
@@ -181,6 +182,10 @@ func (h *Handler) CreateCollectionField(w http.ResponseWriter, r *http.Request) 
 	}
 	if err = validateCollectionFieldType(req.Type); err != nil {
 		writeError(w, 400, err.Error())
+		return
+	}
+	if req.ReverseRelation != nil {
+		h.createReciprocalCollectionFields(w, r, collection, name, req.Type, req.Config, *req.ReverseRelation, actorType, actorID)
 		return
 	}
 	var config []byte

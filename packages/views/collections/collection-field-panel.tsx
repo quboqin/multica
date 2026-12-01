@@ -7,6 +7,7 @@ import type {
   CollectionFieldInput,
 } from "@multica/core/collections";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
 import { Popover, PopoverContent } from "@multica/ui/components/ui/popover";
@@ -79,6 +80,7 @@ export function CollectionFieldPanel({
   fieldCount,
   fields = [],
   tables = [],
+  collectionName = "",
   commands,
 }: {
   open: boolean;
@@ -89,6 +91,7 @@ export function CollectionFieldPanel({
   fields?: CollectionField[];
   /** Tables a relation field may point at, this one included. */
   tables?: RelationTable[];
+  collectionName?: string;
   commands: CollectionCommands;
 }) {
   const { t } = useT("issues");
@@ -111,6 +114,7 @@ export function CollectionFieldPanel({
           fieldCount={fieldCount}
           fields={fields}
           tables={tables}
+          collectionName={collectionName}
           commands={commands}
           onClose={() => onOpenChange(false)}
         />
@@ -124,6 +128,7 @@ function FieldForm({
   fieldCount,
   fields,
   tables,
+  collectionName,
   commands,
   onClose,
 }: {
@@ -131,6 +136,7 @@ function FieldForm({
   fieldCount: number;
   fields: CollectionField[];
   tables: RelationTable[];
+  collectionName: string;
   commands: CollectionCommands;
   onClose: () => void;
 }) {
@@ -162,6 +168,11 @@ function FieldForm({
     if (!relation || relation.to_type === TASKS) return TASKS;
     return relation.collection_id;
   });
+  const [bidirectional, setBidirectional] = useState(true);
+  const [reverseName, setReverseName] = useState(
+    Array.from(collectionName || t(($) => $.cortex_table.relation_reverse_default)).slice(0, 32).join(""),
+  );
+  const createReverse = !field && type === RELATION_TYPE && linkTo !== TASKS && bidirectional;
   const [expression, setExpression] = useState(
     field?.config.formula?.expression ?? "",
   );
@@ -225,6 +236,7 @@ function FieldForm({
     // An empty title label is a valid choice: it restores the default.
     (isTitle || name.trim().length > 0) &&
     (!showOptions || valid.length > 0) &&
+    (!createReverse || !!reverseName.trim()) &&
     (type !== "formula" || !!expression.trim()) &&
     !pending &&
     !full;
@@ -292,6 +304,7 @@ function FieldForm({
           type,
           ...(config ? { config } : {}),
           ...(relation ? { config: relation } : {}),
+          ...(createReverse ? { reverse_relation: { name: reverseName.trim() } } : {}),
         });
       }
       onClose();
@@ -448,6 +461,20 @@ function FieldForm({
           <p className="text-caption text-muted-foreground">
             {t(($) => $.cortex_table.relation_target_fixed)}
           </p>
+          {!field && linkTo !== TASKS && (
+            <div className="space-y-2 pt-2">
+              <Label className="flex items-center gap-2">
+                <Checkbox checked={bidirectional} onCheckedChange={(checked) => setBidirectional(checked === true)} />
+                {t(($) => $.cortex_table.relation_create_reverse)}
+              </Label>
+              {bidirectional && <>
+                <Label htmlFor="collection-reverse-field-name">{t(($) => $.cortex_table.relation_reverse_name)}</Label>
+                <Input id="collection-reverse-field-name" value={reverseName} maxLength={32} onChange={(event) => setReverseName(event.target.value)} />
+                <p className="text-caption text-muted-foreground">{t(($) => $.cortex_table.relation_reverse_help)}</p>
+              </>}
+            </div>
+          )}
+          {field?.config.relation?.reciprocal_field_id && <p className="text-caption text-muted-foreground">{t(($) => $.cortex_table.relation_bidirectional)}</p>}
         </div>
       )}
       {showOptions && (

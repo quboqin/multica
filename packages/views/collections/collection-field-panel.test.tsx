@@ -271,6 +271,7 @@ describe("field panel", () => {
           name: "Linked",
           type: "relation",
           config: { relation },
+          ...(choice ? { reverse_relation: { name: "Related records" } } : {}),
         }),
       );
       unmount();
@@ -319,5 +320,31 @@ describe("field panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create field" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("reverse relation creation", () => {
+  it.each([true, false])("creates a customized reverse field when enabled=%s", async (enabled) => {
+    const user = userEvent.setup();
+    const commands = commandsWith();
+    renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "new", type: "relation" }} fieldCount={0} collectionName="Orders" tables={[{ id: "customers", name: "Customers" }]} commands={commands} onOpenChange={vi.fn()} />);
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Customer");
+    expect(screen.queryByRole("checkbox", { name: "Create reverse relation" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Link to" }));
+    await user.click(await screen.findByRole("option", { name: /^Customers$/ }));
+    const checkbox = screen.getByRole("checkbox", { name: "Create reverse relation" });
+    expect(checkbox).toBeChecked();
+    const reverse = screen.getByLabelText("Reverse field name");
+    expect(reverse).toHaveValue("Orders");
+    await user.clear(reverse);
+    expect(screen.getByRole("button", { name: "Create field" })).toBeDisabled();
+    await user.type(reverse, "Customer orders");
+    if (!enabled) await user.click(checkbox);
+    await user.click(screen.getByRole("button", { name: "Create field" }));
+    expect(commands.createField.mutateAsync).toHaveBeenCalledWith({
+      name: "Customer", type: "relation", config: { relation: { to_type: "record", collection_id: "customers" } },
+      ...(enabled ? { reverse_relation: { name: "Customer orders" } } : {}),
+    });
   });
 });

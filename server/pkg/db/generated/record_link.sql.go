@@ -83,6 +83,33 @@ func (q *Queries) DeleteRecordLink(ctx context.Context, arg DeleteRecordLinkPara
 	return result.RowsAffected(), nil
 }
 
+const getCollectionRelationField = `-- name: GetCollectionRelationField :one
+SELECT id, workspace_id, collection_id, name, type, config, position, archived_at FROM collection_field WHERE workspace_id=$1 AND collection_id=$2 AND id=$3
+`
+
+type GetCollectionRelationFieldParams struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	CollectionID pgtype.UUID `json:"collection_id"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+// Archived fields retain their paired links so restoring a column is lossless.
+func (q *Queries) GetCollectionRelationField(ctx context.Context, arg GetCollectionRelationFieldParams) (CollectionField, error) {
+	row := q.db.QueryRow(ctx, getCollectionRelationField, arg.WorkspaceID, arg.CollectionID, arg.ID)
+	var i CollectionField
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.CollectionID,
+		&i.Name,
+		&i.Type,
+		&i.Config,
+		&i.Position,
+		&i.ArchivedAt,
+	)
+	return i, err
+}
+
 const getLiveCollectionRecord = `-- name: GetLiveCollectionRecord :one
 SELECT r.id, r.workspace_id, r.collection_id, r.title, r.fields, r.revision, r.position, r.deleted_at, r.created_at, r.updated_at, r.parent_id FROM record r
 JOIN collection c ON c.id=r.collection_id AND c.workspace_id=r.workspace_id AND c.archived_at IS NULL
@@ -110,6 +137,38 @@ func (q *Queries) GetLiveCollectionRecord(ctx context.Context, arg GetLiveCollec
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+	)
+	return i, err
+}
+
+const getRecordLinkByID = `-- name: GetRecordLinkByID :one
+SELECT id, workspace_id, collection_id, from_record_id, from_field_id, to_type, to_id, created_at FROM record_link WHERE workspace_id=$1 AND collection_id=$2 AND from_record_id=$3 AND id=$4
+`
+
+type GetRecordLinkByIDParams struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	CollectionID pgtype.UUID `json:"collection_id"`
+	FromRecordID pgtype.UUID `json:"from_record_id"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) GetRecordLinkByID(ctx context.Context, arg GetRecordLinkByIDParams) (RecordLink, error) {
+	row := q.db.QueryRow(ctx, getRecordLinkByID,
+		arg.WorkspaceID,
+		arg.CollectionID,
+		arg.FromRecordID,
+		arg.ID,
+	)
+	var i RecordLink
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.CollectionID,
+		&i.FromRecordID,
+		&i.FromFieldID,
+		&i.ToType,
+		&i.ToID,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -346,6 +405,48 @@ func (q *Queries) LockCollectionRecord(ctx context.Context, arg LockCollectionRe
 		&i.ParentID,
 	)
 	return i, err
+}
+
+const lockRecordLinkEndpoints = `-- name: LockRecordLinkEndpoints :many
+SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id FROM record WHERE workspace_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE
+`
+
+type LockRecordLinkEndpointsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	RecordIds   []pgtype.UUID `json:"record_ids"`
+}
+
+// Both directions take the same lock order, including trashed targets for unlink.
+func (q *Queries) LockRecordLinkEndpoints(ctx context.Context, arg LockRecordLinkEndpointsParams) ([]Record, error) {
+	rows, err := q.db.Query(ctx, lockRecordLinkEndpoints, arg.WorkspaceID, arg.RecordIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Record{}
+	for rows.Next() {
+		var i Record
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.CollectionID,
+			&i.Title,
+			&i.Fields,
+			&i.Revision,
+			&i.Position,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const touchCollectionRecord = `-- name: TouchCollectionRecord :one
