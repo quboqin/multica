@@ -1,0 +1,108 @@
+import { expect, test } from "@playwright/test";
+import { createTestApi, loginAsDefault } from "./helpers";
+
+test("filters related targets and computed values, restores saved filters and refreshes linked edits", async ({ page }, info) => {
+  test.setTimeout(180000);
+  page.setDefaultTimeout(15000);
+  await page.setViewportSize({ width: 1800, height: 900 });
+  const api = await createTestApi();
+  try {
+    const source = await api.createCollection(`Filter acceptance ${Date.now()}`);
+    const target = await api.createCollection(`Example directory ${Date.now()}`);
+    const create = async (collection: string, path: string, body: unknown) => {
+      const result = await api.cortexRequest(`/api/collections/${collection}/${path}`, "POST", body);
+      expect(result.status).toBe(201);
+      return result.body;
+    };
+    const email = await create(target.id, "fields", { name: "Email", type: "email" });
+    const balance = await create(target.id, "fields", { name: "Balance", type: "number" });
+    const relation = await create(source.id, "fields", { name: "Institution", type: "relation", config: { relation: { to_type: "record", collection_id: target.id } } });
+    await create(source.id, "fields", { name: "Emails", type: "formula", config: { formula: { expression: "{Institution}.{Email}" } } });
+    await create(source.id, "fields", { name: "Total", type: "formula", config: { formula: { expression: "SUM({Institution}.{Balance})" } } });
+    const north = await create(target.id, "records", { title: "Example North", fields: { [email.id]: "north@example.test", [balance.id]: 12 } });
+    const south = await create(target.id, "records", { title: "Example South", fields: { [email.id]: "south@example.test", [balance.id]: 8 } });
+    for (const [title, targets] of [["North account", [north.id]], ["South account", [south.id]], ["Both account", [north.id, south.id]], ["Empty account", []]] as const) {
+      const row = await create(source.id, "records", { title });
+      for (const id of targets) await create(source.id, `records/${row.id}/links`, { field_id: relation.id, to_id: id });
+    }
+    const slug = await loginAsDefault(page);
+    await page.goto(`/${slug}/collections/${source.id}`);
+    const record = (title: string) => page.getByRole("button", { name: `Rename ${title}`, exact: true });
+    const filter = () => page.getByRole("button", { name: /^Filter(?: \d+)?$/ });
+    await expect(record("Empty account")).toBeVisible();
+    await filter().click();
+    await page.getByRole("button", { name: "Add filter", exact: true }).click();
+    await page.getByRole("combobox", { name: "Field name", exact: true }).click();
+    await expect(page.getByRole("option", { name: "Institution", exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { name: "Emails", exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { name: "Total", exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("filter-related-and-formula-fields.png"), clip: { x: 580, y: 45, width: 900, height: 420 } });
+    await page.getByRole("option", { name: "Institution", exact: true }).click();
+    await page.getByRole("button", { name: "Filter value", exact: true }).click();
+    await page.getByRole("button", { name: "Example North", exact: true }).click();
+    await expect(record("North account")).toBeVisible();
+    await expect(record("Both account")).toBeVisible();
+    await expect(record("South account")).toHaveCount(0);
+    await expect(record("Empty account")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("filter-related-target.png"), clip: { x: 580, y: 45, width: 900, height: 330 } });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Save view", exact: true }).click();
+    await page.getByRole("textbox", { name: "View name", exact: true }).fill("North institutions");
+    await page.getByRole("button", { name: "Save view", exact: true }).last().click();
+    await expect(page.getByRole("tab", { name: "North institutions", exact: true })).toBeVisible();
+    await page.evaluate(() => localStorage.removeItem("data-view-preferences"));
+    await page.reload();
+    await page.getByRole("tab", { name: "North institutions", exact: true }).click();
+    await expect(record("South account")).toHaveCount(0);
+    await filter().click();
+    await expect(page.getByRole("button", { name: "Filter value", exact: true })).toContainText("Example North");
+    await page.getByRole("combobox", { name: "Operator", exact: true }).click();
+    await page.getByRole("option", { name: "Does not equal", exact: true }).click();
+    await expect(record("North account")).toHaveCount(0);
+    await expect(record("South account")).toBeVisible();
+    await expect(record("Empty account")).toBeVisible();
+    await page.getByRole("button", { name: "Filter value", exact: true }).click();
+    await page.getByRole("button", { name: "Empty", exact: true }).click();
+    await expect(record("Empty account")).toHaveCount(0);
+    await expect(record("North account")).toBeVisible();
+    await expect(record("South account")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("tab", { name: "All records", exact: true }).click();
+    // Clear any original-table overlay before entering through the formula header.
+    await filter().click();
+    const clear = page.getByRole("button", { name: "Clear all", exact: true });
+    if (await clear.count()) await clear.click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Emails", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: /Sort ascending/ })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Filter by this field", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: "Field name", exact: true })).toContainText("Emails");
+    await page.getByRole("combobox", { name: "Operator", exact: true }).click();
+    await page.getByRole("option", { name: "contains", exact: true }).click();
+    await page.getByRole("textbox", { name: "Filter value", exact: true }).fill("NORTH@");
+    await expect(record("North account")).toBeVisible();
+    await expect(record("Both account")).toBeVisible();
+    await expect(record("South account")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("filter-computed-lookup.png"), clip: { x: 580, y: 45, width: 900, height: 330 } });
+    await page.getByRole("combobox", { name: "Field name", exact: true }).click();
+    await page.getByRole("option", { name: "Total", exact: true }).click();
+    await page.getByRole("combobox", { name: "Operator", exact: true }).click();
+    await page.getByRole("option", { name: ">", exact: true }).click();
+    await page.getByRole("spinbutton", { name: "Filter value", exact: true }).fill("15");
+    await expect(record("Both account")).toBeVisible();
+    await expect(record("North account")).toHaveCount(0);
+    await expect(record("South account")).toHaveCount(0);
+    await expect(page.getByLabel("Total: Both account", { exact: true })).toHaveText("20");
+    await page.getByRole("combobox", { name: "Field name", exact: true }).click();
+    await page.getByRole("option", { name: "Emails", exact: true }).click();
+    await page.getByRole("textbox", { name: "Filter value", exact: true }).fill("north@");
+    await page.keyboard.press("Escape");
+    await expect(record("North account")).toBeVisible();
+    await expect(record("Both account")).toBeVisible();
+    expect((await api.cortexRequest(`/api/collections/${target.id}/records/${north.id}/fields/${email.id}`, "PUT", { value: "updated@example.test" })).status).toBe(200);
+    await expect(record("North account")).toHaveCount(0, { timeout: 15000 });
+    await expect(record("Both account")).toHaveCount(0, { timeout: 15000 });
+  } finally {
+    await api.cleanup();
+  }
+});
