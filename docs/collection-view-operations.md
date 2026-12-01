@@ -13,3 +13,15 @@ Collection tables on web and desktop support these operations:
 - Type an unknown name in a single-select or multi-select picker and choose **Create**. The new option is selected immediately after creation; multi-select preserves existing selections. Names are trimmed and reused case-insensitively, existing option IDs stay intact, and the existing 50-option limit applies. Failed creation keeps the typed name available for retry. The same picker is used in the table, record panel and batch editor.
 
 No database migration is needed: manual order uses the existing `record.position` column. Requests without an explicit sort keep their established API order; the new UI explicitly requests `sort_by=position` for manual order.
+
+## Bidirectional table relations
+
+When creating a **Relation** field that points to a table, **Create reverse relation** is enabled by default. Its field name defaults to the source table name (up to 32 characters) and can be edited. Disable it for a one-way relation. Task relations and existing one-way fields keep their current behavior.
+
+Creating the pair requires edit access to both tables, distinct available field names, and room within each table's 50-field limit (two free slots for a relation within the same table). Both fields are created in one transaction; a name conflict or limit failure leaves neither field behind.
+
+Adding or removing a link from either field updates both cells atomically, including revisions and live updates. Each side permits at most 50 links; a full reverse cell rejects the entire addition. Editing a pair requires edit access to the source table and read access to the selected target, as with ordinary relations. Pair creation explicitly establishes this synchronization; read-only access to the target does not permit editing that table directly.
+
+Both fields support formulas, filters, grouping and backlinks like other relation fields. Archiving either field hides that column without removing its pairing or values; edits through the visible side continue to synchronize the archived side. Trashed records retain missing-target links until restored or unlinked. Renaming either field does not break the pair.
+
+API: `POST /api/collections/:id/fields` accepts `reverse_relation: { "name": "Orders" }` with the usual record relation config. The response includes `config.relation.reciprocal_field_id`. Omit `reverse_relation` for the existing one-way contract; reciprocal IDs are server-assigned.

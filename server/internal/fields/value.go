@@ -59,8 +59,9 @@ const (
 // RelationConfig names what a relation field points at: workspace tasks, or
 // the records of one collection.
 type RelationConfig struct {
-	ToType       string `json:"to_type"`
-	CollectionID string `json:"collection_id,omitempty"`
+	ToType            string `json:"to_type"`
+	CollectionID      string `json:"collection_id,omitempty"`
+	ReciprocalFieldID string `json:"reciprocal_field_id,omitempty"`
 }
 
 // ParseRelationConfig reads a stored relation field's target.
@@ -83,6 +84,9 @@ func ValidateRelationConfig(cfg *PropertyConfig) (RelationConfig, error) {
 	}
 	if len(cfg.Options) > 0 {
 		return RelationConfig{}, fmt.Errorf("type %q does not accept options", TypeRelation)
+	}
+	if cfg.Relation.ReciprocalFieldID != "" {
+		return RelationConfig{}, errors.New("reciprocal fields are assigned by the server; use reverse_relation")
 	}
 	switch cfg.Relation.ToType {
 	case RelationToIssue:

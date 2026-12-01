@@ -556,3 +556,7 @@ Il passe entièrement par votre CLI authentifié et n'accorde aucun accès qui l
 - [Authentification et jetons](/auth-tokens) — créer, renouveler et révoquer des PAT.
 - [Dépannage](/troubleshooting) — diagnostiquer les erreurs de commande et les exécutions qui ne démarrent jamais.
 - [Créer et configurer un agent](/agents-create) — la sémantique complète de chaque champ de `agent create`.
+
+## Relations bidirectionnelles entre tables
+
+Dans les applications web et bureau, la création d’une relation vers une table active **Créer la relation inverse** par défaut. Choisissez le nom du champ inverse ou désactivez cette option pour une relation à sens unique. La création exige un accès en modification aux deux tables. Les ajouts et suppressions de liens depuis un champ associé, y compris via le CLI, se synchronisent dans les deux sens, avec une limite de 50 liens par cellule. Les champs existants et la création de champs via le CLI restent inchangés.

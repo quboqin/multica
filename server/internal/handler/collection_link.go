@@ -203,52 +203,7 @@ func (h *Handler) CreateCollectionRecordLink(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	tx, err := h.TxStarter.Begin(r.Context())
-	if err != nil {
-		writeError(w, 500, "failed to begin link change")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	q := h.Queries.WithTx(tx)
-	record, err := q.LockCollectionRecord(r.Context(), db.LockCollectionRecordParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: recordID})
-	if err != nil {
-		writeError(w, 404, "record not found")
-		return
-	}
-	// Linking is idempotent: a second request for the same edge answers with
-	// the record as it stands.
-	_, err = q.GetRecordLinkEdge(r.Context(), db.GetRecordLinkEdgeParams{WorkspaceID: collection.WorkspaceID, FromRecordID: recordID, FromFieldID: fieldID, ToType: relation.ToType, ToID: toID})
-	if err == nil {
-		tx.Rollback(r.Context())
-		h.respondCollectionRecord(w, r, record, 200)
-		return
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, 500, "failed to read links")
-		return
-	}
-	count, err := q.CountRecordFieldLinks(r.Context(), db.CountRecordFieldLinksParams{WorkspaceID: collection.WorkspaceID, FromRecordID: recordID, FromFieldID: fieldID})
-	if err != nil {
-		writeError(w, 500, "failed to count links")
-		return
-	}
-	if count >= maxRecordLinksPerField {
-		writeError(w, 400, fmt.Sprintf("a relation cell holds at most %d links", maxRecordLinksPerField))
-		return
-	}
-	if _, err = q.CreateRecordLink(r.Context(), db.CreateRecordLinkParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, FromRecordID: recordID, FromFieldID: fieldID, ToType: relation.ToType, ToID: toID}); err != nil {
-		writeError(w, 500, "failed to create link")
-		return
-	}
-	if record, err = q.TouchCollectionRecord(r.Context(), db.TouchCollectionRecordParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: recordID}); err != nil {
-		writeError(w, 500, "failed to update record")
-		return
-	}
-	if err = tx.Commit(r.Context()); err != nil {
-		writeError(w, 500, "failed to commit link")
-		return
-	}
-	h.respondCollectionRecord(w, r, record, 201)
+	h.changeRecordRelation(w, r, collection, recordID, definition, relation, toID, true)
 }
 
 func (h *Handler) DeleteCollectionRecordLink(w http.ResponseWriter, r *http.Request) {
@@ -264,36 +219,31 @@ func (h *Handler) DeleteCollectionRecordLink(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	tx, err := h.TxStarter.Begin(r.Context())
-	if err != nil {
-		writeError(w, 500, "failed to begin link change")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	q := h.Queries.WithTx(tx)
-	record, err := q.LockCollectionRecord(r.Context(), db.LockCollectionRecordParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: recordID})
-	if err != nil {
-		writeError(w, 404, "record not found")
-		return
-	}
-	removed, err := q.DeleteRecordLink(r.Context(), db.DeleteRecordLinkParams{WorkspaceID: collection.WorkspaceID, FromRecordID: recordID, ID: linkID})
-	if err != nil {
-		writeError(w, 500, "failed to remove link")
-		return
-	}
-	// Unlinking twice is not an error: the second request finds nothing to
-	// remove and answers with the record as it stands.
-	if removed > 0 {
-		if record, err = q.TouchCollectionRecord(r.Context(), db.TouchCollectionRecordParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: recordID}); err != nil {
-			writeError(w, 500, "failed to update record")
+	edge, err := h.Queries.GetRecordLinkByID(r.Context(), db.GetRecordLinkByIDParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, FromRecordID: recordID, ID: linkID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		record, err := h.Queries.GetCollectionRecord(r.Context(), db.GetCollectionRecordParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: recordID})
+		if err != nil {
+			writeError(w, 404, "record not found")
 			return
 		}
-	}
-	if err = tx.Commit(r.Context()); err != nil {
-		writeError(w, 500, "failed to commit link")
+		h.respondCollectionRecord(w, r, record, 200)
 		return
 	}
-	h.respondCollectionRecord(w, r, record, 200)
+	if err != nil {
+		writeError(w, 500, "failed to read link")
+		return
+	}
+	definition, err := h.Queries.GetCollectionRelationField(r.Context(), db.GetCollectionRelationFieldParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: edge.FromFieldID})
+	if err != nil {
+		writeError(w, 404, "field not found")
+		return
+	}
+	relation, valid := fields.ParseRelationConfig(definition.Config)
+	if !valid {
+		writeError(w, 400, "field is not a relation")
+		return
+	}
+	h.changeRecordRelation(w, r, collection, recordID, definition, relation, edge.ToID, false)
 }
 
 // ListIssueRecordLinks answers "which records point at this task".

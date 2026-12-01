@@ -581,3 +581,7 @@ multica collection field list Customers --archived
 multica collection field restore Customers Notes
 multica record list Customers --filter "Seats>=10" --sort Stage
 ```
+
+## 테이블 양방향 관계
+
+웹 및 데스크톱 앱에서 다른 테이블에 대한 관계 필드를 만들면 **역방향 관계 만들기**가 기본으로 켜집니다. 역방향 필드 이름을 정하거나 이 옵션을 꺼서 단방향 관계를 만들 수 있습니다. 두 테이블의 편집 권한이 필요합니다. 어느 쪽에서든 연결을 추가하거나 해제하면 CLI 작업을 포함해 양쪽에 동기화되며, 각 셀은 최대 50개 연결을 지원합니다. 기존 단방향 필드와 CLI 필드 생성 동작은 유지됩니다.

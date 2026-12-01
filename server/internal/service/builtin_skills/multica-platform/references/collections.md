@@ -220,8 +220,9 @@ multica issue records <issue> --output json              # rows that link to an 
   `{"deleted": true, "link_id": "…"}` and stays until someone removes it:
   `multica record unlink … --to <link_id>`. Do not clean these up unasked — a
   dead link is a record that something was there.
-- Links cannot be filtered or sorted on yet. To find the rows for an issue, ask
-  from the issue's side with `multica issue records`.
+- Relation fields support filtering, sorting and grouping. To find rows pointing at an issue, use `multica issue records`.
+- A table relation created with a reverse field in the app synchronizes additions and removals from either side, including CLI link/unlink commands. Each side has a 50-link limit. The CLI field creation command continues to create one-way relations.
+- The field-creation API accepts `reverse_relation: {"name":"<reverse field name>"}` with a record relation config. This requires edit access to both tables and creates both fields atomically. The server assigns `config.relation.reciprocal_field_id`; never supply this ID yourself.
 
 The usual pattern when a row needs work done: create the issue, then link the
 row to it, so the table shows the work's status and the issue shows where it

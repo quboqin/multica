@@ -193,10 +193,12 @@ export function useCollectionCommands(
         links: updated.links,
         revision: Math.max(current.revision, updated.revision),
       }));
+      // The paired table can also be open in another tab.
+      void refreshAll();
       // The other side lists what points at it.
       void qc.invalidateQueries({ queryKey: collectionKeys.backlinks(wsId) });
     },
-    [qc, wsId, collectionId],
+    [qc, wsId, collectionId, refreshAll],
   );
   // Both resolve to whether the write landed; a failure has already been shown.
   const linkWrite = useCallback(
@@ -256,7 +258,7 @@ export function useCollectionCommands(
   const createField = useMutation({
     mutationFn: (field: Parameters<typeof api.createCollectionField>[1]) =>
       api.createCollectionField(collectionId, field),
-    onSuccess: () => refresh(),
+    onSuccess: () => refreshAll(),
   });
 
   const moveRecord = useMutation({

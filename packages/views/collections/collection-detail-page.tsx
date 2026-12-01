@@ -827,6 +827,7 @@ export function CollectionDetailPage({
         fieldCount={allFields.length}
         fields={allFields}
         tables={tables}
+        collectionName={data?.collection.name ?? ""}
         commands={commands}
       />
     </main>
