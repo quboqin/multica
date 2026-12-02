@@ -37,6 +37,7 @@ type PropertyOption struct {
 }
 
 type PropertyConfig struct {
+	DateReminder *DateReminder    `json:"date_reminder,omitempty"`
 	NumberFormat *NumberFormat    `json:"number_format,omitempty"`
 	Options      []PropertyOption `json:"options,omitempty"`
 	// Relation is set only on collection relation fields. Issue properties
@@ -77,6 +78,9 @@ func ParseRelationConfig(raw []byte) (RelationConfig, bool) {
 // ValidateRelationConfig canonicalizes a new relation field's target. Whether
 // the named collection exists is the caller's check; this one is syntax only.
 func ValidateRelationConfig(cfg *PropertyConfig) (RelationConfig, error) {
+	if cfg != nil && cfg.DateReminder != nil {
+		return RelationConfig{}, fmt.Errorf("relation fields cannot have date reminders")
+	}
 	if cfg != nil && cfg.NumberFormat != nil {
 		return RelationConfig{}, errors.New("relation fields do not accept number formatting")
 	}
@@ -120,6 +124,11 @@ func parsePropertyConfig(raw []byte) PropertyConfig {
 }
 
 func ValidateConfig(propType string, cfg *PropertyConfig, optionLimit int, validateLabelName func(string) (string, error), normalizeColor func(string) (string, error)) ([]byte, error) {
+	if cfg != nil {
+		if err := ValidateDateReminder(propType, cfg.DateReminder); err != nil {
+			return nil, err
+		}
+	}
 	var numeric *NumberFormat
 	if cfg != nil {
 		var err error
@@ -139,7 +148,11 @@ func ValidateConfig(propType string, cfg *PropertyConfig, optionLimit int, valid
 		if cfg != nil && len(cfg.Options) > 0 {
 			return nil, fmt.Errorf("type %q does not accept options", propType)
 		}
-		return json.Marshal(PropertyConfig{NumberFormat: numeric})
+		var reminder *DateReminder
+		if cfg != nil {
+			reminder = cfg.DateReminder
+		}
+		return json.Marshal(PropertyConfig{NumberFormat: numeric, DateReminder: reminder})
 	}
 	if cfg == nil || len(cfg.Options) == 0 {
 		return nil, errors.New("select properties require at least one option")

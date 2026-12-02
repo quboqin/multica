@@ -148,6 +148,12 @@ Below them, **Notify me about** turns each kind of notification on or off. These
 
 **Status changes** starts off; every other kind starts on. A kind that's turned off creates no notification, and turning it back on doesn't bring back what you missed; the changes are still recorded on the issue. A few types, such as quick-create results and autopilot pauses, sit outside these groups and are always delivered. System and browser notifications control desktop banners and don't change the inbox itself.
 
+## Table totals and date reminders
+
+Number and currency columns show **Sum** below the table. Totals cover all records matching the current search, filters and group, including pages and child records that have not loaded. Currency totals use the field’s two-decimal display format; summation keeps the stored precision.
+
+Enable **Date reminders** in a date column’s settings. Choose days before (0 means the same day), time, and an IANA time zone such as `Asia/Kuala_Lumpur`. Every nonempty date cell follows this rule. At the scheduled time, all current workspace members who can read the table receive a Multica inbox reminder with **Open record**. Changing a rule applies to future reminders; archived tables or fields and deleted records do not send. The server checks once per minute, catches up after downtime, and delivers each record/date/rule once, including after inbox archival.
+
 ## Next steps
 
 - [Comments](/comments) — replies, mentions, and discussion threads.

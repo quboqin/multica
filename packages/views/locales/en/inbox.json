@@ -75,7 +75,8 @@
     "open_project": "Open project",
     "autopilot_quota_upgrade": "View upgrade options",
     "archive": "Archive",
-    "unarchive": "Unarchive"
+    "unarchive": "Unarchive",
+    "open_record": "Open record"
   },
   "types": {
     "issue_assigned": "Assigned",
@@ -105,7 +106,8 @@
     "app_action_requested": "Needs your confirmation",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
-    "app_action_result": "App action result"
+    "app_action_result": "App action result",
+    "collection_date_reminder": "Table date reminder"
   },
   "labels": {
     "set_status_to": "Set status to",

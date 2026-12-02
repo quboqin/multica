@@ -78,7 +78,7 @@ import {
   AlarmClock,
 } from "@multica/ui/icons";
 import type { InboxItem } from "@multica/core/types";
-import { Button } from "@multica/ui/components/ui/button";
+import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   Tooltip,
@@ -1056,6 +1056,9 @@ export function InboxPage() {
         </div>
       )}
       <div className="mt-4 flex gap-2">
+        {detailItem.type === "collection_date_reminder" && detailItem.details?.collection_id && detailItem.details?.record_id && (
+          <AppLink data-slot="button" data-size="sm" data-variant="outline" className={buttonVariants({ size: "sm", variant: "outline" })} href={`${wsPaths.collectionDetail(detailItem.details.collection_id)}?record=${encodeURIComponent(detailItem.details.record_id)}`}>{t(($) => $.detail.open_record)}</AppLink>
+        )}
         {detailItem.type === "project_owner_joined" && detailItem.details?.project_id && (
           <Button
             size="sm"

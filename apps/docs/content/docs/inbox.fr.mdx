@@ -148,6 +148,12 @@ En dessous, **Me notifier pour** active ou désactive chaque type de notificatio
 
 **Changements de statut** est désactivé par défaut ; tous les autres types sont activés. Un type désactivé ne crée aucune notification, et le réactiver ne fait pas revenir ce que vous avez manqué ; les changements restent enregistrés sur la tâche. Quelques types, comme les résultats de création rapide et les mises en pause d'automatisation, ne relèvent pas de ces groupes et sont toujours envoyés. Les notifications système et du navigateur contrôlent les bannières sur le bureau et ne modifient pas la boîte de réception elle-même.
 
+## Totaux et rappels de date des tableaux
+
+Les colonnes numériques et de devise affichent une **Somme** de tous les enregistrements correspondant à la recherche, aux filtres et au groupe, y compris les pages et les enfants non chargés. Les devises affichent deux décimales sans arrondir les valeurs du calcul.
+
+Activez **Rappels de date** dans les paramètres d’une colonne de date. Choisissez les jours d’avance (0 = le jour même), l’heure et un fuseau IANA comme `Asia/Kuala_Lumpur`. Chaque date non vide suit cette règle. Tous les membres actuels autorisés reçoivent un rappel dans Multica avec **Ouvrir l’enregistrement**. Les changements concernent les futurs rappels. Les tableaux ou champs archivés et les enregistrements supprimés sont exclus. Le serveur vérifie chaque minute, rattrape les échéances après un arrêt et ne livre chaque combinaison enregistrement/date/règle qu’une fois, même après archivage du rappel.
+
 ## Étapes suivantes
 
 - [Commentaires](/comments) — réponses, mentions et fils de discussion.

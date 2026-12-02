@@ -3,6 +3,7 @@ import type { IssueAssigneeType, IssuePriority, IssueStatus } from "./issue";
 export type InboxSeverity = "action_required" | "attention" | "info";
 
 export type InboxItemType =
+  | "collection_date_reminder"
   | "issue_assigned"
   | "issue_subscribed"
   // A new issue in a project the recipient subscribes to.

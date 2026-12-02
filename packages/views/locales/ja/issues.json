@@ -1478,7 +1478,7 @@
     "close": "閉じる",
     "created_ago": "{{time}}に作成",
     "no_comments_title": "レコードにはコメント欄がありません",
-    "no_comments_body": "レコードは純粋なデータです。受信箱に通知されず、エージェントを @ できません。議論・割り当て・エージェントへの依頼には、このレコードをタスクに変換してください。",
+    "no_comments_body": "議論、担当の割り当て、エージェントへの作業依頼には、このレコードを課題に変換してください。日付リマインダーは日付列の設定で有効にできます。",
     "operators": {
       "exact": "等しい",
       "contains": "含む",
@@ -1534,7 +1534,15 @@
     "move_row_hint": "ドラッグ、または Alt + 上下キーで移動",
     "manual_sort_hint": "手動の並び順に切り替えると行を移動できます",
     "create_option": "「{{name}}」を作成",
-    "delete_view_named": "ビュー {{name}} を削除"
+    "delete_view_named": "ビュー {{name}} を削除",
+    "sum": "合計",
+    "sum_hint": "未読み込みのページを含むすべての一致レコード",
+    "sum_failed": "集計失敗",
+    "date_reminder": "日付リマインダー",
+    "reminder_audience": "予定時刻に、このテーブルを閲覧できる全メンバーの Multica 受信箱へ通知します。新しい設定は今後の通知に適用されます。",
+    "reminder_days": "何日前（0 = 当日）",
+    "reminder_time": "通知時刻",
+    "reminder_zone": "タイムゾーン（IANA）"
   },
   "cortex_bulk": {
     "settings": "テーブル設定",

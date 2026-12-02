@@ -2631,7 +2631,7 @@
     "close": "Close",
     "created_ago": "Created {{time}}",
     "no_comments_title": "Records have no comments",
-    "no_comments_body": "A record is plain data: it has no inbox notifications and agents cannot be @mentioned on it. To discuss, assign or hand work to an agent, convert it to an issue.",
+    "no_comments_body": "Чтобы обсуждать, назначать или передавать работу агенту, преобразуйте запись в задачу. Напоминания о датах настраиваются в параметрах столбца даты.",
     "operators": {
       "exact": "is",
       "contains": "contains",
@@ -2695,7 +2695,15 @@
     "move_row_hint": "Перетащите или нажмите Alt + Вверх/Вниз",
     "manual_sort_hint": "Для перемещения строк выберите ручной порядок",
     "create_option": "Создать «{{name}}»",
-    "delete_view_named": "Удалить представление {{name}}"
+    "delete_view_named": "Удалить представление {{name}}",
+    "sum": "Сумма",
+    "sum_hint": "Все совпавшие записи, включая незагруженные страницы",
+    "sum_failed": "Ошибка",
+    "date_reminder": "Напоминания о датах",
+    "reminder_audience": "Уведомлять в Multica всех участников с доступом к таблице. Новые настройки действуют для будущих напоминаний.",
+    "reminder_days": "За сколько дней (0 = в этот день)",
+    "reminder_time": "Время напоминания",
+    "reminder_zone": "Часовой пояс (IANA)"
   },
   "cortex_bulk": {
     "settings": "Table settings",

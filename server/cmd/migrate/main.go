@@ -156,6 +156,7 @@ var concurrentIndexCleanups = map[string]string{
 	"566_document_publication_index":                            "document_publication_version_idx",
 	"569_collection_field_id_index":                             "collection_field_id_idx",
 	"565_document_tree_index":                                   "issue_document_tree_idx",
+	"683_collection_reminder_delivery_idx":                      "idx_collection_reminder_delivery",
 	"676_chat_wakeup_due_idx":                                   "idx_chat_wakeup_due",
 	"677_chat_wakeup_session_idx":                               "idx_chat_wakeup_session",
 	"678_chat_wakeup_requester_idx":                             "idx_chat_wakeup_requester",

@@ -89,6 +89,14 @@ describe("field entry points", () => {
     ...overrides,
   });
 
+  it("uses full server summaries in an aligned numeric footer", async () => {
+    api.listCollectionRecords.mockImplementation(async (_id, query) => ({ records: [], total: 105, groups: [], next_cursor: null, ...(query.aggregate ? { sums: { amount: "12.915" } } : {}) }));
+    const field: CollectionField = { id: "amount", name: "Amount", type: "number", position: 0, config: { options: [], number_format: { style: "currency", currency: "USD", decimal_places: 2 } } };
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[field]} query={{ search: "Match" }} commands={commands} actions={actions()} selectedRecordId={null} />);
+    await waitFor(() => expect(screen.getByText("Sum $12.92")).toBeVisible());
+    expect(api.listCollectionRecords).toHaveBeenCalledWith("c-1", { search: "Match", parent_id: undefined, aggregate: true }, null, expect.anything(), "ws-1");
+  });
+
   it("opens every descendant and page by default and still allows collapsing a branch", async () => {
     const record = (id: string, title: string, child_count = 0) => ({ id, title, child_count, workspace_id: "ws-1", collection_id: "c-1", fields: {}, links: {}, revision: 1, created_at: "" });
     api.listCollectionRecords.mockImplementation(async (_id, query, cursor) => ({

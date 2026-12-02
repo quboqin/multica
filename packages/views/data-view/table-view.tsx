@@ -26,6 +26,7 @@ import {
   type Row,
   type TableMeta,
 } from "@tanstack/react-table";
+import { getCellStyle } from "@multica/ui/lib/data-table";
 import { DataTable, type DataTableRowProps } from "@multica/ui/components/ui/data-table";
 import {
   dataSourceIdentityKey,
@@ -48,6 +49,7 @@ export interface DataViewTableProps<DataRow>
   onRowClick?: (row: Row<DataRow>, event: React.MouseEvent) => void;
   getRowProps?: (row: Row<DataRow>) => DataTableRowProps | undefined;
   renderRow?: (row: Row<DataRow>, columnCount: number) => React.ReactNode;
+  footer?: (columnId: string) => React.ReactNode;
   className?: string;
 }
 
@@ -79,6 +81,7 @@ function TableInstance<DataRow>({
   onRowClick,
   getRowProps,
   renderRow,
+  footer,
   className,
 }: DataViewTableProps<DataRow>) {
   const table = useReactTable({
@@ -131,6 +134,23 @@ function TableInstance<DataRow>({
         <DataTable
           data-source-identity={dataSourceIdentityKey(sourceIdentity)}
           table={table}
+          footer={footer && (
+            <tfoot className="sticky bottom-0 z-10 bg-background text-caption text-muted-foreground">
+              <tr>
+                {table.getVisibleLeafColumns().map((column) => (
+                  <td
+                    key={column.id}
+                    className={`overflow-hidden border-t px-4 py-2 text-right ${column.getIsPinned() ? "bg-background" : ""}`}
+                    style={getCellStyle(column, {
+                      hasExplicitSize: Object.prototype.hasOwnProperty.call(columnSizing, column.id),
+                    })}
+                  >
+                    {footer(column.id)}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
           virtualizeRows
           emptyMessage={emptyMessage}
           onRowClick={onRowClick}

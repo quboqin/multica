@@ -1478,7 +1478,7 @@
     "close": "关闭",
     "created_ago": "{{time}}创建",
     "no_comments_title": "这一行没有评论区",
-    "no_comments_body": "record 是纯数据：不承载讨论、不进收件箱，智能体不能被 @ 到某一行。需要讨论、指派或交给智能体处理时，请把这一行转为任务。",
+    "no_comments_body": "如需讨论、分派或交给智能体处理，可将记录转为任务。日期提醒可在日期字段设置中启用。",
     "operators": {
       "exact": "等于",
       "contains": "包含",
@@ -1534,7 +1534,15 @@
     "move_row_hint": "拖动排序；按 Alt + 上下方向键移动",
     "manual_sort_hint": "切换到手动排序后可移动行",
     "create_option": "创建 \"{{name}}\"",
-    "delete_view_named": "删除视图 {{name}}"
+    "delete_view_named": "删除视图 {{name}}",
+    "sum": "求和",
+    "sum_hint": "统计所有匹配记录，包含尚未加载的页面",
+    "sum_failed": "统计失败",
+    "date_reminder": "日期提醒",
+    "reminder_audience": "到点提醒所有当前有权查看表格的成员，通知发送至 Multica 收件箱。新设置仅影响之后的提醒。",
+    "reminder_days": "提前天数（0 为当天）",
+    "reminder_time": "提醒时间",
+    "reminder_zone": "时区（IANA）"
   },
   "cortex_bulk": {
     "settings": "表格设置",

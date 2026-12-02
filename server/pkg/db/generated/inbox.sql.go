@@ -41,6 +41,7 @@ WITH newest_groups AS (
       AND i.recipient_id = $2
       AND i.archived = false
       AND NOT EXISTS (SELECT 1 FROM issue d WHERE d.id=i.issue_id AND d.kind='doc' AND NOT document_can_read(d.id,i.recipient_id))
+AND (i.type <> 'collection_date_reminder' OR EXISTS (SELECT 1 FROM collection c WHERE c.workspace_id=i.workspace_id AND c.id::text=i.details->>'collection_id' AND c.archived_at IS NULL AND collection_can_read(c.id,i.recipient_id)))
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
     ORDER BY COALESCE(i.issue_id, i.id), i.created_at DESC, i.id DESC
 ), read_groups AS (
@@ -211,6 +212,7 @@ WHERE i.workspace_id = $1
         AND hidden_issue.project_id = ANY($4::uuid[])
   ))
   AND NOT EXISTS (SELECT 1 FROM issue d WHERE d.id=i.issue_id AND d.kind='doc' AND NOT document_can_read(d.id,i.recipient_id))
+AND (i.type <> 'collection_date_reminder' OR EXISTS (SELECT 1 FROM collection c WHERE c.workspace_id=i.workspace_id AND c.id::text=i.details->>'collection_id' AND c.archived_at IS NULL AND collection_can_read(c.id,i.recipient_id)))
 `
 
 type CountUnreadInboxParams struct {
@@ -243,6 +245,7 @@ FROM (
       AND i.recipient_id = $1
       AND i.archived = false
       AND NOT EXISTS (SELECT 1 FROM issue d WHERE d.id=i.issue_id AND d.kind='doc' AND NOT document_can_read(d.id,i.recipient_id))
+AND (i.type <> 'collection_date_reminder' OR EXISTS (SELECT 1 FROM collection c WHERE c.workspace_id=i.workspace_id AND c.id::text=i.details->>'collection_id' AND c.archived_at IS NULL AND collection_can_read(c.id,i.recipient_id)))
       -- MUL-9333: a snoozed issue does not count until it comes back.
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
       -- MUL-8472: issues in private projects the recipient is not a member
@@ -432,7 +435,8 @@ func (q *Queries) DeleteInboxGroup(ctx context.Context, arg DeleteInboxGroupPara
 
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
 SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at FROM inbox_item i
-WHERE NOT EXISTS (SELECT 1 FROM issue d WHERE d.id=i.issue_id AND d.kind='doc' AND NOT document_can_read(d.id,i.recipient_id)) AND i.id = $1 AND i.workspace_id = $2
+WHERE NOT EXISTS (SELECT 1 FROM issue d WHERE d.id=i.issue_id AND d.kind='doc' AND NOT document_can_read(d.id,i.recipient_id))
+AND (i.type <> 'collection_date_reminder' OR EXISTS (SELECT 1 FROM collection c WHERE c.workspace_id=i.workspace_id AND c.id::text=i.details->>'collection_id' AND c.archived_at IS NULL AND collection_can_read(c.id,i.recipient_id))) AND i.id = $1 AND i.workspace_id = $2
 `
 
 type GetInboxItemInWorkspaceParams struct {
@@ -478,6 +482,7 @@ WITH eligible_archived AS MATERIALIZED (
       AND i.recipient_id = $3
       AND i.archived = true
       AND NOT EXISTS (SELECT 1 FROM issue d WHERE d.id=i.issue_id AND d.kind='doc' AND NOT document_can_read(d.id,i.recipient_id))
+AND (i.type <> 'collection_date_reminder' OR EXISTS (SELECT 1 FROM collection c WHERE c.workspace_id=i.workspace_id AND c.id::text=i.details->>'collection_id' AND c.archived_at IS NULL AND collection_can_read(c.id,i.recipient_id)))
       -- MUL-8472: private projects the caller cannot see.
       AND ($4::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
           SELECT 1 FROM issue hidden_issue
@@ -656,6 +661,7 @@ FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
 AND NOT EXISTS (SELECT 1 FROM issue d WHERE d.id=i.issue_id AND d.kind='doc' AND NOT document_can_read(d.id,i.recipient_id))
+AND (i.type <> 'collection_date_reminder' OR EXISTS (SELECT 1 FROM collection c WHERE c.workspace_id=i.workspace_id AND c.id::text=i.details->>'collection_id' AND c.archived_at IS NULL AND collection_can_read(c.id,i.recipient_id)))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.

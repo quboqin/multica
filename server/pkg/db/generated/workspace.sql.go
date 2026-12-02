@@ -145,6 +145,9 @@ cleared_document_publications AS (
 cleared_record_links AS (
     DELETE FROM record_link WHERE workspace_id = $1
 ),
+cleared_collection_reminders AS (
+ DELETE FROM collection_reminder_delivery WHERE workspace_id = $1
+),
 cleared_collection_records AS (
     DELETE FROM record WHERE workspace_id = $1
 ),

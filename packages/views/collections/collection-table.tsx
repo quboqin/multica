@@ -1,6 +1,6 @@
 "use client";
 
-import { collectionFieldType } from "@multica/core/collections";
+import { collectionFieldType, formatCollectionNumber } from "@multica/core/collections";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -35,7 +35,7 @@ import {
 } from "@multica/ui/components/ui/context-menu";
 import { cn } from "@multica/ui/lib/utils";
 import { DataViewColumnHeader, DataViewTable, useFrozenRows } from "../data-view";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { CollectionFieldEditor } from "./collection-cell";
 import { CollectionFieldMenu, CollectionTitleMenu } from "./collection-field-menu";
 import { FieldTypeIcon, fieldIsSortable, fieldIsFilterable, isRelation } from "./collection-fields";
@@ -101,10 +101,16 @@ export function CollectionTable({
 }) {
   const wsId = useWorkspaceId();
   const { t } = useT("issues");
+  const locale = useLocale();
   const hierarchical = collectionHasHierarchy(query);
   const pages = useInfiniteQuery(
     collectionRecordsOptions(wsId, collectionId, hierarchical ? { ...query, parent_id: "root" } : query),
   );
+  // A flat aggregate query includes descendants even before they are loaded.
+  const sums = useInfiniteQuery({
+    ...collectionRecordsOptions(wsId, collectionId, { ...query, parent_id: undefined, aggregate: true }),
+    enabled: !!wsId && !!collectionId && fields.some((field) => field.type === "number"),
+  });
   const [editing, setEditing] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [newChild, setNewChild] = useState<{ source: string; record: CollectionRecord } | null>(null);
@@ -402,6 +408,15 @@ export function CollectionTable({
           <Button variant="ghost" size="xs" disabled={editing !== null} onClick={hierarchy.collapseAll}>{t(($) => $.cortex_table.collapse_all)}</Button>
         </div>}
         <DataViewTable
+          footer={fields.some((field) => field.type === "number") ? (id) => {
+            const field = fields.find((item) => item.id === id);
+            if (field?.type !== "number") return null;
+            const value = sums.data?.pages[0]?.sums?.[id];
+            const total = sums.isError ? t(($) => $.cortex_table.sum_failed)
+              : value === undefined ? (sums.isLoading ? "…" : "—")
+              : formatCollectionNumber(Number(value), field.config.number_format, locale);
+            return <span title={t(($) => $.cortex_table.sum_hint)}>{t(($) => $.cortex_table.sum)} {total}</span>;
+          } : undefined}
           sourceIdentity={identity}
           rows={rows}
           rowId={(row) => row.id}
