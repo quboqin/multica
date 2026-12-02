@@ -38,6 +38,12 @@ export type CollectionFormulaConfig = z.infer<typeof FormulaConfigSchema>;
 const FormulaScalarSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 export const FormulaResultSchema = z.union([FormulaScalarSchema, z.array(FormulaScalarSchema).max(2500)]);
 
+export const CollectionNumberFormatSchema = z.discriminatedUnion("style", [
+  z.object({ style: z.literal("decimal"), decimal_places: z.number().int().min(0).max(10) }),
+  z.object({ style: z.literal("currency"), currency: z.string().regex(/^[A-Z]{3}$/), decimal_places: z.literal(2).default(2) }),
+]);
+export type CollectionNumberFormat = z.infer<typeof CollectionNumberFormatSchema>;
+
 export const CollectionFieldSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -53,6 +59,7 @@ export const CollectionFieldSchema = z.object({
           }),
         )
         .default([]),
+      number_format: CollectionNumberFormatSchema.optional().catch(undefined),
       formula: FormulaConfigSchema.optional().catch(undefined),
       /** Set on relation fields only. */
       relation: RelationTargetSchema.optional().catch(undefined),
@@ -161,8 +168,9 @@ export interface CollectionFieldInput {
   name: string;
   type: string;
   config?:
-    | { formula: CollectionFormulaConfig }
+    | { formula: CollectionFormulaConfig; number_format?: CollectionNumberFormat | null }
     | { options: { name: string; color: string }[] }
+    | { number_format: CollectionNumberFormat | null }
     /** Relation fields name their target once; it cannot change later. */
     | {
         relation:
@@ -175,7 +183,8 @@ export interface CollectionFieldPatch {
   type?: string;
   config?:
     | { options: { id?: string; name: string; color: string }[] }
-    | { formula: CollectionFormulaConfig };
+    | { number_format: CollectionNumberFormat | null }
+    | { formula: CollectionFormulaConfig; number_format?: CollectionNumberFormat | null };
   position?: number;
   archived?: boolean;
 }

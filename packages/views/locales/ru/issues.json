@@ -2525,6 +2525,11 @@
     "summary_filters_many": "{{count}} filters"
   },
   "cortex_table": {
+    "type_currency": "Валюта",
+    "currency_code": "Валюта",
+    "decimal_places": "Знаков после запятой",
+    "decimal_auto": "Автоматически",
+    "number_format_help": "Меняется только отображение. Вычисления сохраняют исходную точность.",
     "type_email": "Email",
     "add_child": "Add child row",
     "add_child_to": "Add child row to {{title}}",

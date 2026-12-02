@@ -29,3 +29,11 @@ it("renders related numeric and boolean formula results without dropping zero or
   />);
   expect(screen.getByText("0, false, Contact")).toHaveAttribute("title", "0, false, Contact");
 });
+
+it.each(["number", "formula"])("renders %s with its configured numeric format", (type) => {
+  renderWithI18n(<RecordValue
+    record={{ id: "r", workspace_id: "w", collection_id: "c", title: "Row", fields: { amount: 1234.56789 }, links: {}, revision: 1, created_at: "" }}
+    field={{ id: "amount", name: "Amount", type, config: { options: [], number_format: { style: "decimal", decimal_places: 3 } }, position: 0 }}
+  />);
+  expect(screen.getByText("1234.568")).toBeInTheDocument();
+});

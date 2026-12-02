@@ -348,3 +348,40 @@ describe("reverse relation creation", () => {
     });
   });
 });
+
+
+describe("numeric presentation settings", () => {
+  it("creates currency as a numeric field with a fixed two-place format", async () => {
+    const user = userEvent.setup(); const commands = commandsWith();
+    renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "new" }} fieldCount={0} commands={commands} onOpenChange={vi.fn()} />);
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Amount");
+    await user.click(screen.getByRole("combobox", { name: "Field type" }));
+    await user.click(await screen.findByRole("option", { name: "Currency" }));
+    expect(screen.getByRole("combobox", { name: "Decimal places" })).toBeDisabled();
+    await user.click(screen.getByRole("combobox", { name: "Currency" }));
+    await user.click(await screen.findByRole("option", { name: "USD" }));
+    await user.click(screen.getByRole("button", { name: "Create field" }));
+    expect(commands.createField.mutateAsync).toHaveBeenCalledWith({ name: "Amount", type: "number", config: { number_format: { style: "currency", currency: "USD", decimal_places: 2 } } });
+  });
+  it("saves formula precision with its expression and bindings", async () => {
+    const user = userEvent.setup(); const commands = commandsWith();
+    renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "new", type: "formula" }} fieldCount={0} commands={commands} onOpenChange={vi.fn()} />);
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Ratio");
+    await user.type(screen.getByLabelText("Expression"), "1/3");
+    await user.click(screen.getByRole("combobox", { name: "Decimal places" }));
+    await user.click(await screen.findByRole("option", { name: /^4$/ }));
+    await user.click(screen.getByRole("button", { name: "Create field" }));
+    expect(commands.createField.mutateAsync).toHaveBeenCalledWith({ name: "Ratio", type: "formula", config: { formula: { expression: "1/3" }, number_format: { style: "decimal", decimal_places: 4 } } });
+  });
+  it("clears numeric formatting without changing the field type", async () => {
+    const user = userEvent.setup(); const commands = commandsWith();
+    const field: CollectionField = { id: "n", name: "Amount", type: "number", position: 0, config: { options: [], number_format: { style: "currency", currency: "USD", decimal_places: 2 } } };
+    renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "field", field }} fieldCount={1} commands={commands} onOpenChange={vi.fn()} />);
+    await user.click(screen.getByRole("combobox", { name: "Field type" }));
+    await user.click(await screen.findByRole("option", { name: "Number" }));
+    await user.click(screen.getByRole("combobox", { name: "Decimal places" }));
+    await user.click(await screen.findByRole("option", { name: "Automatic" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(commands.updateField.mutateAsync).toHaveBeenCalledWith({ fieldId: "n", patch: { config: { number_format: null } } });
+  });
+});

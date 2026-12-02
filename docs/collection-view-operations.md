@@ -25,3 +25,11 @@ Adding or removing a link from either field updates both cells atomically, inclu
 Both fields support formulas, filters, grouping and backlinks like other relation fields. Archiving either field hides that column without removing its pairing or values; edits through the visible side continue to synchronize the archived side. Trashed records retain missing-target links until restored or unlinked. Renaming either field does not break the pair.
 
 API: `POST /api/collections/:id/fields` accepts `reverse_relation: { "name": "Orders" }` with the usual record relation config. The response includes `config.relation.reciprocal_field_id`. Omit `reverse_relation` for the existing one-way contract; reciprocal IDs are server-assigned.
+
+## Currency and decimal places
+
+Choose **Currency** when creating or editing a numeric field, then choose its currency code. Currency always displays two decimal places, including currencies such as JPY. **Number** and **Formula** offer **Automatic** or 0–10 decimal places. These controls affect presentation only: stored values, formulas, filters, sorting, CSV data and grouping keys retain their original precision. Numeric formula results and numbers inside lookup lists follow the selected precision; text, booleans, blanks and formula errors keep their existing display.
+
+Currency uses the existing numeric field type with `config.number_format: {"style":"currency","currency":"USD","decimal_places":2}`. Fixed numeric precision uses `{"style":"decimal","decimal_places":3}`. Omit the format for automatic precision; on a number-field update, `number_format:null` clears it. Formula updates include their existing expression/bindings with the desired number format. No schema migration or stored-value rewrite is required.
+
+The Help menu's desktop download and change log point to `quboqin/multica` GitHub Releases. **What's new** lists this fork's features; its per-version links and Desktop update notifications open the matching release tag. Onboarding and runtime download buttons use the same fork download destination. Documentation and community attribution links retain their existing destinations.

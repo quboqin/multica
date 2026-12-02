@@ -447,3 +447,15 @@ export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: Environment
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
 export const SNOOZE_HERO: WhatsNewHero = { ground: "brand", Art: SnoozeArt };
 export const VOICE_HERO: WhatsNewHero = { ground: "orange", Art: VoiceArt };
+
+function CollectionNumbersArt() {
+  const { t } = useT("issues");
+  return <Surface className="top-5 left-8 w-72 rotate-[-3deg]">
+    <div className="grid grid-cols-2 border-b border-border bg-muted px-4 py-3 text-label font-medium">
+      <span>{t(($) => $.cortex_table.type_currency)}</span><span>{t(($) => $.cortex_formula.type)}</span>
+    </div>
+    {[ ["1,234.50", "3.142"], ["98.00", "2.718"], ["0.50", "1.414"] ].map(([currency, result]) => <div key={currency} className="grid grid-cols-2 border-b border-border px-4 py-3 text-label tabular-nums"><span>{currency}</span><span>{result}</span></div>)}
+  </Surface>;
+}
+
+export const COLLECTIONS_HERO: WhatsNewHero = { ground: "ice", Art: CollectionNumbersArt };

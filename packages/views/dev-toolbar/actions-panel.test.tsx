@@ -128,15 +128,16 @@ describe("ActionsPanel", () => {
   it("searches every group, and runs the highlighted match on Enter", () => {
     const onClose = vi.fn();
     wrap(<ActionsPanel wsId="ws-1" onClose={onClose} />);
-    fireEvent.change(search(), { target: { value: "seen 0.8.2" } });
+    const seenVersion = previous!.version;
+    fireEvent.change(search(), { target: { value: `seen ${seenVersion}` } });
     const results = within(screen.getByLabelText("Matching actions"));
     expect(results.getAllByRole("button", { name: /^Run / }).map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Run Set seen version → 0.8.2",
+      `Run Set seen version → ${seenVersion}`,
     ]);
     fireEvent.keyDown(search(), { key: "Enter" });
-    expect(stores.auth.getState().user?.whats_new_seen_version).toBe("0.8.2");
+    expect(stores.auth.getState().user?.whats_new_seen_version).toBe(seenVersion);
     expect(onClose).toHaveBeenCalled();
-    expect(useDevActionsStore.getState().recent).toEqual(["whats-new-deck/seen-version=0.8.2"]);
+    expect(useDevActionsStore.getState().recent).toEqual([`whats-new-deck/seen-version=${seenVersion}`]);
   });
 
   it("moves the highlight with the arrow keys", () => {

@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "exports": {
+    "./release-links": "./release-links.ts",
     ".": "./index.ts",
     "./data-source": "./data-source/index.ts",
     "./issues/table-fields": "./issues/table-fields.ts",

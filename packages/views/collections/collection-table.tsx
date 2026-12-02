@@ -1,5 +1,7 @@
 "use client";
 
+import { collectionFieldType } from "@multica/core/collections";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { ColumnDef, ColumnSizingState } from "@tanstack/react-table";
@@ -289,7 +291,7 @@ export function CollectionTable({
             reorderable={actions.canManage}
             fillCell
             label={field.name}
-            icon={<FieldTypeIcon type={field.type} />}
+            icon={<FieldTypeIcon type={collectionFieldType(field)} />}
             sortField={fieldIsSortable(field) ? field.id : undefined}
             sortBy={actions.sortBy}
             sortDirection={actions.sortDir}

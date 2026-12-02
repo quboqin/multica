@@ -1,5 +1,6 @@
 "use client";
 
+import { releaseNotesUrl } from "@multica/core/release-links";
 import { ArrowUpRight, X } from "@multica/ui/icons";
 import { useConfigStore } from "@multica/core/config";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -14,7 +15,7 @@ export function versionLabel(version: string) {
 }
 
 function releaseAnchor(version: string) {
-  return `${CHANGELOG_URL}#release-${version.replace(/\./g, "-")}`;
+  return releaseNotesUrl(version);
 }
 
 export function formatReleaseDate(date: string, language: string) {

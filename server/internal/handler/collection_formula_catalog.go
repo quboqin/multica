@@ -115,9 +115,13 @@ func (c *collectionFormulaCatalog) validate(collectionID, fieldID string, cfg *P
 	if len(cfg.Options) > 0 || cfg.Relation != nil {
 		return nil, fmt.Errorf("formula fields cannot have options or relation targets")
 	}
+	numeric, err := fields.ValidateNumberFormat(fields.TypeFormula, cfg.NumberFormat)
+	if err != nil {
+		return nil, err
+	}
 	table := c.tables[collectionID]
 	next := &formula.Config{Expression: strings.TrimSpace(cfg.Formula.Expression), Bindings: map[string]string{}, Lookups: map[string]formula.Lookup{}}
-	_, err := formula.Compile(next.Expression, func(path []string) (string, error) {
+	_, err = formula.Compile(next.Expression, func(path []string) (string, error) {
 		if len(path) == 1 {
 			id, err := formulaField(table, path[0], cfg.Formula.Bindings[path[0]], false)
 			if err == nil {
@@ -200,7 +204,7 @@ func (c *collectionFormulaCatalog) validate(collectionID, fieldID string, cfg *P
 	if err = visit(table, fieldID, next, 0); err != nil {
 		return nil, err
 	}
-	return json.Marshal(PropertyConfig{Formula: next})
+	return json.Marshal(PropertyConfig{Formula: next, NumberFormat: numeric})
 }
 
 func formulaLabel(table *formulaTable, id string) string {

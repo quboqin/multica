@@ -1,5 +1,6 @@
 "use client";
 
+import { DESKTOP_DOWNLOAD_URL } from "@multica/core/release-links";
 import {
   useCallback,
   useEffect,
@@ -416,7 +417,7 @@ export function RuntimesPage({
       description: t(($) => $.page.rows.this_computer_hint),
       action: (
         <a
-          href="/download"
+          href={DESKTOP_DOWNLOAD_URL}
           target="_blank"
           rel="noreferrer"
           className={buttonVariants({ variant: "outline", size: "xs" })}
@@ -623,7 +624,7 @@ function AddRuntimeMenu({
               icon={<Laptop className="size-4 text-muted-foreground" />}
               title={t(($) => $.page.add_menu.this_computer)}
               description={t(($) => $.page.add_menu.this_computer_download)}
-              render={<a href="/download" target="_blank" rel="noreferrer" />}
+              render={<a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" />}
             />
           )}
           <AddMenuItem
