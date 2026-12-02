@@ -1376,6 +1376,11 @@
     "no_versions": "暂无历史版本"
   },
   "cortex_table": {
+    "type_currency": "货币",
+    "currency_code": "币种",
+    "decimal_places": "小数位数",
+    "decimal_auto": "自动",
+    "number_format_help": "仅改变显示，计算保留原始精度。",
     "type_email": "邮箱",
     "add_child": "添加子行",
     "add_child_to": "为 {{title}} 添加子行",

@@ -1,5 +1,6 @@
 "use client";
 
+import { DESKTOP_DOWNLOAD_URL } from "@multica/core/release-links";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Download, Loader2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -51,11 +52,7 @@ import { useT } from "../../i18n";
 
 type DialogState = "cli" | null;
 
-// Single canonical download destination — the /download page owns
-// OS + arch detection, the All-Platforms matrix, release-note links,
-// and the CLI / Cloud alternates. Kept in sync with landing-hero.tsx
-// and landing footer nav, both of which target the same path.
-const DOWNLOAD_PAGE_URL = "/download";
+
 
 export function StepPlatformFork({
   wsId,
@@ -87,7 +84,7 @@ export function StepPlatformFork({
     // and the copy it used to flip to ("Opened in a new tab.") was a claim we
     // had no way to stand behind. The card states the intent up front
     // instead, which is true either way.
-    window.open(DOWNLOAD_PAGE_URL, "_blank", "noopener,noreferrer");
+    window.open(DESKTOP_DOWNLOAD_URL, "_blank", "noopener,noreferrer");
   };
 
   const handleOpenCli = () => {

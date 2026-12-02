@@ -226,7 +226,7 @@ describe("RuntimesPage", () => {
     });
     expect(within(intro).getByRole("link", { name: /Download desktop/ })).toHaveAttribute(
       "href",
-      "/download",
+      "https://github.com/quboqin/multica/releases/latest",
     );
     expect(screen.queryByText("Machines")).not.toBeInTheDocument();
     expect(within(intro).getAllByRole("button", { name: /^Go to slide/ })).toHaveLength(2);

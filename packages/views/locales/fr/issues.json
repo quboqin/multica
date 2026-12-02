@@ -1437,6 +1437,11 @@
     "no_versions": "Aucune version enregistrée"
   },
   "cortex_table": {
+    "type_currency": "Devise",
+    "currency_code": "Devise",
+    "decimal_places": "Décimales",
+    "decimal_auto": "Automatique",
+    "number_format_help": "Modifie uniquement l’affichage. Les calculs conservent leur précision.",
     "type_email": "E-mail",
     "add_child": "Ajouter une sous-ligne",
     "add_child_to": "Ajouter une sous-ligne à {{title}}",

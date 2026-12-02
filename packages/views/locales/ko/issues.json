@@ -1376,6 +1376,11 @@
     "no_versions": "저장된 버전 없음"
   },
   "cortex_table": {
+    "type_currency": "통화",
+    "currency_code": "통화",
+    "decimal_places": "소수 자릿수",
+    "decimal_auto": "자동",
+    "number_format_help": "표시만 변경합니다. 계산은 원래 정밀도를 유지합니다.",
     "type_email": "이메일",
     "add_child": "하위 행 추가",
     "add_child_to": "{{title}}에 하위 행 추가",

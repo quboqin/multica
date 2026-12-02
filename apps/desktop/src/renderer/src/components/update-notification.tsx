@@ -1,3 +1,4 @@
+import { releaseNotesUrl } from "@multica/core/release-links";
 import { useEffect, useState } from "react";
 import { RefreshCw, X } from "@multica/ui/icons";
 
@@ -8,9 +9,6 @@ type UpdateState =
   | { status: "idle" }
   | { status: "ready"; version: string };
 
-function changelogUrl(version: string): string {
-  return `https://multica.ai/changelog#release-${version.replace(/\./g, "-")}`;
-}
 
 export function UpdateNotification() {
   const [state, setState] = useState<UpdateState>({ status: "idle" });
@@ -51,7 +49,7 @@ export function UpdateNotification() {
             <button
               type="button"
               onClick={() =>
-                window.desktopAPI.openExternal(changelogUrl(state.version))
+                window.desktopAPI.openExternal(releaseNotesUrl(state.version))
               }
               className="inline-flex items-center rounded-md border border-border bg-background px-3 py-1.5 text-caption font-medium text-foreground hover:bg-accent transition-colors"
             >

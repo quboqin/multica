@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { GripVertical, ListTodo, Plus, Table2, X } from "@multica/ui/icons";
+import { collectionFieldType, type CollectionNumberFormat } from "@multica/core/collections";
 import type {
   CollectionField,
   CollectionFieldInput,
@@ -144,12 +145,17 @@ function FieldForm({
   const field = target.kind === "field" ? target.field : null;
   const isTitle = target.kind === "title";
   const initialType =
-    field?.type ?? (target.kind === "new" ? (target.type ?? "text") : "text");
+    (field ? collectionFieldType(field) : undefined) ?? (target.kind === "new" ? (target.type ?? "text") : "text");
   const [name, setName] = useState(
     field?.name ??
       (target.kind === "title" ? target.name || target.defaultName : ""),
   );
   const [type, setType] = useState(initialType);
+  const [decimalPlaces, setDecimalPlaces] = useState<string>(field?.config.number_format?.decimal_places?.toString() ?? "auto");
+  const [currency, setCurrency] = useState(field?.config.number_format?.style === "currency" ? field.config.number_format.currency : "CNY");
+  const storedType = type === "currency" ? "number" : type;
+  const currencies = [...new Set(["CNY", "USD", "HKD", "EUR", "GBP", "JPY", "SGD", "MYR", "IDR", "AUD", "CAD", "TWD", currency])];
+
   const [options, setOptions] = useState<OptionDraft[]>(() =>
     field
       ? field.config.options.map((option, index) => ({
@@ -185,7 +191,9 @@ function FieldForm({
   const typeChoices = isTitle
     ? ["text"]
     : field
-      ? [field.type, ...safeFieldConversions(field.type)]
+      ? field.type === "number"
+        ? ["number", "currency", ...safeFieldConversions(field.type)]
+        : [field.type, ...safeFieldConversions(field.type)]
       : [...COLLECTION_FIELD_TYPES];
   const showOptions = fieldHasOptions(type);
   const showLinkTo = type === RELATION_TYPE;
@@ -255,9 +263,14 @@ function FieldForm({
   const submit = async () => {
     if (!canSubmit) return;
     setError(null);
+    const numberFormat: CollectionNumberFormat | undefined = type === "currency"
+      ? { style: "currency", currency, decimal_places: 2 }
+      : (type === "number" || type === "formula") && decimalPlaces !== "auto"
+        ? { style: "decimal", decimal_places: Number(decimalPlaces) } : undefined;
     const config =
       type === "formula"
         ? {
+            ...(numberFormat ? { number_format: numberFormat } : {}),
             formula: {
               expression: expression.trim(),
               ...(field?.config.formula?.bindings
@@ -274,7 +287,9 @@ function FieldForm({
                 color: option.color,
               })),
             }
-          : undefined;
+          : storedType === "number" && (numberFormat || field?.config.number_format)
+            ? { number_format: numberFormat ?? null }
+            : undefined;
     const relation: CollectionFieldInput["config"] = showLinkTo
       ? {
           relation:
@@ -294,14 +309,14 @@ function FieldForm({
           fieldId: field.id,
           patch: {
             ...(name.trim() !== field.name ? { name: name.trim() } : {}),
-            ...(type !== field.type ? { type } : {}),
+            ...(storedType !== field.type ? { type: storedType } : {}),
             ...(config ? { config } : {}),
           },
         });
       } else {
         await commands.createField.mutateAsync({
           name: name.trim(),
-          type,
+          type: storedType,
           ...(config ? { config } : {}),
           ...(relation ? { config: relation } : {}),
           ...(createReverse ? { reverse_relation: { name: reverseName.trim() } } : {}),
@@ -392,6 +407,48 @@ function FieldForm({
           </p>
         )}
       </div>
+      {(storedType === "number" || type === "formula") && (
+        <div className="space-y-2">
+          {type === "currency" && (
+            <>
+              <Label>{t(($) => $.cortex_table.currency_code)}</Label>
+              <Select
+                value={currency}
+                onValueChange={(value) => value && setCurrency(value)}
+                items={currencies.map((value) => ({ value, label: value }))}
+              >
+                <SelectTrigger aria-label={t(($) => $.cortex_table.currency_code)} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {currencies.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </>
+          )}
+          <Label>{t(($) => $.cortex_table.decimal_places)}</Label>
+          <Select
+            value={type === "currency" ? "2" : decimalPlaces}
+            disabled={type === "currency"}
+            onValueChange={(value) => value && setDecimalPlaces(value)}
+            items={[
+              { value: "auto", label: t(($) => $.cortex_table.decimal_auto) },
+              ...Array.from({ length: 11 }, (_, index) => ({ value: String(index), label: String(index) })),
+            ]}
+          >
+            <SelectTrigger aria-label={t(($) => $.cortex_table.decimal_places)} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="auto">{t(($) => $.cortex_table.decimal_auto)}</SelectItem>
+              {Array.from({ length: 11 }, (_, index) => <SelectItem key={index} value={String(index)}>{index}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <p className="text-caption text-muted-foreground">
+            {t(($) => $.cortex_table.number_format_help)}
+          </p>
+        </div>
+      )}
       {type === "formula" && (
         <div className="space-y-2">
           <Label htmlFor="collection-formula">

@@ -1,5 +1,7 @@
 "use client";
 
+import { collectionFieldType } from "@multica/core/collections";
+
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -175,7 +177,7 @@ export function CollectionRecordPanel({
                 {valueFields.map((field) => (
                   <div key={field.id} className="contents">
                     <dt className="flex min-w-0 items-center gap-2 py-1.5 text-label text-muted-foreground">
-                      <FieldTypeIcon type={field.type} />
+                      <FieldTypeIcon type={collectionFieldType(field)} />
                       <span className="truncate">{field.name}</span>
                     </dt>
                     <dd className="min-w-0 rounded-sm">
@@ -266,7 +268,7 @@ function RelationSection({
   return (
     <section aria-label={field.name} className="space-y-2">
       <h3 className="flex min-w-0 items-center gap-2 text-label text-muted-foreground">
-        <FieldTypeIcon type={field.type} />
+        <FieldTypeIcon type={collectionFieldType(field)} />
         <span className="truncate">{field.name}</span>
       </h3>
       <RelationList

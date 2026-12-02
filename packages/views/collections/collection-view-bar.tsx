@@ -1,5 +1,7 @@
 "use client";
 
+import { collectionFieldType } from "@multica/core/collections";
+
 import { useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpDown as ArrowDownUp,
@@ -216,7 +218,7 @@ function FieldSelect({
         {fields.map((field) => (
           <SelectItem key={field.id} value={field.id}>
             <span className="flex items-center gap-2">
-              <FieldTypeIcon type={field.type} />
+              <FieldTypeIcon type={collectionFieldType(field)} />
               {field.name}
             </span>
           </SelectItem>
@@ -435,7 +437,7 @@ export function GroupPopover({
         </OptionRow>}
         {groupable.map((field) => (
           <OptionRow key={field.id} selected={field.id === groupBy} onClick={() => onChange(field.id)}>
-            <FieldTypeIcon type={field.type} />
+            <FieldTypeIcon type={collectionFieldType(field)} />
             {field.name}
           </OptionRow>
         ))}
@@ -506,7 +508,7 @@ export function SortPopover({
               {sortable.map((field) => (
                 <SelectItem key={field.id} value={field.id}>
                   <span className="flex items-center gap-2">
-                    <FieldTypeIcon type={field.type} />
+                    <FieldTypeIcon type={collectionFieldType(field)} />
                     {field.name}
                   </span>
                 </SelectItem>
@@ -669,12 +671,12 @@ export function DisplayPopover({
                   onClick={() => toggle(field.id)}
                   checkbox
                 >
-                  <FieldTypeIcon type={field.type} />
+                  <FieldTypeIcon type={collectionFieldType(field)} />
                   {field.name}
                 </OptionRow>
               ) : (
                 <span className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-label">
-                  <FieldTypeIcon type={field.type} />
+                  <FieldTypeIcon type={collectionFieldType(field)} />
                   <span className="truncate">{field.name}</span>
                 </span>
               )}

@@ -2333,6 +2333,11 @@
     "no_versions": "No saved versions"
   },
   "cortex_table": {
+    "type_currency": "Moneda",
+    "currency_code": "Moneda",
+    "decimal_places": "Decimales",
+    "decimal_auto": "Automático",
+    "number_format_help": "Solo cambia la visualización. Los cálculos conservan toda la precisión.",
     "type_email": "Email",
     "add_child": "Add child row",
     "add_child_to": "Add child row to {{title}}",

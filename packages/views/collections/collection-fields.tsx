@@ -7,6 +7,7 @@ import {
   CheckCircle2 as CheckSquare,
   CircleDot,
   Hash,
+  Coins,
   Sigma,
   Link2,
   ListChecks,
@@ -42,6 +43,7 @@ export const RELATION_TYPE = "relation";
  */
 export const COLLECTION_FIELD_TYPES: readonly string[] = [
   ...ISSUE_PROPERTY_TYPES,
+  "currency",
   "email",
   RELATION_TYPE,
   "formula",
@@ -50,6 +52,7 @@ export const COLLECTION_FIELD_TYPES: readonly string[] = [
 const TYPE_ICONS: Record<string, IconComponent> = {
   text: Type,
   number: Hash,
+  currency: Coins,
   select: CircleDot,
   multi_select: ListChecks,
   date: Calendar,
@@ -81,6 +84,7 @@ export function FieldTypeIcon({
 /** Field type labels, including types unavailable to task properties. */
 export function FieldTypeLabel({ type }: { type: string }) {
   const { t } = useT("issues");
+  if (type === "currency") return <>{t(($) => $.cortex_table.type_currency)}</>;
   if (type === "email") return <>{t(($) => $.cortex_table.type_email)}</>;
   if (type === "formula") return <>{t(($) => $.cortex_formula.type)}</>;
   if (type === RELATION_TYPE) return <>{t(($) => $.cortex_table.type_relation)}</>;

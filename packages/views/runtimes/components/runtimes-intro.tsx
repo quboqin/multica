@@ -1,5 +1,6 @@
 "use client";
 
+import { DESKTOP_DOWNLOAD_URL } from "@multica/core/release-links";
 import type { ReactNode } from "react";
 import { Check, Cloud, Download, Laptop, Server, SquareTerminal } from "@multica/ui/icons";
 import { buttonVariants } from "@multica/ui/components/ui/button";
@@ -77,7 +78,7 @@ export function RuntimesIntro({
       action={action}
       secondaryAction={
         <a
-          href="/download"
+          href={DESKTOP_DOWNLOAD_URL}
           target="_blank"
           rel="noreferrer"
           className={buttonVariants({ variant: "outline" })}

@@ -1,5 +1,6 @@
 "use client";
 
+import { DESKTOP_DOWNLOAD_URL } from "@multica/core/release-links";
 import { useState, type ReactNode } from "react";
 import {
   ChevronDown,
@@ -614,7 +615,7 @@ export function RuntimeChoiceList({
                 {t(($) => $.creation_studio.runtime_step.web_local_title)}
               </span>
               <a
-                href="/download"
+                href={DESKTOP_DOWNLOAD_URL}
                 target="_blank"
                 rel="noreferrer"
                 className={buttonVariants({ size: "sm", variant: "outline" })}

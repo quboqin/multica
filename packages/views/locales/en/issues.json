@@ -1437,6 +1437,11 @@
     "no_versions": "No saved versions"
   },
   "cortex_table": {
+    "type_currency": "Currency",
+    "currency_code": "Currency",
+    "decimal_places": "Decimal places",
+    "decimal_auto": "Automatic",
+    "number_format_help": "Only changes the displayed value. Calculations retain full precision.",
     "type_email": "Email",
     "add_child": "Add child row",
     "add_child_to": "Add child row to {{title}}",

@@ -2240,6 +2240,11 @@
     "no_versions": "暫無歷史版本"
   },
   "cortex_table": {
+    "type_currency": "貨幣",
+    "currency_code": "幣別",
+    "decimal_places": "小數位數",
+    "decimal_auto": "自動",
+    "number_format_help": "僅改變顯示，計算保留原始精度。",
     "type_email": "郵箱",
     "add_child": "添加子行",
     "add_child_to": "爲 {{title}} 添加子行",

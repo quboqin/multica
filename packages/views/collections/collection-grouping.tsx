@@ -1,7 +1,7 @@
 "use client";
 
 import type { CollectionField } from "@multica/core/collections";
-import { RecordLinkSchema } from "@multica/core/collections";
+import { formatCollectionNumber, RecordLinkSchema } from "@multica/core/collections";
 import { propertyGroupLabel } from "@multica/core/properties";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useT } from "../i18n";
@@ -43,7 +43,7 @@ export function useCollectionGroupLabel(
   field: CollectionField,
   group: { key: string; value?: unknown },
 ): string {
-  const { t } = useT("issues");
+  const { t, i18n } = useT("issues");
   const { getActorName } = useActorName();
   const value = collectionGroupValue(field, group.key);
   if (value == null) return t(($) => $.cortex_table.no_value);
@@ -59,6 +59,7 @@ export function useCollectionGroupLabel(
           .join(", ")
       : t(($) => $.table.value_unavailable);
   }
+  if (typeof value === "number") return formatCollectionNumber(value, field.config.number_format, i18n.language);
   if (typeof value === "boolean")
     return value
       ? t(($) => $.pickers.custom_property.true_label)

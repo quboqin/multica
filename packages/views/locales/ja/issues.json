@@ -1376,6 +1376,11 @@
     "no_versions": "保存されたバージョンはありません"
   },
   "cortex_table": {
+    "type_currency": "通貨",
+    "currency_code": "通貨",
+    "decimal_places": "小数点以下の桁数",
+    "decimal_auto": "自動",
+    "number_format_help": "表示のみを変更します。計算では元の精度を保持します。",
     "type_email": "メールアドレス",
     "add_child": "子行を追加",
     "add_child_to": "{{title}} に子行を追加",

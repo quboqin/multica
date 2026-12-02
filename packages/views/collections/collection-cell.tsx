@@ -1,7 +1,7 @@
 "use client";
 
 import { ExternalLink, Mail } from "@multica/ui/icons";
-import { formulaValueText } from "@multica/core/collections";
+import { formatCollectionNumber, formulaValueText } from "@multica/core/collections";
 import type {
   CollectionField,
   CollectionRecord,
@@ -81,7 +81,7 @@ export function CollectionValue({
         </span>
       );
     case "number":
-      return <span className="tabular-nums">{String(value)}</span>;
+      return <span className="tabular-nums">{typeof value === "number" ? formatCollectionNumber(value, field.config.number_format, locale) : String(value)}</span>;
     case "checkbox":
       return (
         <Checkbox checked={value === true} disabled aria-label={field.name} />
@@ -274,6 +274,7 @@ function FormulaValue({
   compact?: boolean;
 }) {
   const { t } = useT("issues");
+  const locale = useLocale();
   const error = record.formula_errors?.[field.id];
   if (error) {
     const message =
@@ -294,7 +295,7 @@ function FormulaValue({
       </span>
     );
   }
-  const text = formulaValueText(record.fields[field.id]);
+  const text = formulaValueText(record.fields[field.id], field.config.number_format, locale);
   if (text === undefined || text === "") return compact ? null : empty;
   return <span className="truncate" title={text}>{text}</span>;
 }

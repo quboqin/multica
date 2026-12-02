@@ -1,5 +1,7 @@
 "use client";
 
+import { collectionFieldType } from "@multica/core/collections";
+
 import {
   Archive,
   ArrowDown,
@@ -130,7 +132,7 @@ export function CollectionFieldMenu({
     <>
       <DropdownMenuGroup>
         <DropdownMenuLabel className="flex items-center gap-2 text-foreground">
-          <FieldTypeIcon type={field.type} />
+          <FieldTypeIcon type={collectionFieldType(field)} />
           <span className="truncate">{field.name}</span>
         </DropdownMenuLabel>
       </DropdownMenuGroup>
@@ -141,7 +143,7 @@ export function CollectionFieldMenu({
             <Pencil />
             <span className="flex-1">{t(($) => $.cortex_table.edit_field)}</span>
             <span className="text-caption text-muted-foreground">
-              <FieldTypeLabel type={field.type} />
+              <FieldTypeLabel type={collectionFieldType(field)} />
               {fieldHasOptions(field.type) &&
                 ` · ${t(($) => $.cortex_table.option_count, {
                   count: field.config.options.length,

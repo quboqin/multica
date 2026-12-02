@@ -1,5 +1,6 @@
 "use client";
 
+import { DESKTOP_DOWNLOAD_URL } from "@multica/core/release-links";
 import { statusCategoryOfKey } from "@multica/core/issues";
 import { useState } from "react";
 import { ArrowRight, Download, Loader2 } from "@multica/ui/icons";
@@ -114,7 +115,7 @@ export function StepWelcome({
                       onboarding tab in case the desktop install
                       stalls and the user falls back here. */}
                   <a
-                    href="/download"
+                    href={DESKTOP_DOWNLOAD_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={buttonVariants({ size: "lg" })}
