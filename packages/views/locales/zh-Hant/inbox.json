@@ -73,7 +73,8 @@
     "open_project": "開啟專案",
     "autopilot_quota_upgrade": "檢視升級方案",
     "archive": "歸檔",
-    "unarchive": "取消歸檔"
+    "unarchive": "取消歸檔",
+    "open_record": "開啟記錄"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -103,7 +104,8 @@
     "app_action_requested": "等待你確認",
     "app_action_reminder": "確認即將過期",
     "app_connect_requested": "請連線應用",
-    "app_action_result": "應用操作結果"
+    "app_action_result": "應用操作結果",
+    "collection_date_reminder": "表格日期提醒"
   },
   "labels": {
     "set_status_to": "狀態設為",

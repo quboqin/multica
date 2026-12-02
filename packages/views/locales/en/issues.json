@@ -1543,7 +1543,7 @@
     "close": "Close",
     "created_ago": "Created {{time}}",
     "no_comments_title": "Records have no comments",
-    "no_comments_body": "A record is plain data: it has no inbox notifications and agents cannot be @mentioned on it. To discuss, assign or hand work to an agent, convert it to an issue.",
+    "no_comments_body": "To discuss, assign or hand work to an agent, convert this record to an issue. Date reminders can be configured in a date field’s settings.",
     "operators": {
       "exact": "is",
       "contains": "contains",
@@ -1599,7 +1599,15 @@
     "move_row_hint": "Drag to reorder; Alt + Up/Down to move with the keyboard",
     "manual_sort_hint": "Switch to manual order to move rows",
     "create_option": "Create \"{{name}}\"",
-    "delete_view_named": "Delete view {{name}}"
+    "delete_view_named": "Delete view {{name}}",
+    "sum": "Sum",
+    "sum_hint": "All matching records, including unloaded pages",
+    "sum_failed": "Failed",
+    "date_reminder": "Date reminders",
+    "reminder_audience": "Notify all current table members in their Multica inbox. New settings apply to future reminders.",
+    "reminder_days": "Days before (0 = same day)",
+    "reminder_time": "Reminder time",
+    "reminder_zone": "Time zone (IANA)"
   },
   "cortex_bulk": {
     "settings": "Table settings",

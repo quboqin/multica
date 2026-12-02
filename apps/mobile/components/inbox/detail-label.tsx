@@ -35,6 +35,7 @@ const PRIORITY_LABEL: Record<IssuePriority, string> = {
 
 // Mirrors useTypeLabels in packages/views/inbox/components/inbox-detail-label.tsx
 const TYPE_KEY: Record<InboxItemType, string> = {
+  collection_date_reminder: "type.collection_date_reminder",
   issue_assigned: "type.assigned",
   issue_subscribed: "type.subscribed",
   issue_created: "type.issue_created",

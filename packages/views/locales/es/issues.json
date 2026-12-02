@@ -2439,7 +2439,7 @@
     "close": "Close",
     "created_ago": "Created {{time}}",
     "no_comments_title": "Records have no comments",
-    "no_comments_body": "A record is plain data: it has no inbox notifications and agents cannot be @mentioned on it. To discuss, assign or hand work to an agent, convert it to an issue.",
+    "no_comments_body": "Para comentar, asignar o delegar trabajo a un agente, convierta este registro en una tarea. Configure los recordatorios en los ajustes de la columna de fecha.",
     "operators": {
       "exact": "is",
       "contains": "contains",
@@ -2495,7 +2495,15 @@
     "move_row_hint": "Arrastra o pulsa Alt + Arriba/Abajo para mover",
     "manual_sort_hint": "Cambia al orden manual para mover filas",
     "create_option": "Crear \"{{name}}\"",
-    "delete_view_named": "Eliminar vista {{name}}"
+    "delete_view_named": "Eliminar vista {{name}}",
+    "sum": "Suma",
+    "sum_hint": "Todos los registros coincidentes, incluidas las páginas sin cargar",
+    "sum_failed": "Error",
+    "date_reminder": "Recordatorios de fecha",
+    "reminder_audience": "Avisa en Multica a todos los miembros que puedan ver la tabla. Los cambios se aplican a futuros recordatorios.",
+    "reminder_days": "Días antes (0 = mismo día)",
+    "reminder_time": "Hora del aviso",
+    "reminder_zone": "Zona horaria (IANA)"
   },
   "cortex_bulk": {
     "settings": "Table settings",

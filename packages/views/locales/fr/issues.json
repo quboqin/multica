@@ -1543,7 +1543,7 @@
     "close": "Fermer",
     "created_ago": "Créé {{time}}",
     "no_comments_title": "Les enregistrements n’ont pas de commentaires",
-    "no_comments_body": "Un enregistrement n’est que de la donnée : pas de notifications et aucun agent ne peut y être mentionné. Pour discuter, assigner ou confier le travail à un agent, convertissez-le en tâche.",
+    "no_comments_body": "Pour discuter, attribuer ou confier du travail à un agent, convertissez cet enregistrement en tâche. Les rappels de date se configurent dans les paramètres de la colonne de date.",
     "operators": {
       "exact": "est",
       "contains": "contient",
@@ -1599,7 +1599,15 @@
     "move_row_hint": "Glisser ou Alt + Haut/Bas pour déplacer",
     "manual_sort_hint": "Passez à l’ordre manuel pour déplacer les lignes",
     "create_option": "Créer « {{name}} »",
-    "delete_view_named": "Supprimer la vue {{name}}"
+    "delete_view_named": "Supprimer la vue {{name}}",
+    "sum": "Somme",
+    "sum_hint": "Tous les enregistrements correspondants, y compris les pages non chargées",
+    "sum_failed": "Échec",
+    "date_reminder": "Rappels de date",
+    "reminder_audience": "Notifier dans Multica tous les membres autorisés à voir le tableau. Les modifications concernent les futurs rappels.",
+    "reminder_days": "Jours avant (0 = le jour même)",
+    "reminder_time": "Heure du rappel",
+    "reminder_zone": "Fuseau horaire (IANA)"
   },
   "cortex_bulk": {
     "settings": "Réglages du tableau",

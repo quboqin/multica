@@ -1478,7 +1478,7 @@
     "close": "닫기",
     "created_ago": "{{time}} 생성됨",
     "no_comments_title": "레코드에는 댓글이 없습니다",
-    "no_comments_body": "레코드는 순수한 데이터입니다. 받은 편지함 알림이 없고 에이전트를 @멘션할 수 없습니다. 논의하거나 담당자를 지정하거나 에이전트에게 맡기려면 이 레코드를 태스크로 전환하세요.",
+    "no_comments_body": "토론, 담당자 지정 또는 에이전트에게 작업을 맡기려면 레코드를 이슈로 변환하세요. 날짜 알림은 날짜 열 설정에서 켤 수 있습니다.",
     "operators": {
       "exact": "같음",
       "contains": "포함",
@@ -1534,7 +1534,15 @@
     "move_row_hint": "드래그하거나 Alt + 위/아래 키로 이동",
     "manual_sort_hint": "행을 이동하려면 수동 정렬로 전환하세요",
     "create_option": "\"{{name}}\" 만들기",
-    "delete_view_named": "{{name}} 보기 삭제"
+    "delete_view_named": "{{name}} 보기 삭제",
+    "sum": "합계",
+    "sum_hint": "아직 로드하지 않은 페이지를 포함한 모든 일치 레코드",
+    "sum_failed": "집계 실패",
+    "date_reminder": "날짜 알림",
+    "reminder_audience": "예정된 시간에 테이블을 볼 수 있는 모든 현재 멤버의 Multica 받은 편지함으로 알립니다. 새 설정은 이후 알림에 적용됩니다.",
+    "reminder_days": "며칠 전 (0 = 당일)",
+    "reminder_time": "알림 시간",
+    "reminder_zone": "시간대 (IANA)"
   },
   "cortex_bulk": {
     "settings": "테이블 설정",

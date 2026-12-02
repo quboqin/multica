@@ -44,6 +44,11 @@ export const CollectionNumberFormatSchema = z.discriminatedUnion("style", [
 ]);
 export type CollectionNumberFormat = z.infer<typeof CollectionNumberFormatSchema>;
 
+export const CollectionDateReminderSchema = z.object({
+  days_before: z.number().int().min(0).max(365), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), timezone: z.string().min(1),
+  key: z.string().optional(), starts_at: z.string().optional(),
+});
+export type CollectionDateReminder = z.infer<typeof CollectionDateReminderSchema>;
 export const CollectionFieldSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -59,6 +64,7 @@ export const CollectionFieldSchema = z.object({
           }),
         )
         .default([]),
+      date_reminder: CollectionDateReminderSchema.optional().catch(undefined),
       number_format: CollectionNumberFormatSchema.optional().catch(undefined),
       formula: FormulaConfigSchema.optional().catch(undefined),
       /** Set on relation fields only. */
@@ -127,6 +133,7 @@ export const CollectionDetailSchema = z.object({
   fields: z.array(CollectionFieldSchema),
 });
 export const CollectionPageSchema = z.object({
+  sums: z.record(z.string(), z.string().regex(/^-?\d+(\.\d+)?$/)).optional().catch(undefined),
   records: z.array(CollectionRecordSchema),
   total: z.number().nonnegative(),
   groups: z.array(z.object({ key: z.string(), count: z.number(), value: z.unknown().optional() })),
@@ -139,6 +146,8 @@ export type RelationTarget = z.infer<typeof RelationTargetSchema>;
 export type RecordLink = z.infer<typeof RecordLinkSchema>;
 export type RecordBacklink = z.infer<typeof RecordBacklinkSchema>;
 export interface CollectionQuery {
+  /** Compute numeric sums across every matching record, before pagination. */
+  aggregate?: boolean;
   /** Omit for a flat list, "root" for roots, or a UUID for direct children. */
   parent_id?: string;
   record_id?: string;
@@ -171,6 +180,7 @@ export interface CollectionFieldInput {
     | { formula: CollectionFormulaConfig; number_format?: CollectionNumberFormat | null }
     | { options: { name: string; color: string }[] }
     | { number_format: CollectionNumberFormat | null }
+    | { date_reminder: CollectionDateReminder | null }
     /** Relation fields name their target once; it cannot change later. */
     | {
         relation:
@@ -184,6 +194,7 @@ export interface CollectionFieldPatch {
   config?:
     | { options: { id?: string; name: string; color: string }[] }
     | { number_format: CollectionNumberFormat | null }
+    | { date_reminder: CollectionDateReminder | null }
     | { formula: CollectionFormulaConfig; number_format?: CollectionNumberFormat | null };
   position?: number;
   archived?: boolean;

@@ -112,7 +112,7 @@ func (c *collectionFormulaCatalog) validate(collectionID, fieldID string, cfg *P
 	if cfg == nil || cfg.Formula == nil {
 		return nil, fmt.Errorf("formula fields require config.formula.expression")
 	}
-	if len(cfg.Options) > 0 || cfg.Relation != nil {
+	if len(cfg.Options) > 0 || cfg.Relation != nil || cfg.DateReminder != nil {
 		return nil, fmt.Errorf("formula fields cannot have options or relation targets")
 	}
 	numeric, err := fields.ValidateNumberFormat(fields.TypeFormula, cfg.NumberFormat)

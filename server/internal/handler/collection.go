@@ -198,6 +198,7 @@ func (h *Handler) CreateCollectionField(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 400, err.Error())
 		return
 	}
+	config = canonicalCollectionReminder(config, nil)
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeError(w, 500, "failed to begin field change")
@@ -539,6 +540,42 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 	if r.URL.Query().Has("group_key") {
 		where = append(where, groupExpr+"="+add(r.URL.Query().Get("group_key")))
 	}
+	sums := map[string]string{}
+	if r.URL.Query().Get("aggregate") == "true" {
+		catalog, e := h.Queries.WithTx(tx).ListCollectionFields(r.Context(), db.ListCollectionFieldsParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID})
+		if e != nil {
+			writeError(w, 500, "failed to read sum fields")
+			return
+		}
+		for _, field := range catalog {
+			if field.Type == "number" {
+				sums[uuidToString(field.ID)] = "0"
+			}
+		}
+		// JSON numbers are summed as PostgreSQL numeric, without display rounding.
+		rows, e := tx.Query(r.Context(), `SELECT f.id::text, COALESCE(sum(CASE WHEN jsonb_typeof(r.fields->f.id::text)='number' THEN (r.fields->>f.id::text)::numeric END),0)::text
+		FROM record r JOIN collection_field f ON f.workspace_id=r.workspace_id AND f.collection_id=r.collection_id AND f.type='number' AND f.archived_at IS NULL
+		WHERE `+strings.Join(where, " AND ")+` GROUP BY f.id`, args...)
+		if e != nil {
+			writeError(w, 500, "failed to sum records")
+			return
+		}
+		for rows.Next() {
+			var id, value string
+			if e = rows.Scan(&id, &value); e != nil {
+				break
+			}
+			sums[id] = value
+		}
+		if e == nil {
+			e = rows.Err()
+		}
+		rows.Close()
+		if e != nil {
+			writeError(w, 500, "failed to read sums")
+			return
+		}
+	}
 	// Sort parameters join the argument list only after the group count,
 	// which must not see placeholders it does not use.
 	orderBy := "r.created_at DESC,r.id DESC"
@@ -662,7 +699,7 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 500, "failed to evaluate formulas")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"records": records, "total": total, "groups": groups, "next_cursor": next})
+	writeJSON(w, 200, map[string]any{"records": records, "total": total, "groups": groups, "next_cursor": next, "sums": sums})
 }
 
 // collectionSortExpression orders by title, creation time, or one field.

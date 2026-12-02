@@ -30,6 +30,7 @@ WITH base AS MATERIALIZED (
       AND i.recipient_type = 'member'
       AND i.recipient_id = $2::uuid
       AND i.archived = true
+ AND (i.type <> 'collection_date_reminder' OR EXISTS (SELECT 1 FROM collection c WHERE c.workspace_id=i.workspace_id AND c.id::text=i.details->>'collection_id' AND c.archived_at IS NULL AND collection_can_read(c.id,i.recipient_id)))
       -- MUL-8472: private projects the caller cannot see.
       AND ($3::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
           SELECT 1 FROM issue hidden_issue
@@ -225,6 +226,7 @@ WITH base AS MATERIALIZED (
       AND i.recipient_type = 'member'
       AND i.recipient_id = $2::uuid
       AND i.archived = true
+ AND (i.type <> 'collection_date_reminder' OR EXISTS (SELECT 1 FROM collection c WHERE c.workspace_id=i.workspace_id AND c.id::text=i.details->>'collection_id' AND c.archived_at IS NULL AND collection_can_read(c.id,i.recipient_id)))
       -- MUL-8472: private projects the caller cannot see.
       AND ($3::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
           SELECT 1 FROM issue hidden_issue

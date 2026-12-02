@@ -1864,6 +1864,7 @@ export class ApiClient {
     const params = new URLSearchParams({ limit: "50" });
     if (cursor) params.set("cursor", cursor);
     if (query.search) params.set("search", query.search);
+    if (query.aggregate) params.set("aggregate", "true");
     if (query.record_id) params.set("record_id", query.record_id);
     if (query.parent_id) params.set("parent_id", query.parent_id);
     for (const key of ["date_field", "date_start", "date_end"] as const) {

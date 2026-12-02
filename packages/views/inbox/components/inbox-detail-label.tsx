@@ -16,6 +16,7 @@ import { priorityLabel } from "../../issues/utils/priority-label";
 export function useTypeLabels(): Record<InboxItemType, string> {
   const { t } = useT("inbox");
   return {
+    collection_date_reminder: t(($) => $.types.collection_date_reminder),
     issue_assigned: t(($) => $.types.issue_assigned),
     issue_subscribed: t(($) => $.types.issue_subscribed),
     issue_created: t(($) => $.types.issue_created),

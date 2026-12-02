@@ -781,6 +781,16 @@ type CollectionField struct {
 	ArchivedAt   pgtype.Timestamptz `json:"archived_at"`
 }
 
+type CollectionReminderDelivery struct {
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	CollectionID pgtype.UUID        `json:"collection_id"`
+	RecordID     pgtype.UUID        `json:"record_id"`
+	FieldID      pgtype.UUID        `json:"field_id"`
+	RuleKey      string             `json:"rule_key"`
+	DateValue    string             `json:"date_value"`
+	DeliveredAt  pgtype.Timestamptz `json:"delivered_at"`
+}
+
 type Comment struct {
 	ID                 pgtype.UUID        `json:"id"`
 	IssueID            pgtype.UUID        `json:"issue_id"`

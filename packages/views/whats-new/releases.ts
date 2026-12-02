@@ -30,9 +30,22 @@ export interface WhatsNewRelease extends ReleaseStamp {
   highlights: WhatsNewHighlight[];
 }
 
-export const WHATS_NEW_DECK_SINCE = "0.9.8";
+export const WHATS_NEW_DECK_SINCE = "0.9.9";
 
 export const WHATS_NEW_RELEASES: WhatsNewRelease[] = [
+  {
+    version: "0.9.9", date: "2026-12-02",
+    highlights: [{ id: "collection-sums-reminders", icon: Coins, hero: COLLECTIONS_HERO, copy: {
+      en: { title: "Table totals and date reminders", body: "Numeric and currency columns sum all matching records. Set a date column’s reminder time and time zone to notify all current table members in their inbox." },
+      "zh-Hans": { title: "表格求和与日期提醒", body: "数字和货币列可统计所有匹配记录的总和。为日期列设置提醒时间和时区，到点通知所有当前有权查看表格的成员，提醒发送至收件箱。" },
+      "zh-Hant": { title: "表格求和與日期提醒", body: "數字與貨幣欄可統計所有符合記錄的總和。為日期欄設定提醒時間與時區，到點通知所有目前有權檢視表格的成員，提醒傳送至收件匣。" },
+      fr: { title: "Totaux et rappels de date", body: "Les colonnes numériques et de devise totalisent tous les enregistrements correspondants. Les rappels de date avertissent tous les membres autorisés dans leur boîte de réception." },
+      es: { title: "Sumas y recordatorios de fecha", body: "Las columnas numéricas y monetarias suman todos los registros coincidentes. Los recordatorios de fecha avisan en la bandeja de entrada a todos los miembros con acceso." },
+      ja: { title: "テーブルの合計と日付リマインダー", body: "数値と通貨の列で一致する全レコードの合計を表示します。日付列の時刻とタイムゾーンを設定すると、閲覧可能な全メンバーの受信箱へ通知します。" },
+      ko: { title: "테이블 합계 및 날짜 알림", body: "숫자 및 통화 열에서 일치하는 모든 레코드의 합계를 표시합니다. 날짜 열에 시간과 시간대를 설정하여 접근 가능한 모든 멤버의 받은 편지함에 알립니다." },
+      ru: { title: "Суммы и напоминания о датах", body: "Числовые и денежные столбцы суммируют все совпавшие записи. Напоминания о датах приходят во входящие всем участникам с доступом к таблице." },
+    }}],
+  },
   {
     version: "0.9.8", date: "2026-12-02",
     highlights: [{
