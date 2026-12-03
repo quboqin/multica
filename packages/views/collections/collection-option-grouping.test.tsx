@@ -42,15 +42,15 @@ it("updates the setting when switching grouping fields and preserves the selecte
   }
   renderWithI18n(<SwitchingFields />);
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Group", exact: true }));
+  await user.click(screen.getByRole("button", { name: "Group" }));
   expect(screen.queryByRole("checkbox", { name: "Group by individual options" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("menuitemradio", { name: "Tags", exact: true }));
+  await user.click(screen.getByRole("menuitemradio", { name: "Tags" }));
   const toggle = screen.getByRole("checkbox", { name: "Group by individual options" });
   expect(toggle).not.toBeChecked();
   await user.click(toggle);
   expect(toggle).toBeChecked();
-  await user.click(screen.getByRole("menuitemradio", { name: "Status", exact: true }));
+  await user.click(screen.getByRole("menuitemradio", { name: "Status" }));
   expect(screen.queryByRole("checkbox", { name: "Group by individual options" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("menuitemradio", { name: "Tags", exact: true }));
+  await user.click(screen.getByRole("menuitemradio", { name: "Tags" }));
   expect(screen.getByRole("checkbox", { name: "Group by individual options" })).toBeChecked();
 });
