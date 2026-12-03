@@ -537,10 +537,15 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if r.URL.Query().Get("group_by") != "" {
+	byOption := r.URL.Query().Get("group_mode") == "options"
+	if r.URL.Query().Get("group_by") != "" && !byOption {
 		where = append(where, "("+groupExpr+") IS NOT NULL")
 	}
-	groupRows, err := tx.Query(r.Context(), "SELECT "+groupExpr+",count(*) FROM record r WHERE "+strings.Join(where, " AND ")+" GROUP BY 1 ORDER BY 1", args...)
+	groupSQL := "SELECT " + groupExpr + ",count(*) FROM record r WHERE " + strings.Join(where, " AND ") + " GROUP BY 1 ORDER BY 1"
+	if byOption {
+		groupSQL = "SELECT membership.key,count(*) FROM record r CROSS JOIN LATERAL unnest(" + groupExpr + ") AS membership(key) WHERE " + strings.Join(where, " AND ") + " GROUP BY 1 ORDER BY 1"
+	}
+	groupRows, err := tx.Query(r.Context(), groupSQL, args...)
 	if err != nil {
 		writeError(w, 500, "failed to count groups")
 		return
@@ -560,7 +565,9 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 			item["value"] = value
 		}
 		groups = append(groups, item)
-		total += count
+		if !byOption {
+			total += count
+		}
 	}
 	err = groupRows.Err()
 	groupRows.Close()
@@ -568,8 +575,19 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 500, "failed to count records")
 		return
 	}
+	if byOption {
+		if err = tx.QueryRow(r.Context(), "SELECT count(*) FROM record r WHERE "+strings.Join(where, " AND "), args...).Scan(&total); err != nil {
+			writeError(w, 500, "failed to count records")
+			return
+		}
+	}
 	if r.URL.Query().Has("group_key") {
-		where = append(where, groupExpr+"="+add(r.URL.Query().Get("group_key")))
+		key := add(r.URL.Query().Get("group_key"))
+		if byOption {
+			where = append(where, key+"=ANY("+groupExpr+")")
+		} else {
+			where = append(where, groupExpr+"="+key)
+		}
 	}
 	sums := map[string]string{}
 	if r.URL.Query().Get("aggregate") == "true" {

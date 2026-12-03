@@ -1616,7 +1616,11 @@
     "row_height_extra_high": "Extra high",
     "delete_option_title": "Delete option \"{{name}}\"?",
     "delete_option_description": "This removes the option from every record, including deleted records. Other selected options are kept.",
-    "delete_option_action": "Delete option"
+    "delete_option_action": "Delete option",
+    "group_by_option": "Group by individual options",
+    "group_by_option_help": "The same record can appear in multiple groups, with edits synced everywhere. Group totals may overlap; overall totals count each record once.",
+    "grouped_delete_hint": "Moving this record to trash removes it from every group.",
+    "group_options_empty_drop_hint": "Dropping here clears all selected options."
   },
   "cortex_bulk": {
     "settings": "Table settings",

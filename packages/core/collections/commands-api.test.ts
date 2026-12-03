@@ -24,3 +24,14 @@ it("validates deletion responses and accepts the empty select catalog", async ()
   expect(fetch.mock.calls[1]![0]).toBe("https://example.test/api/collections/table/fields/field/options/old");
   expect(fetch.mock.calls[1]![1].method).toBe("DELETE");
 });
+
+it("serializes option grouping and validates its record response", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ unexpected: true })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ records: [], groups: [], total: 0, next_cursor: null })));
+  vi.stubGlobal("fetch", fetch);
+  const client = new ApiClient("https://example.test");
+  const query = { group_by: "tags", group_mode: "options" as const, group_key: "a" };
+  await expect(client.listCollectionRecords("table", query, null)).rejects.toThrow();
+  expect(await client.listCollectionRecords("table", query, null)).toMatchObject({ records: [], groups: [], total: 0 });
+  expect(String(fetch.mock.calls[1]![0])).toContain("group_mode=options");
+});

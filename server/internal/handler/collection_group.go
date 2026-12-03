@@ -15,6 +15,15 @@ import (
 // All group counts and branch rows use the same expression and snapshot.
 func (h *Handler) collectionGroupExpression(w http.ResponseWriter, r *http.Request, tx pgx.Tx, collection db.Collection, where []string, args *[]any) (string, map[string]any, bool) {
 	group := r.URL.Query().Get("group_by")
+	mode := r.URL.Query().Get("group_mode")
+	if mode != "" && mode != "values" && mode != "options" {
+		writeError(w, 400, "group_mode must be values or options")
+		return "", nil, false
+	}
+	if mode == "options" && (group == "" || group == "title") {
+		writeError(w, 400, "option grouping requires a multi-select field")
+		return "", nil, false
+	}
 	values := map[string]any{}
 	if group == "" {
 		return "''::text", values, true
@@ -33,6 +42,15 @@ func (h *Handler) collectionGroupExpression(w http.ResponseWriter, r *http.Reque
 		return "", nil, false
 	}
 	key := "'" + uuidToString(id) + "'"
+	if mode == "options" {
+		if def.Type != "multi_select" {
+			writeError(w, 400, "option grouping requires a multi-select field")
+			return "", nil, false
+		}
+		value := "r.fields->" + key
+		// Distinct memberships let one record appear once in each option group.
+		return "COALESCE(NULLIF(ARRAY(SELECT DISTINCT option_id FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(" + value + ")='array' THEN " + value + " ELSE '[]'::jsonb END) AS choices(option_id) WHERE option_id IS NOT NULL), ARRAY[]::text[]), ARRAY['__none__']::text[])", values, true
+	}
 	if def.Type == "select" {
 		return "COALESCE(NULLIF(r.fields->>" + key + ",''),'__none__')", values, true
 	}

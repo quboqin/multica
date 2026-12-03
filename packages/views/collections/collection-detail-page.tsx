@@ -50,7 +50,7 @@ import { CollectionNavigator } from "../cortex";
 import { DataViewCalendar, DataViewGallery } from "../data-view";
 import { AppLink, useNavigation } from "../navigation";
 import { useLocale, useT } from "../i18n";
-import { collectionGroups, collectionGroupValue, reorderCollectionGroups } from "./collection-grouping";
+import { collectionGroups, collectionGroupValue, collectionGroupOrderKey, reorderCollectionGroups } from "./collection-grouping";
 import { CollectionGroupSection } from "./collection-group-section";
 import { CollectionBoard } from "./collection-board";
 import {
@@ -242,6 +242,8 @@ export function CollectionDetailPage({
   const groupingFields: CollectionField[] = [{ id: "title", name: titleName, type: "text", position: -1, config: { options: [] } }, ...allFields];
   const groupField = groupingFields.find((field) => field.id === prefs.groupBy);
   const boardGroup = groupField ?? allFields.find((field) => field.type === "select") ?? groupingFields[0]!;
+  const groupedByOption = (prefs.layout === "table" || prefs.layout === "board") && prefs.groupMode === "options" && (prefs.layout === "board" ? boardGroup : groupField)?.type === "multi_select";
+  const groupingModeQuery = groupedByOption ? { group_mode: "options" as const } : {};
   const dateField =
     allFields.find((field) => field.id === prefs.dateField && field.type === "date") ??
     allFields.find((field) => field.type === "date");
@@ -279,7 +281,7 @@ export function CollectionDetailPage({
       !!wsId && (prefs.layout === "gallery" || (prefs.layout === "calendar" && !!dateField)),
   });
   const summary = useInfiniteQuery({
-    ...collectionRecordsOptions(wsId, id, { ...query, ...(groupField ? { group_by: groupField.id } : {}) }),
+    ...collectionRecordsOptions(wsId, id, { ...query, ...(groupField ? { group_by: groupField.id, ...groupingModeQuery } : {}) }),
     enabled: !!wsId && prefs.layout === "table",
   });
   const visualRows = visual.data?.pages.flatMap((page) => page.records) ?? [];
@@ -443,7 +445,7 @@ export function CollectionDetailPage({
           collectionId={id}
           groupField={boardGroup}
           cardFields={cardFields}
-          query={query}
+          query={{ ...query, ...groupingModeQuery }}
           commands={commands}
           onOpenRecord={setSelectedRecord}
         />
@@ -519,7 +521,8 @@ export function CollectionDetailPage({
     if (groupField && summary.isError)
       return <Button variant="outline" onClick={() => void summary.refetch()}>{t(($) => $.table.load_failed_retry)}</Button>;
     if (groupField) {
-      const groups = collectionGroups(groupField, summary.data?.pages[0]?.groups ?? [], prefs.groupOrder?.[groupField.id]);
+      const orderKey = collectionGroupOrderKey(groupField, prefs.groupMode);
+      const groups = collectionGroups(groupField, summary.data?.pages[0]?.groups ?? [], prefs.groupOrder?.[orderKey], groupedByOption);
       const keys = groups.map((group) => group.key);
       return (
         <div className="min-h-0 flex-1 overflow-auto">
@@ -529,7 +532,7 @@ export function CollectionDetailPage({
               <CollectionGroupSection
                 key={key} field={groupField} group={group} keys={keys}
                 onReorder={canEdit ? (active, target, placement) => update({
-                  groupOrder: { ...prefs.groupOrder, [groupField.id]: reorderCollectionGroups([...new Set([...(prefs.groupOrder?.[groupField.id] ?? []), ...keys])], active, target, placement) },
+                  groupOrder: { ...prefs.groupOrder, [orderKey]: reorderCollectionGroups([...new Set([...(prefs.groupOrder?.[orderKey] ?? []), ...keys])], active, target, placement) },
                 }) : undefined}
               >
                 <CollectionTable
@@ -537,7 +540,7 @@ export function CollectionDetailPage({
                   collectionId={id}
                   titleName={titleName}
                   fields={tableFields}
-                  query={{ ...query, group_by: groupField.id, group_key: key }}
+                  query={{ ...query, ...groupingModeQuery, group_by: groupField.id, group_key: key }}
                   commands={commands}
                   actions={tableActions}
                   selectedRecordId={selectedRecord}
@@ -604,6 +607,8 @@ export function CollectionDetailPage({
           fields={groupingFields}
           groupBy={prefs.layout === "board" ? (boardGroup?.id ?? "") : prefs.groupBy}
           onChange={(groupBy) => update({ groupBy })}
+          groupMode={prefs.groupMode}
+          onModeChange={(groupMode) => update({ groupMode })}
         />
       )}
       <SortPopover
@@ -770,6 +775,7 @@ export function CollectionDetailPage({
         {selectedRecord && (
           <CollectionRecordPanel
             readOnly={!canEdit}
+            groupedByOption={groupedByOption}
             key={selectedRecord}
             wsId={wsId}
             collectionId={id}

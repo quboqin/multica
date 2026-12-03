@@ -30,9 +30,43 @@ export interface WhatsNewRelease extends ReleaseStamp {
   highlights: WhatsNewHighlight[];
 }
 
-export const WHATS_NEW_DECK_SINCE = "0.9.11";
+export const WHATS_NEW_DECK_SINCE = "0.9.12";
 
 export const WHATS_NEW_RELEASES: WhatsNewRelease[] = [
+  { version: "0.9.12", date: "2026-12-03", highlights: [{ id: "individual-option-grouping", icon: Table2, hero: COLLECTIONS_HERO, copy: {
+  "en": {
+    "title": "Group records by each option",
+    "body": "In Group, choose a multi-select field and enable Group by individual options. A record appears in every selected option group, with edits synced across table and board views. Overall totals count each record once."
+  },
+  "zh-Hans": {
+    "title": "按单个选项分组",
+    "body": "在分组中选择多选字段，开启“按单个选项分组”。同一记录会出现在各个已选项的组中，表格和看板中的修改保持同步，整体统计按记录去重。"
+  },
+  "zh-Hant": {
+    "title": "按單個選項分組",
+    "body": "在分組中選擇多選欄位，開啟「按單個選項分組」。同一記錄會出現在各個已選項的組中，表格和看板中的修改保持同步，整體統計按記錄去重。"
+  },
+  "fr": {
+    "title": "Regrouper par option",
+    "body": "Dans Grouper, choisissez un champ à choix multiples et activez le regroupement par option. Chaque enregistrement apparaît dans les groupes sélectionnés ; les modifications sont synchronisées et le total général ne le compte qu’une fois."
+  },
+  "es": {
+    "title": "Agrupar por cada opción",
+    "body": "En Agrupar, elija un campo de selección múltiple y active la agrupación por opción. Cada registro aparece en sus grupos seleccionados, los cambios se sincronizan y el total general lo cuenta una sola vez."
+  },
+  "ja": {
+    "title": "選択肢ごとにグループ化",
+    "body": "グループで複数選択フィールドを選び、選択肢ごとのグループ化を有効にします。同じレコードが選択した各グループに表示され、変更は同期されます。全体の集計では各レコードを1回だけ数えます。"
+  },
+  "ko": {
+    "title": "각 옵션별로 그룹화",
+    "body": "그룹에서 다중 선택 필드를 선택하고 각 옵션별 그룹화를 켜세요. 같은 레코드가 선택한 각 그룹에 표시되고 변경 사항이 동기화됩니다. 전체 합계는 각 레코드를 한 번만 계산합니다."
+  },
+  "ru": {
+    "title": "Группировка по каждому варианту",
+    "body": "Выберите поле множественного выбора и включите группировку по отдельным вариантам. Запись появляется в каждой выбранной группе, изменения синхронизируются, а общий итог учитывает каждую запись один раз."
+  }
+} }] },
   { version: "0.9.11", date: "2026-12-03", highlights: [{ id: "row-heights-option-deletion", icon: Table2, hero: COLLECTIONS_HERO, copy: {
   "en": {
     "title": "Row heights and option deletion",

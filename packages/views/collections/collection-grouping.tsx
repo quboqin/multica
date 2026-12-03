@@ -12,6 +12,7 @@ export function collectionGroupValue(
 ): unknown {
   if (key === "__none__") return null;
   if (field.type === "select") return key;
+  if (field.type === "multi_select" && !key.startsWith("value:")) return [key];
   if (!key.startsWith("value:")) return null;
   try {
     return JSON.parse(key.slice(6));
@@ -24,9 +25,10 @@ export function collectionGroups(
   field: CollectionField,
   groups: { key: string; count: number; value?: unknown }[],
   order: string[] = [],
+  byOption = false,
 ) {
   const keys =
-    field.type === "select"
+    field.type === "select" || (byOption && field.type === "multi_select")
       ? [...field.config.options.map((option) => option.id), "__none__"]
       : [...groups.map((group) => group.key), "__none__"];
   const available = [...new Set([...keys, ...groups.map((group) => group.key)])];
@@ -88,4 +90,8 @@ export function reorderCollectionGroups(keys: string[], active: string, target: 
   const next = keys.filter((key) => key !== active);
   next.splice(next.indexOf(target) + (placement === "after" ? 1 : 0), 0, active);
   return next;
+}
+
+export function collectionGroupOrderKey(field: CollectionField, mode?: "values" | "options"): string {
+  return field.type === "multi_select" && mode === "options" ? `${field.id}:options` : field.id;
 }

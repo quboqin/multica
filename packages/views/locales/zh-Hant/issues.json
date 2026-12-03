@@ -2415,7 +2415,11 @@
     "row_height_extra_high": "超高",
     "delete_option_title": "刪除選項「{{name}}」？",
     "delete_option_description": "此選項會從所有記錄（包括已刪除記錄）中移除，其他已選項會保留。",
-    "delete_option_action": "刪除選項"
+    "delete_option_action": "刪除選項",
+    "group_by_option": "依個別選項分組",
+    "group_by_option_help": "同一記錄可出現在多個群組中，修改會同步。各組統計可能重疊，整體統計會依記錄去重。",
+    "grouped_delete_hint": "移至垃圾桶會從所有群組移除此記錄。",
+    "group_options_empty_drop_hint": "拖至此組會清空所有已選項。"
   },
   "cortex_bulk": {
     "settings": "表格設置",

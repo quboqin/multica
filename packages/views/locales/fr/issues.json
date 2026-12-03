@@ -1616,7 +1616,11 @@
     "row_height_extra_high": "Très haute",
     "delete_option_title": "Supprimer l’option « {{name}} » ?",
     "delete_option_description": "Cette option sera retirée de tous les enregistrements, y compris ceux supprimés. Les autres options sélectionnées seront conservées.",
-    "delete_option_action": "Supprimer l’option"
+    "delete_option_action": "Supprimer l’option",
+    "group_by_option": "Grouper par option individuelle",
+    "group_by_option_help": "Un même enregistrement peut apparaître dans plusieurs groupes ; les modifications sont synchronisées partout. Les totaux par groupe peuvent se chevaucher ; le total général compte chaque enregistrement une fois.",
+    "grouped_delete_hint": "La mise à la corbeille retire cet enregistrement de tous les groupes.",
+    "group_options_empty_drop_hint": "Déposer ici efface toutes les options sélectionnées."
   },
   "cortex_bulk": {
     "settings": "Réglages du tableau",

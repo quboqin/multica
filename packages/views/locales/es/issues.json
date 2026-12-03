@@ -2512,7 +2512,11 @@
     "row_height_extra_high": "Muy alta",
     "delete_option_title": "¿Eliminar la opción «{{name}}»?",
     "delete_option_description": "Se quitará esta opción de todos los registros, incluidos los eliminados. Se conservarán las demás opciones seleccionadas.",
-    "delete_option_action": "Eliminar opción"
+    "delete_option_action": "Eliminar opción",
+    "group_by_option": "Agrupar por cada opción",
+    "group_by_option_help": "Un registro puede aparecer en varios grupos y los cambios se sincronizan en todos. Los totales por grupo pueden solaparse; el total general cuenta cada registro una vez.",
+    "grouped_delete_hint": "Mover este registro a la papelera lo quita de todos los grupos.",
+    "group_options_empty_drop_hint": "Soltar aquí borra todas las opciones seleccionadas."
   },
   "cortex_bulk": {
     "settings": "Table settings",

@@ -13,7 +13,7 @@ describe("WHATS_NEW_RELEASES", () => {
 });
 
 it("announces this fork’s versions with translated feature copy", () => {
-  expect(WHATS_NEW_RELEASES[0]?.version).toBe("0.9.11");
+  expect(WHATS_NEW_RELEASES[0]?.version).toBe("0.9.12");
   expect(WHATS_NEW_RELEASES.some((release) => release.version === "0.9.7")).toBe(true);
   expect(WHATS_NEW_RELEASES.some((release) => release.version === "0.10.0")).toBe(false);
   for (const release of WHATS_NEW_RELEASES) {
