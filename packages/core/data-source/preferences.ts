@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultStorage } from "../platform/storage";
 
 export type DataViewLayout = "table" | "board" | "calendar" | "gallery";
+export type DataViewRowHeight = "low" | "medium" | "high" | "extra_high";
 export interface DataViewFilter {
   field: string;
   op: string;
@@ -10,6 +11,7 @@ export interface DataViewFilter {
 }
 export interface DataViewPreferences {
   layout: DataViewLayout;
+  rowHeight?: DataViewRowHeight;
   dateField: string;
   period: "month" | "week";
   coverField: string;
@@ -26,6 +28,7 @@ export interface DataViewPreferences {
 }
 export const defaultDataViewPreferences: DataViewPreferences = {
   layout: "table",
+  rowHeight: "low",
   dateField: "",
   period: "month",
   coverField: "",
@@ -71,6 +74,8 @@ export function parseDataViewPreferences(
   display: Record<string, unknown>,
 ): DataViewPreferences {
   return {
+    rowHeight: display.rowHeight === "medium" || display.rowHeight === "high" || display.rowHeight === "extra_high"
+      ? display.rowHeight : "low",
     layout:
       display.layout === "calendar" ||
       display.layout === "gallery" ||

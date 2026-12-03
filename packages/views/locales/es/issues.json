@@ -2504,7 +2504,15 @@
     "reminder_days": "Días antes (0 = mismo día)",
     "reminder_time": "Hora del aviso",
     "reminder_zone": "Zona horaria (IANA)",
-    "date_value": "Fecha"
+    "date_value": "Fecha",
+    "row_height": "Altura de fila",
+    "row_height_low": "Baja",
+    "row_height_medium": "Media",
+    "row_height_high": "Alta",
+    "row_height_extra_high": "Muy alta",
+    "delete_option_title": "¿Eliminar la opción «{{name}}»?",
+    "delete_option_description": "Se quitará esta opción de todos los registros, incluidos los eliminados. Se conservarán las demás opciones seleccionadas.",
+    "delete_option_action": "Eliminar opción"
   },
   "cortex_bulk": {
     "settings": "Table settings",

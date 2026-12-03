@@ -23,6 +23,7 @@ import {
 } from "./collection-fields";
 import { RelationChips, RelationEditor } from "./collection-relation";
 
+import { CollectionOptionDelete } from "./collection-option-delete";
 import { CollectionDateCell } from "./collection-date-cell";
 
 const empty = <span className="text-faint-foreground">—</span>;
@@ -32,10 +33,12 @@ export function CollectionValue({
   field,
   value,
   compact = false,
+  multiline = false,
 }: {
   field: CollectionField;
   value: IssuePropertyValue | undefined;
   compact?: boolean;
+  multiline?: boolean;
 }) {
   const locale = useLocale();
   if (value === undefined || value === "") return compact ? null : empty;
@@ -94,11 +97,11 @@ export function CollectionValue({
       return (
         <span className="flex min-w-0 items-center gap-1 text-primary">
           {field.type === "email" ? <Mail className="size-3 shrink-0" /> : <ExternalLink className="size-3 shrink-0" />}
-          <span className="truncate">{String(value)}</span>
+          <span className={cn(multiline ? "line-clamp-(--collection-row-lines) whitespace-pre-wrap break-words" : "truncate")}>{String(value)}</span>
         </span>
       );
     default:
-      return <span className="truncate">{String(value)}</span>;
+      return <span className={cn(multiline ? "line-clamp-(--collection-row-lines) whitespace-pre-wrap break-words" : "truncate")}>{String(value)}</span>;
   }
 }
 
@@ -111,21 +114,23 @@ export function RecordValue({
   record,
   field,
   compact = false,
+  multiline = false,
 }: {
   record: CollectionRecord;
   field: CollectionField;
   compact?: boolean;
+  multiline?: boolean;
 }) {
   const { t } = useT("issues");
   if (field.type === "formula")
-    return <FormulaValue record={record} field={field} compact={compact} />;
+    return <FormulaValue record={record} field={field} compact={compact} multiline={multiline} />;
   if (isRelation(field))
     return (
       <RelationChips links={recordLinks(record, field)} compact={compact} />
     );
   return (
     <span className="flex min-w-0 items-center gap-1">
-      <CollectionValue field={field} value={recordValue(record, field)} compact={compact} />
+      <CollectionValue field={field} value={recordValue(record, field)} compact={compact} multiline={multiline} />
       {field.type === "date" && record.reminders?.[field.id] && <AlarmClock className="size-3.5 shrink-0 text-primary" aria-label={t(($) => $.cortex_table.date_reminder)} />}
     </span>
   );
@@ -164,10 +169,12 @@ export function CollectionFieldEditor({
   onChange,
   relation,
   onCreateOption,
+  onDeleteOption,
   onSaveDate,
   open,
   onOpenChange,
   readOnly = false,
+  multiline = false,
   className,
 }: {
   record: CollectionRecord;
@@ -177,9 +184,11 @@ export function CollectionFieldEditor({
   /** Required for relation fields to be editable; without it they only display. */
   relation?: RelationActions;
   onCreateOption?: (name: string) => Promise<string>;
+  onDeleteOption?: (id: string) => Promise<unknown>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   readOnly?: boolean;
+  multiline?: boolean;
   className?: string;
 }) {
   const value = recordValue(record, field);
@@ -193,7 +202,7 @@ export function CollectionFieldEditor({
           className,
         )}
       >
-        <FormulaValue record={record} field={field} />
+        <FormulaValue record={record} field={field} multiline={multiline} />
       </div>
     );
   if (isRelation(field)) {
@@ -241,7 +250,7 @@ export function CollectionFieldEditor({
   if (readOnly)
     return (
       <div className={cn("flex h-full min-w-0 items-center px-2", className)}>
-        <RecordValue record={record} field={field} />
+        <RecordValue record={record} field={field} multiline={multiline} />
       </div>
     );
   if (field.type === "date" && onSaveDate)
@@ -251,11 +260,15 @@ export function CollectionFieldEditor({
     <CustomPropertyValueInput
       property={fieldAsProperty(field)}
       onCreateOption={onCreateOption}
+      renderOptionAction={onDeleteOption ? (option) => <CollectionOptionDelete option={option} onDelete={async (id) => {
+        await onDeleteOption(id);
+        onOpenChange(false);
+      }} /> : undefined}
       value={value}
       open={open}
       onOpenChange={onOpenChange}
       onChange={(next) => onChange(next ?? null)}
-      trigger={<CollectionValue field={field} value={value} />}
+      trigger={<CollectionValue field={field} value={value} multiline={multiline} />}
       triggerRender={
         <button
           type="button"
@@ -276,10 +289,12 @@ function FormulaValue({
   record,
   field,
   compact = false,
+  multiline = false,
 }: {
   record: CollectionRecord;
   field: CollectionField;
   compact?: boolean;
+  multiline?: boolean;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -305,5 +320,5 @@ function FormulaValue({
   }
   const text = formulaValueText(record.fields[field.id], field.config.number_format, locale);
   if (text === undefined || text === "") return compact ? null : empty;
-  return <span className="truncate" title={text}>{text}</span>;
+  return <span className={cn(multiline ? "line-clamp-(--collection-row-lines) whitespace-pre-wrap break-words" : "truncate")} title={text}>{text}</span>;
 }

@@ -17,6 +17,7 @@ export {
   useDataViewPreferences,
   type DataViewPreferences,
   type DataViewLayout,
+  type DataViewRowHeight,
   type DataViewFilter,
 } from "./preferences";
 

@@ -52,6 +52,7 @@ func TestCollectionSharingAudienceAndRoles(t *testing.T) {
 		{testHandler.CreateCollectionRecord, "POST", map[string]any{"title": "Forbidden"}},
 		{testHandler.MoveCollectionRecord, "POST", map[string]any{"target_id": "invalid", "placement": "before"}},
 		{testHandler.AddCollectionFieldOption, "POST", map[string]any{"name": "Forbidden"}},
+		{testHandler.DeleteCollectionFieldOption, "DELETE", nil},
 		{testHandler.SetCollectionRecordField, "PUT", map[string]any{"value": "Forbidden", "expected_value": nil}},
 		{testHandler.DeleteCollectionRecord, "DELETE", nil},
 		{testHandler.CreateCollectionField, "POST", map[string]any{"name": "Forbidden", "type": "text"}},

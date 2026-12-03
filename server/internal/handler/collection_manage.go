@@ -200,11 +200,11 @@ func (h *Handler) UpdateCollectionField(w http.ResponseWriter, r *http.Request) 
 		}
 		nextConfig, err = newCollectionFormulaCatalog(h, r.Context(), q, collection, catalog, requestUserID(r), requestTaskID(r)).validate(uuidToString(collection.ID), uuidToString(fieldID), req.Config)
 	case req.Config != nil:
-		nextConfig, err = fields.ValidateConfig(targetType, req.Config, 50, validateLabelName, normalizeColor)
+		nextConfig, err = fields.ValidateConfig(targetType, req.Config, 0, 50, validateLabelName, normalizeColor)
 	case targetType != existing.Type:
 		if propertyTypeHasOptions(targetType) {
 			current := parsePropertyConfig(existing.Config)
-			nextConfig, err = fields.ValidateConfig(targetType, &current, 50, validateLabelName, normalizeColor)
+			nextConfig, err = fields.ValidateConfig(targetType, &current, 0, 50, validateLabelName, normalizeColor)
 		} else {
 			nextConfig = []byte(`{}`)
 		}

@@ -186,6 +186,7 @@ export function CollectionRecordPanel({
                         record={record}
                         field={field}
                         onCreateOption={canManage && commands.addOption ? (name) => commands.addOption(field.id, name) : undefined}
+                        onDeleteOption={canManage && commands.deleteOption ? (id) => commands.deleteOption(field.id, id) : undefined}
                         open={editing === field.id}
                         onOpenChange={(open) => setEditing(open ? field.id : null)}
                         onSaveDate={(value, reminder) => commands.setDate(record, field.id, value, reminder)}

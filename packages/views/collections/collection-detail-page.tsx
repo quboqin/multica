@@ -72,6 +72,7 @@ import {
   FilterPopover,
   GroupPopover,
   LayoutSwitch,
+  RowHeightMenu,
   SortPopover,
   filtersToProperties,
 } from "./collection-view-bar";
@@ -532,6 +533,7 @@ export function CollectionDetailPage({
                 }) : undefined}
               >
                 <CollectionTable
+                  rowHeight={prefs.rowHeight}
                   collectionId={id}
                   titleName={titleName}
                   fields={tableFields}
@@ -550,6 +552,7 @@ export function CollectionDetailPage({
     }
     return (
       <CollectionTable
+        rowHeight={prefs.rowHeight}
         collectionId={id}
         titleName={titleName}
         fields={tableFields}
@@ -610,6 +613,7 @@ export function CollectionDetailPage({
         sortDir={prefs.sortDir}
         onChange={(sortBy, sortDir) => update({ sortBy, sortDir })}
       />
+      {prefs.layout === "table" && <RowHeightMenu value={prefs.rowHeight} onChange={(rowHeight) => update({ rowHeight })} />}
       {/* A calendar has nothing to show or hide; there the popover only manages fields. */}
       {(prefs.layout !== "calendar" || canManage) && (
         <DisplayPopover

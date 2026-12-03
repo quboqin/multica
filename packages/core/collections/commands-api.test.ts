@@ -13,3 +13,14 @@ it("validates option and row-move responses at the API boundary", async () => {
   fetch.mockImplementationOnce(async () => new Response(JSON.stringify({ id: "field", name: "Stage", type: "select", config: { options: [{ id: "new", name: "New" }] } })));
   expect(await client.addCollectionFieldOption("table", "field", "New")).toMatchObject({ id: "field", config: { options: [{ id: "new", name: "New" }] } });
 });
+
+it("validates deletion responses and accepts the empty select catalog", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ unexpected: true })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ id: "field", name: "Stage", type: "select", config: {} })));
+  vi.stubGlobal("fetch", fetch);
+  const client = new ApiClient("https://example.test");
+  await expect(client.deleteCollectionFieldOption("table", "field", "old")).rejects.toThrow("Invalid field response");
+  expect(await client.deleteCollectionFieldOption("table", "field", "old")).toMatchObject({ id: "field", config: { options: [] } });
+  expect(fetch.mock.calls[1]![0]).toBe("https://example.test/api/collections/table/fields/field/options/old");
+  expect(fetch.mock.calls[1]![1].method).toBe("DELETE");
+});

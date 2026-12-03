@@ -123,7 +123,7 @@ func parsePropertyConfig(raw []byte) PropertyConfig {
 	return cfg
 }
 
-func ValidateConfig(propType string, cfg *PropertyConfig, optionLimit int, validateLabelName func(string) (string, error), normalizeColor func(string) (string, error)) ([]byte, error) {
+func ValidateConfig(propType string, cfg *PropertyConfig, minimumOptions, optionLimit int, validateLabelName func(string) (string, error), normalizeColor func(string) (string, error)) ([]byte, error) {
 	if cfg != nil {
 		if cfg.DateReminder != nil {
 			return nil, errors.New("configure reminders on individual date cells")
@@ -150,7 +150,10 @@ func ValidateConfig(propType string, cfg *PropertyConfig, optionLimit int, valid
 		}
 		return json.Marshal(PropertyConfig{NumberFormat: numeric})
 	}
-	if cfg == nil || len(cfg.Options) == 0 {
+	if cfg == nil {
+		cfg = &PropertyConfig{}
+	}
+	if len(cfg.Options) < minimumOptions {
 		return nil, errors.New("select properties require at least one option")
 	}
 	if len(cfg.Options) > optionLimit {

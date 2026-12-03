@@ -1851,6 +1851,14 @@ export class ApiClient {
     if (!result) throw new Error("Invalid field response");
     return result;
   }
+  async deleteCollectionFieldOption(id: string, fieldId: string, optionId: string) {
+    const raw = await this.fetch<unknown>(`/api/collections/${id}/fields/${fieldId}/options/${optionId}`, { method: "DELETE" });
+    const result = parseWithFallback(raw, CollectionFieldSchema, null as import("../collections").CollectionField | null, {
+      endpoint: "DELETE /api/collections/:id/fields/:fieldId/options/:optionId",
+    });
+    if (!result) throw new Error("Invalid field response");
+    return result;
+  }
   async moveCollectionRecord(id: string, recordId: string, targetId: string, placement: "before" | "after") {
     return this.collectionRecordCommand(id, `/${recordId}/move`, { target_id: targetId, placement }, "POST");
   }

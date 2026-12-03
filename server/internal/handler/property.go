@@ -233,7 +233,7 @@ func propertyTypeHasOptions(t string) bool {
 // option renames never touch issue rows). Non-select types must not carry
 // options and are stored as {}.
 func validatePropertyConfig(propType string, cfg *PropertyConfig) ([]byte, error) {
-	return fields.ValidateConfig(propType, cfg, maxPropertySelectOptions, validateLabelName, normalizeColor)
+	return fields.ValidateConfig(propType, cfg, 1, maxPropertySelectOptions, validateLabelName, normalizeColor)
 }
 
 func propertyOptionIDs(cfg PropertyConfig) map[string]int {

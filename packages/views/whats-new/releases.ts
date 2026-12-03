@@ -30,9 +30,43 @@ export interface WhatsNewRelease extends ReleaseStamp {
   highlights: WhatsNewHighlight[];
 }
 
-export const WHATS_NEW_DECK_SINCE = "0.9.10";
+export const WHATS_NEW_DECK_SINCE = "0.9.11";
 
 export const WHATS_NEW_RELEASES: WhatsNewRelease[] = [
+  { version: "0.9.11", date: "2026-12-03", highlights: [{ id: "row-heights-option-deletion", icon: Table2, hero: COLLECTIONS_HERO, copy: {
+  "en": {
+    "title": "Row heights and option deletion",
+    "body": "Choose one of four table row heights to show more text. Delete select or multi-select options directly from a cell, including the last option."
+  },
+  "zh-Hans": {
+    "title": "四档行高与选项删除",
+    "body": "表格支持低、中等、高、超高四档行高。单选和多选可直接在单元格中删除选项，也可删除最后一个选项。"
+  },
+  "zh-Hant": {
+    "title": "四段列高與選項刪除",
+    "body": "表格支援低、中等、高、超高四段列高。單選與多選可直接在儲存格中刪除選項，也可刪除最後一個選項。"
+  },
+  "fr": {
+    "title": "Hauteur des lignes et suppression d’options",
+    "body": "Choisissez parmi quatre hauteurs pour afficher plus de texte. Supprimez les options de sélection simple ou multiple depuis une cellule, y compris la dernière."
+  },
+  "es": {
+    "title": "Altura de filas y eliminación de opciones",
+    "body": "Elija entre cuatro alturas para mostrar más texto. Elimine opciones de selección única o múltiple desde una celda, incluida la última opción."
+  },
+  "ja": {
+    "title": "4段階の行の高さと選択肢の削除",
+    "body": "4段階の行の高さでより多くのテキストを表示できます。単一選択・複数選択の選択肢をセルから直接削除でき、最後の選択肢も削除できます。"
+  },
+  "ko": {
+    "title": "네 단계 행 높이 및 옵션 삭제",
+    "body": "네 가지 행 높이로 더 많은 텍스트를 표시하세요. 셀에서 단일 및 다중 선택 옵션을 직접 삭제할 수 있으며 마지막 옵션도 삭제할 수 있습니다."
+  },
+  "ru": {
+    "title": "Высота строк и удаление вариантов",
+    "body": "Четыре варианта высоты строк позволяют видеть больше текста. Удаляйте варианты одиночного и множественного выбора прямо из ячейки, включая последний вариант."
+  }
+} }] },
   { version: "0.9.10", date: "2026-12-03", highlights: [{ id: "cell-reminders-formula-totals", icon: Coins, hero: COLLECTIONS_HERO, copy: {
     en: { title: "Cell reminders and formula totals", body: "Set reminders on individual date cells. Numeric and currency formula results now have totals across all matching records, including related numeric values." },
     "zh-Hans": { title: "日期单元格提醒与公式求和", body: "每个日期单元格可独立设置提醒。数值和货币公式结果支持对所有匹配记录求和，也包含关联数值。" },
