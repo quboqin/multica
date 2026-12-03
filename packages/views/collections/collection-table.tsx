@@ -2,7 +2,7 @@
 
 import { collectionFieldType, formatCollectionNumber } from "@multica/core/collections";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { ColumnDef, ColumnSizingState } from "@tanstack/react-table";
 import { ChevronRight, GripVertical, Loader2, Maximize2, Plus, Trash2 } from "@multica/ui/icons";
@@ -14,6 +14,7 @@ import {
   type CollectionQuery,
   type CollectionRecord,
 } from "@multica/core/collections";
+import type { DataViewRowHeight } from "@multica/core/data-source";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -41,6 +42,13 @@ import { CollectionFieldMenu, CollectionTitleMenu } from "./collection-field-men
 import { FieldTypeIcon, fieldIsSortable, fieldIsFilterable, isRelation } from "./collection-fields";
 import type { CollectionCommands } from "./use-collection-commands";
 import { useCollectionHierarchy } from "./use-collection-hierarchy";
+
+const ROW_HEIGHTS = {
+  low: { pixels: 36, lines: 1 },
+  medium: { pixels: 56, lines: 2 },
+  high: { pixels: 88, lines: 4 },
+  extra_high: { pixels: 128, lines: 6 },
+} as const;
 
 export const tableCapabilities = {
   layouts: ["table"],
@@ -85,6 +93,7 @@ export function CollectionTable({
   newRecordFields,
   canCreate = true,
   showHeader = true,
+  rowHeight = "low",
 }: {
   collectionId: string;
   /** Label of the title column. */
@@ -98,7 +107,10 @@ export function CollectionTable({
   newRecordFields?: Record<string, unknown>;
   canCreate?: boolean;
   showHeader?: boolean;
+  rowHeight?: DataViewRowHeight;
 }) {
+  const rowSize = ROW_HEIGHTS[rowHeight];
+  const multiline = rowHeight !== "low";
   const wsId = useWorkspaceId();
   const { t } = useT("issues");
   const locale = useLocale();
@@ -207,7 +219,7 @@ export function CollectionTable({
         const branch = tree.branch(row.original.id);
         return (
           <div
-            className="flex min-w-0 items-center gap-1"
+            className="flex h-(--collection-row-height) min-w-0 items-center gap-1"
             style={{ paddingLeft: Math.min(tree.depths.get(row.original.id) ?? 0, 12) * 16 }}
           >
             {!actions.readOnly && <Button
@@ -249,6 +261,7 @@ export function CollectionTable({
             </Button>}
             <div className="min-w-0 flex-1">
               <TitleCell
+                multiline={multiline}
                 readOnly={actions.readOnly}
                 record={row.original}
                 renaming={renaming === row.original.id}
@@ -340,13 +353,15 @@ export function CollectionTable({
       cell: ({ row }) => {
         const key = `${row.original.id}:${field.id}`;
         return (
-          <div className="-mx-4 -my-2 h-[calc(100%+1rem)]">
+          <div className="-mx-4 h-(--collection-row-height) overflow-hidden">
             <CollectionFieldEditor
+              multiline={multiline}
               readOnly={actions.readOnly}
               record={row.original}
               field={field}
               onSaveDate={(value, reminder) => commands.setDate(row.original, field.id, value, reminder)}
               onCreateOption={actions.canManage && commands.addOption ? (name) => commands.addOption(field.id, name) : undefined}
+              onDeleteOption={actions.canManage && commands.deleteOption ? (id) => commands.deleteOption(field.id, id) : undefined}
               open={editing === key}
               onOpenChange={(open) => setEditing(open ? key : null)}
               onChange={(value) =>
@@ -389,7 +404,7 @@ export function CollectionTable({
       cell: ({row}) => <input type="checkbox" aria-label={t($=>$.cortex_bulk.select_row,{title:row.original.title})} checked={actions.selection!.rows.some(r=>r.id===row.original.id)} onChange={e=>actions.selection!.toggle(row.original,e.target.checked)}/>
     }] : [];
     return [...selectionColumns, titleColumn, ...fieldColumns, addColumn];
-  }, [titleName, fields, actions, commands, editing, renaming, t, hierarchical, wsId, collectionId, canCreate, canMove]);
+  }, [titleName, fields, actions, commands, editing, renaming, t, hierarchical, wsId, collectionId, canCreate, canMove, multiline]);
 
   const total = pages.data?.pages[0]?.total ?? 0;
   return (
@@ -398,6 +413,8 @@ export function CollectionTable({
     }}>
       <div
         className="flex min-h-0 flex-col"
+        data-row-height={rowHeight}
+        style={{ "--collection-row-height": `${rowSize.pixels}px`, "--collection-row-lines": rowSize.lines } as CSSProperties}
         data-selected-record={selectedRecordId ?? undefined}
       >
         {!hierarchical && <p className="px-4 py-1 text-caption text-muted-foreground">{t(($) => $.cortex_table.hierarchy_flat_hint)}</p>}
@@ -424,7 +441,8 @@ export function CollectionTable({
           rowId={(row) => row.id}
           columns={columns}
           getRowProps={(row) => ({
-            className: dropTarget === row.original.id ? "outline outline-2 outline-ring" : undefined,
+            "data-collection-record": row.original.id,
+            className: cn("h-(--collection-row-height)", dropTarget === row.original.id && "outline outline-2 outline-ring"),
             onDragOver: (event) => {
               const active = rows.find((item) => item.id === draggedId.current);
               if (!canMove || !active || active.id === row.original.id || (active.parent_id ?? null) !== (row.original.parent_id ?? null)) return;
@@ -455,7 +473,7 @@ export function CollectionTable({
           }
           className={cn(
             !showHeader && "[&_thead]:hidden",
-            "[&_tbody_tr]:h-9",
+            "[&_tbody_tr[data-collection-record]>td]:py-0",
           )}
         />
         {pages.error && (
@@ -498,6 +516,7 @@ export function CollectionTable({
 }
 
 function TitleCell({
+  multiline = false,
   readOnly=false,
   record,
   renaming,
@@ -507,6 +526,7 @@ function TitleCell({
   onDelete,
   onAddChild,
 }: {
+  multiline?: boolean;
   record: CollectionRecord;
   readOnly?: boolean;
   renaming: boolean;
@@ -544,7 +564,7 @@ function TitleCell({
       <ContextMenuTrigger className="relative flex min-w-0 items-center">
         <button
           type="button"
-          className="min-w-0 flex-1 truncate text-left text-body"
+          className={cn("min-w-0 flex-1 text-left text-body", multiline ? "line-clamp-(--collection-row-lines) whitespace-pre-wrap break-words" : "truncate")}
           title={record.title}
           aria-label={t(($) => readOnly ? $.cortex_table.open_record : $.cortex_table.rename_record, { title: record.title })}
           onClick={() => {

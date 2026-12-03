@@ -2168,6 +2168,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/fields", h.CreateCollectionField)
 					r.Patch("/fields/{fieldID}", h.UpdateCollectionField)
 					r.Post("/fields/{fieldID}/options", h.AddCollectionFieldOption)
+					r.Delete("/fields/{fieldID}/options/{optionID}", h.DeleteCollectionFieldOption)
 					r.Get("/records", h.ListCollectionRecords)
 					r.Post("/records", h.CreateCollectionRecord)
 					r.Get("/trash", h.ListCollectionTrash)

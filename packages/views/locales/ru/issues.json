@@ -2704,7 +2704,15 @@
     "reminder_days": "За сколько дней (0 = в этот день)",
     "reminder_time": "Время напоминания",
     "reminder_zone": "Часовой пояс (IANA)",
-    "date_value": "Дата"
+    "date_value": "Дата",
+    "row_height": "Высота строк",
+    "row_height_low": "Низкая",
+    "row_height_medium": "Средняя",
+    "row_height_high": "Высокая",
+    "row_height_extra_high": "Очень высокая",
+    "delete_option_title": "Удалить вариант «{{name}}»?",
+    "delete_option_description": "Вариант будет удалён из всех записей, включая удалённые. Остальные выбранные варианты сохранятся.",
+    "delete_option_action": "Удалить вариант"
   },
   "cortex_bulk": {
     "settings": "Table settings",

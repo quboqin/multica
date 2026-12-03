@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CalendarDays, Check, ExternalLink, X, Mail } from "@multica/ui/icons";
 import { toast } from "sonner";
-import type { Issue, IssueProperty, IssuePropertyValue } from "@multica/core/types";
+import type { Issue, IssueProperty, IssuePropertyValue, IssuePropertyOption } from "@multica/core/types";
 import { hasUnknownActorRef, isListPropertyType, MAX_ISSUE_PROPERTY_SELECT_VALUES } from "@multica/core/types";
 import {
   useSetIssueProperty,
@@ -148,6 +148,7 @@ export function CustomPropertyValueInput({
   trigger,
   triggerRender,
   onCreateOption,
+  renderOptionAction,
 }: {
   property: IssueProperty;
   value: IssuePropertyValue | undefined;
@@ -158,6 +159,7 @@ export function CustomPropertyValueInput({
   trigger?: React.ReactNode;
   triggerRender?: React.ReactElement<Record<string, unknown>>;
   onCreateOption?: (name: string) => Promise<string>;
+  renderOptionAction?: (option: IssuePropertyOption) => React.ReactNode;
 }) {
   const { t } = useT("issues");
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
@@ -261,18 +263,20 @@ export function CustomPropertyValueInput({
         >
           {emptyRow}
           {filteredOptions.map((option) => (
-            <PickerItem
-              key={option.id}
-              selected={value === option.id}
-              disabled={creatingOption}
-              onClick={() => {
-                commit(option.id);
-                setOpen(false);
-              }}
-            >
-              <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: paletteColor(option.color) }} />
-              <span className="truncate">{option.name}</span>
-            </PickerItem>
+            <div key={option.id} className="flex min-w-0 items-center [&>[data-picker-item]]:min-w-0">
+              <PickerItem
+                selected={value === option.id}
+                disabled={creatingOption}
+                onClick={() => {
+                  commit(option.id);
+                  setOpen(false);
+                }}
+              >
+                <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: paletteColor(option.color) }} />
+                <span className="truncate">{option.name}</span>
+              </PickerItem>
+              {renderOptionAction?.(option)}
+            </div>
           ))}
           {createOptionRow(null)}
           {optionError && <p role="alert" className="px-2 py-1 text-caption text-destructive">{optionError}</p>}
@@ -302,15 +306,17 @@ export function CustomPropertyValueInput({
         >
           {emptyRow}
           {filteredOptions.map((option) => (
-            <PickerItem
-              key={option.id}
-              selected={selected.includes(option.id)}
-              disabled={creatingOption || (atCapacity && !selected.includes(option.id))}
-              onClick={() => toggle(option.id)}
-            >
-              <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: paletteColor(option.color) }} />
-              <span className="truncate">{option.name}</span>
-            </PickerItem>
+            <div key={option.id} className="flex min-w-0 items-center [&>[data-picker-item]]:min-w-0">
+              <PickerItem
+                selected={selected.includes(option.id)}
+                disabled={creatingOption || (atCapacity && !selected.includes(option.id))}
+                onClick={() => toggle(option.id)}
+              >
+                <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: paletteColor(option.color) }} />
+                <span className="truncate">{option.name}</span>
+              </PickerItem>
+              {renderOptionAction?.(option)}
+            </div>
           ))}
           {createOptionRow(selected)}
           {optionError && <p role="alert" className="px-2 py-1 text-caption text-destructive">{optionError}</p>}

@@ -391,3 +391,14 @@ it("keeps date reminders out of column settings", () => {
   renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "field", field }} fieldCount={1} commands={commandsWith()} onOpenChange={vi.fn()} />);
   expect(screen.queryByText("Date reminders")).not.toBeInTheDocument();
 });
+
+it.each(["select", "multi_select"])("allows saving an empty option catalog (%s)", async (type) => {
+  const commands = commandsWith();
+  renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "field", field: { ...stage, type } }} fieldCount={1} commands={commands} onOpenChange={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Remove Todo" }));
+  await user.click(screen.getByRole("button", { name: "Remove Done" }));
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(commands.updateField.mutateAsync).toHaveBeenCalledWith({ fieldId: "stage", patch: { config: { options: [] } } }));
+});

@@ -142,7 +142,7 @@ func TestCollectionFieldOptionsCanBeEditedAndRemoved(t *testing.T) {
 		t.Fatal("multi-select with no remaining options must be unset")
 	}
 	patchField(t, collection, single, map[string]any{"name": "Renamed", "position": 5}).Want(200)
-	patchField(t, collection, single, map[string]any{"config": map[string]any{"options": []any{}}}).Want(400)
+	patchField(t, collection, single, map[string]any{"config": map[string]any{"options": []any{}}}).Want(200)
 
 	_, _, member := privateAgentTestFixture(t)
 	request := withURLParams(newRequestAs(member, "PATCH", "/api/collections/fields", map[string]any{"name": "Nope"}), "collectionID", collection, "fieldID", single)

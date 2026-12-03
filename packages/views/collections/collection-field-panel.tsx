@@ -243,7 +243,6 @@ function FieldForm({
   const canSubmit =
     // An empty title label is a valid choice: it restores the default.
     (isTitle || name.trim().length > 0) &&
-    (!showOptions || valid.length > 0) &&
     (!createReverse || !!reverseName.trim()) &&
     (type !== "formula" || !!expression.trim()) &&
     !pending &&
@@ -597,7 +596,6 @@ function FieldForm({
                 aria-label={t(($) => $.cortex_table.remove_option, {
                   name: option.name || index + 1,
                 })}
-                disabled={options.length <= 1}
                 onClick={() =>
                   setOptions((current) => current.filter((_, i) => i !== index))
                 }

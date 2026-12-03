@@ -1543,7 +1543,15 @@
     "reminder_days": "며칠 전 (0 = 당일)",
     "reminder_time": "알림 시간",
     "reminder_zone": "시간대 (IANA)",
-    "date_value": "날짜"
+    "date_value": "날짜",
+    "row_height": "행 높이",
+    "row_height_low": "낮음",
+    "row_height_medium": "보통",
+    "row_height_high": "높음",
+    "row_height_extra_high": "매우 높음",
+    "delete_option_title": "옵션 \"{{name}}\"을 삭제할까요?",
+    "delete_option_description": "삭제된 레코드를 포함한 모든 레코드에서 이 옵션이 제거됩니다. 다른 선택 항목은 유지됩니다.",
+    "delete_option_action": "옵션 삭제"
   },
   "cortex_bulk": {
     "settings": "테이블 설정",

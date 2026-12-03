@@ -1543,7 +1543,15 @@
     "reminder_days": "何日前（0 = 当日）",
     "reminder_time": "通知時刻",
     "reminder_zone": "タイムゾーン（IANA）",
-    "date_value": "日付"
+    "date_value": "日付",
+    "row_height": "行の高さ",
+    "row_height_low": "低い",
+    "row_height_medium": "標準",
+    "row_height_high": "高い",
+    "row_height_extra_high": "特大",
+    "delete_option_title": "選択肢「{{name}}」を削除しますか？",
+    "delete_option_description": "削除済みのレコードを含むすべてのレコードからこの選択肢が削除されます。他の選択済み項目は保持されます。",
+    "delete_option_action": "選択肢を削除"
   },
   "cortex_bulk": {
     "settings": "テーブル設定",

@@ -22,9 +22,19 @@ import type { CollectionField } from "@multica/core/collections";
 import type {
   DataViewFilter,
   DataViewLayout,
+  DataViewRowHeight,
   DataViewPreferences,
 } from "@multica/core/data-source";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+} from "@multica/ui/components/ui/dropdown-menu";
 import { Input } from "@multica/ui/components/ui/input";
 import {
   Popover,
@@ -774,5 +784,44 @@ function OptionRow({
       <span className="flex min-w-0 flex-1 items-center gap-2 truncate">{children}</span>
       <Check className={cn("size-3.5 shrink-0", !selected && "invisible")} />
     </button>
+  );
+}
+
+export function RowHeightMenu({ value = "low", onChange }: {
+  value?: DataViewRowHeight;
+  onChange: (value: DataViewRowHeight) => void;
+}) {
+  const { t } = useT("issues");
+  const choices = [
+    { value: "low", label: t(($) => $.cortex_table.row_height_low) },
+    { value: "medium", label: t(($) => $.cortex_table.row_height_medium) },
+    { value: "high", label: t(($) => $.cortex_table.row_height_high) },
+    { value: "extra_high", label: t(($) => $.cortex_table.row_height_extra_high) },
+  ] as const;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={
+        <Button variant="ghost" size="sm" className={cn(
+          "text-muted-foreground", value !== "low" && "bg-accent text-foreground",
+        )} />
+      }>
+        <Group className="size-3.5" />{t(($) => $.cortex_table.row_height)}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{t(($) => $.cortex_table.row_height)}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={value} onValueChange={(next) => {
+            const choice = choices.find((choice) => choice.value === next);
+            if (choice) onChange(choice.value);
+          }}>
+            {choices.map((choice) => (
+              <DropdownMenuRadioItem key={choice.value} value={choice.value}>
+                {choice.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

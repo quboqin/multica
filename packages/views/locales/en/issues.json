@@ -1608,7 +1608,15 @@
     "reminder_days": "Days before (0 = same day)",
     "reminder_time": "Reminder time",
     "reminder_zone": "Time zone (IANA)",
-    "date_value": "Date"
+    "date_value": "Date",
+    "row_height": "Row height",
+    "row_height_low": "Low",
+    "row_height_medium": "Medium",
+    "row_height_high": "High",
+    "row_height_extra_high": "Extra high",
+    "delete_option_title": "Delete option \"{{name}}\"?",
+    "delete_option_description": "This removes the option from every record, including deleted records. Other selected options are kept.",
+    "delete_option_action": "Delete option"
   },
   "cortex_bulk": {
     "settings": "Table settings",

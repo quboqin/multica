@@ -282,6 +282,11 @@ export function useCollectionCommands(
     return option.id;
   }, [collectionId, refresh]);
 
+  const deleteOption = useCallback(async (fieldId: string, optionId: string) => {
+    await api.deleteCollectionFieldOption(collectionId, fieldId, optionId);
+    await refresh();
+  }, [collectionId, refresh]);
+
   const updateField = useMutation({
     mutationFn: ({
       fieldId,
@@ -318,6 +323,7 @@ export function useCollectionCommands(
     createField,
     moveRecord,
     addOption,
+    deleteOption,
     updateField,
     renameCollection,
     renameTitleColumn,

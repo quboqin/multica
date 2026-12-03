@@ -1543,7 +1543,15 @@
     "reminder_days": "提前天数（0 为当天）",
     "reminder_time": "提醒时间",
     "reminder_zone": "时区（IANA）",
-    "date_value": "日期"
+    "date_value": "日期",
+    "row_height": "行高",
+    "row_height_low": "低",
+    "row_height_medium": "中等",
+    "row_height_high": "高",
+    "row_height_extra_high": "超高",
+    "delete_option_title": "删除选项“{{name}}”？",
+    "delete_option_description": "该选项会从所有记录（包括已删除记录）中移除，其他已选项会保留。",
+    "delete_option_action": "删除选项"
   },
   "cortex_bulk": {
     "settings": "表格设置",
