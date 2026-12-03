@@ -33,6 +33,16 @@ export interface WhatsNewRelease extends ReleaseStamp {
 export const WHATS_NEW_DECK_SINCE = "0.9.12";
 
 export const WHATS_NEW_RELEASES: WhatsNewRelease[] = [
+  { version: "0.9.13", date: "2026-12-03", highlights: [{ id: "visible-option-grouping", icon: Table2, hero: COLLECTIONS_HERO, copy: {
+    en: { title: "Grouping setting stays in view", body: "Open Group, choose a multi-select field, and enable Group by individual options at the bottom of the menu. The switch stays visible while you scroll the fields." },
+    "zh-Hans": { title: "分组开关始终可见", body: "打开分组，选择多选字段，在菜单底部开启“按单个选项分组”。滚动字段列表时，开关始终可见。" },
+    "zh-Hant": { title: "分組開關保持可見", body: "開啟分組，選擇多選欄位，在選單底部開啟「依個別選項分組」。捲動欄位清單時，開關保持可見。" },
+    fr: { title: "Le réglage de regroupement reste visible", body: "Ouvrez Grouper, choisissez un champ à choix multiples et activez le regroupement par option en bas du menu. Ce réglage reste visible pendant le défilement des champs." },
+    es: { title: "El ajuste de agrupación permanece visible", body: "Abra el menú de agrupación, elija un campo de selección múltiple y active la agrupación por opción al pie del menú. El ajuste permanece visible al desplazarse por los campos." },
+    ja: { title: "グループ化の設定を常に表示", body: "グループで複数選択フィールドを選び、メニュー下部で選択肢ごとのグループ化を有効にします。フィールド一覧をスクロールしても設定は表示されたままです。" },
+    ko: { title: "그룹화 설정을 항상 표시", body: "그룹에서 다중 선택 필드를 고르고 메뉴 하단에서 각 옵션별 그룹화를 켜세요. 필드 목록을 스크롤해도 설정이 계속 표시됩니다." },
+    ru: { title: "Настройка группировки всегда видна", body: "Откройте меню группировки, выберите поле множественного выбора и включите группировку по отдельным вариантам внизу меню. Настройка остаётся видимой при прокрутке полей." },
+  }}] },
   { version: "0.9.12", date: "2026-12-03", highlights: [{ id: "individual-option-grouping", icon: Table2, hero: COLLECTIONS_HERO, copy: {
   "en": {
     "title": "Group records by each option",
