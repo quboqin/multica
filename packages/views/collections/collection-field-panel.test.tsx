@@ -386,16 +386,8 @@ describe("numeric presentation settings", () => {
   });
 });
 
-it("saves and disables a date-column reminder for all current readers", async () => {
-  const commands = commandsWith();
-  const field: CollectionField = { id: "due", name: "Renewal", type: "date", position: 0, config: { options: [], date_reminder: { days_before: 2, time: "09:30", timezone: "Asia/Kuala_Lumpur" } } };
-  renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "field", field }} fieldCount={1} commands={commands} onOpenChange={vi.fn()} />);
-  expect(screen.getByRole("checkbox", { name: "Date reminders" })).toBeChecked();
-  expect(screen.getByText(/all current table members/)).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Days before (0 = same day)"), { target: { value: "3" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(commands.updateField.mutateAsync).toHaveBeenLastCalledWith({ fieldId: "due", patch: { config: { date_reminder: { days_before: 3, time: "09:30", timezone: "Asia/Kuala_Lumpur" } } } }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Date reminders" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(commands.updateField.mutateAsync).toHaveBeenLastCalledWith({ fieldId: "due", patch: { config: { date_reminder: null } } }));
+it("keeps date reminders out of column settings", () => {
+  const field: CollectionField = { id: "due", name: "Renewal", type: "date", position: 0, config: { options: [] } };
+  renderWithI18n(<CollectionFieldPanel open anchor={null} target={{ kind: "field", field }} fieldCount={1} commands={commandsWith()} onOpenChange={vi.fn()} />);
+  expect(screen.queryByText("Date reminders")).not.toBeInTheDocument();
 });

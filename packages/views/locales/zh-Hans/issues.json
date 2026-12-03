@@ -1478,7 +1478,7 @@
     "close": "关闭",
     "created_ago": "{{time}}创建",
     "no_comments_title": "这一行没有评论区",
-    "no_comments_body": "如需讨论、分派或交给智能体处理，可将记录转为任务。日期提醒可在日期字段设置中启用。",
+    "no_comments_body": "如需讨论、分派或交给智能体处理，可将记录转为任务。点击日期单元格可设置提醒。",
     "operators": {
       "exact": "等于",
       "contains": "包含",
@@ -1539,10 +1539,11 @@
     "sum_hint": "统计所有匹配记录，包含尚未加载的页面",
     "sum_failed": "统计失败",
     "date_reminder": "日期提醒",
-    "reminder_audience": "到点提醒所有当前有权查看表格的成员，通知发送至 Multica 收件箱。新设置仅影响之后的提醒。",
+    "reminder_audience": "到点提醒所有当前有权查看表格的成员，通知发送至 Multica 收件箱。此设置仅应用于当前日期单元格。新设置从之后到点的提醒开始生效。",
     "reminder_days": "提前天数（0 为当天）",
     "reminder_time": "提醒时间",
-    "reminder_zone": "时区（IANA）"
+    "reminder_zone": "时区（IANA）",
+    "date_value": "日期"
   },
   "cortex_bulk": {
     "settings": "表格设置",

@@ -97,6 +97,14 @@ describe("field entry points", () => {
     expect(api.listCollectionRecords).toHaveBeenCalledWith("c-1", { search: "Match", parent_id: undefined, aggregate: true }, null, expect.anything(), "ws-1");
   });
 
+  it("does not show an empty totals row for text-only formulas", async () => {
+    api.listCollectionRecords.mockResolvedValue({ records: [{ id: "r", workspace_id: "ws-1", collection_id: "c-1", title: "Example", fields: { label: "Text" }, links: {}, revision: 1, created_at: "" }], total: 1, groups: [], sums: {}, next_cursor: null });
+    const field: CollectionField = { id: "label", name: "Label", type: "formula", position: 0, config: { options: [], formula: { expression: '"Text"' } } };
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[field]} query={{ search: "Text" }} commands={commands} actions={actions()} selectedRecordId={null} />);
+    await screen.findByText("Text");
+    expect(document.querySelector("tfoot")).not.toBeInTheDocument();
+  });
+
   it("opens every descendant and page by default and still allows collapsing a branch", async () => {
     const record = (id: string, title: string, child_count = 0) => ({ id, title, child_count, workspace_id: "ws-1", collection_id: "c-1", fields: {}, links: {}, revision: 1, created_at: "" });
     api.listCollectionRecords.mockImplementation(async (_id, query, cursor) => ({

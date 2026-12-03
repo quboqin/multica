@@ -26,7 +26,7 @@ func collectionRecordResponse(record db.Record) map[string]any {
 	if record.ParentID.Valid {
 		parent = uuidToString(record.ParentID)
 	}
-	return map[string]any{"id": uuidToString(record.ID), "workspace_id": uuidToString(record.WorkspaceID), "collection_id": uuidToString(record.CollectionID), "parent_id": parent, "title": record.Title, "fields": json.RawMessage(record.Fields), "revision": record.Revision, "position": record.Position, "created_at": timestampToString(record.CreatedAt), "updated_at": timestampToString(record.UpdatedAt)}
+	return map[string]any{"id": uuidToString(record.ID), "workspace_id": uuidToString(record.WorkspaceID), "collection_id": uuidToString(record.CollectionID), "parent_id": parent, "title": record.Title, "fields": json.RawMessage(record.Fields), "reminders": json.RawMessage(record.Reminders), "revision": record.Revision, "position": record.Position, "created_at": timestampToString(record.CreatedAt), "updated_at": timestampToString(record.UpdatedAt)}
 }
 func collectionFieldResponse(field db.CollectionField) map[string]any {
 	return map[string]any{"id": uuidToString(field.ID), "workspace_id": uuidToString(field.WorkspaceID), "collection_id": uuidToString(field.CollectionID), "name": field.Name, "type": field.Type, "config": json.RawMessage(field.Config), "position": field.Position}
@@ -198,7 +198,6 @@ func (h *Handler) CreateCollectionField(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 400, err.Error())
 		return
 	}
-	config = canonicalCollectionReminder(config, nil)
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeError(w, 500, "failed to begin field change")
@@ -361,8 +360,10 @@ func (h *Handler) SetCollectionRecordField(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req struct {
-		Value         json.RawMessage `json:"value"`
-		ExpectedValue json.RawMessage `json:"expected_value"`
+		Value               json.RawMessage `json:"value"`
+		ExpectedValue       json.RawMessage `json:"expected_value"`
+		Reminder            json.RawMessage `json:"reminder"`
+		ExpectedReminderKey string          `json:"expected_reminder_key"`
 	}
 	if !decodeCollectionBody(w, r, &req) {
 		return
@@ -387,11 +388,41 @@ func (h *Handler) SetCollectionRecordField(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	reminder := []byte("null")
+	updateReminder := len(req.Reminder) > 0
+	if updateReminder {
+		if definition.Type != "date" {
+			writeError(w, 400, "only date cells accept reminders")
+			return
+		}
+		var rule *fields.DateReminder
+		if err = json.Unmarshal(req.Reminder, &rule); err != nil {
+			writeError(w, 400, "invalid reminder")
+			return
+		}
+		if err = fields.ValidateDateReminder("date", rule); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		if rule != nil && unset {
+			writeError(w, 400, "choose a date before enabling its reminder")
+			return
+		}
+		current, e := h.Queries.GetCollectionRecord(r.Context(), db.GetCollectionRecordParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: id})
+		if e != nil {
+			writeError(w, 404, "record not found")
+			return
+		}
+		var previous map[string]*fields.DateReminder
+		_ = json.Unmarshal(current.Reminders, &previous)
+		rule = canonicalCellReminder(rule, previous[uuidToString(fieldID)])
+		reminder, _ = json.Marshal(rule)
+	}
 	compare := len(req.ExpectedValue) > 0
 	if !compare {
 		req.ExpectedValue = json.RawMessage("null")
 	}
-	record, err := h.Queries.SetCollectionRecordField(r.Context(), db.SetCollectionRecordFieldParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: id, FieldID: uuidToString(fieldID), Value: value, Unset: unset, CompareValue: compare, ExpectedValue: req.ExpectedValue})
+	record, err := h.Queries.SetCollectionRecordField(r.Context(), db.SetCollectionRecordFieldParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, ID: id, FieldID: uuidToString(fieldID), Value: value, Unset: unset, CompareValue: compare, ExpectedValue: req.ExpectedValue, UpdateReminder: updateReminder, Reminder: reminder, ExpectedReminderKey: req.ExpectedReminderKey})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, 409, "field changed; reload and retry")
@@ -575,6 +606,14 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 			writeError(w, 500, "failed to read sums")
 			return
 		}
+		if e = h.collectionFormulaSums(r.Context(), tx, collection, catalog, requestUserID(r), requestTaskID(r), where, args, sums); e != nil {
+			if errors.Is(e, errFormulaSumLimit) {
+				writeError(w, 422, e.Error())
+			} else {
+				writeError(w, 500, "failed to evaluate formula totals")
+			}
+			return
+		}
 	}
 	// Sort parameters join the argument list only after the group count,
 	// which must not see placeholders it does not use.
@@ -649,7 +688,7 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 			where = append(where, "(r.created_at,r.id)<("+add(at)+","+add(recordID)+")")
 		}
 	}
-	rows, err := tx.Query(r.Context(), "SELECT r.id,r.workspace_id,r.collection_id,r.title,r.fields,r.revision,r.position,r.created_at,r.updated_at,r.parent_id,(SELECT count(*) FROM record child WHERE child.workspace_id=r.workspace_id AND child.collection_id=r.collection_id AND child.parent_id=r.id AND child.deleted_at IS NULL) FROM record r WHERE "+strings.Join(where, " AND ")+" ORDER BY "+orderBy+" LIMIT "+add(limit+1)+" OFFSET "+add(offset), args...)
+	rows, err := tx.Query(r.Context(), "SELECT r.id,r.workspace_id,r.collection_id,r.title,r.fields,r.reminders,r.revision,r.position,r.created_at,r.updated_at,r.parent_id,(SELECT count(*) FROM record child WHERE child.workspace_id=r.workspace_id AND child.collection_id=r.collection_id AND child.parent_id=r.id AND child.deleted_at IS NULL) FROM record r WHERE "+strings.Join(where, " AND ")+" ORDER BY "+orderBy+" LIMIT "+add(limit+1)+" OFFSET "+add(offset), args...)
 	if err != nil {
 		writeError(w, 500, "failed to list records")
 		return
@@ -661,7 +700,7 @@ func (h *Handler) ListCollectionRecords(w http.ResponseWriter, r *http.Request) 
 	for rows.Next() {
 		var record db.Record
 		var children int64
-		if err = rows.Scan(&record.ID, &record.WorkspaceID, &record.CollectionID, &record.Title, &record.Fields, &record.Revision, &record.Position, &record.CreatedAt, &record.UpdatedAt, &record.ParentID, &children); err != nil {
+		if err = rows.Scan(&record.ID, &record.WorkspaceID, &record.CollectionID, &record.Title, &record.Fields, &record.Reminders, &record.Revision, &record.Position, &record.CreatedAt, &record.UpdatedAt, &record.ParentID, &children); err != nil {
 			writeError(w, 500, "failed to decode record")
 			return
 		}

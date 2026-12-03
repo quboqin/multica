@@ -151,10 +151,6 @@ function FieldForm({
       (target.kind === "title" ? target.name || target.defaultName : ""),
   );
   const [type, setType] = useState(initialType);
-  const [reminderEnabled, setReminderEnabled] = useState(!!field?.config.date_reminder);
-  const [reminderDays, setReminderDays] = useState(field?.config.date_reminder?.days_before ?? 0);
-  const [reminderTime, setReminderTime] = useState(field?.config.date_reminder?.time ?? "09:00");
-  const [reminderZone, setReminderZone] = useState(field?.config.date_reminder?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [decimalPlaces, setDecimalPlaces] = useState<string>(field?.config.number_format?.decimal_places?.toString() ?? "auto");
   const [currency, setCurrency] = useState(field?.config.number_format?.style === "currency" ? field.config.number_format.currency : "CNY");
   const storedType = type === "currency" ? "number" : type;
@@ -293,9 +289,7 @@ function FieldForm({
             }
           : storedType === "number" && (numberFormat || field?.config.number_format)
             ? { number_format: numberFormat ?? null }
-            : type === "date"
-              ? { date_reminder: reminderEnabled ? { days_before: reminderDays, time: reminderTime, timezone: reminderZone } : null }
-              : undefined;
+            : undefined;
     const relation: CollectionFieldInput["config"] = showLinkTo
       ? {
           relation:
@@ -413,32 +407,6 @@ function FieldForm({
           </p>
         )}
       </div>
-      {type === "date" && (
-        <div className="space-y-2">
-          <Label>
-            <Checkbox checked={reminderEnabled} onCheckedChange={setReminderEnabled} />
-            {t(($) => $.cortex_table.date_reminder)}
-          </Label>
-          {reminderEnabled && <>
-            <p className="text-caption text-muted-foreground">{t(($) => $.cortex_table.reminder_audience)}</p>
-            <Label htmlFor="reminder-days">{t(($) => $.cortex_table.reminder_days)}</Label>
-            <Input
-              id="reminder-days" type="number" min={0} max={365} step={1} required
-              value={reminderDays} onChange={(e) => setReminderDays(Number(e.target.value))}
-            />
-            <Label htmlFor="reminder-time">{t(($) => $.cortex_table.reminder_time)}</Label>
-            <Input
-              id="reminder-time" type="time" required
-              value={reminderTime} onChange={(e) => setReminderTime(e.target.value)}
-            />
-            <Label htmlFor="reminder-zone">{t(($) => $.cortex_table.reminder_zone)}</Label>
-            <Input
-              id="reminder-zone" required
-              value={reminderZone} onChange={(e) => setReminderZone(e.target.value)}
-            />
-          </>}
-        </div>
-      )}
       {(storedType === "number" || type === "formula") && (
         <div className="space-y-2">
           {type === "currency" && (

@@ -30,9 +30,19 @@ export interface WhatsNewRelease extends ReleaseStamp {
   highlights: WhatsNewHighlight[];
 }
 
-export const WHATS_NEW_DECK_SINCE = "0.9.9";
+export const WHATS_NEW_DECK_SINCE = "0.9.10";
 
 export const WHATS_NEW_RELEASES: WhatsNewRelease[] = [
+  { version: "0.9.10", date: "2026-12-03", highlights: [{ id: "cell-reminders-formula-totals", icon: Coins, hero: COLLECTIONS_HERO, copy: {
+    en: { title: "Cell reminders and formula totals", body: "Set reminders on individual date cells. Numeric and currency formula results now have totals across all matching records, including related numeric values." },
+    "zh-Hans": { title: "日期单元格提醒与公式求和", body: "每个日期单元格可独立设置提醒。数值和货币公式结果支持对所有匹配记录求和，也包含关联数值。" },
+    "zh-Hant": { title: "日期儲存格提醒與公式求和", body: "每個日期儲存格可獨立設定提醒。數值與貨幣公式結果可對所有符合記錄求和，也包含關聯數值。" },
+    fr: { title: "Rappels par cellule et totaux de formules", body: "Chaque cellule de date possède son rappel. Les résultats numériques et monétaires des formules totalisent tous les enregistrements correspondants, y compris les valeurs liées." },
+    es: { title: "Recordatorios por celda y sumas de fórmulas", body: "Configure un recordatorio por celda de fecha. Las fórmulas numéricas y monetarias suman todos los registros coincidentes, incluidos los valores relacionados." },
+    ja: { title: "セルごとの通知と数式の合計", body: "日付セルごとに通知を設定できます。数値・通貨の数式結果は、関連する数値も含めて一致する全レコードを集計します。" },
+    ko: { title: "셀별 알림 및 수식 합계", body: "날짜 셀마다 알림을 설정하세요. 숫자 및 통화 수식 결과는 연결된 숫자 값을 포함해 일치하는 모든 레코드를 집계합니다." },
+    ru: { title: "Напоминания в ячейках и суммы формул", body: "Настраивайте напоминания для отдельных ячеек даты. Числовые и денежные результаты формул суммируются по всем совпавшим записям, включая связанные значения." },
+  }}] },
   {
     version: "0.9.9", date: "2026-12-02",
     highlights: [{ id: "collection-sums-reminders", icon: Coins, hero: COLLECTIONS_HERO, copy: {

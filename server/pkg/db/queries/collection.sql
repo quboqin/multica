@@ -82,6 +82,7 @@ UPDATE record SET fields=CASE sqlc.arg(mode)::text
   WHEN 'first' THEN CASE WHEN jsonb_typeof(fields->sqlc.arg(field_id)::text)='array' AND jsonb_array_length(fields->sqlc.arg(field_id)::text)>0
     THEN jsonb_set(fields,ARRAY[sqlc.arg(field_id)::text],fields->sqlc.arg(field_id)::text->0) ELSE fields-sqlc.arg(field_id)::text END
   ELSE jsonb_set(fields,ARRAY[sqlc.arg(field_id)::text],to_jsonb(fields->>sqlc.arg(field_id)::text)) END,
+ reminders=reminders-sqlc.arg(field_id)::text,
  revision=revision+1,updated_at=now()
 WHERE workspace_id=sqlc.arg(workspace_id) AND collection_id=sqlc.arg(collection_id) AND fields ? sqlc.arg(field_id)::text
  AND jsonb_typeof(fields->sqlc.arg(field_id)::text)<>'null';
@@ -89,8 +90,11 @@ WHERE workspace_id=sqlc.arg(workspace_id) AND collection_id=sqlc.arg(collection_
 -- name: SetCollectionRecordField :one
 UPDATE record SET fields=CASE WHEN sqlc.arg(unset)::boolean THEN fields-sqlc.arg(field_id)::text
  ELSE jsonb_set(fields,ARRAY[sqlc.arg(field_id)::text],sqlc.arg(value)::jsonb) END,
+ reminders=CASE WHEN sqlc.arg(unset)::boolean THEN reminders-sqlc.arg(field_id)::text
+ WHEN sqlc.arg(update_reminder)::boolean THEN CASE WHEN sqlc.arg(reminder)::jsonb='null'::jsonb THEN reminders-sqlc.arg(field_id)::text ELSE jsonb_set(reminders,ARRAY[sqlc.arg(field_id)::text],sqlc.arg(reminder)::jsonb) END ELSE reminders END,
  revision=revision+1,updated_at=now()
 WHERE workspace_id=sqlc.arg(workspace_id) AND collection_id=sqlc.arg(collection_id) AND id=sqlc.arg(id) AND deleted_at IS NULL
+ AND (NOT sqlc.arg(update_reminder)::boolean OR COALESCE(reminders->sqlc.arg(field_id)::text->>'key','')=sqlc.arg(expected_reminder_key)::text)
  AND (NOT sqlc.arg(compare_value)::boolean OR COALESCE(fields->sqlc.arg(field_id)::text,'null'::jsonb)=sqlc.arg(expected_value)::jsonb OR COALESCE(fields->sqlc.arg(field_id)::text,'null'::jsonb)=sqlc.arg(value)::jsonb)
 RETURNING *;
 

@@ -109,7 +109,7 @@ export function CollectionTable({
   // A flat aggregate query includes descendants even before they are loaded.
   const sums = useInfiniteQuery({
     ...collectionRecordsOptions(wsId, collectionId, { ...query, parent_id: undefined, aggregate: true }),
-    enabled: !!wsId && !!collectionId && fields.some((field) => field.type === "number"),
+    enabled: !!wsId && !!collectionId && fields.some((field) => field.type === "number" || field.type === "formula"),
   });
   const [editing, setEditing] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -345,6 +345,7 @@ export function CollectionTable({
               readOnly={actions.readOnly}
               record={row.original}
               field={field}
+              onSaveDate={(value, reminder) => commands.setDate(row.original, field.id, value, reminder)}
               onCreateOption={actions.canManage && commands.addOption ? (name) => commands.addOption(field.id, name) : undefined}
               open={editing === key}
               onOpenChange={(open) => setEditing(open ? key : null)}
@@ -408,12 +409,13 @@ export function CollectionTable({
           <Button variant="ghost" size="xs" disabled={editing !== null} onClick={hierarchy.collapseAll}>{t(($) => $.cortex_table.collapse_all)}</Button>
         </div>}
         <DataViewTable
-          footer={fields.some((field) => field.type === "number") ? (id) => {
+          footer={fields.some((field) => field.type === "number" || (field.type === "formula" && (sums.isError || sums.data?.pages[0]?.sums?.[field.id] !== undefined))) ? (id) => {
             const field = fields.find((item) => item.id === id);
-            if (field?.type !== "number") return null;
+            if (!field || (field.type !== "number" && field.type !== "formula")) return null;
+            if (sums.isError) return <Button type="button" variant="ghost" size="xs" title={sums.error.message} onClick={() => void sums.refetch()}>{t(($) => $.table.load_failed_retry)}</Button>;
             const value = sums.data?.pages[0]?.sums?.[id];
-            const total = sums.isError ? t(($) => $.cortex_table.sum_failed)
-              : value === undefined ? (sums.isLoading ? "…" : "—")
+            if (field.type === "formula" && value === undefined && !sums.isLoading && !sums.isError) return null;
+            const total = value === undefined ? (sums.isLoading ? "…" : "—")
               : formatCollectionNumber(Number(value), field.config.number_format, locale);
             return <span title={t(($) => $.cortex_table.sum_hint)}>{t(($) => $.cortex_table.sum)} {total}</span>;
           } : undefined}

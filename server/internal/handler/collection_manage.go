@@ -214,7 +214,6 @@ func (h *Handler) UpdateCollectionField(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if nextConfig != nil {
-		nextConfig = canonicalCollectionReminder(nextConfig, existing.Config)
 		params.Config = nextConfig
 		if removed := removedOptionIDs(existing.Config, nextConfig); len(removed) > 0 {
 			if _, err = q.StripCollectionFieldOptions(r.Context(), db.StripCollectionFieldOptionsParams{WorkspaceID: collection.WorkspaceID, CollectionID: collection.ID, FieldID: uuidToString(fieldID), Removed: removed}); err != nil {

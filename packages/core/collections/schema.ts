@@ -64,7 +64,6 @@ export const CollectionFieldSchema = z.object({
           }),
         )
         .default([]),
-      date_reminder: CollectionDateReminderSchema.optional().catch(undefined),
       number_format: CollectionNumberFormatSchema.optional().catch(undefined),
       formula: FormulaConfigSchema.optional().catch(undefined),
       /** Set on relation fields only. */
@@ -91,6 +90,7 @@ export const RecordLinkSchema = z.object({
   missing: z.boolean().catch(false),
 });
 export const CollectionRecordSchema = z.object({
+  reminders: z.record(z.string(), CollectionDateReminderSchema).optional().catch(undefined),
   id: z.string(),
   workspace_id: z.string(),
   collection_id: z.string(),
@@ -180,7 +180,6 @@ export interface CollectionFieldInput {
     | { formula: CollectionFormulaConfig; number_format?: CollectionNumberFormat | null }
     | { options: { name: string; color: string }[] }
     | { number_format: CollectionNumberFormat | null }
-    | { date_reminder: CollectionDateReminder | null }
     /** Relation fields name their target once; it cannot change later. */
     | {
         relation:
@@ -194,7 +193,6 @@ export interface CollectionFieldPatch {
   config?:
     | { options: { id?: string; name: string; color: string }[] }
     | { number_format: CollectionNumberFormat | null }
-    | { date_reminder: CollectionDateReminder | null }
     | { formula: CollectionFormulaConfig; number_format?: CollectionNumberFormat | null };
   position?: number;
   archived?: boolean;

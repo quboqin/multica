@@ -2439,7 +2439,7 @@
     "close": "Close",
     "created_ago": "Created {{time}}",
     "no_comments_title": "Records have no comments",
-    "no_comments_body": "Para comentar, asignar o delegar trabajo a un agente, convierta este registro en una tarea. Configure los recordatorios en los ajustes de la columna de fecha.",
+    "no_comments_body": "Para comentar, asignar o delegar a un agente, convierta el registro en una tarea. Pulse una celda de fecha para configurar su recordatorio.",
     "operators": {
       "exact": "is",
       "contains": "contains",
@@ -2500,10 +2500,11 @@
     "sum_hint": "Todos los registros coincidentes, incluidas las páginas sin cargar",
     "sum_failed": "Error",
     "date_reminder": "Recordatorios de fecha",
-    "reminder_audience": "Avisa en Multica a todos los miembros que puedan ver la tabla. Los cambios se aplican a futuros recordatorios.",
+    "reminder_audience": "Avisa en Multica a todos los miembros con acceso. El recordatorio solo se aplica a esta celda. Los cambios se aplican a futuros recordatorios.",
     "reminder_days": "Días antes (0 = mismo día)",
     "reminder_time": "Hora del aviso",
-    "reminder_zone": "Zona horaria (IANA)"
+    "reminder_zone": "Zona horaria (IANA)",
+    "date_value": "Fecha"
   },
   "cortex_bulk": {
     "settings": "Table settings",
