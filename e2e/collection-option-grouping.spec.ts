@@ -1,6 +1,47 @@
 import { expect, test } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
 
+test("keeps option grouping visible while a long field list scrolls", async ({ page }, info) => {
+  test.setTimeout(180000);
+  await page.setViewportSize({ width: 1560, height: 708 });
+  const api = await createTestApi();
+  try {
+    const table = await api.createCollection("Grouping menu with 15 fields");
+    const root = `/api/collections/${table.id}`;
+    const tags = await api.cortexRequest(`${root}/fields`, "POST", {
+      name: "Type", type: "multi_select", config: { options: [{ name: "Design", color: "#2563eb" }] },
+    });
+    expect(tags.status).toBe(201);
+    for (let index = 1; index <= 13; index++) {
+      const field = await api.cortexRequest(`${root}/fields`, "POST", { name: `Field ${index}`, type: "text" });
+      expect(field.status).toBe(201);
+    }
+    const record = await api.cortexRequest(`${root}/records`, "POST", {
+      title: "Grouping visibility example", fields: { [tags.body.id]: [tags.body.config.options[0].id] },
+    });
+    expect(record.status).toBe(201);
+    const slug = await loginAsDefault(page);
+    await page.goto(`/${slug}/collections/${table.id}`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Group", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Type", exact: true }).click();
+    const toggle = page.getByRole("checkbox", { name: "Group by individual options" });
+    for (const size of [{ width: 1560, height: 708 }, { width: 1280, height: 480 }]) {
+      await page.setViewportSize(size);
+      await page.screenshot({ path: info.outputPath(`grouping-many-fields-${size.width}x${size.height}.png`), animations: "disabled" });
+      await expect(toggle).toBeInViewport({ ratio: 1 });
+      await page.getByRole("menuitemradio", { name: "Field 13", exact: true }).scrollIntoViewIfNeeded();
+      await expect(page.getByRole("menuitemradio", { name: "Field 13", exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(toggle).toBeInViewport({ ratio: 1 });
+    }
+    await toggle.check();
+    await expect(toggle).toBeChecked();
+    await expect(page.getByText(/overall totals count each record once/)).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath("grouping-many-fields-enabled.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Design 1", exact: true })).toBeVisible();
+  } finally { await api.cleanup(); }
+});
+
 test("groups one record by each option, syncs edits, saves views and preserves other choices on board moves", async ({ page }, info) => {
   test.setTimeout(180000);
   await page.setViewportSize({ width: 1700, height: 1050 });

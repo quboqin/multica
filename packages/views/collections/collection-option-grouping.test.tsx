@@ -29,3 +29,28 @@ it("keeps the option grouping setting out of single-select groups", async () => 
   await userEvent.setup().click(screen.getByRole("button", { name: /Group\s*Tags/ }));
   expect(screen.queryByRole("checkbox", { name: "Group by individual options" })).not.toBeInTheDocument();
 });
+
+it("updates the setting when switching grouping fields and preserves the selected mode", async () => {
+  function SwitchingFields() {
+    const [groupBy, setGroupBy] = useState("");
+    const [groupMode, setGroupMode] = useState<"values" | "options">("values");
+    const fields: CollectionField[] = [
+      { id: "tags", name: "Tags", type: "multi_select", position: 0, config: { options: [] } },
+      { id: "status", name: "Status", type: "select", position: 1, config: { options: [] } },
+    ];
+    return <GroupPopover fields={fields} groupBy={groupBy} onChange={setGroupBy} groupMode={groupMode} onModeChange={setGroupMode} />;
+  }
+  renderWithI18n(<SwitchingFields />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Group" }));
+  expect(screen.queryByRole("checkbox", { name: "Group by individual options" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("menuitemradio", { name: "Tags" }));
+  const toggle = screen.getByRole("checkbox", { name: "Group by individual options" });
+  expect(toggle).not.toBeChecked();
+  await user.click(toggle);
+  expect(toggle).toBeChecked();
+  await user.click(screen.getByRole("menuitemradio", { name: "Status" }));
+  expect(screen.queryByRole("checkbox", { name: "Group by individual options" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("menuitemradio", { name: "Tags" }));
+  expect(screen.getByRole("checkbox", { name: "Group by individual options" })).toBeChecked();
+});

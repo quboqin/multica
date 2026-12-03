@@ -446,18 +446,20 @@ export function GroupPopover({
           />
         }
       />
-      <PopoverContent align="start" className="max-h-96 w-64 overflow-y-auto p-1">
-        {allowNone && <OptionRow selected={!current} onClick={() => onChange("")}>
-          {t(($) => $.cortex.no_group)}
-        </OptionRow>}
-        {groupable.map((field) => (
-          <OptionRow key={field.id} selected={field.id === groupBy} onClick={() => onChange(field.id)}>
-            <FieldTypeIcon type={collectionFieldType(field)} />
-            {field.name}
-          </OptionRow>
-        ))}
+      <PopoverContent align="start" className="max-h-[min(24rem,var(--available-height))] w-64 overflow-hidden p-1">
+        <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto">
+          {allowNone && <OptionRow selected={!current} onClick={() => onChange("")}>
+            {t(($) => $.cortex.no_group)}
+          </OptionRow>}
+          {groupable.map((field) => (
+            <OptionRow key={field.id} selected={field.id === groupBy} onClick={() => onChange(field.id)}>
+              <FieldTypeIcon type={collectionFieldType(field)} />
+              {field.name}
+            </OptionRow>
+          ))}
+        </div>
         {current?.type === "multi_select" && onModeChange && (
-          <div className="px-2 py-2">
+          <div className="shrink-0 px-2 py-2">
             <label className="flex items-center gap-2 text-label">
               <Checkbox checked={groupMode === "options"} onCheckedChange={(checked) => onModeChange(checked === true ? "options" : "values")} />
               {t(($) => $.cortex_table.group_by_option)}
@@ -466,7 +468,7 @@ export function GroupPopover({
           </div>
         )}
         {current && ["multi_select", "multi_actor", "relation"].includes(current.type) && !(current.type === "multi_select" && groupMode === "options") && (
-          <p className="px-2 py-1.5 text-caption text-muted-foreground">
+          <p className="shrink-0 px-2 py-1.5 text-caption text-muted-foreground">
             {t(($) => $.cortex_table.group_combinations)}
           </p>
         )}
