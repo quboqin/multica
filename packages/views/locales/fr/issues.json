@@ -1543,7 +1543,7 @@
     "close": "Fermer",
     "created_ago": "Créé {{time}}",
     "no_comments_title": "Les enregistrements n’ont pas de commentaires",
-    "no_comments_body": "Pour discuter, attribuer ou confier du travail à un agent, convertissez cet enregistrement en tâche. Les rappels de date se configurent dans les paramètres de la colonne de date.",
+    "no_comments_body": "Pour discuter, attribuer ou déléguer à un agent, convertissez cet enregistrement en tâche. Cliquez sur une cellule de date pour définir son rappel.",
     "operators": {
       "exact": "est",
       "contains": "contient",
@@ -1604,10 +1604,11 @@
     "sum_hint": "Tous les enregistrements correspondants, y compris les pages non chargées",
     "sum_failed": "Échec",
     "date_reminder": "Rappels de date",
-    "reminder_audience": "Notifier dans Multica tous les membres autorisés à voir le tableau. Les modifications concernent les futurs rappels.",
+    "reminder_audience": "Notifier tous les membres autorisés dans Multica. Ce rappel concerne uniquement cette cellule. Les nouveaux paramètres concernent les rappels futurs.",
     "reminder_days": "Jours avant (0 = le jour même)",
     "reminder_time": "Heure du rappel",
-    "reminder_zone": "Fuseau horaire (IANA)"
+    "reminder_zone": "Fuseau horaire (IANA)",
+    "date_value": "Date"
   },
   "cortex_bulk": {
     "settings": "Réglages du tableau",

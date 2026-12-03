@@ -188,6 +188,7 @@ export function CollectionRecordPanel({
                         onCreateOption={canManage && commands.addOption ? (name) => commands.addOption(field.id, name) : undefined}
                         open={editing === field.id}
                         onOpenChange={(open) => setEditing(open ? field.id : null)}
+                        onSaveDate={(value, reminder) => commands.setDate(record, field.id, value, reminder)}
                         onChange={(value) => void commands.setField(record, field.id, value)}
                         className="rounded-sm"
                       />

@@ -14,24 +14,17 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-func canonicalCollectionReminder(raw, previous []byte) []byte {
-	if len(raw) == 0 {
-		return raw
+func canonicalCellReminder(rule, old *fields.DateReminder) *fields.DateReminder {
+	if rule == nil {
+		return nil
 	}
-	var next, old fields.PropertyConfig
-	if json.Unmarshal(raw, &next) != nil || next.DateReminder == nil {
-		return raw
-	}
-	_ = json.Unmarshal(previous, &old)
-	rule := next.DateReminder
-	if old.DateReminder != nil && old.DateReminder.Key != "" && rule.DaysBefore == old.DateReminder.DaysBefore && rule.Time == old.DateReminder.Time && rule.Timezone == old.DateReminder.Timezone {
-		rule.Key, rule.StartsAt = old.DateReminder.Key, old.DateReminder.StartsAt
+	if old != nil && old.Key != "" && rule.DaysBefore == old.DaysBefore && rule.Time == old.Time && rule.Timezone == old.Timezone {
+		rule.Key, rule.StartsAt = old.Key, old.StartsAt
 	} else {
 		rule.Key = uuid.NewString()
 		rule.StartsAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	encoded, _ := json.Marshal(next)
-	return encoded
+	return rule
 }
 
 // RunCollectionReminders catches up after downtime; receipts make fanout atomic
@@ -66,10 +59,10 @@ func (h *Handler) deliverCollectionReminders(ctx context.Context, now time.Time)
 	defer tx.Rollback(ctx)
 	// Rules are canonical server config and cells are validated ISO calendar dates.
 	// Lock the source rows until both the receipt and every inbox row commit.
-	rows, err := tx.Query(ctx, `SELECT r.workspace_id,r.collection_id,r.id,f.id,r.title,c.name,f.name,r.fields->>f.id::text,f.config->'date_reminder'->>'key'
+	rows, err := tx.Query(ctx, `SELECT r.workspace_id,r.collection_id,r.id,f.id,r.title,c.name,f.name,r.fields->>f.id::text,r.reminders->f.id::text->>'key'
  FROM record r JOIN collection c ON c.id=r.collection_id AND c.workspace_id=r.workspace_id
  JOIN collection_field f ON f.collection_id=c.id AND f.workspace_id=c.workspace_id
- CROSS JOIN LATERAL (SELECT f.config->'date_reminder' AS rule) cfg
+ CROSS JOIN LATERAL (SELECT r.reminders->f.id::text AS rule) cfg
  CROSS JOIN LATERAL (SELECT (((r.fields->>f.id::text)::date - (rule->>'days_before')::int + (rule->>'time')::time) AT TIME ZONE (rule->>'timezone')) AS due) schedule
  WHERE r.deleted_at IS NULL AND c.archived_at IS NULL AND f.archived_at IS NULL AND f.type='date'
  AND jsonb_typeof(r.fields->f.id::text)='string' AND nullif(r.fields->>f.id::text,'') IS NOT NULL

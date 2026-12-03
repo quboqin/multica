@@ -150,9 +150,9 @@ Below them, **Notify me about** turns each kind of notification on or off. These
 
 ## Table totals and date reminders
 
-Number and currency columns show **Sum** below the table. Totals cover all records matching the current search, filters and group, including pages and child records that have not loaded. Currency totals use the field’s two-decimal display format; summation keeps the stored precision.
+Number, currency and numeric formula columns show **Sum** below the table. Totals cover all records matching the current search, filters and group, including pages and child records that have not loaded. Currency totals use the field’s two-decimal display format; summation keeps the stored precision. Only numeric formula results are summed; text, blanks and formula errors are ignored. Numeric lists from related records are included.
 
-Enable **Date reminders** in a date column’s settings. Choose days before (0 means the same day), time, and an IANA time zone such as `Asia/Kuala_Lumpur`. Every nonempty date cell follows this rule. At the scheduled time, all current workspace members who can read the table receive a Multica inbox reminder with **Open record**. Changing a rule applies to future reminders; archived tables or fields and deleted records do not send. The server checks once per minute, catches up after downtime, and delivers each record/date/rule once, including after inbox archival.
+Click a date cell and enable **Date reminders** in its calendar popover. Choose days before (0 means the same day), time, and an IANA time zone such as `Asia/Kuala_Lumpur`. Each cell keeps its own rule; other rows and new records are unaffected. Clearing the date removes its reminder. Existing column rules are migrated to their populated cells without repeating delivered reminders. At the scheduled time, all current workspace members who can read the table receive a Multica inbox reminder with **Open record**. Changing a rule applies to future reminders; archived tables or fields and deleted records do not send. The server checks once per minute, catches up after downtime, and delivers each record/date/rule once, including after inbox archival.
 
 ## Next steps
 

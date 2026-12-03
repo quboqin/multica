@@ -2059,11 +2059,12 @@ export class ApiClient {
     fieldId: string,
     value: unknown,
     expected: unknown,
+    reminder?: { config: import("../collections/schema").CollectionDateReminder | null; expected_key: string },
   ) {
     return this.collectionRecordCommand(
       id,
       `/${recordId}/fields/${fieldId}`,
-      { value, expected_value: expected ?? null },
+      { value, expected_value: expected ?? null, ...(reminder ? { reminder: reminder.config, expected_reminder_key: reminder.expected_key } : {}) },
       "PUT",
     );
   }

@@ -17,6 +17,7 @@ UPDATE record SET fields=CASE $1::text
   WHEN 'first' THEN CASE WHEN jsonb_typeof(fields->$2::text)='array' AND jsonb_array_length(fields->$2::text)>0
     THEN jsonb_set(fields,ARRAY[$2::text],fields->$2::text->0) ELSE fields-$2::text END
   ELSE jsonb_set(fields,ARRAY[$2::text],to_jsonb(fields->>$2::text)) END,
+ reminders=reminders-$2::text,
  revision=revision+1,updated_at=now()
 WHERE workspace_id=$3 AND collection_id=$4 AND fields ? $2::text
  AND jsonb_typeof(fields->$2::text)<>'null'
@@ -154,7 +155,7 @@ func (q *Queries) CreateCollectionField(ctx context.Context, arg CreateCollectio
 }
 
 const createCollectionRecord = `-- name: CreateCollectionRecord :one
-INSERT INTO record (workspace_id,collection_id,title,fields,parent_id) VALUES($1,$2,$3,$4,$5) RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id
+INSERT INTO record (workspace_id,collection_id,title,fields,parent_id) VALUES($1,$2,$3,$4,$5) RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders
 `
 
 type CreateCollectionRecordParams struct {
@@ -186,6 +187,7 @@ func (q *Queries) CreateCollectionRecord(ctx context.Context, arg CreateCollecti
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }
@@ -275,7 +277,7 @@ func (q *Queries) GetCollectionField(ctx context.Context, arg GetCollectionField
 }
 
 const getCollectionRecord = `-- name: GetCollectionRecord :one
-SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id FROM record WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL
+SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders FROM record WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL
 `
 
 type GetCollectionRecordParams struct {
@@ -299,6 +301,7 @@ func (q *Queries) GetCollectionRecord(ctx context.Context, arg GetCollectionReco
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }
@@ -442,7 +445,7 @@ func (q *Queries) ListCollections(ctx context.Context, arg ListCollectionsParams
 }
 
 const listDeletedCollectionRecords = `-- name: ListDeletedCollectionRecords :many
-SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id FROM record WHERE workspace_id=$1 AND collection_id=$2 AND deleted_at IS NOT NULL AND deleted_at > now()-interval '30 days'
+SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders FROM record WHERE workspace_id=$1 AND collection_id=$2 AND deleted_at IS NOT NULL AND deleted_at > now()-interval '30 days'
 ORDER BY deleted_at DESC,id LIMIT 200
 `
 
@@ -472,6 +475,7 @@ func (q *Queries) ListDeletedCollectionRecords(ctx context.Context, arg ListDele
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ParentID,
+			&i.Reminders,
 		); err != nil {
 			return nil, err
 		}
@@ -484,7 +488,7 @@ func (q *Queries) ListDeletedCollectionRecords(ctx context.Context, arg ListDele
 }
 
 const listFormulaRecords = `-- name: ListFormulaRecords :many
-SELECT r.id, r.workspace_id, r.collection_id, r.title, r.fields, r.revision, r.position, r.deleted_at, r.created_at, r.updated_at, r.parent_id FROM record r
+SELECT r.id, r.workspace_id, r.collection_id, r.title, r.fields, r.revision, r.position, r.deleted_at, r.created_at, r.updated_at, r.parent_id, r.reminders FROM record r
 JOIN collection c ON c.id=r.collection_id AND c.workspace_id=r.workspace_id AND c.archived_at IS NULL
 WHERE r.workspace_id=$1 AND r.collection_id=$2 AND r.id=ANY($3::uuid[]) AND r.deleted_at IS NULL
  AND collection_can_read(c.id,$4::uuid)
@@ -527,6 +531,7 @@ func (q *Queries) ListFormulaRecords(ctx context.Context, arg ListFormulaRecords
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ParentID,
+			&i.Reminders,
 		); err != nil {
 			return nil, err
 		}
@@ -638,7 +643,7 @@ func (q *Queries) RestoreCollectionField(ctx context.Context, arg RestoreCollect
 const restoreCollectionRecord = `-- name: RestoreCollectionRecord :one
 UPDATE record r SET deleted_at=NULL,revision=r.revision+1,updated_at=now(),
 parent_id=CASE WHEN EXISTS (SELECT 1 FROM record p WHERE p.workspace_id=r.workspace_id AND p.collection_id=r.collection_id AND p.id=r.parent_id AND p.deleted_at IS NULL) THEN r.parent_id ELSE NULL END
-WHERE r.workspace_id=$1 AND r.collection_id=$2 AND r.id=$3 AND r.deleted_at IS NOT NULL AND r.deleted_at > now()-interval '30 days' RETURNING r.id, r.workspace_id, r.collection_id, r.title, r.fields, r.revision, r.position, r.deleted_at, r.created_at, r.updated_at, r.parent_id
+WHERE r.workspace_id=$1 AND r.collection_id=$2 AND r.id=$3 AND r.deleted_at IS NOT NULL AND r.deleted_at > now()-interval '30 days' RETURNING r.id, r.workspace_id, r.collection_id, r.title, r.fields, r.revision, r.position, r.deleted_at, r.created_at, r.updated_at, r.parent_id, r.reminders
 `
 
 type RestoreCollectionRecordParams struct {
@@ -662,6 +667,7 @@ func (q *Queries) RestoreCollectionRecord(ctx context.Context, arg RestoreCollec
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }
@@ -669,21 +675,27 @@ func (q *Queries) RestoreCollectionRecord(ctx context.Context, arg RestoreCollec
 const setCollectionRecordField = `-- name: SetCollectionRecordField :one
 UPDATE record SET fields=CASE WHEN $1::boolean THEN fields-$2::text
  ELSE jsonb_set(fields,ARRAY[$2::text],$3::jsonb) END,
+ reminders=CASE WHEN $1::boolean THEN reminders-$2::text
+ WHEN $4::boolean THEN CASE WHEN $5::jsonb='null'::jsonb THEN reminders-$2::text ELSE jsonb_set(reminders,ARRAY[$2::text],$5::jsonb) END ELSE reminders END,
  revision=revision+1,updated_at=now()
-WHERE workspace_id=$4 AND collection_id=$5 AND id=$6 AND deleted_at IS NULL
- AND (NOT $7::boolean OR COALESCE(fields->$2::text,'null'::jsonb)=$8::jsonb OR COALESCE(fields->$2::text,'null'::jsonb)=$3::jsonb)
-RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id
+WHERE workspace_id=$6 AND collection_id=$7 AND id=$8 AND deleted_at IS NULL
+ AND (NOT $4::boolean OR COALESCE(reminders->$2::text->>'key','')=$9::text)
+ AND (NOT $10::boolean OR COALESCE(fields->$2::text,'null'::jsonb)=$11::jsonb OR COALESCE(fields->$2::text,'null'::jsonb)=$3::jsonb)
+RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders
 `
 
 type SetCollectionRecordFieldParams struct {
-	Unset         bool        `json:"unset"`
-	FieldID       string      `json:"field_id"`
-	Value         []byte      `json:"value"`
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	CollectionID  pgtype.UUID `json:"collection_id"`
-	ID            pgtype.UUID `json:"id"`
-	CompareValue  bool        `json:"compare_value"`
-	ExpectedValue []byte      `json:"expected_value"`
+	Unset               bool        `json:"unset"`
+	FieldID             string      `json:"field_id"`
+	Value               []byte      `json:"value"`
+	UpdateReminder      bool        `json:"update_reminder"`
+	Reminder            []byte      `json:"reminder"`
+	WorkspaceID         pgtype.UUID `json:"workspace_id"`
+	CollectionID        pgtype.UUID `json:"collection_id"`
+	ID                  pgtype.UUID `json:"id"`
+	ExpectedReminderKey string      `json:"expected_reminder_key"`
+	CompareValue        bool        `json:"compare_value"`
+	ExpectedValue       []byte      `json:"expected_value"`
 }
 
 func (q *Queries) SetCollectionRecordField(ctx context.Context, arg SetCollectionRecordFieldParams) (Record, error) {
@@ -691,9 +703,12 @@ func (q *Queries) SetCollectionRecordField(ctx context.Context, arg SetCollectio
 		arg.Unset,
 		arg.FieldID,
 		arg.Value,
+		arg.UpdateReminder,
+		arg.Reminder,
 		arg.WorkspaceID,
 		arg.CollectionID,
 		arg.ID,
+		arg.ExpectedReminderKey,
 		arg.CompareValue,
 		arg.ExpectedValue,
 	)
@@ -710,13 +725,14 @@ func (q *Queries) SetCollectionRecordField(ctx context.Context, arg SetCollectio
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }
 
 const softDeleteCollectionRecord = `-- name: SoftDeleteCollectionRecord :one
 UPDATE record SET deleted_at=now(),revision=revision+1,updated_at=now()
-WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id
+WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders
 `
 
 type SoftDeleteCollectionRecordParams struct {
@@ -740,6 +756,7 @@ func (q *Queries) SoftDeleteCollectionRecord(ctx context.Context, arg SoftDelete
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }
@@ -872,7 +889,7 @@ func (q *Queries) UpdateCollectionField(ctx context.Context, arg UpdateCollectio
 const updateCollectionRecordTitle = `-- name: UpdateCollectionRecordTitle :one
 UPDATE record SET title=$1,revision=revision+1,updated_at=now()
 WHERE workspace_id=$2 AND collection_id=$3 AND id=$4 AND deleted_at IS NULL
- AND (title=$5 OR title=$1) RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id
+ AND (title=$5 OR title=$1) RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders
 `
 
 type UpdateCollectionRecordTitleParams struct {
@@ -904,6 +921,7 @@ func (q *Queries) UpdateCollectionRecordTitle(ctx context.Context, arg UpdateCol
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }

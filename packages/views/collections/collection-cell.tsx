@@ -1,10 +1,11 @@
 "use client";
 
-import { ExternalLink, Mail } from "@multica/ui/icons";
+import { AlarmClock, ExternalLink, Mail } from "@multica/ui/icons";
 import { formatCollectionNumber, formulaValueText } from "@multica/core/collections";
 import type {
   CollectionField,
   CollectionRecord,
+  CollectionDateReminder,
 } from "@multica/core/collections";
 import type { IssuePropertyValue } from "@multica/core/types";
 import { formatDateOnly } from "@multica/core/issues/date";
@@ -21,6 +22,8 @@ import {
   recordValue,
 } from "./collection-fields";
 import { RelationChips, RelationEditor } from "./collection-relation";
+
+import { CollectionDateCell } from "./collection-date-cell";
 
 const empty = <span className="text-faint-foreground">—</span>;
 
@@ -113,6 +116,7 @@ export function RecordValue({
   field: CollectionField;
   compact?: boolean;
 }) {
+  const { t } = useT("issues");
   if (field.type === "formula")
     return <FormulaValue record={record} field={field} compact={compact} />;
   if (isRelation(field))
@@ -120,11 +124,10 @@ export function RecordValue({
       <RelationChips links={recordLinks(record, field)} compact={compact} />
     );
   return (
-    <CollectionValue
-      field={field}
-      value={recordValue(record, field)}
-      compact={compact}
-    />
+    <span className="flex min-w-0 items-center gap-1">
+      <CollectionValue field={field} value={recordValue(record, field)} compact={compact} />
+      {field.type === "date" && record.reminders?.[field.id] && <AlarmClock className="size-3.5 shrink-0 text-primary" aria-label={t(($) => $.cortex_table.date_reminder)} />}
+    </span>
   );
 }
 
@@ -161,6 +164,7 @@ export function CollectionFieldEditor({
   onChange,
   relation,
   onCreateOption,
+  onSaveDate,
   open,
   onOpenChange,
   readOnly = false,
@@ -169,6 +173,7 @@ export function CollectionFieldEditor({
   record: CollectionRecord;
   field: CollectionField;
   onChange: (value: unknown) => void;
+  onSaveDate?: (value: string | null, reminder: CollectionDateReminder | null) => Promise<unknown>;
   /** Required for relation fields to be editable; without it they only display. */
   relation?: RelationActions;
   onCreateOption?: (name: string) => Promise<string>;
@@ -236,9 +241,12 @@ export function CollectionFieldEditor({
   if (readOnly)
     return (
       <div className={cn("flex h-full min-w-0 items-center px-2", className)}>
-        <CollectionValue field={field} value={value} />
+        <RecordValue record={record} field={field} />
       </div>
     );
+  if (field.type === "date" && onSaveDate)
+    return <CollectionDateCell key={`${record.id}:${field.id}`} value={typeof value === "string" ? value : undefined} reminder={record.reminders?.[field.id]} label={label} open={open} onOpenChange={onOpenChange} onSave={onSaveDate}
+      className={cn("flex h-full min-h-8 w-full min-w-0 items-center gap-1 overflow-hidden px-2 text-left text-label outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring/50 data-[popup-open]:bg-accent/40", className)} />;
   return (
     <CustomPropertyValueInput
       property={fieldAsProperty(field)}

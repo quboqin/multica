@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// DateReminder is shared by every nonempty cell in a date column.
+// DateReminder configures one record's date cell.
 // Identity and start time are assigned by the collection handler, never clients.
 type DateReminder struct {
 	DaysBefore int    `json:"days_before"`
@@ -21,7 +21,7 @@ func ValidateDateReminder(kind string, rule *DateReminder) error {
 		return nil
 	}
 	if kind != "date" {
-		return fmt.Errorf("only date fields accept reminders")
+		return fmt.Errorf("only date cells accept reminders")
 	}
 	if rule.DaysBefore < 0 || rule.DaysBefore > 365 {
 		return fmt.Errorf("days_before must be 0 to 365")

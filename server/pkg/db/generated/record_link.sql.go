@@ -111,7 +111,7 @@ func (q *Queries) GetCollectionRelationField(ctx context.Context, arg GetCollect
 }
 
 const getLiveCollectionRecord = `-- name: GetLiveCollectionRecord :one
-SELECT r.id, r.workspace_id, r.collection_id, r.title, r.fields, r.revision, r.position, r.deleted_at, r.created_at, r.updated_at, r.parent_id FROM record r
+SELECT r.id, r.workspace_id, r.collection_id, r.title, r.fields, r.revision, r.position, r.deleted_at, r.created_at, r.updated_at, r.parent_id, r.reminders FROM record r
 JOIN collection c ON c.id=r.collection_id AND c.workspace_id=r.workspace_id AND c.archived_at IS NULL
 WHERE r.workspace_id=$1 AND r.collection_id=$2 AND r.id=$3 AND r.deleted_at IS NULL
 `
@@ -137,6 +137,7 @@ func (q *Queries) GetLiveCollectionRecord(ctx context.Context, arg GetLiveCollec
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }
@@ -377,7 +378,7 @@ func (q *Queries) ListRecordLinksTo(ctx context.Context, arg ListRecordLinksToPa
 }
 
 const lockCollectionRecord = `-- name: LockCollectionRecord :one
-SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id FROM record WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL FOR UPDATE
+SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders FROM record WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL FOR UPDATE
 `
 
 type LockCollectionRecordParams struct {
@@ -403,12 +404,13 @@ func (q *Queries) LockCollectionRecord(ctx context.Context, arg LockCollectionRe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }
 
 const lockRecordLinkEndpoints = `-- name: LockRecordLinkEndpoints :many
-SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id FROM record WHERE workspace_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE
+SELECT id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders FROM record WHERE workspace_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE
 `
 
 type LockRecordLinkEndpointsParams struct {
@@ -438,6 +440,7 @@ func (q *Queries) LockRecordLinkEndpoints(ctx context.Context, arg LockRecordLin
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ParentID,
+			&i.Reminders,
 		); err != nil {
 			return nil, err
 		}
@@ -451,7 +454,7 @@ func (q *Queries) LockRecordLinkEndpoints(ctx context.Context, arg LockRecordLin
 
 const touchCollectionRecord = `-- name: TouchCollectionRecord :one
 UPDATE record SET revision=revision+1,updated_at=now()
-WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id
+WHERE workspace_id=$1 AND collection_id=$2 AND id=$3 AND deleted_at IS NULL RETURNING id, workspace_id, collection_id, title, fields, revision, position, deleted_at, created_at, updated_at, parent_id, reminders
 `
 
 type TouchCollectionRecordParams struct {
@@ -476,6 +479,7 @@ func (q *Queries) TouchCollectionRecord(ctx context.Context, arg TouchCollection
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ParentID,
+		&i.Reminders,
 	)
 	return i, err
 }

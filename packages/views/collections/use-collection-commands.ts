@@ -12,6 +12,7 @@ import { useT } from "../i18n";
 import {
   collectionKeys,
   type CollectionFieldPatch,
+  type CollectionDateReminder,
   type CollectionRecord,
 } from "@multica/core/collections";
 
@@ -91,7 +92,7 @@ export function useCollectionCommands(
   );
 
   const enqueue = useCallback(
-    (key: string, run: () => Promise<unknown>) => {
+    <Result,>(key: string, run: () => Promise<Result>) => {
       const previous = chains.current.get(key) ?? Promise.resolve();
       const next = previous.catch(() => undefined).then(run);
       chains.current.set(key, next);
@@ -161,6 +162,11 @@ export function useCollectionCommands(
     },
     [qc, wsId, collectionId, enqueue, refresh, describeValue, t],
   );
+  const setDate = useCallback(async (record: CollectionRecord, fieldId: string, value: string | null, reminder: CollectionDateReminder | null) => {
+    const saved = await enqueue(`${record.id}:${fieldId}`, () => api.setCollectionRecordField(collectionId, record.id, fieldId, value, record.fields[fieldId] ?? null, { config: reminder, expected_key: record.reminders?.[fieldId]?.key ?? "" }));
+    patchCachedRecord(qc, wsId, collectionId, record.id, () => saved);
+    await refresh();
+  }, [collectionId, enqueue, qc, wsId, refresh]);
   const setFieldRef = useRef(setField);
   setFieldRef.current = setField;
 
@@ -302,6 +308,7 @@ export function useCollectionCommands(
 
   return {
     setField,
+    setDate,
     setTitle,
     linkRecord,
     unlinkRecord,

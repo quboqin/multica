@@ -2342,7 +2342,7 @@
     "close": "關閉",
     "created_ago": "{{time}}創建",
     "no_comments_title": "這一行沒有評論區",
-    "no_comments_body": "如需討論、指派或交給 AI 代理處理，可將記錄轉為任務。日期提醒可在日期欄位設定中啟用。",
+    "no_comments_body": "如需討論、指派或交給 AI 代理處理，可將記錄轉為任務。點擊日期儲存格可設定提醒。",
     "operators": {
       "exact": "等於",
       "contains": "包含",
@@ -2403,10 +2403,11 @@
     "sum_hint": "統計所有符合的記錄，包含尚未載入的頁面",
     "sum_failed": "統計失敗",
     "date_reminder": "日期提醒",
-    "reminder_audience": "到點提醒所有目前有權檢視表格的成員，通知傳送至 Multica 收件匣。新設定僅影響之後的提醒。",
+    "reminder_audience": "到點提醒所有目前有權檢視表格的成員，通知傳送至 Multica 收件匣。此設定僅套用至目前日期儲存格。新設定從之後到點的提醒開始生效。",
     "reminder_days": "提前天數（0 為當天）",
     "reminder_time": "提醒時間",
-    "reminder_zone": "時區（IANA）"
+    "reminder_zone": "時區（IANA）",
+    "date_value": "日期"
   },
   "cortex_bulk": {
     "settings": "表格設置",
