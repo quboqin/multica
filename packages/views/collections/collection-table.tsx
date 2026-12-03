@@ -154,9 +154,9 @@ export function CollectionTable({
     () => ({
       workspaceId: wsId,
       namespace: "collection",
-      sourceId: `${collectionId}:${query.group_key ?? ""}`,
+      sourceId: `${collectionId}:${query.group_by ?? ""}:${query.group_mode ?? "values"}:${query.group_key ?? ""}`,
     }),
-    [wsId, collectionId, query.group_key],
+    [wsId, collectionId, query.group_by, query.group_mode, query.group_key],
   );
   const reconcile = useCallback(
     (snapshot: CollectionRecord[]) => {
@@ -262,6 +262,7 @@ export function CollectionTable({
             <div className="min-w-0 flex-1">
               <TitleCell
                 multiline={multiline}
+                groupedByOption={query.group_mode === "options"}
                 readOnly={actions.readOnly}
                 record={row.original}
                 renaming={renaming === row.original.id}
@@ -404,7 +405,7 @@ export function CollectionTable({
       cell: ({row}) => <input type="checkbox" aria-label={t($=>$.cortex_bulk.select_row,{title:row.original.title})} checked={actions.selection!.rows.some(r=>r.id===row.original.id)} onChange={e=>actions.selection!.toggle(row.original,e.target.checked)}/>
     }] : [];
     return [...selectionColumns, titleColumn, ...fieldColumns, addColumn];
-  }, [titleName, fields, actions, commands, editing, renaming, t, hierarchical, wsId, collectionId, canCreate, canMove, multiline]);
+  }, [titleName, fields, actions, commands, editing, renaming, t, hierarchical, wsId, collectionId, canCreate, canMove, multiline, query.group_mode]);
 
   const total = pages.data?.pages[0]?.total ?? 0;
   return (
@@ -517,6 +518,7 @@ export function CollectionTable({
 
 function TitleCell({
   multiline = false,
+  groupedByOption = false,
   readOnly=false,
   record,
   renaming,
@@ -527,6 +529,7 @@ function TitleCell({
   onAddChild,
 }: {
   multiline?: boolean;
+  groupedByOption?: boolean;
   record: CollectionRecord;
   readOnly?: boolean;
   renaming: boolean;
@@ -609,6 +612,7 @@ function TitleCell({
           <Trash2 />
           {t(($) => $.cortex_table.move_to_trash)}
         </ContextMenuItem>
+        {groupedByOption && !readOnly && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.cortex_table.grouped_delete_hint)}</p>}
         {!!record.child_count && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.cortex_table.delete_parent_hint)}</p>}
       </ContextMenuContent>
     </ContextMenu>

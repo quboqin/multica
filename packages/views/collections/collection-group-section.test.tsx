@@ -45,3 +45,17 @@ describe("manual collection group order", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });
+
+it("shows catalog options separately without duplicating a group and keeps ordering separate from combinations", async () => {
+  const { collectionGroupValue, collectionGroupOrderKey } = await import("./collection-grouping");
+  const multi = { ...field, type: "multi_select" };
+  const groups = collectionGroups(multi, [{ key: "a", count: 2 }, { key: "b", count: 1 }], ["b", "a"], true);
+  expect(groups.map((group) => group.key)).toEqual(["b", "a", "__none__"]);
+  expect(collectionGroupValue(multi, "a")).toEqual(["a"]);
+  expect(collectionGroupValue(multi, 'value:["a","b"]')).toEqual(["a", "b"]);
+  expect(collectionGroupOrderKey(multi, "values")).toBe("device");
+  expect(collectionGroupOrderKey(multi, "options")).toBe("device:options");
+  renderWithI18n(<CollectionGroupSection field={multi} group={{ key: "a", count: 2 }} keys={["a", "b"]}>Rows</CollectionGroupSection>);
+  expect(screen.getByRole("region", { name: "Watch" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Watch 2" })).toBeVisible();
+});

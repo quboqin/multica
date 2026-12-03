@@ -1551,7 +1551,11 @@
     "row_height_extra_high": "特大",
     "delete_option_title": "選択肢「{{name}}」を削除しますか？",
     "delete_option_description": "削除済みのレコードを含むすべてのレコードからこの選択肢が削除されます。他の選択済み項目は保持されます。",
-    "delete_option_action": "選択肢を削除"
+    "delete_option_action": "選択肢を削除",
+    "group_by_option": "選択肢ごとにグループ化",
+    "group_by_option_help": "同じレコードを複数のグループに表示し、変更をすべてに同期します。グループ別の集計は重複しますが、全体の集計では各レコードを1回だけ数えます。",
+    "grouped_delete_hint": "ごみ箱に移動すると、すべてのグループからこのレコードが削除されます。",
+    "group_options_empty_drop_hint": "ここにドロップすると選択済みの項目がすべて解除されます。"
   },
   "cortex_bulk": {
     "settings": "テーブル設定",

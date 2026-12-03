@@ -1551,7 +1551,11 @@
     "row_height_extra_high": "超高",
     "delete_option_title": "删除选项“{{name}}”？",
     "delete_option_description": "该选项会从所有记录（包括已删除记录）中移除，其他已选项会保留。",
-    "delete_option_action": "删除选项"
+    "delete_option_action": "删除选项",
+    "group_by_option": "按单个选项分组",
+    "group_by_option_help": "同一记录可出现在多个组中，修改会同步。各组统计可能重叠，整体统计按记录去重。",
+    "grouped_delete_hint": "移入废纸篓会从所有分组中移除这条记录。",
+    "group_options_empty_drop_hint": "拖到此组会清空全部已选项。"
   },
   "cortex_bulk": {
     "settings": "表格设置",

@@ -5,6 +5,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Plus } from "@multica/ui/icons";
 import {
   collectionRecordsOptions,
+  moveCollectionOptionGroup,
   type CollectionField,
   type CollectionQuery,
   type CollectionRecord,
@@ -20,6 +21,7 @@ import type { CollectionCommands } from "./use-collection-commands";
 
 const NONE = "__none__";
 const DRAG_TYPE = "application/x-collection-record";
+interface BoardDrag { record: CollectionRecord; groupKey: string }
 
 /**
  * Server-derived columns cover the complete filtered result. Select options
@@ -42,11 +44,11 @@ export function CollectionBoard({
   commands: CollectionCommands;
   onOpenRecord: (recordId: string) => void;
 }) {
-  const [dragging, setDragging] = useState<CollectionRecord | null>(null);
+  const [dragging, setDragging] = useState<BoardDrag | null>(null);
   const wsId = useWorkspaceId();
   const { t } = useT("issues");
   const summary = useInfiniteQuery(collectionRecordsOptions(wsId, collectionId, { ...query, group_by: groupField.id }));
-  const columns = collectionGroups(groupField, summary.data?.pages[0]?.groups ?? []);
+  const columns = collectionGroups(groupField, summary.data?.pages[0]?.groups ?? [], [], query.group_mode === "options");
   if (summary.isError) return <Button variant="outline" onClick={() => void summary.refetch()}>{t(($) => $.table.load_failed_retry)}</Button>;
   return (
     <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
@@ -88,8 +90,8 @@ function BoardColumn({
   cardFields: CollectionField[];
   query: CollectionQuery;
   commands: CollectionCommands;
-  dragging: CollectionRecord | null;
-  onDragChange: (record: CollectionRecord | null) => void;
+  dragging: BoardDrag | null;
+  onDragChange: (drag: BoardDrag | null) => void;
   onOpenRecord: (recordId: string) => void;
 }) {
   const wsId = useWorkspaceId();
@@ -105,14 +107,21 @@ function BoardColumn({
     pages.data?.pages[0]?.groups.find((group) => group.key === column.key)
       ?.count ?? 0;
   const value = collectionGroupValue(groupField, column.key);
+  const byOption = groupField.type === "multi_select" && query.group_mode === "options";
+  const dropValue = byOption && dragging
+    ? moveCollectionOptionGroup(dragging.record.fields[groupField.id], dragging.groupKey, column.key)
+    : value;
   const writable = !readOnly && !["formula", "relation"].includes(groupField.type);
   const empty = !pages.isLoading && count === 0;
   const label = useCollectionGroupLabel(groupField, column);
   const canDrop =
-    !readOnly && writable && !!dragging && !groupValuesEqual(groupField.id === "title" ? dragging.title : dragging.fields[groupField.id], value);
+    !readOnly && writable && !!dragging && (byOption
+      ? dragging.groupKey !== column.key
+      : !groupValuesEqual(groupField.id === "title" ? dragging.record.title : dragging.record.fields[groupField.id], value));
   return (
     <section
       aria-label={label}
+      data-collection-group={column.key}
       className={cn(
         "flex max-h-full w-72 shrink-0 flex-col rounded-lg bg-muted/40",
         empty && "border border-dashed bg-transparent opacity-70",
@@ -128,7 +137,7 @@ function BoardColumn({
         event.preventDefault();
         setOver(false);
         if (dragging && canDrop)
-          void (groupField.id === "title" ? commands.setTitle(dragging, String(value ?? "")) : commands.setField(dragging, groupField.id, value));
+          void (groupField.id === "title" ? commands.setTitle(dragging.record, String(dropValue ?? "")) : commands.setField(dragging.record, groupField.id, dropValue));
         onDragChange(null);
       }}
     >
@@ -158,6 +167,7 @@ function BoardColumn({
           <Plus />
         </Button>
       </header>
+      {byOption && !readOnly && column.key === NONE && <p className="px-3 pb-2 text-caption text-muted-foreground">{t(($) => $.cortex_table.group_options_empty_drop_hint)}</p>}
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
         {adding && (
           <form
@@ -191,16 +201,17 @@ function BoardColumn({
         {records.map((record) => (
           <article
             key={record.id}
+            data-collection-record={record.id}
             draggable={writable}
             onDragStart={(event) => {
               event.dataTransfer.setData(DRAG_TYPE, record.id);
               event.dataTransfer.effectAllowed = "move";
-              onDragChange(record);
+              onDragChange({ record, groupKey: column.key });
             }}
             onDragEnd={() => onDragChange(null)}
             className={cn(
               "cursor-grab space-y-2 rounded-md border bg-background p-2.5 shadow-xs active:cursor-grabbing",
-              dragging?.id === record.id && "opacity-50",
+              dragging?.record.id === record.id && dragging.groupKey === column.key && "opacity-50",
             )}
           >
             <button

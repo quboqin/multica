@@ -11,7 +11,7 @@ import type { IssueView } from "@multica/core/api/schemas";
 import { renderWithI18n } from "../test/i18n";
 import { CollectionFieldEditor } from "./collection-cell";
 import { savedViewPreferences } from "./collection-detail-page";
-import { useCollectionCommands } from "./use-collection-commands";
+import { useCollectionCommands, type CollectionCommands } from "./use-collection-commands";
 
 const { api, ApiError, toast } = vi.hoisted(() => {
   class ApiError extends Error {
@@ -161,4 +161,50 @@ describe("saved view preferences", () => {
       ],
     });
   });
+});
+
+function GroupCopy({ name, commands }: { name: string; commands: CollectionCommands }) {
+  const { data } = useInfiniteQuery(collectionRecordsOptions("ws-1", "c-1", { group_by: "tags", group_mode: "options", group_key: name }));
+  const row = data?.pages[0]?.records[0];
+  return row ? <>
+    <output aria-label={name}>{String(row.fields.amount)}</output>
+    <button onClick={() => void commands.setField(row, "amount", 2)}>Edit {name}</button>
+  </> : null;
+}
+function SharedGroups() {
+  const commands = useCollectionCommands("ws-1", "c-1");
+  return <><GroupCopy name="A" commands={commands} /><GroupCopy name="B" commands={commands} /></>;
+}
+it("updates every cached group instance from one write to the original record", async () => {
+  server = { ...server, fields: { amount: 1, tags: [RED, BLUE] } };
+  let finish!: () => void;
+  api.setCollectionRecordField.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { finish = resolve; });
+    server = { ...server, fields: { ...server.fields, amount: 2 } };
+    return server;
+  });
+  withQuery(<SharedGroups />);
+  await screen.findByRole("button", { name: "Edit A" });
+  await screen.findByRole("button", { name: "Edit B" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit A" }));
+  await waitFor(() => {
+    expect(screen.getByRole("status", { name: "A" })).toHaveTextContent("2");
+    expect(screen.getByRole("status", { name: "B" })).toHaveTextContent("2");
+  });
+  expect(server.fields.amount).toBe(1);
+  expect(api.setCollectionRecordField).toHaveBeenCalledTimes(1);
+  expect(api.setCollectionRecordField).toHaveBeenCalledWith("c-1", "r-1", "amount", 2, 1);
+  finish();
+  await waitFor(() => expect(server.fields.amount).toBe(2));
+});
+it("rolls back every group instance when the shared record write fails", async () => {
+  server = { ...server, fields: { amount: 1, tags: [RED, BLUE] } };
+  api.setCollectionRecordField.mockRejectedValueOnce(new ApiError("Could not save", 500));
+  withQuery(<SharedGroups />);
+  await screen.findByRole("button", { name: "Edit A" });
+  await screen.findByRole("button", { name: "Edit B" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit B" }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalled());
+  expect(screen.getByRole("status", { name: "A" })).toHaveTextContent("1");
+  expect(screen.getByRole("status", { name: "B" })).toHaveTextContent("1");
 });

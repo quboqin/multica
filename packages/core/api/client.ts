@@ -1881,6 +1881,7 @@ export class ApiClient {
     if (query.properties)
       params.set("properties", JSON.stringify(query.properties));
     if (query.group_by) params.set("group_by", query.group_by);
+    if (query.group_mode) params.set("group_mode", query.group_mode);
     if (query.group_key !== undefined) params.set("group_key", query.group_key);
     if (query.sort_by) {
       params.set("sort_by", query.sort_by);

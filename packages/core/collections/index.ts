@@ -5,6 +5,7 @@ export * from "./schema";
 export * from "./import";
 export * from "./formula";
 export * from "./number-format";
+export { moveCollectionOptionGroup } from "./option-grouping";
 export * from "./relation-filter";
 export { collectionHasHierarchy, flattenCollectionTree } from "./hierarchy";
 

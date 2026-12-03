@@ -157,6 +157,7 @@ export interface CollectionQuery {
   search?: string;
   properties?: Record<string, unknown[]>;
   group_by?: string;
+  group_mode?: "values" | "options";
   group_key?: string;
   /** A field id, "title", "created_at" or "position" (manual sibling order). */
   sort_by?: string;

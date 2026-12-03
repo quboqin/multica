@@ -17,3 +17,10 @@ it("restores four row heights and defaults missing or malformed values to low", 
     expect(parseDataViewPreferences({ rowHeight }).rowHeight).toBe("low");
   }
 });
+
+it("preserves option grouping in saved views with a safe default", () => {
+  expect(parseDataViewPreferences({ groupMode: "options" }).groupMode).toBe("options");
+  for (const groupMode of [undefined, "values", "future", null, 42]) {
+    expect(parseDataViewPreferences({ groupMode }).groupMode).toBe("values");
+  }
+});

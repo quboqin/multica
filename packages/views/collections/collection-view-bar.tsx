@@ -35,6 +35,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import {
   Popover,
@@ -420,11 +421,15 @@ export function GroupPopover({
   fields,
   groupBy,
   onChange,
+  groupMode = "values",
+  onModeChange,
 }: {
   allowNone?: boolean;
   fields: CollectionField[];
   groupBy: string;
   onChange: (fieldId: string) => void;
+  groupMode?: "values" | "options";
+  onModeChange?: (mode: "values" | "options") => void;
 }) {
   const { t } = useT("issues");
   const groupable = fields;
@@ -451,7 +456,16 @@ export function GroupPopover({
             {field.name}
           </OptionRow>
         ))}
-        {current && ["multi_select", "multi_actor", "relation"].includes(current.type) && (
+        {current?.type === "multi_select" && onModeChange && (
+          <div className="px-2 py-2">
+            <label className="flex items-center gap-2 text-label">
+              <Checkbox checked={groupMode === "options"} onCheckedChange={(checked) => onModeChange(checked === true ? "options" : "values")} />
+              {t(($) => $.cortex_table.group_by_option)}
+            </label>
+            {groupMode === "options" && <p className="pt-2 text-caption text-muted-foreground">{t(($) => $.cortex_table.group_by_option_help)}</p>}
+          </div>
+        )}
+        {current && ["multi_select", "multi_actor", "relation"].includes(current.type) && !(current.type === "multi_select" && groupMode === "options") && (
           <p className="px-2 py-1.5 text-caption text-muted-foreground">
             {t(($) => $.cortex_table.group_combinations)}
           </p>

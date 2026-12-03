@@ -59,6 +59,7 @@ import type { CollectionCommands } from "./use-collection-commands";
  */
 export function CollectionRecordPanel({
   readOnly=false,
+  groupedByOption = false,
   wsId,
   collectionId,
   projectId,
@@ -76,6 +77,7 @@ export function CollectionRecordPanel({
   fields: CollectionField[];
   /** Managers get the task relation field created for them when it is missing. */
   readOnly?: boolean;
+  groupedByOption?: boolean;
   canManage: boolean;
   commands: CollectionCommands;
   onClose: () => void;
@@ -147,6 +149,7 @@ export function CollectionRecordPanel({
               <Trash2 />
               {t(($) => $.cortex_table.move_to_trash)}
             </DropdownMenuItem>
+            {groupedByOption && !readOnly && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.cortex_table.grouped_delete_hint)}</p>}
             {!!record?.child_count && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.cortex_table.delete_parent_hint)}</p>}
           </DropdownMenuContent>
         </DropdownMenu>
