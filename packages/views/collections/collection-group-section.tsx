@@ -27,7 +27,7 @@ export function CollectionGroupSection({
     <section
       aria-label={label}
       data-collection-group={group.key}
-      className={cn(over && "outline outline-2 outline-ring")}
+      className={cn("pb-4", over && "outline outline-2 outline-ring")}
       onDragOver={(event) => {
         if (!onReorder || !event.dataTransfer.types.includes(GROUP_DRAG_TYPE)) return;
         event.preventDefault();

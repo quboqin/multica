@@ -2252,7 +2252,6 @@
     "collapse_children": "摺疊 {{title}} 的子行",
     "retry_children": "重新加載子行",
     "load_more_children": "加載 {{title}} 的更多子行",
-    "hierarchy_flat_hint": "搜索、篩選或分組時，匹配行平鋪顯示。",
     "delete_parent_hint": "刪除此行後，子行會保留並提升到頂層。",
     "share_table": "共享表格",
     "tables": "表格",

@@ -52,6 +52,31 @@ const columns: ColumnDef<SampleRow>[] = [
 afterEach(cleanup);
 
 describe("shared table with independent sample sources", () => {
+  it.each([false, true])("renders a full-width trailing row before optional totals (%s)", (withTotals) => {
+    render(
+      <DataViewTable
+        sourceIdentity={{ workspaceId: "ws", namespace: "sample", sourceId: "one" }}
+        capabilities={capabilities}
+        rows={[]}
+        rowId={(row: SampleRow) => row.id}
+        columns={[...columns, { id: "extra", header: "Extra" }]}
+        visibleColumnIds={["title", "extra"]}
+        columnSizing={{}}
+        onColumnSizingChange={vi.fn()}
+        onReorderColumn={vi.fn()}
+        trailingRow={<button>Create record</button>}
+        footer={withTotals ? (id) => id === "extra" ? "Total" : null : undefined}
+      />,
+    );
+    const create = screen.getByRole("button", { name: "Create record" });
+    expect(create.closest("td")).toHaveAttribute("colspan", "2");
+    expect(create.closest("tfoot")).toBe(screen.getByRole("table").querySelector("tfoot"));
+    expect(screen.getByRole("table").querySelectorAll("tfoot")).toHaveLength(1);
+    if (withTotals) {
+      expect(create.compareDocumentPosition(screen.getByText("Total")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it.each(["sample-documents", "sample-records"])(
     "renders %s without a task DTO or task actions",
     (namespace) => {

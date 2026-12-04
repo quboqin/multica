@@ -1388,7 +1388,6 @@
     "collapse_children": "{{title}} の子行を折りたたむ",
     "retry_children": "子行を再読み込み",
     "load_more_children": "{{title}} の子行をさらに読み込む",
-    "hierarchy_flat_hint": "検索、フィルター、グループでは一致する行を階層なしで表示します。",
     "delete_parent_hint": "この行を削除すると、子行は最上位の行として残ります。",
     "share_table": "テーブルを共有",
     "tables": "テーブル",

@@ -1388,7 +1388,6 @@
     "collapse_children": "{{title}}의 하위 행 접기",
     "retry_children": "하위 행 다시 불러오기",
     "load_more_children": "{{title}}의 하위 행 더 불러오기",
-    "hierarchy_flat_hint": "검색, 필터 및 그룹에서는 일치하는 행을 계층 없이 표시합니다.",
     "delete_parent_hint": "이 행을 삭제하면 하위 행은 최상위 행으로 유지됩니다.",
     "share_table": "테이블 공유",
     "tables": "테이블",
