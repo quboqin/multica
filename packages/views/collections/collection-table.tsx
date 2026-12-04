@@ -413,7 +413,7 @@ export function CollectionTable({
       if (!open && !commands.createRecord.isPending) setNewChild(null);
     }}>
       <div
-        className="flex min-h-0 flex-col"
+        className="@container flex min-h-0 flex-col"
         data-row-height={rowHeight}
         style={{ "--collection-row-height": `${rowSize.pixels}px`, "--collection-row-lines": rowSize.lines } as CSSProperties}
         data-selected-record={selectedRecordId ?? undefined}
@@ -427,7 +427,8 @@ export function CollectionTable({
         </div>}
         <DataViewTable
           trailingRow={(pages.error || pages.hasNextPage || (!actions.readOnly && canCreate)) ? (
-            <div className="flex flex-col">
+            // Follow horizontal scrolling without sticking to the viewport bottom.
+            <div className="sticky left-0 flex w-[100cqw] max-w-full flex-col">
               {pages.error && (
                 <p role="alert" className="px-4 py-2 text-caption text-destructive">
                   {pages.error.message}

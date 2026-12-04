@@ -124,6 +124,14 @@ describe("field entry points", () => {
     withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[field]} query={{ search: "Text" }} commands={commands} actions={actions()} selectedRecordId={null} />);
     await screen.findByText("Text");
     expect(screen.queryByText(/^Sum /)).not.toBeInTheDocument();
+    expect(screen.getByRole("table").querySelectorAll("tfoot > tr")).toHaveLength(1);
+  });
+
+  it.each(["read-only", "computed-group"])("omits group creation for %s tables", async (mode) => {
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{ group_by: "stage" }} commands={commands} actions={actions({ readOnly: mode === "read-only" })} canCreate={mode !== "computed-group"} selectedRecordId={null} />);
+    await screen.findByText("No records");
+    expect(screen.queryByRole("button", { name: "New row" })).not.toBeInTheDocument();
+    expect(screen.getByRole("table").querySelector("tfoot")).toBeNull();
   });
 
   it("opens every descendant and page by default and still allows collapsing a branch", async () => {
