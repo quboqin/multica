@@ -77,9 +77,8 @@ const EMPTY_VIEWS: IssueView[] = [];
 const EMPTY_PINS: PinnedItem[] = [];
 
 /**
- * The starred list before the user has arranged it: the default built-ins,
- * the user's own views, then views they had pinned under the old Pinned
- * section.
+ * Preserve the full historical default order for preference writes, including
+ * owned and previously pinned saved views. Only built-ins render from it.
  */
 export function defaultSidebarViewOrder(
   views: readonly IssueView[],
@@ -98,9 +97,7 @@ export function defaultSidebarViewOrder(
 }
 
 /** Only built-in identities render in the sidebar; saved ids stay in the order. */
-export function resolveSidebarViewItems(
-  order: readonly string[],
-): SidebarViewItem[] {
+export function resolveSidebarViewItems(order: readonly string[]): SidebarViewItem[] {
   const builtins = new Map(BUILTIN_VIEW_KEYS.map((key) => [builtinViewItemId(key), key]));
   const items: SidebarViewItem[] = [];
   const seen = new Set<string>();
@@ -117,7 +114,7 @@ export function resolveSidebarViewItems(
 
 /**
  * Puts the visible ids, in their new order, back into the slots visible ids
- * held, so starred views that do not resolve yet keep their place.
+ * held, so saved views hidden from the sidebar keep their place.
  */
 export function reorderSidebarViewOrder(order: readonly string[], visibleIds: readonly string[]): string[] {
   const visible = new Set(visibleIds);

@@ -56,11 +56,11 @@ const adapter: NavigationAdapter = {
   getShareableUrl: (path) => path,
 };
 
-let listIssueUnread: ReturnType<typeof vi.fn>;
 let listIssueTableRows: ReturnType<typeof vi.fn>;
 let listIssueStatuses: ReturnType<typeof vi.fn>;
 let listIssueTableFacets: ReturnType<typeof vi.fn>;
 let getWorkspaceWorkingAgents: ReturnType<typeof vi.fn>;
+let listSnoozedInbox: ReturnType<typeof vi.fn>;
 
 function renderSection({ activeIssueId = null }: { activeIssueId?: string | null } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -84,7 +84,6 @@ function renderSection({ activeIssueId = null }: { activeIssueId?: string | null
 }
 
 beforeEach(() => {
-  listIssueUnread = vi.fn();
   listIssueTableRows = vi.fn(async () => ({
     rows: [],
     total: 0,
@@ -96,12 +95,13 @@ beforeEach(() => {
   listIssueStatuses = vi.fn(async () => ({ statuses: [], categories: [], total: 0 }));
   listIssueTableFacets = vi.fn(async () => ({ query_fingerprint: "fp", total: 0, facets: [] }));
   getWorkspaceWorkingAgents = vi.fn(async () => []);
+  listSnoozedInbox = vi.fn(async () => []);
   setApiInstance({
-    listIssueUnread,
     listIssueTableRows,
     listIssueTableFacets,
     listIssueStatuses,
     getWorkspaceWorkingAgents,
+    listSnoozedInbox,
     listIssueViews: vi.fn(async () => []),
     getIssueViewPreference: vi.fn(() => new Promise(() => {})),
   } as unknown as ApiClient);
@@ -130,9 +130,8 @@ describe("ViewsSection built-in filtered views", () => {
   const items = (...keys: string[]) => keys.map((key) => ({ id: `builtin:${key}`, kind: "builtin", key }));
 
   beforeEach(() => {
-    listIssueUnread.mockResolvedValue([]);
     listIssueStatuses.mockResolvedValue({ statuses: [TODO_STATUS], categories: [], total: 1 });
-    actions.sidebar.items = items("all_issues", "my_work", "working", "subscribed");
+    actions.sidebar.items = items("all_issues", "my_work", "working", "subscribed", "snoozed");
     useSidebarTreeStore.setState({ viewsCollapsed: false, expanded: [] });
   });
 
@@ -143,6 +142,7 @@ describe("ViewsSection built-in filtered views", () => {
     expect(href("My work")).toBe("/acme/issues?view=my_work");
     expect(href("Working")).toBe("/acme/issues?view=working");
     expect(href("Subscribed")).toBe("/acme/issues?view=subscribed");
+    expect(href("Snoozed")).toBe("/acme/issues?view=snoozed");
   });
 
   it.each([
@@ -185,6 +185,19 @@ describe("ViewsSection built-in filtered views", () => {
     );
   });
 
+  it("counts and lists Snoozed using the inbox's issue ids", async () => {
+    listSnoozedInbox.mockResolvedValue([{ issue_id: "i3" }, { issue_id: "i4" }]);
+    useSidebarTreeStore.setState({ viewsShowCount: true, expanded: [builtinSidebarSource("snoozed")] });
+    renderSection();
+    const link = await screen.findByRole("link", { name: /^Snoozed/ });
+    await waitFor(() => expect(link.closest("div")).toHaveTextContent(/^Snoozed2/));
+    await waitFor(() => expect(listIssueTableRows).toHaveBeenCalledWith(
+      expect.objectContaining({ query: expect.objectContaining({
+        filters: expect.objectContaining({ working_issue_ids: ["i3", "i4"] }),
+      }) }),
+    ));
+  });
+
   it("counts the issues each built-in lists, and stops once counts are off", async () => {
     listIssueTableFacets.mockImplementation(async ({ query }) => {
       const relations: string[] = query.filters.relations ?? [];
@@ -224,7 +237,6 @@ describe("ViewsSection built-in filtered views", () => {
 
 describe("ViewsSection built-in All issues view", () => {
   beforeEach(() => {
-    listIssueUnread.mockResolvedValue([]);
     actions.sidebar.items = [{ id: "builtin:all_issues", kind: "builtin", key: "all_issues" }];
     useSidebarTreeStore.setState({ viewsCollapsed: false, expanded: [builtinSidebarSource("all_issues")] });
   });
