@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { IssueView } from "../api/schemas";
 import {
@@ -41,17 +42,16 @@ describe("defaultSidebarViewOrder", () => {
 });
 
 describe("resolveSidebarViewItems", () => {
-  it("keeps the saved order and drops unknown or duplicate ids", () => {
+  it("keeps only known built-in identities in saved order, once", () => {
     const items = resolveSidebarViewItems(
-      ["view:b", "builtin:all_issues", "view:gone", "builtin:nope", "view:b"],
-      [view("a", "me"), view("b", "me")],
+      ["view:b", "builtin:all_issues", "view:gone", "builtin:nope", "view:b", "builtin:all_issues"],
     );
-    expect(items.map((item) => item.id)).toEqual(["view:b", "builtin:all_issues"]);
-    expect(items[1]).toMatchObject({ kind: "builtin", key: "all_issues" });
+    expect(items.map((item) => item.id)).toEqual(["builtin:all_issues"]);
+    expect(items[0]).toMatchObject({ kind: "builtin", key: "all_issues" });
   });
 
   it("drops built-ins that no longer exist", () => {
-    const items = resolveSidebarViewItems(["builtin:unread", "builtin:subscribed"], []);
+    const items = resolveSidebarViewItems(["builtin:unread", "builtin:subscribed"]);
     expect(items).toEqual([{ id: "builtin:subscribed", kind: "builtin", key: "subscribed" }]);
   });
 });

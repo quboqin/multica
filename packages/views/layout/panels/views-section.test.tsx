@@ -69,21 +69,12 @@ function renderSection(adapter = makeAdapter()) {
 }
 
 const WORKSPACE_KEY = "ws-1:workspace";
-const SAVED_VIEW = {
-  id: "v1",
-  name: "Not done",
-  scope_type: "workspace",
-  scope_id: null,
-  scope_variant: null,
-  query: { statusFilters: ["done"], negatedFilters: ["status"], relationFilters: ["assigned"] },
-  display: {},
-};
 
 beforeEach(() => {
   actions.create.mockReset();
   actions.edit.mockReset();
   actions.canManage.mockImplementation(() => true);
-  actions.sidebar.items = [];
+  actions.sidebar.items = [{ id: "builtin:all_issues", kind: "builtin", key: "all_issues" }];
   useSidebarTreeStore.setState({ viewsCollapsed: false });
   useActiveIssueViewStore.setState({ active: {} });
 });
@@ -91,60 +82,30 @@ beforeEach(() => {
 describe("ViewsSection", () => {
   it("collapses from the section label", () => {
     renderSection();
-    expect(screen.getByText("All views")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All issues" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Views" }));
     expect(useSidebarTreeStore.getState().viewsCollapsed).toBe(true);
-    expect(screen.queryByText("All views")).toBeNull();
+    expect(screen.queryByRole("link", { name: "All issues" })).toBeNull();
     expect(screen.getByRole("button", { name: "Views" })).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("opens again to show a new view, named in the page header", () => {
-    useSidebarTreeStore.setState({ viewsCollapsed: true });
+  it("offers settings but no saved-view creation or directory entry", () => {
     renderSection();
-
-    fireEvent.click(screen.getByRole("button", { name: "New view" }));
-    expect(useSidebarTreeStore.getState().viewsCollapsed).toBe(false);
-    expect(actions.create).toHaveBeenCalledWith(expect.objectContaining({ renameIn: "header" }));
-  });
-
-  it("lets every view expand, built-in or saved, whatever its filters", () => {
-    actions.sidebar.items = [
-      { id: "builtin:all_issues", kind: "builtin", key: "all_issues" },
-      { id: "view:v1", kind: "view", view: SAVED_VIEW },
-    ];
-    renderSection();
+    expect(screen.getByRole("button", { name: "Views display" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New view" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /All views/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Issues in All issues" })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("button", { name: "Issues in Not done" })).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("edits a saved view from its right-click menu", async () => {
-    actions.sidebar.items = [{ id: "view:v1", kind: "view", view: SAVED_VIEW }];
-    renderSection();
-
-    fireEvent.contextMenu(screen.getByRole("link", { name: "Not done" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit view" }));
-    expect(actions.edit).toHaveBeenCalledWith(SAVED_VIEW);
-  });
-
-  it("offers no Edit view on a view the user cannot manage", async () => {
-    actions.canManage.mockImplementation(() => false);
-    actions.sidebar.items = [{ id: "view:v1", kind: "view", view: SAVED_VIEW }];
-    renderSection();
-
-    fireEvent.contextMenu(screen.getByRole("link", { name: "Not done" }));
-    expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Edit view" })).toBeNull();
   });
 
   // dnd-kit stops the release's click at the document without cancelling
   // it. Where React listens below the document (Desktop), it never sees that
   // click, so the row must not wait for it before opening on the next one.
   it("does not open the view released at the end of a drag, and opens it on the next click", async () => {
-    actions.sidebar.items = [{ id: "view:v1", kind: "view", view: SAVED_VIEW }];
+    actions.sidebar.items = [{ id: "builtin:my_work", kind: "builtin", key: "my_work" }];
     const push = vi.fn();
     renderSection(makeAdapter({ push }));
-    const row = screen.getByRole("link", { name: "Not done" });
+    const row = screen.getByRole("link", { name: "My work" });
     const pointer = { isPrimary: true, button: 0, clientX: 30, clientY: 100 };
     fireEvent.pointerDown(row, pointer);
     fireEvent.pointerMove(document, { ...pointer, clientY: 110 });
@@ -155,14 +116,14 @@ describe("ViewsSection", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 60));
     fireEvent.click(row);
-    expect(push).toHaveBeenCalledWith("/acme/issues?view=v1");
+    expect(push).toHaveBeenCalledWith("/acme/issues?view=my_work");
   });
 
   describe("view state follows where the click actually navigates", () => {
     beforeEach(() => {
       actions.sidebar.items = [
         { id: "builtin:all_issues", kind: "builtin", key: "all_issues" },
-        { id: "view:v1", kind: "view", view: SAVED_VIEW },
+        { id: "builtin:my_work", kind: "builtin", key: "my_work" },
       ];
     });
 
@@ -172,10 +133,10 @@ describe("ViewsSection", () => {
       renderSection(makeAdapter({ openInNewTab }));
 
       fireEvent.click(screen.getByRole("link", { name: "All issues" }), { metaKey: true });
-      fireEvent.click(screen.getByRole("link", { name: "Not done" }), { metaKey: true });
+      fireEvent.click(screen.getByRole("link", { name: "My work" }), { metaKey: true });
 
       expect(openInNewTab).toHaveBeenCalledWith("/acme/issues", "All issues");
-      expect(openInNewTab).toHaveBeenCalledWith("/acme/issues?view=v1", "Not done");
+      expect(openInNewTab).toHaveBeenCalledWith("/acme/issues?view=my_work", "My work");
       expect(useActiveIssueViewStore.getState().active[WORKSPACE_KEY]).toBe("v-open");
     });
 
@@ -192,8 +153,8 @@ describe("ViewsSection", () => {
 
     it("opens a view for a desktop shift-click", () => {
       renderSection(makeAdapter({ openInNewTab: vi.fn() }));
-      fireEvent.click(screen.getByRole("link", { name: "Not done" }), { shiftKey: true });
-      expect(useActiveIssueViewStore.getState().active[WORKSPACE_KEY]).toBe("v1");
+      fireEvent.click(screen.getByRole("link", { name: "My work" }), { shiftKey: true });
+      expect(useActiveIssueViewStore.getState().active[WORKSPACE_KEY]).toBe("my_work");
     });
 
     it("leaves state alone for a web shift-click, which the browser opens in a new window", () => {
@@ -202,7 +163,7 @@ describe("ViewsSection", () => {
       renderSection(makeAdapter({ push }));
 
       fireEvent.click(screen.getByRole("link", { name: "All issues" }), { shiftKey: true });
-      fireEvent.click(screen.getByRole("link", { name: "Not done" }), { shiftKey: true });
+      fireEvent.click(screen.getByRole("link", { name: "My work" }), { shiftKey: true });
 
       expect(push).not.toHaveBeenCalled();
       expect(useActiveIssueViewStore.getState().active[WORKSPACE_KEY]).toBe("v-open");

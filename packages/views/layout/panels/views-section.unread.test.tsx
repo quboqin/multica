@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
-import { builtinSidebarSource, viewSidebarSource } from "@multica/core/issues/sidebar-list";
+import { builtinSidebarSource } from "@multica/core/issues/sidebar-list";
 import { issueViewContainerKey, useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -54,16 +54,6 @@ const adapter: NavigationAdapter = {
   searchParams: new URLSearchParams(),
   hash: "",
   getShareableUrl: (path) => path,
-};
-
-const UNREAD_VIEW = {
-  id: "v1",
-  name: "Mine unread",
-  scope_type: "workspace",
-  scope_id: null,
-  scope_variant: null,
-  query: { unreadFilter: true },
-  display: {},
 };
 
 let listIssueUnread: ReturnType<typeof vi.fn>;
@@ -117,77 +107,8 @@ beforeEach(() => {
   } as unknown as ApiClient);
   useActiveIssueViewStore.setState({ active: {} });
   actions.sidebar.unstar.mockReset();
-  actions.sidebar.items = [{ id: "view:v1", kind: "view", view: UNREAD_VIEW }];
-  useSidebarTreeStore.setState({ viewsCollapsed: false, expanded: [viewSidebarSource("v1")] });
-});
-
-describe("ViewsSection saved view with the unread filter", () => {
-  it("holds its placeholder while the unread list loads, then lists the view's issues", async () => {
-    let finish!: (marks: unknown[]) => void;
-    listIssueUnread.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
-    renderSection();
-
-    await waitFor(() => expect(listIssueUnread).toHaveBeenCalled());
-    expect(screen.queryByText("No issues")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(listIssueTableRows).not.toHaveBeenCalled();
-
-    finish([{ issue_id: "issue-1", outcome: "manual", agent_id: null, created_at: "2026-01-01T00:00:00Z" }]);
-    await screen.findByText("No issues");
-    expect(listIssueTableRows).toHaveBeenCalledWith(
-      expect.objectContaining({
-        query: expect.objectContaining({
-          filters: expect.objectContaining({ unread_issue_ids: ["issue-1"] }),
-        }),
-      }),
-    );
-  });
-
-  it("counts the issues it lists, under the same filters", async () => {
-    listIssueUnread.mockResolvedValue([
-      { issue_id: "issue-1", outcome: "manual", agent_id: null, created_at: "2026-01-01T00:00:00Z" },
-    ]);
-    listIssueTableFacets.mockResolvedValue({ query_fingerprint: "fp", total: 7, facets: [] });
-    useSidebarTreeStore.setState({ viewsShowCount: true });
-    renderSection();
-
-    const link = await screen.findByRole("link", { name: /^Mine unread/ });
-    await waitFor(() => expect(link.closest("div")).toHaveTextContent(/^Mine unread7$/));
-    expect(listIssueTableFacets).toHaveBeenCalledWith(
-      expect.objectContaining({
-        query: expect.objectContaining({
-          filters: expect.objectContaining({ unread_issue_ids: ["issue-1"] }),
-        }),
-        include_total: true,
-      }),
-    );
-  });
-
-  it("offers a retry when the unread list fails, then lists the view's issues", async () => {
-    listIssueUnread.mockRejectedValueOnce(new Error("offline"));
-    renderSection();
-
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(screen.getByText("Couldn't load issues")).toBeInTheDocument();
-    expect(listIssueTableRows).not.toHaveBeenCalled();
-
-    listIssueUnread.mockResolvedValue([
-      { issue_id: "issue-1", outcome: "manual", agent_id: null, created_at: "2026-01-01T00:00:00Z" },
-    ]);
-    fireEvent.click(retry);
-
-    await screen.findByText("No issues");
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    await waitFor(() =>
-      expect(listIssueTableRows).toHaveBeenCalledWith(
-        expect.objectContaining({
-          query: expect.objectContaining({
-            filters: expect.objectContaining({ unread_issue_ids: ["issue-1"] }),
-          }),
-        }),
-      ),
-    );
-  });
+  actions.sidebar.items = [];
+  useSidebarTreeStore.setState({ viewsCollapsed: false, expanded: [] });
 });
 
 const TODO_STATUS = {
