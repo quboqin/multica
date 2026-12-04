@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
-import { builtinSidebarSource, viewSidebarSource } from "@multica/core/issues/sidebar-list";
+import { builtinSidebarSource } from "@multica/core/issues/sidebar-list";
 import { issueViewContainerKey, useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -56,21 +56,11 @@ const adapter: NavigationAdapter = {
   getShareableUrl: (path) => path,
 };
 
-const UNREAD_VIEW = {
-  id: "v1",
-  name: "Mine unread",
-  scope_type: "workspace",
-  scope_id: null,
-  scope_variant: null,
-  query: { unreadFilter: true },
-  display: {},
-};
-
-let listIssueUnread: ReturnType<typeof vi.fn>;
 let listIssueTableRows: ReturnType<typeof vi.fn>;
 let listIssueStatuses: ReturnType<typeof vi.fn>;
 let listIssueTableFacets: ReturnType<typeof vi.fn>;
 let getWorkspaceWorkingAgents: ReturnType<typeof vi.fn>;
+let listSnoozedInbox: ReturnType<typeof vi.fn>;
 
 function renderSection({ activeIssueId = null }: { activeIssueId?: string | null } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -94,7 +84,6 @@ function renderSection({ activeIssueId = null }: { activeIssueId?: string | null
 }
 
 beforeEach(() => {
-  listIssueUnread = vi.fn();
   listIssueTableRows = vi.fn(async () => ({
     rows: [],
     total: 0,
@@ -106,88 +95,20 @@ beforeEach(() => {
   listIssueStatuses = vi.fn(async () => ({ statuses: [], categories: [], total: 0 }));
   listIssueTableFacets = vi.fn(async () => ({ query_fingerprint: "fp", total: 0, facets: [] }));
   getWorkspaceWorkingAgents = vi.fn(async () => []);
+  listSnoozedInbox = vi.fn(async () => []);
   setApiInstance({
-    listIssueUnread,
     listIssueTableRows,
     listIssueTableFacets,
     listIssueStatuses,
     getWorkspaceWorkingAgents,
+    listSnoozedInbox,
     listIssueViews: vi.fn(async () => []),
     getIssueViewPreference: vi.fn(() => new Promise(() => {})),
   } as unknown as ApiClient);
   useActiveIssueViewStore.setState({ active: {} });
   actions.sidebar.unstar.mockReset();
-  actions.sidebar.items = [{ id: "view:v1", kind: "view", view: UNREAD_VIEW }];
-  useSidebarTreeStore.setState({ viewsCollapsed: false, expanded: [viewSidebarSource("v1")] });
-});
-
-describe("ViewsSection saved view with the unread filter", () => {
-  it("holds its placeholder while the unread list loads, then lists the view's issues", async () => {
-    let finish!: (marks: unknown[]) => void;
-    listIssueUnread.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
-    renderSection();
-
-    await waitFor(() => expect(listIssueUnread).toHaveBeenCalled());
-    expect(screen.queryByText("No issues")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(listIssueTableRows).not.toHaveBeenCalled();
-
-    finish([{ issue_id: "issue-1", outcome: "manual", agent_id: null, created_at: "2026-01-01T00:00:00Z" }]);
-    await screen.findByText("No issues");
-    expect(listIssueTableRows).toHaveBeenCalledWith(
-      expect.objectContaining({
-        query: expect.objectContaining({
-          filters: expect.objectContaining({ unread_issue_ids: ["issue-1"] }),
-        }),
-      }),
-    );
-  });
-
-  it("counts the issues it lists, under the same filters", async () => {
-    listIssueUnread.mockResolvedValue([
-      { issue_id: "issue-1", outcome: "manual", agent_id: null, created_at: "2026-01-01T00:00:00Z" },
-    ]);
-    listIssueTableFacets.mockResolvedValue({ query_fingerprint: "fp", total: 7, facets: [] });
-    useSidebarTreeStore.setState({ viewsShowCount: true });
-    renderSection();
-
-    const link = await screen.findByRole("link", { name: /^Mine unread/ });
-    await waitFor(() => expect(link.closest("div")).toHaveTextContent(/^Mine unread7$/));
-    expect(listIssueTableFacets).toHaveBeenCalledWith(
-      expect.objectContaining({
-        query: expect.objectContaining({
-          filters: expect.objectContaining({ unread_issue_ids: ["issue-1"] }),
-        }),
-        include_total: true,
-      }),
-    );
-  });
-
-  it("offers a retry when the unread list fails, then lists the view's issues", async () => {
-    listIssueUnread.mockRejectedValueOnce(new Error("offline"));
-    renderSection();
-
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(screen.getByText("Couldn't load issues")).toBeInTheDocument();
-    expect(listIssueTableRows).not.toHaveBeenCalled();
-
-    listIssueUnread.mockResolvedValue([
-      { issue_id: "issue-1", outcome: "manual", agent_id: null, created_at: "2026-01-01T00:00:00Z" },
-    ]);
-    fireEvent.click(retry);
-
-    await screen.findByText("No issues");
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    await waitFor(() =>
-      expect(listIssueTableRows).toHaveBeenCalledWith(
-        expect.objectContaining({
-          query: expect.objectContaining({
-            filters: expect.objectContaining({ unread_issue_ids: ["issue-1"] }),
-          }),
-        }),
-      ),
-    );
-  });
+  actions.sidebar.items = [];
+  useSidebarTreeStore.setState({ viewsCollapsed: false, expanded: [] });
 });
 
 const TODO_STATUS = {
@@ -209,9 +130,8 @@ describe("ViewsSection built-in filtered views", () => {
   const items = (...keys: string[]) => keys.map((key) => ({ id: `builtin:${key}`, kind: "builtin", key }));
 
   beforeEach(() => {
-    listIssueUnread.mockResolvedValue([]);
     listIssueStatuses.mockResolvedValue({ statuses: [TODO_STATUS], categories: [], total: 1 });
-    actions.sidebar.items = items("all_issues", "my_work", "working", "subscribed");
+    actions.sidebar.items = items("all_issues", "my_work", "working", "subscribed", "snoozed");
     useSidebarTreeStore.setState({ viewsCollapsed: false, expanded: [] });
   });
 
@@ -222,6 +142,7 @@ describe("ViewsSection built-in filtered views", () => {
     expect(href("My work")).toBe("/acme/issues?view=my_work");
     expect(href("Working")).toBe("/acme/issues?view=working");
     expect(href("Subscribed")).toBe("/acme/issues?view=subscribed");
+    expect(href("Snoozed")).toBe("/acme/issues?view=snoozed");
   });
 
   it.each([
@@ -264,6 +185,19 @@ describe("ViewsSection built-in filtered views", () => {
     );
   });
 
+  it("counts and lists Snoozed using the inbox's issue ids", async () => {
+    listSnoozedInbox.mockResolvedValue([{ issue_id: "i3" }, { issue_id: "i4" }]);
+    useSidebarTreeStore.setState({ viewsShowCount: true, expanded: [builtinSidebarSource("snoozed")] });
+    renderSection();
+    const link = await screen.findByRole("link", { name: /^Snoozed/ });
+    await waitFor(() => expect(link.closest("div")).toHaveTextContent(/^Snoozed2/));
+    await waitFor(() => expect(listIssueTableRows).toHaveBeenCalledWith(
+      expect.objectContaining({ query: expect.objectContaining({
+        filters: expect.objectContaining({ working_issue_ids: ["i3", "i4"] }),
+      }) }),
+    ));
+  });
+
   it("counts the issues each built-in lists, and stops once counts are off", async () => {
     listIssueTableFacets.mockImplementation(async ({ query }) => {
       const relations: string[] = query.filters.relations ?? [];
@@ -303,7 +237,6 @@ describe("ViewsSection built-in filtered views", () => {
 
 describe("ViewsSection built-in All issues view", () => {
   beforeEach(() => {
-    listIssueUnread.mockResolvedValue([]);
     actions.sidebar.items = [{ id: "builtin:all_issues", kind: "builtin", key: "all_issues" }];
     useSidebarTreeStore.setState({ viewsCollapsed: false, expanded: [builtinSidebarSource("all_issues")] });
   });

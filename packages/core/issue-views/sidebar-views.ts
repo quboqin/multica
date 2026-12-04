@@ -71,17 +71,14 @@ function hiddenLaterBuiltins(order: readonly string[]): string[] {
 
 export const SIDEBAR_VIEWS_SCOPE = { scope_type: "sidebar" } as const;
 
-export type SidebarViewItem =
-  | { id: string; kind: "builtin"; key: BuiltinViewKey }
-  | { id: string; kind: "view"; view: IssueView };
+export type SidebarViewItem = { id: string; kind: "builtin"; key: BuiltinViewKey };
 
 const EMPTY_VIEWS: IssueView[] = [];
 const EMPTY_PINS: PinnedItem[] = [];
 
 /**
- * The starred list before the user has arranged it: the default built-ins,
- * the user's own views, then views they had pinned under the old Pinned
- * section.
+ * Preserve the full historical default order for preference writes, including
+ * owned and previously pinned saved views. Only built-ins render from it.
  */
 export function defaultSidebarViewOrder(
   views: readonly IssueView[],
@@ -99,12 +96,8 @@ export function defaultSidebarViewOrder(
   return ids;
 }
 
-/** Resolve starred ids to items, dropping views that were deleted or unshared. */
-export function resolveSidebarViewItems(
-  order: readonly string[],
-  views: readonly IssueView[],
-): SidebarViewItem[] {
-  const byId = new Map(views.map((view) => [savedViewItemId(view.id), view]));
+/** Only built-in identities render in the sidebar; saved ids stay in the order. */
+export function resolveSidebarViewItems(order: readonly string[]): SidebarViewItem[] {
   const builtins = new Map(BUILTIN_VIEW_KEYS.map((key) => [builtinViewItemId(key), key]));
   const items: SidebarViewItem[] = [];
   const seen = new Set<string>();
@@ -114,17 +107,14 @@ export function resolveSidebarViewItems(
     const key = builtins.get(id);
     if (key) {
       items.push({ id, kind: "builtin", key });
-      continue;
     }
-    const view = byId.get(id);
-    if (view) items.push({ id, kind: "view", view });
   }
   return items;
 }
 
 /**
  * Puts the visible ids, in their new order, back into the slots visible ids
- * held, so starred views that do not resolve yet keep their place.
+ * held, so saved views hidden from the sidebar keep their place.
  */
 export function reorderSidebarViewOrder(order: readonly string[], visibleIds: readonly string[]): string[] {
   const visible = new Set(visibleIds);
@@ -134,9 +124,9 @@ export function reorderSidebarViewOrder(order: readonly string[], visibleIds: re
 }
 
 /**
- * The user's starred views in sidebar order, with the writes that rearrange
- * them. Until the first write the list is derived, so views the user creates
- * elsewhere still show up.
+ * Built-in sidebar entries, with writes that preserve historical saved-view
+ * preferences. Keep deriving the full order until the first write so filtering
+ * the displayed items never cleans up saved ids or pins.
  */
 export function useSidebarViews(wsId: string, userId: string | undefined) {
   const viewsQuery = useQuery(issueViewEverywhereOptions(wsId));
@@ -166,7 +156,7 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
       ),
     [savedOrder, views, userId, pins],
   );
-  const items = useMemo(() => resolveSidebarViewItems(order, views), [order, views]);
+  const items = useMemo(() => resolveSidebarViewItems(order), [order]);
 
   // A write replaces the whole stored order, so it waits until that order is
   // known: the saved one, or the default derived from views and pins.
