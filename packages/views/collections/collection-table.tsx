@@ -413,12 +413,11 @@ export function CollectionTable({
       if (!open && !commands.createRecord.isPending) setNewChild(null);
     }}>
       <div
-        className="flex min-h-0 flex-col"
+        className="@container flex min-h-0 flex-col"
         data-row-height={rowHeight}
         style={{ "--collection-row-height": `${rowSize.pixels}px`, "--collection-row-lines": rowSize.lines } as CSSProperties}
         data-selected-record={selectedRecordId ?? undefined}
       >
-        {!hierarchical && <p className="px-4 py-1 text-caption text-muted-foreground">{t(($) => $.cortex_table.hierarchy_flat_hint)}</p>}
         {hierarchical && (roots.some((record) => record.child_count) || pages.hasNextPage) && <div className="flex items-center gap-1 px-4 py-1">
           <Button variant="ghost" size="xs" disabled={editing !== null || hierarchy.allExpanded} aria-busy={hierarchy.allExpanded && (hierarchy.loading || pages.isFetching)} onClick={hierarchy.expandAll}>
             {hierarchy.allExpanded && (hierarchy.loading || pages.isFetching) && <Loader2 className="animate-spin" />}
@@ -427,6 +426,35 @@ export function CollectionTable({
           <Button variant="ghost" size="xs" disabled={editing !== null} onClick={hierarchy.collapseAll}>{t(($) => $.cortex_table.collapse_all)}</Button>
         </div>}
         <DataViewTable
+          trailingRow={(pages.error || pages.hasNextPage || (!actions.readOnly && canCreate)) ? (
+            // Follow horizontal scrolling without sticking to the viewport bottom.
+            <div className="sticky left-0 flex w-[100cqw] max-w-full flex-col">
+              {pages.error && (
+                <p role="alert" className="px-4 py-2 text-caption text-destructive">
+                  {pages.error.message}
+                </p>
+              )}
+              {pages.hasNextPage && (
+                <button
+                  type="button"
+                  className="border-b px-4 py-2 text-left text-caption text-muted-foreground hover:bg-accent/40"
+                  disabled={pages.isFetching}
+                  onClick={() => void pages.fetchNextPage()}
+                >
+                  {t(($) => $.cortex_table.load_more, {
+                    loaded: roots.length,
+                    total,
+                  })}
+                </button>
+              )}
+              {!actions.readOnly && canCreate && <NewRecordRow
+                pending={commands.createRecord.isPending}
+                onCreate={(title) =>
+                  commands.createRecord.mutateAsync({ title, fields: newRecordFields })
+                }
+              />}
+            </div>
+          ) : undefined}
           footer={fields.some((field) => field.type === "number" || (field.type === "formula" && (sums.isError || sums.data?.pages[0]?.sums?.[field.id] !== undefined))) ? (id) => {
             const field = fields.find((item) => item.id === id);
             if (!field || (field.type !== "number" && field.type !== "formula")) return null;
@@ -477,30 +505,6 @@ export function CollectionTable({
             "[&_tbody_tr[data-collection-record]>td]:py-0",
           )}
         />
-        {pages.error && (
-          <p role="alert" className="px-4 py-2 text-caption text-destructive">
-            {pages.error.message}
-          </p>
-        )}
-        {pages.hasNextPage && (
-          <button
-            type="button"
-            className="border-b px-4 py-2 text-left text-caption text-muted-foreground hover:bg-accent/40"
-            disabled={pages.isFetching}
-            onClick={() => void pages.fetchNextPage()}
-          >
-            {t(($) => $.cortex_table.load_more, {
-              loaded: roots.length,
-              total,
-            })}
-          </button>
-        )}
-        {!actions.readOnly && canCreate && <NewRecordRow
-          pending={commands.createRecord.isPending}
-          onCreate={(title) =>
-            commands.createRecord.mutateAsync({ title, fields: newRecordFields })
-          }
-        />}
       </div>
       {childParent && <NewChildDialog
         key={childParent.id}
@@ -689,7 +693,7 @@ function NewRecordRow({
     return (
       <button
         type="button"
-        className="flex items-center gap-1.5 border-b px-4 py-2 text-left text-label text-muted-foreground hover:bg-accent/40"
+        className="flex w-full items-center gap-1.5 border-b px-4 py-2 text-left text-label text-muted-foreground hover:bg-accent/40"
         onClick={() => setActive(true)}
       >
         <Plus className="size-3.5" />

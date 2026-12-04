@@ -49,6 +49,7 @@ export interface DataViewTableProps<DataRow>
   onRowClick?: (row: Row<DataRow>, event: React.MouseEvent) => void;
   getRowProps?: (row: Row<DataRow>) => DataTableRowProps | undefined;
   renderRow?: (row: Row<DataRow>, columnCount: number) => React.ReactNode;
+  trailingRow?: React.ReactNode;
   footer?: (columnId: string) => React.ReactNode;
   className?: string;
 }
@@ -81,6 +82,7 @@ function TableInstance<DataRow>({
   onRowClick,
   getRowProps,
   renderRow,
+  trailingRow,
   footer,
   className,
 }: DataViewTableProps<DataRow>) {
@@ -134,9 +136,14 @@ function TableInstance<DataRow>({
         <DataTable
           data-source-identity={dataSourceIdentityKey(sourceIdentity)}
           table={table}
-          footer={footer && (
-            <tfoot className="sticky bottom-0 z-10 bg-background text-caption text-muted-foreground">
-              <tr>
+          footer={(trailingRow || footer) && (
+            <tfoot className="bg-background text-caption text-muted-foreground">
+              {trailingRow && <tr>
+                <td colSpan={table.getVisibleLeafColumns().length} className="p-0">
+                  {trailingRow}
+                </td>
+              </tr>}
+              {footer && <tr className="sticky bottom-0 z-10 bg-background">
                 {table.getVisibleLeafColumns().map((column) => (
                   <td
                     key={column.id}
@@ -148,7 +155,7 @@ function TableInstance<DataRow>({
                     {footer(column.id)}
                   </td>
                 ))}
-              </tr>
+              </tr>}
             </tfoot>
           )}
           virtualizeRows

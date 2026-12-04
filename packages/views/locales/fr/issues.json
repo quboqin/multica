@@ -1449,7 +1449,6 @@
     "collapse_children": "Réduire les sous-lignes de {{title}}",
     "retry_children": "Recharger les sous-lignes",
     "load_more_children": "Charger plus de sous-lignes de {{title}}",
-    "hierarchy_flat_hint": "La recherche, les filtres et les groupes affichent les lignes correspondantes sans hiérarchie.",
     "delete_parent_hint": "Supprimer cette ligne conserve ses sous-lignes au premier niveau.",
     "share_table": "Partager le tableau",
     "tables": "Tables",

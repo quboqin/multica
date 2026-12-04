@@ -97,12 +97,41 @@ describe("field entry points", () => {
     expect(api.listCollectionRecords).toHaveBeenCalledWith("c-1", { search: "Match", parent_id: undefined, aggregate: true }, null, expect.anything(), "ws-1");
   });
 
+  it("keeps pagination and group creation before totals in the same table", async () => {
+    const user = userEvent.setup();
+    api.listCollectionRecords.mockImplementation(async (_id, query) => ({
+      records: [], total: 105, groups: [], next_cursor: query.aggregate ? null : "next",
+      ...(query.aggregate ? { sums: { amount: "12" } } : {}),
+    }));
+    vi.mocked(commands.createRecord.mutateAsync).mockResolvedValue({} as never);
+    const field: CollectionField = { id: "amount", name: "Amount", type: "number", position: 0, config: { options: [] } };
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[field]} query={{ group_by: stage.id, group_key: stage.config.options[0]!.id }} newRecordFields={{ [stage.id]: stage.config.options[0]!.id }} commands={commands} actions={actions()} selectedRecordId={null} />);
+    await screen.findByText("Sum 12");
+    const table = screen.getByRole("table");
+    const more = within(table).getByRole("button", { name: /Load more/ });
+    const create = within(table).getByRole("button", { name: "New row" });
+    const total = within(table).getByText("Sum 12");
+    expect(more.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(create.compareDocumentPosition(total) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(create);
+    await user.type(within(table).getByRole("textbox", { name: "New row title" }), "In this group{Enter}");
+    expect(commands.createRecord.mutateAsync).toHaveBeenCalledWith({ title: "In this group", fields: { [stage.id]: stage.config.options[0]!.id } });
+  });
+
   it("does not show an empty totals row for text-only formulas", async () => {
     api.listCollectionRecords.mockResolvedValue({ records: [{ id: "r", workspace_id: "ws-1", collection_id: "c-1", title: "Example", fields: { label: "Text" }, links: {}, revision: 1, created_at: "" }], total: 1, groups: [], sums: {}, next_cursor: null });
     const field: CollectionField = { id: "label", name: "Label", type: "formula", position: 0, config: { options: [], formula: { expression: '"Text"' } } };
     withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[field]} query={{ search: "Text" }} commands={commands} actions={actions()} selectedRecordId={null} />);
     await screen.findByText("Text");
-    expect(document.querySelector("tfoot")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Sum /)).not.toBeInTheDocument();
+    expect(screen.getByRole("table").querySelectorAll("tfoot > tr")).toHaveLength(1);
+  });
+
+  it.each(["read-only", "computed-group"])("omits group creation for %s tables", async (mode) => {
+    withQuery(<CollectionTable collectionId="c-1" titleName="Name" fields={[]} query={{ group_by: "stage" }} commands={commands} actions={actions({ readOnly: mode === "read-only" })} canCreate={mode !== "computed-group"} selectedRecordId={null} />);
+    await screen.findByText("No records");
+    expect(screen.queryByRole("button", { name: "New row" })).not.toBeInTheDocument();
+    expect(screen.getByRole("table").querySelector("tfoot")).toBeNull();
   });
 
   it("opens every descendant and page by default and still allows collapsing a branch", async () => {

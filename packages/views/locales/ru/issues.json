@@ -2537,7 +2537,6 @@
     "collapse_children": "Collapse children of {{title}}",
     "retry_children": "Retry children",
     "load_more_children": "Load more children of {{title}}",
-    "hierarchy_flat_hint": "Search, filters and groups show matching rows without nesting.",
     "delete_parent_hint": "Deleting this row keeps its children as top-level rows.",
     "share_table": "Share table",
     "tables": "Tables",
