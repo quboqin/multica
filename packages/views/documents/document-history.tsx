@@ -9,7 +9,10 @@ import {
 } from "@tanstack/react-query";
 import { ArrowLeft } from "@multica/ui/icons";
 import { api } from "@multica/core/api";
-import { documentKeys, useDocumentPreferences } from "@multica/core/documents";
+import { documentKeys } from "@multica/core/documents";
+import { useAuthStore } from "@multica/core/auth";
+import { useDocumentDraftPresence } from "@multica/core/documents/session";
+import { documentFormat } from "@multica/core/documents/source";
 import {
   issueAttachmentsOptions,
   issueKeys,
@@ -19,7 +22,7 @@ import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
-import { ReadonlyContent } from "../editor/readonly-content";
+import { DocumentContent } from "./document-content";
 import { useT } from "../i18n";
 
 // One controller connects the rail selection to the page preview. Server data
@@ -31,9 +34,8 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
   const [restoreRevision, setRestoreRevision] = useState<number | null>(null);
   const wsId = issue?.workspace_id ?? "";
   const id = issue?.id ?? "";
-  const draft = useDocumentPreferences(
-    (s) => s.drafts[JSON.stringify([wsId, id])],
-  );
+  const actorId = useAuthStore((state) => state.user?.id ?? "");
+  const hasDraft = useDocumentDraftPresence({ actorId, workspaceId: wsId, documentId: id });
   const versions = useInfiniteQuery({
     queryKey: ["documents", wsId, "versions", id],
     initialPageParam: undefined as number | undefined,
@@ -52,7 +54,7 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
   });
   const restore = useMutation({
     mutationFn: () =>
-      api.restoreDocumentVersion(id, current!, restoreRevision!),
+      api.restoreDocumentVersion(id, current!, restoreRevision!, 1),
     onSuccess: async (updated) => {
       qc.setQueryData(issueKeys.detail(wsId, id), updated);
       await qc.invalidateQueries({ queryKey: documentKeys.all(wsId) });
@@ -68,7 +70,8 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
     restore,
     compare,
     setCompare,
-    hasDraft: !!draft,
+    hasDraft,
+    formatSupported: [0, 1].includes(documentFormat(snapshot.data?.body ?? "")) && [0, 1].includes(documentFormat(issue?.description ?? "")),
     latest: rows[0]?.version === current,
     confirming: restoreRevision !== null,
     beginRestore: () => setRestoreRevision(issue?.revision ?? 1),
@@ -196,7 +199,7 @@ export function DocumentVersionPreview({
         </Button>
         <Button
           size="sm"
-          disabled={!snapshot.data || latest || hasDraft || restore.isPending}
+          disabled={!snapshot.data || latest || hasDraft || restore.isPending || !history.formatSupported}
           onClick={history.beginRestore}
         >
           {t(($) => $.cortex_docs.restore_version)}
@@ -215,7 +218,7 @@ export function DocumentVersionPreview({
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={restore.isPending || hasDraft}
+              disabled={restore.isPending || hasDraft || !history.formatSupported}
               onClick={() => restore.mutate()}
             >
               {t(($) => $.cortex_docs.confirm_restore)}
@@ -255,7 +258,7 @@ export function DocumentVersionPreview({
                 <h1 className="mb-4 break-words text-title-lg font-semibold">
                   {snapshot.data.title}
                 </h1>
-                <ReadonlyContent
+                <DocumentContent
                   content={snapshot.data.body}
                   attachments={attachments}
                 />
@@ -268,7 +271,7 @@ export function DocumentVersionPreview({
                   <h2 className="mb-4 break-words text-title-lg font-semibold">
                     {issue.title}
                   </h2>
-                  <ReadonlyContent
+                  <DocumentContent
                     content={issue.description ?? ""}
                     attachments={attachments}
                   />

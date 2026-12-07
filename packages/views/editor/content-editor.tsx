@@ -58,6 +58,8 @@ import type { MentionItem } from "./extensions/mention-suggestion";
 import type { IssueIdentifierResolver } from "./extensions/issue-identifier-autolink";
 import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command-suggestion";
 import { createEditorExtensions } from "./extensions";
+import { documentFormat } from "@multica/core/documents/source";
+import { parseDocumentEditorSource } from "./extensions/document-source";
 import {
   uploadAndInsertFile,
   insertUploadPlaceholder,
@@ -93,7 +95,7 @@ import "./styles/index.css";
  *  draft that opens with an empty line is the same content as one that does
  *  not. (The old regex left one such newline behind for the same reason.) */
 function normalizeMarkdown(md: string): string {
-  return md.trim();
+  return documentFormat(md) !== 0 ? md : md.trim();
 }
 
 /** `normalizeMarkdown` applied to the live editor's serialized content. */
@@ -126,6 +128,9 @@ function isInNodeViewChrome(target: HTMLElement): boolean {
 // Types
 
 interface ContentEditorBaseProps {
+  documentMode?: boolean;
+  /** Called only when a source becomes this editor's base, after dirty guards. */
+  onContentAdopt?: (source: string) => void;
   ariaLabel?: string;
   /**
    * `baseMarkdown` is the last authoritative controlled value this editor
@@ -378,6 +383,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
   function ContentEditor(
     {
       defaultValue,
+      documentMode = false,
+      onContentAdopt,
       ariaLabel,
       value,
       onUpdate,
@@ -415,6 +422,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const pendingBaseRef = useRef<string | null>(null);
     const onUpdateRef = useRef(onUpdate);
     const onDraftChangeRef = useRef(onDraftChange);
+    const onContentAdoptRef = useRef(onContentAdopt);
+    onContentAdoptRef.current = onContentAdopt;
     const onSubmitRef = useRef(onSubmit);
     const onEnterRef = useRef(onEnter);
     const onBlurRef = useRef(onBlur);
@@ -570,7 +579,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     };
 
     const initialMarkdown = value ?? defaultValue ?? "";
-    const initialContent = initialMarkdown
+    const mountStructured = documentMode && documentFormat(initialMarkdown) !== 0;
+    const initialContent = mountStructured ? initialMarkdown : initialMarkdown
       ? // One-shot read: the editor preprocesses its initial document once at
         // load. Unlike the readonly renderer it does not need to re-run when
         // the CDN config lands later — the user's own edits drive the document
@@ -589,7 +599,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const caretPlacedRef = useRef(false);
     // Large markdown is parsed in chunks to dodge marked's O(n²) tokenizer (see
     // parseMarkdownChunked). Small docs stay on the single-parse fast path.
-    const mountChunked = initialContent.length > MARKDOWN_CHUNK_THRESHOLD;
+    const mountChunked = !mountStructured && initialContent.length > MARKDOWN_CHUNK_THRESHOLD;
+    const mountDeferred = mountStructured || mountChunked;
 
     const editor = useEditor({
       immediatelyRender: false,
@@ -598,7 +609,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       onCreate: ({ editor: ed }) => {
         // For large docs we mount empty (below) and parse in chunks here, so the
         // O(n²) marked tokenizer never sees the whole document at once.
-        if (mountChunked) {
+        if (mountStructured && ed.markdown) {
+          ed.commands.setContent(parseDocumentEditorSource(initialContent, (body) => ed.markdown!.parse(body)), { emitUpdate: false });
+        } else if (mountChunked) {
           const manager = (
             ed.storage as { markdown?: { manager?: MarkdownManagerLike } }
           ).markdown?.manager;
@@ -619,18 +632,20 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // repair it so the mounted editor has a real cursor in the list.
         repairEmptyListItems(ed);
         lastEmittedRef.current = normalizeEditorMarkdown(ed);
+        onContentAdoptRef.current?.(initialMarkdown);
         if (focusOnReadyRef.current) {
           focusOnReadyRef.current = false;
           ed.commands.focus("end");
         }
       },
-      content: mountChunked ? "" : initialContent,
-      contentType: mountChunked
+      content: mountDeferred ? "" : initialContent,
+      contentType: mountDeferred
         ? undefined
         : initialMarkdown
           ? "markdown"
           : undefined,
       extensions: createEditorExtensions({
+        documentMode,
         placeholder: () => placeholderRef.current,
         queryClient,
         onSubmitRef,
@@ -812,6 +827,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       (markdown: string) => {
         if (!editor || editor.isDestroyed) return;
         documentBaseRef.current = normalizeMarkdown(markdown);
+        onContentAdoptRef.current?.(markdown);
         const before = normalizeEditorMarkdown(editor);
 
         // A controlled host commonly echoes the exact Markdown this editor
@@ -820,7 +836,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // example `dev.de` used to become a link during a debounce pause).
         if (normalizeMarkdown(markdown) === before) return;
 
-        const incoming = markdown
+        const structured = documentMode && documentFormat(markdown) !== 0;
+        const incoming = structured ? markdown : markdown
           ? preprocessMarkdown(markdown, {
               cdnDomain: configStore.getState().cdnDomain,
             })
@@ -840,7 +857,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
             ? (editor.storage as { markdown?: { manager?: MarkdownManagerLike } })
                 .markdown?.manager
             : undefined;
-        if (manager) {
+        if (structured && editor.markdown) {
+          editor.commands.setContent(parseDocumentEditorSource(incoming, (body) => editor.markdown!.parse(body)), { emitUpdate: false });
+        } else if (manager) {
           editor.commands.setContent(parseMarkdownChunked(manager, incoming), {
             emitUpdate: false,
           });
@@ -865,7 +884,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
 
         lastEmittedRef.current = normalizeEditorMarkdown(editor);
       },
-      [editor],
+      [editor, documentMode],
     );
 
     // Sync explicit external `value` changes into the editor. `defaultValue`

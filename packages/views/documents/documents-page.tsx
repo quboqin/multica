@@ -15,6 +15,8 @@ import {
   Trash2,
 } from "@multica/ui/icons";
 import { api } from "@multica/core/api";
+import { useAuthStore } from "@multica/core/auth";
+import { useDocumentDraftPresence } from "@multica/core/documents/session";
 import {
   documentAccessOptions,
   documentKeys,
@@ -146,9 +148,8 @@ function DocumentView({ documentId }: { documentId: string }) {
   const toggleFavorite = useDocumentPreferences(
     (state) => state.toggleFavorite,
   );
-  const draft = useDocumentPreferences(
-    (state) => state.drafts[JSON.stringify([wsId, documentId])],
-  );
+  const actorId = useAuthStore((state) => state.user?.id ?? "");
+  const hasDraft = useDocumentDraftPresence({ actorId, workspaceId: wsId, documentId });
   useEffect(() => {
     if (wsId) visit(wsId, documentId);
   }, [documentId, wsId, visit]);
@@ -168,9 +169,7 @@ function DocumentView({ documentId }: { documentId: string }) {
   const favorite = favorites.includes(documentId);
   const lifecycle = issue ? documentLifecycle(issue) : "draft";
   const canManage = access?.can_manage === true;
-  const hasDraft = !!draft;
-  const body =
-    (access?.can_edit ? draft?.body : undefined) ?? issue?.description ?? "";
+  const body = issue?.description ?? "";
 
   const moveUp = () => {
     if (!issue) return;

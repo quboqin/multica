@@ -1,0 +1,94 @@
+import { afterEach, expect, it } from "vitest";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { Markdown } from "@tiptap/markdown";
+import { documentBlock, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
+import { createDocumentSourceExtensions, parseDocumentEditorSource } from "./document-source";
+
+const a = "019abcde-1111-7111-8111-111111111111";
+const b = "019abcde-2222-7111-8111-111111111111";
+const prefix = documentSourceHeader + "\n\n";
+const editors: Editor[] = [];
+function editorFor(source: string) {
+  const editor = new Editor({
+    extensions: [StarterKit.configure({ document: false, trailingNode: false }), ...createDocumentSourceExtensions(), Markdown],
+  });
+  editor.commands.setContent(parseDocumentEditorSource(source, (body) => editor.markdown!.parse(body)), { emitUpdate: false });
+  editors.push(editor);
+  return editor;
+}
+afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); });
+
+it("preserves raw source and stable IDs while editing an adjacent block", () => {
+  const untouched = documentBlock(b, "__bold__  \nsoft line\n\n> quote");
+  const source = prefix + documentBlock(a, "Hello") + untouched;
+  const editor = editorFor(source);
+  expect(editor.getMarkdown()).toBe(source);
+  editor.commands.insertContentAt(3, "New ");
+  const saved = editor.getMarkdown();
+  expect(saved).toBe(prefix + documentBlock(a, "New Hello") + untouched);
+  expect(parseDocumentSource(saved).blocks.map((block) => block.id)).toEqual([a, b]);
+  expect(editorFor(saved).getMarkdown()).toBe(saved);
+});
+
+it("keeps unknown JSON integers and fenced markers verbatim and refuses to delete their block", () => {
+  const raw = documentBlock(b, '```multica-future\n{"future":90071992547409931234}\n```');
+  const source = prefix + documentBlock(a, "Editable") + raw;
+  const editor = editorFor(source);
+  expect(editor.getMarkdown()).toBe(source);
+  editor.commands.insertContentAt(3, "Still ");
+  expect(editor.getMarkdown()).toContain(raw);
+  const before = editor.getMarkdown();
+  const last = editor.state.doc.lastChild!;
+  editor.commands.deleteRange({ from: editor.state.doc.content.size - last.nodeSize, to: editor.state.doc.content.size });
+  expect(editor.getMarkdown()).toBe(before);
+  editor.commands.insertContentAt(editor.state.doc.content.size, last.toJSON());
+  expect(editor.getMarkdown()).toBe(before);
+});
+
+it("accepts an explicit remote reload without retaining an earlier block baseline", () => {
+  const editor = editorFor(prefix + documentBlock(a, "old"));
+  const remote = prefix + documentBlock(a, "_remote_");
+  editor.commands.setContent(remote, { contentType: "markdown", emitUpdate: false });
+  expect(editor.getMarkdown()).toBe(remote);
+  editor.commands.insertContentAt(3, "new ");
+  expect(editor.getMarkdown()).toContain("new");
+  expect(editor.getMarkdown()).not.toBe(remote);
+});
+
+it("makes future document formats an immutable raw node", () => {
+  const source = "<!-- multica-document:28 -->\nunknown format";
+  const editor = editorFor(source);
+  expect(editor.getMarkdown()).toBe(source);
+  editor.commands.selectAll();
+  editor.commands.deleteSelection();
+  expect(editor.getMarkdown()).toBe(source);
+  editor.commands.insertContentAt(editor.state.doc.content.size, "new content");
+  expect(editor.getMarkdown()).toBe(source);
+});
+
+it("wraps newly inserted blocks and gives a pasted ordinary block a fresh ID", () => {
+  const editor = editorFor(prefix + documentBlock(a, "one"));
+  editor.commands.insertContentAt(editor.state.doc.content.size, { type: "paragraph", content: [{ type: "text", text: "two" }] });
+  const first = editor.state.doc.child(1).toJSON();
+  editor.commands.insertContentAt(editor.state.doc.content.size, first);
+  const blocks = parseDocumentSource(editor.getMarkdown()).blocks;
+  expect(blocks).toHaveLength(3);
+  expect(new Set(blocks.map((block) => block.id)).size).toBe(3);
+  expect(blocks[0]?.id).toBe(a);
+  expect(blocks[1]?.content).toContain("two");
+});
+
+it("leaves legacy Markdown in its original format", () => {
+  const editor = editorFor("# Legacy\n\nHello");
+  expect(editor.getMarkdown()).toBe("# Legacy\n\nHello");
+  editor.commands.insertContentAt(2, "new ");
+  expect(editor.getMarkdown()).not.toContain("multica-document");
+});
+
+it("preserves CRLF, final whitespace and source-like examples inside code", () => {
+  const source = (prefix + documentBlock(a, "```text\n<!-- multica:block " + b + " -->\n```\n\ntext") + documentBlock(b, "unchanged")).replaceAll("\n", "\r\n") + "\r\n";
+  const editor = editorFor(source);
+  expect(editor.getMarkdown()).toBe(source);
+  expect(parseDocumentSource(editor.getMarkdown()).blocks).toHaveLength(2);
+});

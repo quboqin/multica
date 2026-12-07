@@ -1,188 +1,104 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentProps } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
-import {
-  documentKeys,
-  useDocumentPreferences,
-  type DocumentDraft,
-} from "@multica/core/documents";
-import { issueKeys } from "@multica/core/issues/queries";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useAuthStore } from "@multica/core/auth";
+import { useDocumentSession } from "@multica/core/documents/session";
+import { parseDocumentSource } from "@multica/core/documents/source";
 import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
-import { ContentEditor } from "../editor";
+import { ContentEditor, type ContentEditorRef } from "../editor";
 import { useT } from "../i18n";
 
-export function DocumentBodyEditor({
-  issue,
-  attachmentIds,
-  ...editorProps
-}: {
+function downloadSource(body: string) {
+  const url = URL.createObjectURL(new Blob([body], { type: "text/markdown;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "document.source.md";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
   issue: Issue;
   attachmentIds: (markdown: string) => string[];
-} & Omit<
-  ComponentProps<typeof ContentEditor>,
-  "value" | "defaultValue" | "onUpdate" | "ref"
->) {
+} & Omit<ComponentProps<typeof ContentEditor>, "value" | "defaultValue" | "onUpdate" | "ref">) {
   const { t } = useT("issues");
-  const queryClient = useQueryClient();
-  const key = JSON.stringify([issue.workspace_id, issue.id]);
-  const draft = useDocumentPreferences((state) => state.drafts[key]);
-  const setDraft = useDocumentPreferences((state) => state.setDraft);
-  const version = useRef(draft?.version ?? issue.document_revision ?? 1);
-  const saving = useRef(false);
-  const queued = useRef<DocumentDraft | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [remote, setRemote] = useState<Issue | null>(null);
-  const [pending, setPending] = useState(false);
-  useEffect(() => {
-    if (!draft && !saving.current)
-      version.current = issue.document_revision ?? 1;
-  }, [draft, issue.document_revision]);
-  const accept = (updated: Issue) => {
-    queryClient.setQueryData<Issue>(
-      issueKeys.detail(issue.workspace_id, issue.id),
-      (current) =>
-        !current || (current.revision ?? 0) <= (updated.revision ?? 0)
-          ? updated
-          : current,
-    );
-    void queryClient.invalidateQueries({
-      queryKey: documentKeys.all(issue.workspace_id),
-    });
-  };
-  const save = async (next: DocumentDraft) => {
-    setDraft(key, next);
-    if (saving.current) {
-      queued.current = next;
-      return;
-    }
-    saving.current = true;
-    setPending(true);
-    try {
-      const updated = await api.updateIssue(issue.id, {
-        description: next.body,
-        description_base: next.base,
-        expected_document_revision: next.version,
-        attachment_ids: next.attachmentIds,
-      });
-      version.current = updated.document_revision ?? next.version;
-      accept(updated);
-      setError(null);
-      setRemote(null);
-      const after = queued.current;
-      queued.current = null;
-      saving.current = false;
-      if (after) {
-        await save({ ...after, version: version.current, base: next.body });
-      } else {
-        const latest = useDocumentPreferences.getState().drafts[key];
-        if (latest?.body === next.body) setDraft(key, null);
-        else if (latest?.version === next.version)
-          setDraft(key, {
-            ...latest,
-            version: version.current,
-            base: updated.description ?? next.body,
-          });
-        setPending(false);
-      }
-    } catch (cause) {
-      saving.current = false;
-      setPending(false);
-      queued.current = null;
-      setError(cause instanceof Error ? cause.message : String(cause));
-      try {
-        setRemote(await api.getIssue(issue.id));
-      } catch {
-        /* The draft also survives an offline failure. */
-      }
-    }
-  };
-  return (
-    <div>
-      <ContentEditor
-        {...editorProps}
-        enableSlashCommands
-        slashCommandMode="command"
-        value={draft?.body ?? issue.description ?? ""}
-        onDraftChange={(body, base) => {
-          const previous = useDocumentPreferences.getState().drafts[key];
-          setDraft(key, {
-            body,
-            base: previous?.base ?? base,
-            version: previous?.version ?? version.current,
-            attachmentIds: attachmentIds(body),
-          });
-        }}
-        onUpdate={(body, base) => {
-          const next = {
-            body,
-            base,
-            version:
-              useDocumentPreferences.getState().drafts[key]?.version ??
-              version.current,
-            attachmentIds: attachmentIds(body),
-          };
-          setDraft(key, next);
-          if (!error) void save(next);
-        }}
-      />
-      <div className="text-caption text-muted-foreground" role="status">
-        {pending
-          ? t(($) => $.cortex.saving)
-          : draft
-            ? t(($) => $.cortex.unsaved)
-            : t(($) => $.cortex.saved)}
-      </div>
-      {draft && !error && !pending && (
-        <Button size="sm" variant="outline" onClick={() => void save(draft)}>
-          {t(($) => $.cortex.retry_save)}
+  const actorId = useAuthStore((state) => state.user?.id ?? "");
+  const editorRef = useRef<ContentEditorRef>(null);
+  const { query, session, draft, status, error } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, () => {
+    // onDraftChange already captured every edit. The controller rebases newer
+    // generations; release the debounce guard so its merged value can land.
+    editorRef.current?.flushPendingUpdate();
+  });
+  const readRecoveries = useCallback(() => {
+    try { return session.repository.list(session.scope); }
+    catch { return { drafts: [], unreadable: 1 }; }
+  }, [session]);
+  const [recoveries, setRecoveries] = useState(readRecoveries);
+  useEffect(() => { setRecoveries(readRecoveries()); }, [readRecoveries]);
+  const remote = query.data;
+  const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
+  const body = draft?.body ?? remote?.body ?? "";
+  const source = useMemo(() => {
+    try { return { editable: [0, 1].includes(parseDocumentSource(body).format) }; }
+    catch { return { editable: false }; }
+  }, [body]);
+  if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
+  const baseline = { body: remote.body, version: remote.version, documentRevision: remote.document_revision };
+  const edit = (body: string) => session.edit(body, adopted.current ?? baseline, attachmentIds(body));
+  const pending = status === "saving";
+  const recoveryChoices = recoveries.drafts.filter((item) => item.id !== draft?.id);
+
+  return <div>
+    {!draft && recoveryChoices.length > 0 && <section className="mb-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
+      <p className="text-label">{t(($) => $.document_editing.recover_drafts)}</p>
+      {recoveryChoices.map((item) => <div key={item.id} className="flex items-center gap-2">
+        <Button variant="outline" size="sm" aria-label={t(($) => $.document_editing.recover_drafts) + " " + new Date(item.updatedAt).toLocaleString()} onClick={() => { session.recover(item); setRecoveries(readRecoveries()); }}>
+          {new Date(item.updatedAt).toLocaleString()}
         </Button>
-      )}
-      {error && (
-        <section
-          className="mt-3 space-y-2 rounded-md border border-destructive p-3"
-          aria-label={t(($) => $.cortex.conflict)}
-        >
-          <p role="alert">{error}</p>
-          {remote && (
-            <details open>
-              <summary>
-                {t(($) => $.cortex.current_version)} ·{" "}
-                {remote.document_revision}
-              </summary>
-              <pre className="max-h-60 overflow-auto whitespace-pre-wrap">
-                {remote.description}
-              </pre>
-            </details>
-          )}
-          <label className="block">
-            {t(($) => $.cortex.your_draft)}
-            <textarea
-              className="min-h-40 w-full rounded-sm border bg-background p-2"
-              value={draft?.body ?? ""}
-              onChange={(event) => {
-                if (draft)
-                  setDraft(key, { ...draft, body: event.target.value });
-              }}
-            />
-          </label>
-          <Button
-            disabled={pending || !draft}
-            onClick={() => {
-              if (draft)
-                void save({
-                  ...draft,
-                  version: remote?.document_revision ?? draft.version,
-                  base: remote?.description ?? draft.base,
-                });
-            }}
-          >
-            {t(($) => $.cortex.merge_retry)}
-          </Button>
-        </section>
-      )}
+        <span className="min-w-0 flex-1 truncate text-caption">{item.body.slice(0, 120)}</span>
+        <Button variant="ghost" size="sm" onClick={() => downloadSource(item.body)}>{t(($) => $.document_editing.download_source)}</Button>
+        <Button variant="ghost" size="sm" onClick={() => { session.repository.remove(session.scope, item.id); setRecoveries(readRecoveries()); }}>{t(($) => $.document_editing.discard_local)}</Button>
+      </div>)}
+    </section>}
+    {recoveries.unreadable > 0 && <p role="alert">{t(($) => $.document_editing.recovery_unreadable)}</p>}
+    {source.editable ? <ContentEditor
+      {...editorProps}
+      ref={editorRef}
+      documentMode
+      enableSlashCommands
+      slashCommandMode="command"
+      value={body}
+      onContentAdopt={(source) => { if (source === remote.body) adopted.current = baseline; }}
+      onDraftChange={edit}
+      onUpdate={() => { void session.flush(); }}
+    /> : <section className="space-y-2">
+      <p role="status">{t(($) => $.document_editing.unsupported_source)}</p>
+      <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{body}</pre>
+      <Button variant="outline" size="sm" onClick={() => downloadSource(body)}>{t(($) => $.document_editing.download_source)}</Button>
+    </section>}
+    <div className="text-caption text-muted-foreground" role="status">
+      {pending ? t(($) => $.cortex.saving)
+        : status === "unsafe-local" ? t(($) => $.document_editing.unsafe_local)
+        : draft ? t(($) => $.document_editing.saved_locally) : t(($) => $.cortex.saved)}
     </div>
-  );
+    {draft && !pending && status !== "conflict" && source.editable && <Button size="sm" variant="outline" onClick={() => { void session.flush(); }}>{t(($) => $.cortex.retry_save)}</Button>}
+    {draft && <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>}
+    {error && <section className="mt-3 space-y-2 rounded-md border border-destructive p-3" aria-label={t(($) => $.cortex.conflict)}>
+      <p role="alert">{error}</p>
+      {status === "conflict" && draft && <>
+        <Button size="sm" variant="outline" onClick={() => { void query.refetch(); }}>{t(($) => $.document_editing.compare_latest)}</Button>
+        <details open><summary>{t(($) => $.cortex.current_version)} · {remote.version}</summary>
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap">{remote.body}</pre>
+        </details>
+        <label className="block">{t(($) => $.cortex.your_draft)}
+          <textarea className="min-h-40 w-full rounded-sm border bg-background p-2" value={draft.body} onChange={(event) => edit(event.target.value)} />
+        </label>
+        <Button disabled={pending} onClick={() => {
+          session.resolve(draft.body, baseline, attachmentIds(draft.body));
+          void session.flush();
+        }}>{t(($) => $.cortex.merge_retry)}</Button>
+      </>}
+    </section>}
+  </div>;
 }

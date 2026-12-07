@@ -564,6 +564,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `update` | — | 更新 CLI 到最新版本 | |
 | `version` | — | 查看版本信息 | `--output`（`text` 或 `json`） |
 
+Web 和桌面文档编辑器按账号、Workspace、文档和本地会话分别保存草稿。未同步的草稿保留在设备上，重开后可选择恢复或下载源码。存储失败会明确提示，不能视为本地保存成功。结构化源码（`multica-document:1`）通过版本化内容接口保留；旧版 `document save` 对此类文档返回 412，请使用当前编辑器，不要删除格式头或块 ID 来强行保存。
+
 ## 在其他编码智能体里操作 Multica
 
 如果你的工作大多发生在 Codex、Claude Code 或 Cursor 里，可以直接在那里操作 Multica，不必切回终端。[Multica CLI skill](https://github.com/multica-ai/multica-cli) 会教这些智能体安全地使用本页的命令：读任务和评论线程时少耗 token、通过文件写评论，以及正确处理 mention、状态变更和指派带来的副作用。

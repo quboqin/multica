@@ -52,11 +52,12 @@ func (h *Handler) GetDocumentContent(w http.ResponseWriter, r *http.Request) {
 }
 
 type documentCommitInput struct {
-	MutationID               string `json:"mutation_id"`
-	BaseVersion              int64  `json:"base_version"`
-	ExpectedDocumentRevision int64  `json:"expected_document_revision"`
-	Body                     string `json:"body"`
-	DocumentFormat           int    `json:"document_format"`
+	AttachmentIDs            []string `json:"attachment_ids,omitempty"`
+	MutationID               string   `json:"mutation_id"`
+	BaseVersion              int64    `json:"base_version"`
+	ExpectedDocumentRevision int64    `json:"expected_document_revision"`
+	Body                     string   `json:"body"`
+	DocumentFormat           int      `json:"document_format"`
 }
 
 func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +105,14 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	}
 	requestBytes, _ := json.Marshal(input)
 	requestHash := documentcontent.Hash(string(requestBytes))
+	attachmentIDs, ok := parseUUIDSliceOrBadRequest(w, input.AttachmentIDs, "attachment_ids")
+	if !ok {
+		return
+	}
+	attachmentIDs, ok = h.visibleAttachmentIDs(w, r, doc.WorkspaceID, attachmentIDs)
+	if !ok {
+		return
+	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))
 	tx, err := h.beginWakeupWrite(r.Context())
 	if err != nil {
@@ -112,6 +121,12 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	}
 	defer tx.Rollback(r.Context())
 	q := h.Queries.WithTx(tx)
+	if len(attachmentIDs) > 0 {
+		if _, err := q.LockAttachmentsForIssueLink(r.Context(), db.LockAttachmentsForIssueLinkParams{WorkspaceID: doc.WorkspaceID, AttachmentIds: attachmentIDs}); err != nil {
+			writeError(w, 500, "failed to lock document uploads")
+			return
+		}
+	}
 	doc, err = q.LockIssueForDescriptionUpdate(r.Context(), db.LockIssueForDescriptionUpdateParams{ID: doc.ID, WorkspaceID: doc.WorkspaceID})
 	if err != nil {
 		writeError(w, 404, "document not found")
@@ -204,6 +219,22 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	attachmentsChanged := false
+	if len(attachmentIDs) > 0 {
+		linked, linkErr := q.LinkAttachmentsToIssue(r.Context(), db.LinkAttachmentsToIssueParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, AttachmentIds: attachmentIDs, BumpRevision: !changed})
+		if linkErr != nil {
+			writeError(w, 500, "failed to bind document uploads")
+			return
+		}
+		attachmentsChanged = linked.LinkedCount > 0
+		if attachmentsChanged {
+			doc, err = q.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{WorkspaceID: doc.WorkspaceID, ID: doc.ID})
+			if err != nil {
+				writeError(w, 500, "failed to read document after upload binding")
+				return
+			}
+		}
+	}
 	err = q.CreateDocumentOperation(r.Context(), db.CreateDocumentOperationParams{
 		ID: dbid.NewV7(), WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, MutationID: mutationID, ActorType: actorType, ActorID: parseUUID(actorID),
 		Operation: "commit", RequestSha256: requestHash, ResultIssueID: doc.ID, ResultVersion: current.Version, ResultDocumentRevision: doc.DocumentRevision, ResultMerged: merged,
@@ -215,7 +246,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 500, "failed to commit document source")
 		return
 	}
-	if changed {
+	if changed || attachmentsChanged {
 		h.publish(protocol.EventIssueUpdated, uuidToString(doc.WorkspaceID), actorType, actorID, map[string]any{"issue": issueToResponse(doc, h.getIssuePrefix(r.Context(), doc.WorkspaceID))})
 	}
 	slog.Info("document content committed", "document_id", uuidToString(doc.ID), "base_version", base.Version, "result_version", current.Version, "merged", merged)

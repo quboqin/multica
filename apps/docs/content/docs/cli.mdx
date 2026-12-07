@@ -587,6 +587,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `update` | — | Update the CLI to the latest version | |
 | `version` | — | Print version information | `--output` (`text` or `json`) |
 
+The document editor on web and desktop saves drafts separately for each account, workspace, document and local session. Unsynced drafts remain on the device; after reopening, choose a draft to recover or download its source. A storage failure is shown explicitly and must not be treated as a successful local save. Structured source (`multica-document:1`) is preserved by the versioned content endpoint. Legacy `document save` requests receive 412 for these documents; use the current editor and never remove the format header or block IDs to force a save.
+
 ## Driving Multica from another coding agent
 
 If most of your work already happens inside Codex, Claude Code, or Cursor, you can operate Multica from there instead of switching to a terminal. The [Multica CLI skill](https://github.com/multica-ai/multica-cli) teaches those agents to drive the commands on this page safely: reading issues and comment threads without burning tokens, writing comments through a file, and handling the side effects that mentions, status changes, and assignments carry.

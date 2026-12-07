@@ -1,4 +1,14 @@
 {
+  "document_editing": {
+    "discard_local": "捨棄此本機草稿",
+    "recover_drafts": "恢復本機草稿",
+    "download_source": "下載原始碼",
+    "recovery_unreadable": "部分本機草稿無法讀取，原始記錄仍保留在此裝置上。",
+    "unsupported_source": "目前版本無法編輯此文件原始碼，可下載以保留原稿。",
+    "unsafe_local": "草稿尚未安全儲存至此裝置",
+    "saved_locally": "已儲存至本機 · 尚未同步",
+    "compare_latest": "比較最新版本"
+  },
   "web": {
     "open_in_desktop": "在桌面版開啟"
   },

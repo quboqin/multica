@@ -545,6 +545,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | `update` | — | 更新 CLI 到最新版本 | |
 | `version` | — | 檢視版本資訊 | `--output`（`text` 或 `json`） |
 
+Web 與桌面文件編輯器會依帳號、Workspace、文件和本機工作階段分別儲存草稿。未同步的草稿保留在裝置上，重新開啟後可選擇恢復或下載原始碼。儲存失敗會明確提示，不能視為本機儲存成功。結構化原始碼（`multica-document:1`）透過版本化內容介面保留；舊版 `document save` 對這類文件傳回 412，請使用目前的編輯器，不要刪除格式標頭或區塊 ID 來強制儲存。
+
 ## 在其他編碼 AI 代理裡操作 Multica
 
 如果你的工作大多發生在 Codex、Claude Code 或 Cursor 裡，可以直接在那裡操作 Multica，不必切回終端。[Multica CLI skill](https://github.com/multica-ai/multica-cli) 會教這些 AI 代理安全地使用本頁的命令：讀任務和評論執行緒時少耗 token、透過檔案寫評論，以及正確處理 mention、狀態變更和指派帶來的副作用。

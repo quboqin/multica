@@ -1,4 +1,14 @@
 {
+  "document_editing": {
+    "discard_local": "この端末の下書きを破棄",
+    "recover_drafts": "ローカルの下書きを復元",
+    "download_source": "ソースをダウンロード",
+    "recovery_unreadable": "一部の下書きを読み込めませんでした。元の記録はこの端末に残っています。",
+    "unsupported_source": "このバージョンでは文書ソースを編集できません。ダウンロードして原稿を保存できます。",
+    "unsafe_local": "下書きはこの端末に安全に保存されていません",
+    "saved_locally": "端末に保存済み・未同期",
+    "compare_latest": "最新バージョンと比較"
+  },
   "web": {
     "open_in_desktop": "デスクトップで開く"
   },

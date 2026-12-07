@@ -1,4 +1,14 @@
 {
+  "document_editing": {
+    "discard_local": "Descartar este borrador local",
+    "recover_drafts": "Recuperar borradores locales",
+    "download_source": "Descargar código fuente",
+    "recovery_unreadable": "No se pudieron leer algunos borradores locales. Siguen guardados en este dispositivo.",
+    "unsupported_source": "Esta versión no puede editar la fuente del documento. Descárgala para conservar el original.",
+    "unsafe_local": "El borrador no se ha guardado de forma segura en este dispositivo",
+    "saved_locally": "Guardado localmente · sin sincronizar",
+    "compare_latest": "Comparar la última versión"
+  },
   "web": {
     "open_in_desktop": "Abrir en la aplicación de escritorio"
   },

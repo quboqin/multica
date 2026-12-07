@@ -34,6 +34,36 @@ func contentInput(base documentContentResponse, body string) documentCommitInput
 	return documentCommitInput{MutationID: uuidToString(dbid.NewV7()), BaseVersion: base.Version, ExpectedDocumentRevision: base.DocumentRevision, Body: body, DocumentFormat: documentcontent.Format(body)}
 }
 
+func TestDocumentContentBindsUploadsAtomically(t *testing.T) {
+	doc := createTestDocument(t, "")
+	attachmentID := unlinkedIssueAttachment(t, "")
+	base := readContent(t, doc.ID)
+	input := contentInput(base, "![image](https://example.test/shot.png)")
+	input.AttachmentIDs = []string{attachmentID}
+	name := "document_upload_failure_" + strings.ReplaceAll(attachmentID, "-", "")
+	dbfx.Exec(t, fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $fn$
+	BEGIN IF NEW.id = '%s' AND NEW.issue_id IS NOT NULL THEN RAISE EXCEPTION 'upload binding failure'; END IF; RETURN NEW; END $fn$`, name, attachmentID))
+	dbfx.Exec(t, fmt.Sprintf("CREATE TRIGGER %s BEFORE UPDATE ON attachment FOR EACH ROW EXECUTE FUNCTION %s()", name, name))
+	t.Cleanup(func() {
+		dbfx.Exec(t, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON attachment", name))
+		dbfx.Exec(t, fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", name))
+	})
+	commitContent(t, doc.ID, input, 500)
+	if current := readContent(t, doc.ID); current.Body != base.Body || current.Version != base.Version {
+		t.Fatal("failed upload binding committed the body")
+	}
+	dbfx.Exec(t, fmt.Sprintf("DROP TRIGGER %s ON attachment", name))
+	saved := commitContent(t, doc.ID, input, 200)
+	var linked string
+	dbfx.QueryRow(t, "SELECT issue_id::text FROM attachment WHERE id=$1", attachmentID).Scan(&linked)
+	if linked != doc.ID {
+		t.Fatal("upload was not attached to the saved document")
+	}
+	if replay := commitContent(t, doc.ID, input, 200); replay.Version != saved.Version {
+		t.Fatal("upload replay created another version")
+	}
+}
+
 func TestDocumentContentReceiptsAndLegacyProtection(t *testing.T) {
 	doc := createTestDocument(t, "")
 	body := documentcontent.Header + "\n\n<!-- multica:block " + uuidToString(dbid.NewV7()) + " -->\n# Preserved\n"

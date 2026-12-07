@@ -1,0 +1,134 @@
+// @vitest-environment node
+import { expect, it, vi } from "vitest";
+import { createDocumentDraftController } from "./draft-controller";
+import { DocumentDraftRepository } from "./draft-repository";
+import type { StorageAdapter } from "../types/storage";
+import type { DocumentContent } from "./schema";
+
+const scope = { actorId: "alice", workspaceId: "ws", documentId: "doc" };
+const base = { body: "one\n\ntwo", version: 1, documentRevision: 1 };
+const content = (body = base.body, version = 1): DocumentContent => ({ title: "doc", body, version, document_revision: version, source_hash: "a".repeat(64), document_format: 0, supported_format_versions: [0, 1], merged: false });
+function setup() {
+  const entries = new Map<string, string>();
+  const storage: StorageAdapter = { getItem: (key) => entries.get(key) ?? null, setItem: (key, value) => { entries.set(key, value); }, removeItem: (key) => { entries.delete(key); }, keys: () => [...entries.keys()] };
+  const repository = new DocumentDraftRepository(storage);
+  const transport = { read: vi.fn(async () => content()), commit: vi.fn(async (input) => content(input.body, 2)), accept: vi.fn() };
+  const controller = createDocumentDraftController(scope, repository, transport);
+  return { entries, storage, repository, transport, controller };
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+it("persists before sending and reuses the identical mutation after a lost response", async () => {
+  const { controller, transport, repository } = setup();
+  controller.edit("first", base, ["attachment"]);
+  transport.commit.mockImplementationOnce(async () => { throw new Error("response lost"); });
+  await controller.flush();
+  expect(controller.store.getState().status).toBe("pending-retry");
+  const persisted = repository.list(scope).drafts[0]!;
+  expect(persisted.operation?.input).toEqual(transport.commit.mock.calls[0]![0]);
+  expect(persisted.attachmentIds).toEqual(["attachment"]);
+  await controller.flush();
+  expect(transport.commit.mock.calls[1]![0]).toEqual(transport.commit.mock.calls[0]![0]);
+  expect(controller.store.getState().status).toBe("saved");
+  expect(repository.list(scope).drafts).toEqual([]);
+});
+
+it("keeps newer typing and rebases it over a merged acknowledgment before its next save", async () => {
+  const { controller, transport, repository } = setup();
+  const response = deferred<DocumentContent>();
+  const sent = deferred<void>();
+  transport.commit.mockImplementationOnce(() => { sent.resolve(); return response.promise; });
+  controller.edit("ONE\n\ntwo", base, []);
+  const saving = controller.flush();
+  await sent.promise;
+  controller.edit("ONE newer\n\ntwo", base, []);
+  expect(repository.list(scope).drafts[0]?.body).toBe("ONE newer\n\ntwo");
+  response.resolve({ ...content("ONE\n\nTWO remote", 3), merged: true });
+  await saving;
+  expect(transport.commit.mock.calls[1]![0]).toMatchObject({ body: "ONE newer\n\nTWO remote", base_version: 3, expected_document_revision: 3 });
+  expect(transport.commit.mock.calls[1]![0].mutation_id).not.toBe(transport.commit.mock.calls[0]![0].mutation_id);
+  expect(controller.store.getState().draft).toBeNull();
+});
+
+it("preserves the draft when reconnection cannot read current access", async () => {
+  const { controller, transport, repository } = setup();
+  controller.edit("offline", base, []);
+  transport.read.mockRejectedValueOnce(new Error("offline"));
+  await controller.flush();
+  expect(transport.commit).not.toHaveBeenCalled();
+  expect(repository.list(scope).drafts[0]?.body).toBe("offline");
+  await controller.flush();
+  expect(transport.read).toHaveBeenCalledTimes(2);
+  expect(controller.store.getState().status).toBe("saved");
+});
+
+it("does not report local durability or send when storage is full", async () => {
+  const { controller, storage, transport } = setup();
+  storage.setItem = () => { throw new Error("quota exceeded"); };
+  controller.edit("unsaved bytes", base, []);
+  expect(controller.store.getState()).toMatchObject({ status: "unsafe-local", draft: { body: "unsaved bytes" } });
+  await controller.flush();
+  expect(transport.commit).not.toHaveBeenCalled();
+  expect(controller.store.getState().status).toBe("unsafe-local");
+});
+
+it("stops automatic retries on conflict and uses a new mutation after explicit resolution", async () => {
+  const { controller, transport } = setup();
+  controller.edit("local", base, []);
+  transport.commit.mockRejectedValueOnce({ status: 409, message: "conflict" });
+  await controller.flush();
+  expect(controller.store.getState().status).toBe("conflict");
+  controller.edit("edited conflict", base, []);
+  await controller.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  controller.resolve("resolved", { ...base, version: 4, documentRevision: 4 }, []);
+  await controller.flush();
+  expect(transport.commit.mock.calls[1]![0]).toMatchObject({ body: "resolved", base_version: 4 });
+  expect(transport.commit.mock.calls[1]![0].mutation_id).not.toBe(transport.commit.mock.calls[0]![0].mutation_id);
+});
+
+it("keeps overlapping post-send edits as a conflict rather than choosing a winner", async () => {
+  const { controller, transport, repository } = setup();
+  const response = deferred<DocumentContent>(), sent = deferred<void>();
+  transport.commit.mockImplementationOnce(() => { sent.resolve(); return response.promise; });
+  controller.edit("sent", base, []);
+  const saving = controller.flush();
+  await sent.promise;
+  controller.edit("new typing", base, []);
+  response.resolve(content("merged remote", 2));
+  await saving;
+  expect(controller.store.getState().status).toBe("conflict");
+  expect(repository.list(scope).drafts[0]).toMatchObject({ body: "new typing", base, operation: null });
+});
+
+it("isolates local sessions and actors and forks recovery without deleting the original", async () => {
+  const { controller, repository, transport } = setup();
+  const other = createDocumentDraftController(scope, repository, transport);
+  const bob = createDocumentDraftController({ ...scope, actorId: "bob" }, repository, transport);
+  controller.edit("first window", base, []);
+  other.edit("second window", base, []);
+  bob.edit("private bob", base, []);
+  const drafts = repository.list(scope).drafts;
+  expect(drafts).toHaveLength(2);
+  expect(new Set(drafts.map((draft) => draft.id)).size).toBe(2);
+  const reopened = createDocumentDraftController(scope, repository, transport);
+  reopened.recover(drafts[0]!);
+  expect(repository.list(scope).drafts).toHaveLength(3);
+  expect(() => createDocumentDraftController({ ...scope, actorId: "bob" }, repository, transport).recover(drafts[0]!)).toThrow();
+  await reopened.flush();
+  expect(repository.list(scope).drafts).toHaveLength(2);
+  expect(repository.list({ ...scope, actorId: "bob" }).drafts[0]?.body).toBe("private bob");
+});
+
+it("reports corrupt recovery records without erasing them", () => {
+  const { controller, repository, entries } = setup();
+  controller.edit("recoverable", base, []);
+  const key = [...entries.keys()][0]!;
+  entries.set(key, "broken");
+  expect(repository.list(scope)).toEqual({ drafts: [], unreadable: 1 });
+  expect(entries.get(key)).toBe("broken");
+});

@@ -9,6 +9,8 @@ import {
   useDocumentHistory,
 } from "./document-history";
 import type { Issue } from "@multica/core/types";
+import { DocumentDraftRepository } from "@multica/core/documents/drafts";
+import { defaultStorage } from "@multica/core/platform";
 
 const api = vi.hoisted(() => ({
   updateDocumentAccess: vi.fn(),
@@ -21,6 +23,10 @@ const api = vi.hoisted(() => ({
   restoreDocumentVersion: vi.fn(),
 }));
 vi.mock("@multica/core/api", () => ({ api }));
+vi.mock("@multica/core/auth", () => {
+  const state = { user: { id: "owner" } };
+  return { useAuthStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) };
+});
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Owner" }),
 }));
@@ -142,6 +148,24 @@ function HistoryPage({
     </>
   );
 }
+it("protects an unmounted editor's local draft from history restore", async () => {
+  const scope = { actorId: "owner", workspaceId: "draft-workspace", documentId: "draft-document" };
+  const repository = new DocumentDraftRepository(defaultStorage);
+  const draftId = crypto.randomUUID();
+  repository.save({ scope, id: draftId, generation: 1, body: "Local work", base: { body: "Old body", version: 1, documentRevision: 1 }, attachmentIds: [], operation: null, updatedAt: Date.now() });
+  const snapshot = { version: 1, title: "Old title", body: "Old body", actor_type: "member", actor_id: "owner", action: "create", restored_from: null, created_at: "2026-09-22T10:00:00Z" };
+  api.listDocumentVersions.mockResolvedValue({ versions: [{ ...snapshot, version: 2 }, snapshot], next_cursor: null });
+  api.getDocumentVersion.mockResolvedValue(snapshot);
+  try {
+    mount(<HistoryPage issue={{ id: scope.documentId, workspace_id: scope.workspaceId, title: "Current", description: "Current body", revision: 4 } as Issue} />);
+    fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+    const restore = await screen.findByRole("button", { name: "Restore this version" });
+    expect(restore).toBeDisabled();
+    repository.remove(scope, draftId);
+    await waitFor(() => expect(restore).toBeEnabled());
+    expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+  } finally { repository.remove(scope, draftId); }
+});
 it("previews history then restores with the currently read issue revision", async () => {
   const snapshot = {
     version: 1,
@@ -193,7 +217,7 @@ it("previews history then restores with the currently read issue revision", asyn
   rerender(history(9));
   fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
   await screen.findByRole("alert");
-  expect(api.restoreDocumentVersion).toHaveBeenCalledWith("doc", 1, 8);
+  expect(api.restoreDocumentVersion).toHaveBeenCalledWith("doc", 1, 8, 1);
   expect(screen.getByText("Old body")).toBeTruthy();
 });
 

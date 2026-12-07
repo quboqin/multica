@@ -1,4 +1,14 @@
 {
+  "document_editing": {
+    "discard_local": "Discard this local draft",
+    "recover_drafts": "Recover local drafts",
+    "download_source": "Download source",
+    "recovery_unreadable": "Some local drafts could not be read. They remain stored on this device.",
+    "unsupported_source": "This document source cannot be edited by this version. Download it to keep the original.",
+    "unsafe_local": "Draft is not safely saved on this device",
+    "saved_locally": "Saved locally · not yet synced",
+    "compare_latest": "Compare latest version"
+  },
   "web": {
     "open_in_desktop": "Open in Desktop"
   },

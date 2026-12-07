@@ -62,6 +62,7 @@ import { SavedViewEmbed } from "./saved-view-embed";
 import { BlockMathExtension, InlineMathExtension } from "./math";
 import { HighlightExtension } from "./highlight";
 import { codeLowlight } from "../syntax-highlight";
+import { createDocumentSourceExtensions } from "./document-source";
 
 const LinkExtension = Link.extend({ inclusive: false }).configure({
   openOnClick: false,
@@ -138,6 +139,8 @@ export const ImageExtension = Image.extend({
 });
 
 export interface EditorExtensionsOptions {
+  /** Stable source blocks belong only to document editors. */
+  documentMode?: boolean;
   /**
    * Placeholder text, or a getter for it. Prefer a getter when the value can
    * change over the editor's lifetime: Tiptap's Placeholder snapshots a string
@@ -202,6 +205,7 @@ export function createEditorExtensions(
 
   return [
     StarterKit.configure({
+      ...(options.documentMode ? { document: false, trailingNode: false } : {}),
       // Every level Markdown can express. The Markdown parser keeps the source
       // depth of `#`…`######`, but Heading.renderHTML falls back to `levels[0]`
       // for any level it was not configured with — so `levels: [1, 2, 3]` made
@@ -225,6 +229,7 @@ export function createEditorExtensions(
       // standard split → lift fallback chain.
       listItem: false,
     }),
+    ...(options.documentMode ? createDocumentSourceExtensions() : []),
     PatchedListItem,
     // Checkbox task lists: `- [ ]` / `- [x]`. TaskList + TaskItem ship their own
     // markdown tokenizer / renderMarkdown, an input rule (typing `[] ` / `[x] `),

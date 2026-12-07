@@ -1,4 +1,14 @@
 {
+  "document_editing": {
+    "discard_local": "Supprimer ce brouillon local",
+    "recover_drafts": "Récupérer les brouillons locaux",
+    "download_source": "Télécharger la source",
+    "recovery_unreadable": "Certains brouillons locaux sont illisibles. Ils restent stockés sur cet appareil.",
+    "unsupported_source": "Cette version ne peut pas modifier la source du document. Téléchargez-la pour conserver l’original.",
+    "unsafe_local": "Le brouillon n’est pas enregistré en sécurité sur cet appareil",
+    "saved_locally": "Enregistré localement · non synchronisé",
+    "compare_latest": "Comparer la dernière version"
+  },
   "web": {
     "open_in_desktop": "Ouvrir dans l’application de bureau"
   },
