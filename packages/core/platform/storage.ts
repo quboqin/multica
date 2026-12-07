@@ -14,4 +14,12 @@ export const defaultStorage: StorageAdapter = {
     if (typeof window === "undefined") return [];
     return Object.keys(localStorage);
   },
+  subscribe: (listener) => {
+    if (typeof window === "undefined") return () => {};
+    const changed = (event: StorageEvent) => {
+      if (event.storageArea === window.localStorage) listener(event.key);
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  },
 };

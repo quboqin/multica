@@ -5,13 +5,15 @@ import { defaultStorage } from "@multica/core/platform";
 import type { Issue } from "@multica/core/types";
 import type { DocumentContent } from "@multica/core/documents/schema";
 import { DocumentDraftRepository } from "@multica/core/documents/drafts";
+import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import { renderWithI18n } from "../test/i18n";
 import { DocumentBodyEditor } from "./document-body-editor";
 
 const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn() }));
+const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
 vi.mock("@multica/core/api", () => ({ api }));
 vi.mock("@multica/core/auth", () => {
-  const state = { user: { id: "alice" } };
+  const state = auth;
   return { useAuthStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) };
 });
 vi.mock("../editor", () => ({
@@ -25,18 +27,64 @@ const repository = new DocumentDraftRepository(defaultStorage);
 const snapshot = (body: string, version = 1, documentRevision = version): DocumentContent => ({ title: "Document", body, version, document_revision: documentRevision, source_hash: "a".repeat(64), document_format: 0, supported_format_versions: [0, 1], merged: false });
 beforeEach(() => {
   vi.resetAllMocks();
+  auth.user = { id: "alice" };
   localStorage.clear();
   api.getDocumentContent.mockResolvedValue(snapshot("Original", 4, 1));
   api.commitDocumentContent.mockImplementation(async (_id, input) => snapshot(input.body, 5, 2));
 });
 afterEach(cleanup);
+function DraftObserver() {
+  const present = useDocumentDraftPresence(scope);
+  const body = useActiveDocumentDraftBody(scope);
+  return <output aria-label="Draft observer">{JSON.stringify({ present, body })}</output>;
+}
 async function mount(issue = original) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const ui = (value: Issue) => <QueryClientProvider client={client}><DocumentBodyEditor issue={value} attachmentIds={() => []} /></QueryClientProvider>;
+  const ui = (value: Issue) => <QueryClientProvider client={client}><DocumentBodyEditor issue={value} attachmentIds={() => []} /><DraftObserver /></QueryClientProvider>;
   const result = renderWithI18n(ui(issue));
   await screen.findByLabelText("Body");
-  return { ...result, ui };
+  return { ...result, ui, client };
 }
+it("discovers another window's draft, removes stale protection, and keeps active input visible", async () => {
+  await mount();
+  const id = crypto.randomUUID();
+  const key = "document-draft:1:" + JSON.stringify(["alice", "ws", "doc"]) + ":" + id;
+  const draft = { id, scope, body: "Other window draft", generation: 1, base: { body: "Original", version: 4, documentRevision: 1 }, operation: null, attachmentIds: [], updatedAt: Date.now() };
+  const external = (value: string | null) => {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    fireEvent(window, new StorageEvent("storage", { key, storageArea: localStorage, newValue: value }));
+  };
+  external(JSON.stringify(draft));
+  expect(await screen.findByText("Other window draft")).toBeVisible();
+  expect(screen.getByLabelText("Draft observer")).toHaveTextContent('"present":true');
+  external(null);
+  await waitFor(() => expect(screen.queryByText("Other window draft")).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Draft observer")).toHaveTextContent('"present":false');
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "# Unsaved heading" } });
+  expect(screen.getByLabelText("Draft observer")).toHaveTextContent('"body":"# Unsaved heading"');
+  localStorage.clear();
+  fireEvent(window, new StorageEvent("storage", { key: null, storageArea: localStorage }));
+  expect(screen.getByLabelText("Draft observer")).toHaveTextContent('"present":true');
+  expect(api.commitDocumentContent).not.toHaveBeenCalled();
+});
+it("does not submit queued edits or restore a cleared cache after the account changes", async () => {
+  let resolve!: (value: DocumentContent) => void;
+  api.commitDocumentContent.mockImplementationOnce(() => new Promise<DocumentContent>((done) => { resolve = done; }));
+  const view = await mount();
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Alice private" } });
+  fireEvent.blur(screen.getByLabelText("Body"));
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalledTimes(1));
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Alice newer" } });
+  view.unmount();
+  view.client.clear();
+  auth.user = { id: "bob" };
+  await act(async () => { resolve(snapshot("Alice private", 5, 2)); });
+  expect(api.commitDocumentContent).toHaveBeenCalledTimes(1);
+  expect(view.client.getQueryData(["documents", "ws", "content", "doc"])).toBeUndefined();
+  expect(repository.list(scope).drafts[0]?.body).toBe("Alice newer");
+  expect(repository.list({ ...scope, actorId: "bob" }).drafts).toEqual([]);
+});
 it("captures the read history version before debounce even if the server advances", async () => {
   api.commitDocumentContent.mockRejectedValue({ status: 409, message: "conflict" });
   const view = await mount();

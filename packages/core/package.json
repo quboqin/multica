@@ -226,6 +226,7 @@
     "@tanstack/react-query": "catalog:",
     "entities": "catalog:",
     "i18next": "catalog:",
+    "jsonc-parser": "3.3.1",
     "mdast-util-from-markdown": "catalog:",
     "micromark-util-sanitize-uri": "catalog:",
     "posthog-js": "catalog:",

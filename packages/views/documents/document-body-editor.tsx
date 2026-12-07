@@ -35,7 +35,13 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
     catch { return { drafts: [], unreadable: 1 }; }
   }, [session]);
   const [recoveries, setRecoveries] = useState(readRecoveries);
-  useEffect(() => { setRecoveries(readRecoveries()); }, [readRecoveries]);
+  useEffect(() => {
+    const refresh = () => setRecoveries(readRecoveries());
+    refresh();
+    const unsubscribe = session.repository.subscribe(session.scope, refresh);
+    window.addEventListener("focus", refresh);
+    return () => { unsubscribe(); window.removeEventListener("focus", refresh); };
+  }, [readRecoveries, session]);
   const remote = query.data;
   const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
   const body = draft?.body ?? remote?.body ?? "";

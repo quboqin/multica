@@ -15,6 +15,7 @@ export interface DocumentSourceBlock {
   content: string;
   kind: string;
   data?: z.infer<typeof structuredDataSchema>;
+  payload?: string;
   readOnly: boolean;
 }
 
@@ -92,6 +93,7 @@ export function parseDocumentSource(body: string): DocumentSource {
     if (!parsed.success) throw new DocumentSourceError("invalid structured block", marker.id);
     if (parsed.data.id !== marker.id) throw new DocumentSourceError("structured ID must match block marker", marker.id);
     block.data = parsed.data;
+    block.payload = fence.value;
     block.readOnly = parsed.data.schemaVersion !== 1;
     return block;
   });

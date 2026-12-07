@@ -27,6 +27,11 @@ const prefix = (scope: DraftScope) => "document-draft:1:" + JSON.stringify([scop
 /** Each session owns one key: concurrent windows never rewrite a shared draft index. */
 export class DocumentDraftRepository {
   constructor(private storage: StorageAdapter) {}
+  subscribe(scope: DraftScope, listener: () => void): () => void {
+    return this.storage.subscribe?.((key) => {
+      if (key === null || key.startsWith(prefix(scope))) listener();
+    }) ?? (() => {});
+  }
   save(draft: ContentDraft): void {
     documentDraftSchema.parse(draft);
     this.storage.setItem(prefix(draft.scope) + draft.id, JSON.stringify(draft));

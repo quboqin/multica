@@ -2,27 +2,42 @@ import { useEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { useAuthStore } from "../auth";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
 import { createDocumentDraftController } from "./draft-controller";
 import { DocumentDraftRepository, type DraftScope } from "./draft-repository";
 import type { DocumentContent } from "./schema";
-import { draftScopeKey, recordDocumentDraft, useDocumentDraftIndex } from "./draft-presence";
+import { draftScopeKey, reconcileDocumentDrafts, setActiveDocumentDraft, useDocumentDraftIndex } from "./draft-presence";
 
 export const documentContentKey = (wsId: string, id: string) => ["documents", wsId, "content", id] as const;
 
 export function useDocumentDraftPresence(scope: DraftScope) {
   const key = draftScopeKey(scope);
-  const present = useDocumentDraftIndex((state) => Object.values(state.records).includes(key));
+  const present = useDocumentDraftIndex((state) => Object.values(state.records).includes(key) || Object.values(state.active).some((draft) => draft.scope === key));
   const { actorId, workspaceId, documentId } = scope;
   useEffect(() => {
     if (!actorId || !workspaceId || !documentId) return;
-    try {
-      const repository = new DocumentDraftRepository(defaultStorage);
-      for (const draft of repository.list({ actorId, workspaceId, documentId }).drafts) recordDocumentDraft(draft.id, draft.scope);
-    } catch { /* The editor exposes unreadable local storage and source download. */ }
+    const scope = { actorId, workspaceId, documentId };
+    const repository = new DocumentDraftRepository(defaultStorage);
+    const refresh = () => {
+      try {
+        const { drafts, unreadable } = repository.list(scope);
+        reconcileDocumentDrafts(scope, [...drafts.map((draft) => draft.id), ...(unreadable ? ["unreadable:" + draftScopeKey(scope)] : [])]);
+      }
+      catch { /* Keep the previous protection when storage is unavailable. */ }
+    };
+    const unsubscribe = repository.subscribe(scope, refresh);
+    window.addEventListener("focus", refresh);
+    refresh();
+    return () => { unsubscribe(); window.removeEventListener("focus", refresh); };
   }, [actorId, workspaceId, documentId]);
   return present;
+}
+
+export function useActiveDocumentDraftBody(scope: DraftScope) {
+  const key = draftScopeKey(scope);
+  return useDocumentDraftIndex((state) => Object.values(state.active).reverse().find((draft) => draft.scope === key)?.body);
 }
 
 export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: () => void) {
@@ -39,14 +54,28 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
   const session = useMemo(() => {
     const scope = { actorId, workspaceId, documentId };
     const repository = new DocumentDraftRepository(defaultStorage);
+    const requireActor = () => {
+      if (!actorId || useAuthStore.getState().user?.id !== actorId) throw new Error("Document editing session ended");
+    };
     const controller = createDocumentDraftController(scope, repository, {
-      read: () => queryClient.fetchQuery({
-        queryKey: documentContentKey(workspaceId, documentId),
-        queryFn: ({ signal }) => api.getDocumentContent(documentId, { workspaceId, signal }),
-        staleTime: 0,
-      }),
-      commit: (input) => api.commitDocumentContent(documentId, input, workspaceId),
+      read: () => {
+        requireActor();
+        return queryClient.fetchQuery({
+          queryKey: documentContentKey(workspaceId, documentId),
+          queryFn: async ({ signal }) => {
+            const content = await api.getDocumentContent(documentId, { workspaceId, signal });
+            requireActor();
+            return content;
+          },
+          staleTime: 0,
+        });
+      },
+      commit: (input) => {
+        requireActor();
+        return api.commitDocumentContent(documentId, input, workspaceId);
+      },
       accept: (content) => {
+        requireActor();
         onAcknowledgeRef.current?.();
         queryClient.setQueryData<DocumentContent>(documentContentKey(workspaceId, documentId), (previous) =>
           previous && previous.version > content.version ? previous : content);
@@ -54,16 +83,23 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         void queryClient.invalidateQueries({ queryKey: ["documents", workspaceId], refetchType: "none" });
       },
     });
-    return { ...controller, repository, scope };
+    return { ...controller, repository, scope, id: crypto.randomUUID() };
   }, [actorId, workspaceId, documentId, queryClient]);
   const state = useStore(session.store);
+  useEffect(() => {
+    const refresh = () => setActiveDocumentDraft(session.id, session.store.getState().draft);
+    const unsubscribe = session.store.subscribe(refresh);
+    refresh();
+    return () => { unsubscribe(); setActiveDocumentDraft(session.id, null); };
+  }, [session]);
   useEffect(() => {
     void queryClient.invalidateQueries({ queryKey: documentContentKey(workspaceId, documentId) });
   }, [workspaceId, documentId, documentRevision, queryClient]);
   useEffect(() => {
     const reconnect = () => { void session.flush(); };
     window.addEventListener("online", reconnect);
-    return () => { window.removeEventListener("online", reconnect); };
+    window.addEventListener("focus", reconnect);
+    return () => { window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };
   }, [session]);
   return { ...state, session, query };
 }
