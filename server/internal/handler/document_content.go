@@ -19,19 +19,20 @@ import (
 var errDocumentFormatRequired = errors.New("document source requires the content commit endpoint")
 
 type documentContentResponse struct {
-	Title                   string `json:"title"`
-	Body                    string `json:"body"`
-	DocumentRevision        int64  `json:"document_revision"`
-	Version                 int64  `json:"version"`
-	SourceHash              string `json:"source_hash"`
-	DocumentFormat          int    `json:"document_format"`
-	SupportedFormatVersions []int  `json:"supported_format_versions"`
-	Merged                  bool   `json:"merged"`
+	Sheets                  map[string]documentcontent.SheetCalculation `json:"sheets"`
+	Title                   string                                      `json:"title"`
+	Body                    string                                      `json:"body"`
+	DocumentRevision        int64                                       `json:"document_revision"`
+	Version                 int64                                       `json:"version"`
+	SourceHash              string                                      `json:"source_hash"`
+	DocumentFormat          int                                         `json:"document_format"`
+	SupportedFormatVersions []int                                       `json:"supported_format_versions"`
+	Merged                  bool                                        `json:"merged"`
 }
 
 func contentResponse(title, body string, revision, version int64, merged bool) documentContentResponse {
 	return documentContentResponse{Title: title, Body: body, DocumentRevision: revision, Version: version,
-		SourceHash: documentcontent.Hash(body), DocumentFormat: documentcontent.Format(body), SupportedFormatVersions: []int{0, 1}, Merged: merged}
+		SourceHash: documentcontent.Hash(body), DocumentFormat: documentcontent.Format(body), SupportedFormatVersions: []int{0, 1}, Merged: merged, Sheets: documentcontent.SheetCalculations(body)}
 }
 
 func (h *Handler) GetDocumentContent(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +100,11 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		writeErrorCode(w, 422, "invalid_document_source", "document format does not match the source")
 		return
 	}
-	if _, err := documentcontent.Parse(input.Body); err != nil {
+	source, err := documentcontent.Parse(input.Body)
+	if err == nil {
+		err = documentcontent.ValidateSheets(source)
+	}
+	if err != nil {
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
 	}
@@ -191,7 +196,11 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	merged := doc.DocumentRevision != input.ExpectedDocumentRevision || current.Body != base.Body
-	if _, err := documentcontent.Parse(body); err != nil {
+	mergedSource, err := documentcontent.Parse(body)
+	if err == nil {
+		err = documentcontent.ValidateSheets(mergedSource)
+	}
+	if err != nil {
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
 	}

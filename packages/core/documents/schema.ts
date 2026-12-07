@@ -40,6 +40,10 @@ export type DocumentSnapshot = z.infer<typeof DocumentSnapshotSchema>;
 export type DocumentVersions = z.infer<typeof DocumentVersionsSchema>;
 
 export const DocumentContentSchema = z.object({
+  sheets: z.record(z.string(), z.object({
+    cells: z.record(z.string(), z.object({ display: z.string(), error: z.string().optional() })),
+    error: z.string().optional(),
+  })).optional().catch(undefined),
   title: z.string(),
   body: z.string(),
   document_revision: z.number().int().positive(),

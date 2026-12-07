@@ -34,6 +34,40 @@ func contentInput(base documentContentResponse, body string) documentCommitInput
 	return documentCommitInput{MutationID: uuidToString(dbid.NewV7()), BaseVersion: base.Version, ExpectedDocumentRevision: base.DocumentRevision, Body: body, DocumentFormat: documentcontent.Format(body)}
 }
 
+func TestDocumentContentCalculatesSavedSheetAndReplay(t *testing.T) {
+	doc := createTestDocument(t, "")
+	base := readContent(t, doc.ID)
+	id := uuidToString(dbid.NewV7())
+	body := documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n```multica-sheet\n" +
+		`{"schemaVersion":1,"id":"` + id + `","rows":["r"],"columns":["a","b"],"cells":{"r:a":{"type":"number","value":2},"r:b":{"formula":"=A1+3"}}}` + "\n```\n"
+	input := contentInput(base, body)
+	saved := commitContent(t, doc.ID, input, 200)
+	for _, snapshot := range []documentContentResponse{saved, readContent(t, doc.ID), commitContent(t, doc.ID, input, 200)} {
+		if snapshot.Sheets[id].Cells["r:b"].Display != "5" || snapshot.SourceHash != documentcontent.Hash(body) || snapshot.Body != body || snapshot.Version != saved.Version {
+			t.Fatalf("wrong saved calculation: %+v", snapshot)
+		}
+	}
+	changed := strings.Replace(body, `"value":2`, `"value":4`, 1)
+	next := commitContent(t, doc.ID, contentInput(saved, changed), 200)
+	if next.Sheets[id].Cells["r:b"].Display != "7" || next.SourceHash == saved.SourceHash {
+		t.Fatal("calculation was not bound to the new source")
+	}
+	invalid := strings.Replace(changed, `"value":4`, `"value":null`, 1)
+	commitContent(t, doc.ID, contentInput(next, invalid), 422)
+	if current := readContent(t, doc.ID); current.Body != changed || current.Version != next.Version {
+		t.Fatal("invalid sheet changed saved source")
+	}
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(doc.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.Call(t, testHandler.RestoreDocumentVersion, withURLParams(newRequest("POST", "/api/documents/"+doc.ID+"/versions/restore", map[string]any{"expected_revision": issue.Revision, "document_format": 1}), "id", doc.ID, "version", fmt.Sprint(saved.Version))).Want(200)
+	restored := readContent(t, doc.ID)
+	if restored.Body != body || restored.Sheets[id].Cells["r:b"].Display != "5" || restored.SourceHash != saved.SourceHash {
+		t.Fatal("restored sheet did not recalculate from its historical source")
+	}
+}
+
 func TestDocumentContentBindsUploadsAtomically(t *testing.T) {
 	doc := createTestDocument(t, "")
 	attachmentID := unlinkedIssueAttachment(t, "")
