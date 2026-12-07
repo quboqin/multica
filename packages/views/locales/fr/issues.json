@@ -1,4 +1,15 @@
 {
+  "document_reading": {
+    "collapse_all": "Replier toutes les sections",
+    "expand_all": "Déplier toutes les sections",
+    "find": "Rechercher dans le document",
+    "results": "Blocs correspondants : {{current}} / {{count}}",
+    "previous": "Résultat précédent",
+    "next": "Résultat suivant",
+    "close": "Fermer la recherche",
+    "collapse_section": "Replier {{title}}",
+    "expand_section": "Déplier {{title}}"
+  },
   "document_anchor": {
     "enable": "Activer les commentaires de contenu",
     "add": "Commenter la sélection",

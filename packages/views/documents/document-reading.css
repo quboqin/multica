@@ -1,0 +1,31 @@
+@media screen {
+  [data-document-reading-content] [data-document-section-hidden] {
+    display: none !important;
+  }
+  [data-document-reading-content] [data-document-search-active] {
+    outline: 2px solid var(--brand);
+    outline-offset: 3px;
+  }
+}
+
+@media print {
+  /* Keep the document and its ancestors in flow; remove navigation and activity. */
+  body:has([data-document-reading-surface]) *:not(:has([data-document-reading-surface])):not([data-document-reading-surface]):not([data-document-reading-surface] *) {
+    display: none !important;
+  }
+  body:has([data-document-reading-surface]),
+  body:has([data-document-reading-surface]) :has([data-document-reading-surface]),
+  [data-document-reading-surface],
+  [data-document-reading-content] {
+    position: static !important;
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    transform: none !important;
+  }
+}

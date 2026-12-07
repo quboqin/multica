@@ -1,4 +1,15 @@
 {
+  "document_reading": {
+    "collapse_all": "Свернуть все разделы",
+    "expand_all": "Развернуть все разделы",
+    "find": "Найти в документе",
+    "results": "Совпавшие блоки: {{current}} / {{count}}",
+    "previous": "Предыдущее совпадение",
+    "next": "Следующее совпадение",
+    "close": "Закрыть поиск",
+    "collapse_section": "Свернуть {{title}}",
+    "expand_section": "Развернуть {{title}}"
+  },
   "document_anchor": {
     "enable": "Включить комментарии к содержимому",
     "add": "Комментировать выделение",

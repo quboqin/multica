@@ -1,4 +1,15 @@
 {
+  "document_reading": {
+    "collapse_all": "모든 섹션 접기",
+    "expand_all": "모든 섹션 펼치기",
+    "find": "문서 내 찾기",
+    "results": "일치하는 블록: {{current}} / {{count}}",
+    "previous": "이전 결과",
+    "next": "다음 결과",
+    "close": "검색 닫기",
+    "collapse_section": "{{title}} 접기",
+    "expand_section": "{{title}} 펼치기"
+  },
   "document_anchor": {
     "enable": "콘텐츠 댓글 사용",
     "add": "선택 항목에 댓글",

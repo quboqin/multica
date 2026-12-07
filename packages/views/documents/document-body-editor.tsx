@@ -11,6 +11,8 @@ import { appendExcalidrawImage, documentSceneAttachmentIds } from "@multica/core
 import { DocumentAnchorPicker } from "./document-anchor-picker";
 import { DocumentReplaceAction } from "./document-replace-action";
 import { DocumentCopyAction } from "./document-copy-action";
+import { DocumentReadingSurface } from "./document-reading-surface";
+import { documentReadingKey } from "@multica/core/documents/reading";
 import { DocumentContent } from "./document-content";
 import { documentHeadings, ensureDocumentHeadingIds } from "@multica/core/documents/headings";
 import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
@@ -35,6 +37,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
 } & Omit<ComponentProps<typeof ContentEditor>, "value" | "defaultValue" | "onUpdate" | "ref">) {
   const { t } = useT("issues");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
+  const readingScope = documentReadingKey({ actorId, workspaceId: issue.workspace_id, documentId: issue.id });
   const editorRef = useRef<ContentEditorRef>(null);
   const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
   const { query, session, draft, status, error, copying } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
@@ -99,7 +102,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     {recoveries.unreadable > 0 && <p role="alert">{t(($) => $.document_editing.recovery_unreadable)}</p>}
   </>;
   if (readOnly) return <div>
-    <DocumentContent content={remote.body} documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} />
+    <DocumentReadingSurface title={issue.title} scope={readingScope} body={remote.body} readOnly><DocumentContent content={remote.body} documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} /></DocumentReadingSurface>
     {recoveryPanel}
     {draft && <section className="mt-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
       <p>{t(($) => $.document_editing.read_only_draft)}</p>
@@ -128,17 +131,19 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     {source.editable && needsHeadingIds && <Button size="sm" variant="outline" onClick={() => { editorRef.current?.flushPendingUpdate(); edit(ensureDocumentHeadingIds(session.store.getState().draft?.body ?? body)); void session.flush(); }}>{t(($) => $.document_editing.enable_heading_ids)}</Button>}
     {source.format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
     {recoveryPanel}
-    {source.editable ? <ContentEditor
+    {source.editable ? <DocumentReadingSurface title={issue.title} scope={readingScope} body={body} readOnly={false}><ContentEditor
+      key={readingScope}
       {...editorProps}
       ref={editorRef}
       documentMode
+      documentReadingScope={readingScope}
       enableSlashCommands
       slashCommandMode="command"
       value={body}
       onContentAdopt={(source) => { if (source === remote.body) adopted.current = baseline; }}
       onDraftChange={edit}
       onUpdate={() => { void session.flush(); }}
-    /> : <section className="space-y-2">
+    /></DocumentReadingSurface> : <section className="space-y-2">
       <p role="status">{t(($) => $.document_editing.unsupported_source)}</p>
       <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{body}</pre>
       <Button variant="outline" size="sm" onClick={() => downloadSource(body)}>{t(($) => $.document_editing.download_source)}</Button>

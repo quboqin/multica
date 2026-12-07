@@ -52,6 +52,7 @@ import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { documentAccessOptions } from "@multica/core/documents";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import { DocumentBodyEditor } from "../../documents/document-body-editor";
+import { DocumentAnchorBadge } from "../../documents/document-anchor-badge";
 import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
 import {
   WAKEUP_ACTIVITY_ACTIONS,
@@ -3564,6 +3565,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       return <div className="space-y-3 pb-3" id={`comment-${item.id}`}>
         {[item.entry, ...(timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES)].map(entry => <article key={entry.id} className="rounded-md border p-3">
           <p className="mb-2 text-caption text-muted-foreground">{getActorName(entry.actor_type,entry.actor_id)} · {timeAgo(entry.created_at)}</p>
+          {entry.document_anchor && <DocumentAnchorBadge documentId={id} anchor={entry.document_anchor} readOnly />}
           <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments}/>
         </article>)}
       </div>;

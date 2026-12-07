@@ -133,6 +133,7 @@ function isInNodeViewChrome(target: HTMLElement): boolean {
 
 interface ContentEditorBaseProps {
   documentMode?: boolean;
+  documentReadingScope?: string;
   /** Called only when a source becomes this editor's base, after dirty guards. */
   onContentAdopt?: (source: string) => void;
   ariaLabel?: string;
@@ -393,6 +394,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     {
       defaultValue,
       documentMode = false,
+      documentReadingScope,
       onContentAdopt,
       ariaLabel,
       value,
@@ -655,6 +657,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           : undefined,
       extensions: createEditorExtensions({
         documentMode,
+        documentReadingScope,
         placeholder: () => placeholderRef.current,
         queryClient,
         onSubmitRef,

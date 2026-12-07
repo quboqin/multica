@@ -1,4 +1,15 @@
 {
+  "document_reading": {
+    "collapse_all": "Contraer todas las secciones",
+    "expand_all": "Expandir todas las secciones",
+    "find": "Buscar en el documento",
+    "results": "Bloques coincidentes: {{current}} / {{count}}",
+    "previous": "Resultado anterior",
+    "next": "Resultado siguiente",
+    "close": "Cerrar búsqueda",
+    "collapse_section": "Contraer {{title}}",
+    "expand_section": "Expandir {{title}}"
+  },
   "document_anchor": {
     "enable": "Activar comentarios de contenido",
     "add": "Comentar selección",

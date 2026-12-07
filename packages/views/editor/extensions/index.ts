@@ -21,6 +21,7 @@
  */
 import type { RefObject } from "react";
 import StarterKit from "@tiptap/starter-kit";
+import { DocumentReading } from "./document-reading";
 import { CodeBlockExtension } from "./code-block";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
@@ -141,6 +142,7 @@ export const ImageExtension = Image.extend({
 export interface EditorExtensionsOptions {
   /** Stable source blocks belong only to document editors. */
   documentMode?: boolean;
+  documentReadingScope?: string;
   /**
    * Placeholder text, or a getter for it. Prefer a getter when the value can
    * change over the editor's lifetime: Tiptap's Placeholder snapshots a string
@@ -230,6 +232,7 @@ export function createEditorExtensions(
       listItem: false,
     }),
     ...(options.documentMode ? createDocumentSourceExtensions() : []),
+    ...(options.documentReadingScope ? [DocumentReading.configure({ scope: options.documentReadingScope })] : []),
     PatchedListItem,
     // Checkbox task lists: `- [ ]` / `- [x]`. TaskList + TaskItem ship their own
     // markdown tokenizer / renderMarkdown, an input rule (typing `[] ` / `[x] `),

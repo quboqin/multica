@@ -1,4 +1,15 @@
 {
+  "document_reading": {
+    "collapse_all": "Collapse all sections",
+    "expand_all": "Expand all sections",
+    "find": "Find in document",
+    "results": "Matching blocks: {{current}} / {{count}}",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close search",
+    "collapse_section": "Collapse {{title}}",
+    "expand_section": "Expand {{title}}"
+  },
   "document_anchor": {
     "enable": "Enable content comments",
     "add": "Comment on selection",

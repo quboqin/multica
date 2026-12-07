@@ -16,6 +16,8 @@ import {
 } from "@multica/ui/icons";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
+import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
+import { documentHeadings } from "@multica/core/documents/headings";
 import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import {
   documentAccessOptions,
@@ -171,6 +173,12 @@ function DocumentView({ documentId }: { documentId: string }) {
   const lifecycle = issue ? documentLifecycle(issue) : "draft";
   const canManage = access?.can_manage === true;
   const body = (access?.can_edit ? draftBody : undefined) ?? issue?.description ?? "";
+  const readingScope = documentReadingKey({ actorId, workspaceId: wsId, documentId });
+  const reading = useDocumentReading((state) => state.views[readingScope] ?? emptyDocumentReading);
+  const headingIds = useMemo(() => {
+    try { return documentHeadings(body).flatMap(({ id }) => id ? [id] : []); }
+    catch { return []; }
+  }, [body]);
 
   const moveUp = () => {
     if (!issue) return;
@@ -224,7 +232,12 @@ function DocumentView({ documentId }: { documentId: string }) {
     );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row" onKeyDown={(event) => {
+      if (!historyOpen && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        const find = event.currentTarget.querySelector<HTMLInputElement>("[data-document-find]");
+        if (find) { event.preventDefault(); find.focus(); find.select(); }
+      }
+    }}>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
           <DocumentBreadcrumb trail={trail} />
@@ -295,6 +308,12 @@ function DocumentView({ documentId }: { documentId: string }) {
               }
             />
             <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem disabled={!headingIds.length || !!reading.query} onClick={() => updateDocumentReading(readingScope, { collapsed: headingIds })}>
+                {t(($) => $.document_reading.collapse_all)}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!reading.collapsed.length || !!reading.query} onClick={() => updateDocumentReading(readingScope, { collapsed: [] })}>
+                {t(($) => $.document_reading.expand_all)}
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => toggleFavorite(wsId, documentId)}
               >
@@ -418,6 +437,7 @@ function DocumentView({ documentId }: { documentId: string }) {
       </main>
       {issue && access && (
         <DocumentRail
+          readingScope={readingScope}
           body={body}
           documents={documents}
           incoming={incoming}

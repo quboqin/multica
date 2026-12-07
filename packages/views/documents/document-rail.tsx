@@ -6,7 +6,8 @@ import {
 } from "./document-history";
 import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AtSign, FileText, LayoutGrid } from "@multica/ui/icons";
+import { AtSign, ChevronDown, ChevronRight, FileText, LayoutGrid } from "@multica/ui/icons";
+import { emptyDocumentReading, revealDocumentSection, toggleDocumentSection, useDocumentReading } from "@multica/core/documents/reading";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueViewDetailOptions } from "@multica/core/issue-views/queries";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -30,6 +31,7 @@ import {
 export type DocumentRailTab = "outline" | "backlinks" | "versions" | "comments";
 
 export function DocumentRail({
+  readingScope,
   body,
   documents,
   incoming,
@@ -40,6 +42,7 @@ export function DocumentRail({
   canEdit = false,
   history,
 }: {
+  readingScope: string;
   canEdit?: boolean;
   history: DocumentHistoryState;
   /** The body as the author currently sees it (local draft or saved). */
@@ -87,7 +90,7 @@ export function DocumentRail({
           }
         >
           <TabsContent value="outline">
-            <Outline body={body} />
+            <Outline body={body} scope={readingScope} />
           </TabsContent>
           <TabsContent value="backlinks" className="space-y-4">
             <Backlinks body={body} documents={documents} incoming={incoming} />
@@ -139,8 +142,9 @@ function RailTrigger({
   );
 }
 
-function Outline({ body }: { body: string }) {
+function Outline({ body, scope }: { body: string; scope: string }) {
   const { t } = useT("issues");
+  const reading = useDocumentReading((state) => state.views[scope] ?? emptyDocumentReading);
   const headings = useMemo(() => parseOutline(body), [body]);
   if (!headings.length)
     return (
@@ -152,14 +156,19 @@ function Outline({ body }: { body: string }) {
     <nav aria-label={t(($) => $.cortex_docs.tab_outline)}>
       <ul className="border-l">
         {headings.map((heading, index) => (
-          <li key={heading.id ?? `${index}:${heading.text}`}>
+          <li key={heading.id ?? `${index}:${heading.text}`} className="flex items-center" style={{ paddingInlineStart: (heading.level - 1) * 12 }}>
+            {heading.id && <Button variant="ghost" size="icon-xs" disabled={!!reading.query} aria-expanded={!reading.collapsed.includes(heading.id)}
+              aria-label={t(($) => reading.collapsed.includes(heading.id!) ? $.document_reading.expand_section : $.document_reading.collapse_section, { title: heading.text })}
+              onClick={() => toggleDocumentSection(scope, heading.id!)}>
+              {reading.collapsed.includes(heading.id) ? <ChevronRight /> : <ChevronDown />}
+            </Button>}
             <button
               type="button"
-              className="-ml-px block w-full truncate border-l-2 border-transparent py-1 pr-1 text-left text-label text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
-              style={{ paddingInlineStart: 8 + (heading.level - 1) * 12 }}
+              className="min-w-0 flex-1 truncate border-l-2 border-transparent py-1 pl-2 pr-1 text-left text-label text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
               onClick={() => {
                 const root = document.querySelector("[data-document-body]");
-                if (root) scrollToHeading(root, heading);
+                if (heading.id) revealDocumentSection(scope, headings, heading.id);
+                requestAnimationFrame(() => { if (root) scrollToHeading(root, heading); });
               }}
             >
               {heading.text}

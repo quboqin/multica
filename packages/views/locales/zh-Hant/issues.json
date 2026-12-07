@@ -1,4 +1,15 @@
 {
+  "document_reading": {
+    "collapse_all": "摺疊全部章節",
+    "expand_all": "展開全部章節",
+    "find": "尋找文件內容",
+    "results": "符合內容區塊：{{current}} / {{count}}",
+    "previous": "上一個符合項目",
+    "next": "下一個符合項目",
+    "close": "關閉尋找",
+    "collapse_section": "摺疊{{title}}",
+    "expand_section": "展開{{title}}"
+  },
   "document_anchor": {
     "enable": "啟用內容留言",
     "add": "留言所選內容",

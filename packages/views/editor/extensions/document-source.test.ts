@@ -11,20 +11,41 @@ import { addDiagramNode, readDiagram } from "@multica/core/documents/diagram";
 import { insertDocumentExcalidraw, documentExcalidrawName } from "./document-excalidraw";
 import { readExcalidrawSource, updateExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { documentHeadings, ensureDocumentHeadingIds } from "@multica/core/documents/headings";
+import { updateDocumentReading } from "@multica/core/documents/reading";
+import { DocumentReading } from "./document-reading";
 
 const a = "019abcde-1111-7111-8111-111111111111";
 const b = "019abcde-2222-7111-8111-111111111111";
 const prefix = documentSourceHeader + "\n\n";
 const editors: Editor[] = [];
-function editorFor(source: string) {
+function editorFor(source: string, scope?: string) {
   const editor = new Editor({
-    extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Markdown],
+    extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Markdown, ...(scope ? [DocumentReading.configure({ scope })] : [])],
   });
   editor.commands.setContent(parseDocumentEditorSource(source, (body) => editor.markdown!.parse(body)), { emitUpdate: false });
   editors.push(editor);
   return editor;
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); });
+
+it("folds and searches real editor nodes without changing source, deleting DOM or emitting edits", () => {
+  const source = ensureDocumentHeadingIds(prefix + documentBlock(a, "# Same\n\nFirst body\n\n## Nested") + documentBlock(b, "Needle\n\n# Same\n\nLast body"));
+  const scope = "reading-editor";
+  const editor = editorFor(source, scope);
+  const [first, nested] = documentHeadings(source);
+  let updates = 0;
+  editor.on("update", () => updates++);
+  updateDocumentReading(scope, { collapsed: [first!.id!, nested!.id!] });
+  expect([...editor.view.dom.querySelectorAll("[data-document-section-hidden]")].map((node) => node.textContent).filter(Boolean)).toEqual(["First body", "Nested", "Needle"]);
+  expect(editor.view.dom.textContent).toContain("Needle");
+  updateDocumentReading(scope, { query: "Needle", match: 0 });
+  expect(editor.view.dom.querySelectorAll("[data-document-section-hidden]")).toHaveLength(0);
+  expect(editor.view.dom.querySelector("[data-document-search-active]")?.textContent).toBe("Needle");
+  updateDocumentReading(scope, { query: "" });
+  expect([...editor.view.dom.querySelectorAll("[data-document-section-hidden]")].map((node) => node.textContent).filter(Boolean)).toEqual(["First body", "Nested", "Needle"]);
+  expect(editor.getMarkdown()).toBe(source);
+  expect(updates).toBe(0);
+});
 
 it("keeps heading identities through rename and reopen, and renews pasted identities", () => {
   const source = ensureDocumentHeadingIds("# Chapter\n\n## Same\n\n## Same");

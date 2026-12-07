@@ -1,4 +1,15 @@
 {
+  "document_reading": {
+    "collapse_all": "すべてのセクションを折りたたむ",
+    "expand_all": "すべてのセクションを展開",
+    "find": "文書内を検索",
+    "results": "一致するブロック：{{current}} / {{count}}",
+    "previous": "前の一致",
+    "next": "次の一致",
+    "close": "検索を閉じる",
+    "collapse_section": "{{title}}を折りたたむ",
+    "expand_section": "{{title}}を展開"
+  },
   "document_anchor": {
     "enable": "内容へのコメントを有効化",
     "add": "選択内容にコメント",

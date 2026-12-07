@@ -9,18 +9,32 @@ import { DocumentCommentInput } from "./document-comment-input";
 import { DocumentAnchorPicker } from "./document-anchor-picker";
 import { DocumentAnchorBadge } from "./document-anchor-badge";
 
-const state = vi.hoisted(() => ({ user: { id: "alice" } }));
+const state = vi.hoisted(() => ({ user: { id: "alice" }, draftBody: undefined as string | undefined }));
 const api = vi.hoisted(() => ({ getDocumentContent: vi.fn() }));
 vi.mock("@multica/core/auth", () => ({ useAuthStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => state }) }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/api", () => ({ api }));
+vi.mock("@multica/core/documents/session", async (original) => ({
+  ...await original<typeof import("@multica/core/documents/session")>(),
+  useActiveDocumentDraftBody: () => state.draftBody,
+}));
 vi.mock("../issues/components/comment-input", () => ({ CommentInput: ({ onSubmit }: { onSubmit: (content: string) => Promise<unknown> }) => <button onClick={() => { void onSubmit("review"); }}>Send</button> }));
 const id = "11111111-1111-4111-8111-111111111111";
 const body = documentSourceHeader + "\n\n" + documentBlock(id, "unique words");
 const anchor = textSelectionAnchor(body, 2, id, "unique")!;
 const key = anchorDraftKey("alice", "ws", "doc");
 afterEach(cleanup);
-beforeEach(() => { state.user.id = "alice"; useDocumentAnchorDraft.setState({ drafts: {} }); vi.clearAllMocks(); });
+beforeEach(() => { state.user.id = "alice"; state.draftBody = undefined; useDocumentAnchorDraft.setState({ drafts: {} }); vi.clearAllMocks(); });
+
+it("locates the saved readonly source even when a recovered draft has deleted the target", async () => {
+  state.draftBody = documentSourceHeader;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.getDocumentContent.mockResolvedValue({ body });
+  const view = renderWithI18n(<QueryClientProvider client={client}><DocumentAnchorBadge documentId="doc" anchor={{ ...anchor, revision: 1, location: { valid: true } }} readOnly /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Locate source" })).toBeEnabled());
+  view.rerender(<QueryClientProvider client={client}><DocumentAnchorBadge documentId="doc" anchor={{ ...anchor, revision: 1, location: { valid: true } }} /></QueryClientProvider>);
+  expect(screen.getByRole("button", { name: "Locate source" })).toBeDisabled();
+});
 
 it("keeps a target after failed sends, then consumes only that target after an ACK even when unmounted", async () => {
   useDocumentAnchorDraft.getState().set(key, anchor);
