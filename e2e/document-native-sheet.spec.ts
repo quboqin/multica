@@ -7,6 +7,8 @@ test.use({ actionTimeout: 15000, viewport: { width: 1600, height: 1100 } });
 test("reopens and restores the formal formula, error, Unicode and formatting samples", async ({
   page,
 }) => {
+  const reloadWarnings: string[] = [];
+  page.on("console", (message) => { if (/flushSync was called|TextSelection endpoint/.test(message.text())) reloadWarnings.push(message.text()); });
   test.setTimeout(120000);
   const api = await createTestApi();
   try {
@@ -139,6 +141,7 @@ test("reopens and restores the formal formula, error, Unicode and formatting sam
       await api.cortexRequest(`/api/documents/${doc.id}/content`)
     ).body;
     expect(restored.body).toBe(source);
+    expect(reloadWarnings).toEqual([]);
     await page.screenshot({
       path: ".artifacts/MAGI-77/document-sheet-restored-samples.png",
       fullPage: true,

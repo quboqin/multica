@@ -2626,6 +2626,30 @@
     "column_after": "Columna siguiente",
     "delete_column": "Eliminar columna",
     "change_failed": "No se pudo aplicar el cambio. Mantén al menos una fila y una columna, dimensiones válidas y un máximo de 10.000 celdas usadas.",
-    "upgrade_notice": "Insertar una hoja de cálculo actualiza el formato del documento. Los editores anteriores lo abrirán en modo de solo lectura."
+    "upgrade_notice": "Insertar una hoja o un diagrama actualiza el formato. Los editores anteriores solo podrán leerlo."
+  },
+  "native_diagram": {
+    "insert_flowchart": "Insertar diagrama de flujo",
+    "insert_uml": "Insertar diagrama UML",
+    "flowchart": "Diagrama de flujo",
+    "uml": "Diagrama UML",
+    "rectangle": "Rectángulo",
+    "rounded": "Rectángulo redondeado",
+    "decision": "Decisión",
+    "text": "Texto",
+    "class": "Clase",
+    "relation": "Relación",
+    "association": "Asociación",
+    "inheritance": "Herencia",
+    "implementation": "Implementación",
+    "fit": "Ajustar diagrama",
+    "zoom_in": "Acercar",
+    "zoom_out": "Alejar",
+    "remove": "Eliminar selección",
+    "invalid": "No se pudo aplicar el cambio. El diagrama se conserva.",
+    "label": "Etiqueta",
+    "fields": "Atributos",
+    "methods": "Métodos",
+    "insert_mermaid": "Insertar Mermaid"
   }
 }

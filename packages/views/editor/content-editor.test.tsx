@@ -62,6 +62,7 @@ vi.mock("./utils/preprocess", () => ({
 vi.mock("./utils/repair-list-items", () => ({
   repairEmptyListItems: vi.fn(() => false),
 }));
+vi.mock("./utils/document-selection", () => ({ restoreDocumentSelection: vi.fn() }));
 
 vi.mock("./bubble-menu", () => ({
   EditorBubbleMenu: () => null,
@@ -156,6 +157,30 @@ vi.mock("@tiptap/react", () => ({
 import { ContentEditor, type ContentEditorRef } from "./content-editor";
 
 describe("ContentEditor", () => {
+  it("defers document NodeView sync and cancels superseded or unmounted updates", async () => {
+    editorState.markdown = "old";
+    const view = render(<ContentEditor documentMode value="old" />);
+    await act(async () => {});
+    view.rerender(<ContentEditor documentMode value="superseded" />);
+    view.rerender(<ContentEditor documentMode value="latest" />);
+    expect(mockSetContent).not.toHaveBeenCalled();
+    await act(async () => {});
+    expect(mockSetContent).toHaveBeenCalledTimes(1);
+    expect(mockSetContent).toHaveBeenLastCalledWith("latest", expect.anything());
+    view.rerender(<ContentEditor documentMode value="after unmount" />);
+    view.unmount();
+    await act(async () => {});
+    expect(mockSetContent).toHaveBeenCalledTimes(1);
+  });
+  it("rechecks local edits before a queued document sync runs", async () => {
+    editorState.markdown = "old";
+    const view = render(<ContentEditor documentMode value="old" />);
+    await act(async () => {});
+    view.rerender(<ContentEditor documentMode value="server" />);
+    editorState.markdown = "typed before microtask";
+    await act(async () => {});
+    expect(mockSetContent).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     editorState.isFocused = false;

@@ -2,6 +2,8 @@ import { Node, type AnyExtension, type JSONContent, type MarkdownToken } from "@
 import { Plugin } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { readSheet, duplicateSheet } from "@multica/core/documents/sheet";
+import { readDiagram, duplicateDiagram } from "@multica/core/documents/diagram";
+import { DocumentDiagramNode, documentDiagramName } from "./document-diagram";
 import { DocumentSheetNode, documentSheetName } from "./document-sheet";
 import {
   documentBlock,
@@ -16,7 +18,11 @@ const headerName = "documentSourceHeader";
 const opaqueName = "documentSourceOpaque";
 const wholeName = "documentSourceUnrecognized";
 
-function sheetChild(block: DocumentSourceBlock): JSONContent | null {
+function structuredChild(block: DocumentSourceBlock): JSONContent | null {
+  if(block.kind === "multica-diagram" && !block.readOnly && block.payload) {
+    try { readDiagram(block.payload); return {type:documentDiagramName,attrs:{raw:block.payload}}; }
+    catch { return null; }
+  }
   if (block.kind !== "multica-sheet" || block.readOnly || !block.payload) return null;
   try { readSheet(block.payload); return {type:documentSheetName,attrs:{raw:block.payload}}; }
   catch { return null; }
@@ -28,7 +34,7 @@ export function parseDocumentEditorSource(source: string, parseMarkdown: (body: 
   if (parsed.format === 0) return parseMarkdown(source);
   if (parsed.format !== 1) return { type: "doc", content: [{ type: wholeName, attrs: { raw: source } }] };
   const blocks: JSONContent[] = parsed.blocks.map((block) => {
-    const sheet = sheetChild(block);
+    const sheet = structuredChild(block);
     const children = sheet ? [sheet] : block.kind.startsWith("multica-")
       ? [{ type: opaqueName, attrs: { raw: block.content } }]
       : parseMarkdown(block.content).content ?? [];
@@ -126,8 +132,8 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
         helpers.createNode(headerName, { raw: source.preamble }),
         ...blocks.map(({ block, tokens }) => {
           const children = helpers.parseChildren(tokens);
-          const sheet = sheetChild(block);
-          return helpers.createNode(blockName, { id: block.id, raw: block.raw }, sheet ? [helpers.createNode(documentSheetName,sheet.attrs)] : block.kind.startsWith("multica-")
+          const sheet = structuredChild(block);
+          return helpers.createNode(blockName, { id: block.id, raw: block.raw }, sheet ? [helpers.createNode(sheet.type!,sheet.attrs)] : block.kind.startsWith("multica-")
             ? [helpers.createNode(opaqueName, { raw: block.content })]
             : children.length ? children : [helpers.createNode("paragraph")]);
         }),
@@ -198,7 +204,7 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
             }
             if (node.type.name !== blockName) {
               const id = crypto.randomUUID();
-              const child = node.type.name===documentSheetName ? node.type.create({raw:duplicateSheet(node.attrs.raw,id)}) : node;
+              const child = node.type.name===documentSheetName ? node.type.create({raw:duplicateSheet(node.attrs.raw,id)}) : node.type.name===documentDiagramName ? node.type.create({raw:duplicateDiagram(node.attrs.raw,id)}) : node;
               tr.replaceWith(pos, pos + node.nodeSize, wrapper.create({ id }, child));
               seen.add(id);
               return;
@@ -208,6 +214,7 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
               const newId = crypto.randomUUID();
               tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: newId, raw: "" });
               if(node.firstChild?.type.name===documentSheetName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateSheet(node.firstChild.attrs.raw,newId)});
+              if(node.firstChild?.type.name===documentDiagramName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateDiagram(node.firstChild.attrs.raw,newId)});
               seen.add(newId);
             } else seen.add(id.toLowerCase());
           });
@@ -228,5 +235,5 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
     renderHTML: ({ node }) => ["pre", { "data-type": name, contenteditable: "false", class: "overflow-auto whitespace-pre-wrap" }, ["code", {}, node.attrs.raw]],
     renderMarkdown: (node: JSONContent) => node.attrs?.raw ?? "",
   });
-  return [root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode];
+  return [root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode, DocumentDiagramNode];
 }

@@ -61,6 +61,8 @@ import { createEditorExtensions } from "./extensions";
 import { documentFormat } from "@multica/core/documents/source";
 import { parseDocumentEditorSource } from "./extensions/document-source";
 import { insertDocumentSheet } from "./extensions/document-sheet";
+import { insertDocumentDiagram, insertDocumentMermaid } from "./extensions/document-diagram";
+import { restoreDocumentSelection } from "./utils/document-selection";
 import {
   uploadAndInsertFile,
   insertUploadPlaceholder,
@@ -270,6 +272,8 @@ type ContentEditorProps = ContentEditorBaseProps & ContentEditorValueProps;
 
 interface ContentEditorRef {
   insertDocumentSheet: () => boolean;
+  insertDocumentDiagram: (kind: "flowchart" | "uml") => boolean;
+  insertDocumentMermaid: () => boolean;
   getMarkdown: () => string;
   clearContent: () => void;
   focus: () => void;
@@ -878,7 +882,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // position 0 after ProseMirror replaces the document.
         if (!repairEmptyListItems(editor, { from, to })) {
           const docSize = editor.state.doc.content.size;
-          editor.commands.setTextSelection({
+          if (documentMode) restoreDocumentSelection(editor, { from, to });
+          else editor.commands.setTextSelection({
             from: Math.min(from, docSize),
             to: Math.min(to, docSize),
           });
@@ -899,53 +904,61 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     useEffect(() => {
       if (!editor || editor.isDestroyed || value === undefined) return;
 
-      const previousValue = lastSyncedValueRef.current;
-      lastSyncedValueRef.current = value;
+      const sync = () => {
+        const previousValue = lastSyncedValueRef.current;
+        lastSyncedValueRef.current = value;
 
-      // The initial value was already parsed through useEditor's
-      // `content` option (or in onCreate for the chunked path). Comparing that
-      // source Markdown to Tiptap's canonical serialization can differ even
-      // when they represent the same document, and used to cause an immediate
-      // second full parse. Only later prop changes belong to this sync effect.
-      if (value === previousValue) return;
+        // The initial value was already parsed through useEditor's
+        // `content` option (or in onCreate for the chunked path). Comparing that
+        // source Markdown to Tiptap's canonical serialization can differ even
+        // when they represent the same document, and used to cause an immediate
+        // second full parse. Only later prop changes belong to this sync effect.
+        if (value === previousValue) return;
 
-      // Guard 0: never clobber an in-flight upload. An external `value`
-      // change can arrive mid-upload — e.g. chat lazy-creates a session on the
-      // first file upload, which flips `activeSessionId` → the draft key →
-      // `value`. If we `setContent` over a document that still holds an
-      // `uploading` image/fileCard node, that node is wiped and the upload's
-      // finalize can no longer find it (the file vanishes, leaving an empty
-      // `!file[name]()`). Like the dirty guards below, an uploading node is
-      // local state that an external sync must not overwrite.
-      //
-      // NOTE: this (like every guard here) SKIPS the sync permanently for this
-      // value — `lastSyncedValueRef` has already advanced, so the effect will
-      // not re-run for it. A host that must still land this content once the
-      // block clears has to say so explicitly, via `adoptContent`.
-      if (hasUploadingNode(editor)) return;
+        // Guard 0: never clobber an in-flight upload. An external `value`
+        // change can arrive mid-upload — e.g. chat lazy-creates a session on the
+        // first file upload, which flips `activeSessionId` → the draft key →
+        // `value`. If we `setContent` over a document that still holds an
+        // `uploading` image/fileCard node, that node is wiped and the upload's
+        // finalize can no longer find it (the file vanishes, leaving an empty
+        // `!file[name]()`). Like the dirty guards below, an uploading node is
+        // local state that an external sync must not overwrite.
+        //
+        // NOTE: this (like every guard here) SKIPS the sync permanently for this
+        // value — `lastSyncedValueRef` has already advanced, so the effect will
+        // not re-run for it. A host that must still land this content once the
+        // block clears has to say so explicitly, via `adoptContent`.
+        if (hasUploadingNode(editor)) return;
 
-      const current = normalizeEditorMarkdown(editor);
-      // "Dirty" = user has local edits not yet flushed through the debounced
-      // `onUpdate`. `lastEmittedRef` is advanced only after a debounce fire,
-      // so a divergence means the editor holds unsaved bytes.
-      const isDirty =
-        lastEmittedRef.current !== null && current !== lastEmittedRef.current;
+        const current = normalizeEditorMarkdown(editor);
+        // "Dirty" = user has local edits not yet flushed through the debounced
+        // `onUpdate`. `lastEmittedRef` is advanced only after a debounce fire,
+        // so a divergence means the editor holds unsaved bytes.
+        const isDirty =
+          lastEmittedRef.current !== null && current !== lastEmittedRef.current;
 
-      // Guard 1: focused AND dirty — protect bytes the user is actively
-      // typing. Focused-but-clean falls through: applying setContent is safe
-      // (no user input to lose) and necessary, because onBlur has no replay
-      // mechanism and a focused clean editor would otherwise drop this sync
-      // permanently.
-      if (editor.isFocused && isDirty) return;
+        // Guard 1: focused AND dirty — protect bytes the user is actively
+        // typing. Focused-but-clean falls through: applying setContent is safe
+        // (no user input to lose) and necessary, because onBlur has no replay
+        // mechanism and a focused clean editor would otherwise drop this sync
+        // permanently.
+        if (editor.isFocused && isDirty) return;
 
-      // Guard 2: unfocused-but-dirty — blur happened but the debounce window
-      // (debounceMs, 1500ms for description) hasn't flushed yet. The pending
-      // onUpdate will reach the server and the cache will reconcile; skipping
-      // here avoids overwriting unsaved local edits.
-      if (isDirty) return;
+        // Guard 2: unfocused-but-dirty — blur happened but the debounce window
+        // (debounceMs, 1500ms for description) hasn't flushed yet. The pending
+        // onUpdate will reach the server and the cache will reconcile; skipping
+        // here avoids overwriting unsaved local edits.
+        if (isDirty) return;
 
-      applyExternalContent(value);
-    }, [value, editor, applyExternalContent]);
+        applyExternalContent(value);
+      };
+      if (!documentMode) { sync(); return; }
+      // React NodeViews may flush synchronously. Leave the effect before
+      // creating them, and recheck dirty/upload guards at execution time.
+      let cancelled = false;
+      queueMicrotask(() => { if (!cancelled && !editor.isDestroyed) sync(); });
+      return () => { cancelled = true; };
+    }, [value, editor, documentMode, applyExternalContent]);
 
     // Sync external `placeholder` changes into the mounted editor.
     // The Placeholder extension is configured with a getter over `placeholderRef`
@@ -1030,6 +1043,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         return true;
       },
       insertDocumentSheet: () => !!editor && !editor.isDestroyed && insertDocumentSheet(editor),
+      insertDocumentDiagram: (kind) => !!editor && !editor.isDestroyed && insertDocumentDiagram(editor,kind),
+      insertDocumentMermaid: () => !!editor && !editor.isDestroyed && insertDocumentMermaid(editor),
       insertText: (text: string) => {
         if (!editor || editor.isDestroyed) return false;
         insertDictation(editor, text, caretPlacedRef.current);

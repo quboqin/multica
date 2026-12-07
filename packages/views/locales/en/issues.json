@@ -2626,6 +2626,30 @@
     "column_after": "Column after",
     "delete_column": "Delete column",
     "change_failed": "Could not apply this change. Keep at least one row and column, valid dimensions, and at most 10,000 used cells.",
-    "upgrade_notice": "Inserting a calculation sheet upgrades this document. Older editors will open it read-only."
+    "upgrade_notice": "Inserting a sheet or diagram upgrades this document. Older editors will open it read-only."
+  },
+  "native_diagram": {
+    "insert_flowchart": "Insert flowchart",
+    "insert_uml": "Insert UML diagram",
+    "flowchart": "Flowchart",
+    "uml": "UML diagram",
+    "rectangle": "Rectangle",
+    "rounded": "Rounded rectangle",
+    "decision": "Decision",
+    "text": "Text",
+    "class": "Class",
+    "relation": "Relationship",
+    "association": "Association",
+    "inheritance": "Inheritance",
+    "implementation": "Implementation",
+    "fit": "Fit diagram",
+    "zoom_in": "Zoom in",
+    "zoom_out": "Zoom out",
+    "remove": "Delete selected",
+    "invalid": "Could not apply this change. Your diagram is preserved.",
+    "label": "Label",
+    "fields": "Fields",
+    "methods": "Methods",
+    "insert_mermaid": "Insert Mermaid"
   }
 }

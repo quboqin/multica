@@ -1,0 +1,455 @@
+"use client";
+
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
+import {
+  ReactFlow,
+  ReactFlowProvider,
+  Handle,
+  Position,
+  NodeResizer,
+  MarkerType,
+  applyNodeChanges,
+  useReactFlow,
+  type Node,
+  type NodeProps,
+  type NodeChange,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import {
+  addDiagramEdge,
+  addDiagramNode,
+  readDiagram,
+  removeDiagramElements,
+  updateDiagramEdge,
+  updateDiagramNode,
+  type DiagramNode,
+  type DiagramEdge,
+} from "@multica/core/documents/diagram";
+import { Button } from "@multica/ui/components/ui/button";
+import { Input } from "@multica/ui/components/ui/input";
+import { Textarea } from "@multica/ui/components/ui/textarea";
+import { useT } from "../i18n";
+
+type CanvasNode = Node<{ model: DiagramNode; editable: boolean }, "diagram">;
+const ResizeContext = createContext<
+  (id: string, changes: Partial<DiagramNode>) => void
+>(() => {});
+function Shape({
+  data: { model, editable },
+  selected,
+  id,
+}: NodeProps<CanvasNode>) {
+  const resize = useContext(ResizeContext);
+  const decision = model.type === "decision";
+  return (
+    <>
+      <NodeResizer
+        isVisible={editable && selected}
+        minWidth={100}
+        minHeight={60}
+        handleStyle={{ zIndex: 10 }}
+        lineStyle={{ zIndex: 5 }}
+        onResizeEnd={(_, { x, y, width, height }) =>
+          resize(id, { position: { x, y }, width, height })
+        }
+      />
+      <Handle
+        type="target"
+        position={Position.Left}
+        isConnectable={editable}
+        style={{ zIndex: 20, width: 12, height: 12 }}
+      />
+      <div
+        className={
+          "relative h-full w-full text-label " +
+          (selected ? "ring-2 ring-ring" : "")
+        }
+      >
+        <div
+          className={
+            "absolute inset-0 bg-background " +
+            (model.type === "text" ? "" : "border border-foreground/70 ") +
+            (model.type === "rounded" ? "rounded-lg" : "")
+          }
+          style={
+            decision
+              ? {
+                  clipPath: "polygon(50% 0, 100% 50%, 50% 100%, 0 50%)",
+                  background: "var(--foreground)",
+                }
+              : undefined
+          }
+        />
+        {decision && (
+          <div
+            className="absolute inset-px bg-background"
+            style={{ clipPath: "polygon(50% 0, 100% 50%, 50% 100%, 0 50%)" }}
+          />
+        )}
+        <div
+          className={
+            "relative flex h-full flex-col overflow-hidden " +
+            (decision ? "justify-center px-8 text-center" : "p-2")
+          }
+        >
+          <div className="whitespace-pre-wrap break-words text-center">
+            {model.label}
+          </div>
+          {model.type === "class" && (
+            <>
+              <div className="mt-2 border-t pt-1 whitespace-pre-wrap">
+                {model.fields?.join("\n")}
+              </div>
+              <div className="mt-2 border-t pt-1 whitespace-pre-wrap">
+                {model.methods?.join("\n")}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      <Handle
+        type="source"
+        position={Position.Right}
+        isConnectable={editable}
+        style={{ zIndex: 20, width: 12, height: 12 }}
+      />
+    </>
+  );
+}
+const nodeTypes = { diagram: Shape };
+
+function Canvas({
+  raw,
+  onChange,
+}: {
+  raw: string;
+  onChange?: (raw: string) => void;
+}) {
+  const { t } = useT("issues");
+  const triangleId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const diagram = useMemo(() => readDiagram(raw), [raw]);
+  const editable = !!onChange;
+  const [selected, setSelected] = useState<{
+    kind: "node" | "edge";
+    id: string;
+  } | null>(null);
+  const [error, setError] = useState(false);
+  const [relation, setRelation] = useState<DiagramEdge["relation"]>(
+    diagram.kind === "uml" ? "association" : "arrow",
+  );
+  const { fitView, zoomIn, zoomOut } = useReactFlow();
+  const projected = useMemo(
+    (): CanvasNode[] =>
+      diagram.nodes.map((model) => ({
+        id: model.id,
+        type: "diagram",
+        position: model.position,
+        style: { width: model.width, height: model.height },
+        data: { model, editable },
+        selected: selected?.kind === "node" && selected.id === model.id,
+      })),
+    [diagram, editable, selected],
+  );
+  const [nodes, setNodes] = useState(projected);
+  useEffect(() => setNodes(projected), [projected]);
+  const edges = useMemo(
+    () =>
+      diagram.edges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        label: edge.label,
+        selected: selected?.kind === "edge" && selected.id === edge.id,
+        markerEnd:
+          edge.relation === "association"
+            ? undefined
+            : edge.relation === "arrow"
+              ? { type: MarkerType.ArrowClosed, color: "var(--foreground)" }
+              : triangleId,
+        style: {
+          stroke: "var(--foreground)",
+          strokeDasharray:
+            edge.relation === "implementation" ? "6 4" : undefined,
+        },
+        labelStyle: { fill: "var(--foreground)" },
+        labelBgStyle: { fill: "var(--background)" },
+      })),
+    [diagram, selected, triangleId],
+  );
+  const change = (edit: (raw: string) => string) => {
+    if (!onChange) return;
+    try {
+      onChange(edit(raw));
+      setError(false);
+    } catch {
+      setError(true);
+    }
+  };
+  const node =
+    selected?.kind === "node"
+      ? diagram.nodes.find((n) => n.id === selected.id)
+      : undefined;
+  const edge =
+    selected?.kind === "edge"
+      ? diagram.edges.find((e) => e.id === selected.id)
+      : undefined;
+  const kinds: DiagramNode["type"][] =
+    diagram.kind === "uml"
+      ? ["class"]
+      : ["rectangle", "rounded", "decision", "text"];
+  const nodeLabel = (kind: DiagramNode["type"]) =>
+    t(($) => $.native_diagram[kind]);
+  const relationSelect = (
+    value: DiagramEdge["relation"],
+    update: (relation: DiagramEdge["relation"]) => void,
+  ) => (
+    <label className="flex items-center gap-2 text-label">
+      {t(($) => $.native_diagram.relation)}
+      <select
+        aria-label={t(($) => $.native_diagram.relation)}
+        className="rounded-md border bg-background p-1"
+        value={value}
+        onChange={(event) =>
+          update(event.target.value as DiagramEdge["relation"])
+        }
+      >
+        {(["association", "inheritance", "implementation"] as const).map(
+          (kind) => (
+            <option key={kind} value={kind}>
+              {t(($) => $.native_diagram[kind])}
+            </option>
+          ),
+        )}
+      </select>
+    </label>
+  );
+  return (
+    <section
+      data-native-diagram={diagram.kind}
+      aria-label={t(($) => $.native_diagram[diagram.kind])}
+      className="my-3 overflow-hidden rounded-md border bg-background"
+      contentEditable={false}
+    >
+      <div className="flex flex-wrap gap-2 p-2">
+        {editable &&
+          kinds.map((kind) => (
+            <Button
+              key={kind}
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                change((source) =>
+                  addDiagramNode(source, kind, nodeLabel(kind)),
+                )
+              }
+            >
+              {nodeLabel(kind)}
+            </Button>
+          ))}
+        {editable &&
+          diagram.kind === "uml" &&
+          relationSelect(relation, setRelation)}
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void fitView({ padding: 0.2 })}
+        >
+          {t(($) => $.native_diagram.fit)}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void zoomIn()}>
+          {t(($) => $.native_diagram.zoom_in)}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void zoomOut()}>
+          {t(($) => $.native_diagram.zoom_out)}
+        </Button>
+        {editable && (node || edge) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              change((source) =>
+                removeDiagramElements(
+                  source,
+                  node ? [node.id] : [],
+                  edge ? [edge.id] : [],
+                ),
+              );
+              setSelected(null);
+            }}
+          >
+            {t(($) => $.native_diagram.remove)}
+          </Button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="px-2 text-label text-destructive">
+          {t(($) => $.native_diagram.invalid)}
+        </p>
+      )}
+      <div className="h-[420px] min-w-0">
+        <ResizeContext.Provider
+          value={(id, changes) =>
+            change((source) => updateDiagramNode(source, id, changes))
+          }
+        >
+          <ReactFlow<CanvasNode>
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            fitView
+            minZoom={0.1}
+            maxZoom={3}
+            nodesDraggable={editable}
+            nodesConnectable={editable}
+            elementsSelectable={editable}
+            deleteKeyCode={null}
+            onNodesChange={(changes: NodeChange<CanvasNode>[]) => {
+              setNodes((current) => applyNodeChanges(changes, current));
+              for (const item of changes)
+                if (item.type === "select" && item.selected)
+                  setSelected({ kind: "node", id: item.id });
+              const positions = changes.filter(
+                (item) =>
+                  item.type === "position" &&
+                  item.position &&
+                  item.dragging === false,
+              );
+              if (positions.length)
+                change((source) =>
+                  positions.reduce(
+                    (next, item) =>
+                      item.type === "position" && item.position
+                        ? updateDiagramNode(next, item.id, {
+                            position: item.position,
+                          })
+                        : next,
+                    source,
+                  ),
+                );
+            }}
+            onNodeClick={(_, node) =>
+              setSelected({ kind: "node", id: node.id })
+            }
+            onEdgeClick={(_, edge) =>
+              setSelected({ kind: "edge", id: edge.id })
+            }
+            onPaneClick={() => setSelected(null)}
+            onConnect={({ source, target }) => {
+              if (source && target)
+                change((raw) => addDiagramEdge(raw, source, target, relation));
+            }}
+            preventScrolling={false}
+            zoomOnScroll={false}
+          >
+            <svg width="0" height="0" aria-hidden="true">
+              <defs>
+                <marker
+                  id={triangleId}
+                  viewBox="0 0 12 12"
+                  refX="12"
+                  refY="6"
+                  markerWidth="18"
+                  markerHeight="18"
+                  orient="auto-start-reverse"
+                >
+                  <path
+                    d="M1 1 L11 6 L1 11 Z"
+                    fill="var(--background)"
+                    stroke="var(--foreground)"
+                  />
+                </marker>
+              </defs>
+            </svg>
+          </ReactFlow>
+        </ResizeContext.Provider>
+      </div>
+      {editable && node && (
+        <div className="grid gap-2 border-t p-2">
+          <label className="text-label">
+            {t(($) => $.native_diagram.label)}
+            <Input
+              value={node.label}
+              onChange={(event) =>
+                change((source) =>
+                  updateDiagramNode(source, node.id, {
+                    label: event.target.value,
+                  }),
+                )
+              }
+            />
+          </label>
+          {node.type === "class" && (
+            <>
+              <label className="text-label">
+                {t(($) => $.native_diagram.fields)}
+                <Textarea
+                  value={node.fields?.join("\n") ?? ""}
+                  onChange={(event) =>
+                    change((source) =>
+                      updateDiagramNode(source, node.id, {
+                        fields: event.target.value.split("\n"),
+                      }),
+                    )
+                  }
+                />
+              </label>
+              <label className="text-label">
+                {t(($) => $.native_diagram.methods)}
+                <Textarea
+                  value={node.methods?.join("\n") ?? ""}
+                  onChange={(event) =>
+                    change((source) =>
+                      updateDiagramNode(source, node.id, {
+                        methods: event.target.value.split("\n"),
+                      }),
+                    )
+                  }
+                />
+              </label>
+            </>
+          )}
+        </div>
+      )}
+      {editable && edge && (
+        <div className="grid gap-2 border-t p-2">
+          <label className="text-label">
+            {t(($) => $.native_diagram.label)}
+            <Input
+              value={edge.label}
+              onChange={(event) =>
+                change((source) =>
+                  updateDiagramEdge(source, edge.id, {
+                    label: event.target.value,
+                  }),
+                )
+              }
+            />
+          </label>
+          {diagram.kind === "uml" &&
+            relationSelect(edge.relation, (value) =>
+              change((source) =>
+                updateDiagramEdge(source, edge.id, { relation: value }),
+              ),
+            )}
+        </div>
+      )}
+    </section>
+  );
+}
+export default function NativeDiagramCanvas(props: {
+  raw: string;
+  onChange?: (raw: string) => void;
+}) {
+  return (
+    <ReactFlowProvider>
+      <Canvas {...props} />
+    </ReactFlowProvider>
+  );
+}

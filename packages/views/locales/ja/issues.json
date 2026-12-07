@@ -2529,6 +2529,30 @@
     "column_after": "右に列を挿入",
     "delete_column": "列を削除",
     "change_failed": "変更を適用できません。行と列を最低1つ残し、有効な寸法を指定してください。使用セルは10,000個までです。",
-    "upgrade_notice": "計算シートを挿入すると文書形式が更新されます。古いエディターでは読み取り専用になります。"
+    "upgrade_notice": "計算シートや図を挿入すると文書形式が更新され、古いエディターでは読み取り専用になります。"
+  },
+  "native_diagram": {
+    "insert_flowchart": "フローチャートを挿入",
+    "insert_uml": "UML 図を挿入",
+    "flowchart": "フローチャート",
+    "uml": "UML 図",
+    "rectangle": "長方形",
+    "rounded": "角丸長方形",
+    "decision": "判断",
+    "text": "テキスト",
+    "class": "クラス",
+    "relation": "関係",
+    "association": "関連",
+    "inheritance": "継承",
+    "implementation": "実装",
+    "fit": "全体を表示",
+    "zoom_in": "拡大",
+    "zoom_out": "縮小",
+    "remove": "選択項目を削除",
+    "invalid": "変更を適用できませんでした。元の図は保持されています。",
+    "label": "ラベル",
+    "fields": "属性",
+    "methods": "メソッド",
+    "insert_mermaid": "Mermaid を挿入"
   }
 }

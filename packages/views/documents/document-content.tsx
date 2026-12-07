@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { parseDocumentSource } from "@multica/core/documents/source";
 import { readSheet } from "@multica/core/documents/sheet";
+import { readDiagram } from "@multica/core/documents/diagram";
+import { NativeDiagram } from "./native-diagram";
 import { documentContentKey } from "@multica/core/documents/session";
 import { ReadonlyContent } from "../editor/readonly-content";
 import {
@@ -55,6 +57,10 @@ export function DocumentContent({
       <div>
         {source.blocks.map((block) => {
           let sheet = false;
+          let diagram = false;
+          if(block.kind === "multica-diagram" && block.payload && !block.readOnly) {
+            try { readDiagram(block.payload); diagram=true; } catch { /* Preserve unsupported source. */ }
+          }
           if (
             block.kind === "multica-sheet" &&
             block.payload &&
@@ -69,7 +75,7 @@ export function DocumentContent({
           }
           return (
             <div key={block.id} data-document-block-id={block.id}>
-              {sheet ? (
+              {diagram ? <NativeDiagram raw={block.payload!} /> : sheet ? (
                 <NativeSheet raw={block.payload!} />
               ) : block.kind.startsWith("multica-") ? (
                 <pre className="overflow-auto whitespace-pre-wrap">

@@ -34,6 +34,23 @@ func contentInput(base documentContentResponse, body string) documentCommitInput
 	return documentCommitInput{MutationID: uuidToString(dbid.NewV7()), BaseVersion: base.Version, ExpectedDocumentRevision: base.DocumentRevision, Body: body, DocumentFormat: documentcontent.Format(body)}
 }
 
+func TestDocumentContentDiagramValidationAndMerge(t *testing.T) {
+	doc := createTestDocument(t, "")
+	id := uuidToString(dbid.NewV7())
+	body := documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n" + documentcontent.Fence("multica-diagram",
+		`{"schemaVersion":1,"id":"`+id+`","kind":"flowchart","nodes":[{"id":"n","type":"rectangle","label":"Start","position":{"x":0,"y":0},"width":180,"height":100}],"edges":[],"future":900719925474099312345}`)
+	saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
+	commitContent(t, doc.ID, contentInput(saved, strings.Replace(body, `"width":180`, `"width":-1`, 1)), 422)
+	if current := readContent(t, doc.ID); current.Body != body || current.Version != saved.Version {
+		t.Fatal("invalid diagram changed saved source")
+	}
+	commitContent(t, doc.ID, contentInput(saved, strings.Replace(body, `"x":0`, `"x":42`, 1)), 200)
+	merged := commitContent(t, doc.ID, contentInput(saved, strings.Replace(body, `"label":"Start"`, `"label":"开始"`, 1)), 200)
+	if !strings.Contains(merged.Body, `"x":42`) || !strings.Contains(merged.Body, `"label":"开始"`) || !strings.Contains(merged.Body, "900719925474099312345") {
+		t.Fatal("disjoint diagram edits or unknown bytes were lost")
+	}
+}
+
 func TestDocumentContentCalculatesSavedSheetAndReplay(t *testing.T) {
 	doc := createTestDocument(t, "")
 	base := readContent(t, doc.ID)

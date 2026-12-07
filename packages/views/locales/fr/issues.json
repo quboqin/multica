@@ -2626,6 +2626,30 @@
     "column_after": "Colonne après",
     "delete_column": "Supprimer la colonne",
     "change_failed": "Modification impossible. Conservez au moins une ligne et une colonne, des dimensions valides et au plus 10 000 cellules utilisées.",
-    "upgrade_notice": "Insérer une feuille de calcul met à niveau le format du document. Les anciens éditeurs l’ouvriront en lecture seule."
+    "upgrade_notice": "Insérer une feuille ou un diagramme met à niveau ce document. Les anciens éditeurs pourront seulement le lire."
+  },
+  "native_diagram": {
+    "insert_flowchart": "Insérer un organigramme",
+    "insert_uml": "Insérer un diagramme UML",
+    "flowchart": "Organigramme",
+    "uml": "Diagramme UML",
+    "rectangle": "Rectangle",
+    "rounded": "Rectangle arrondi",
+    "decision": "Décision",
+    "text": "Texte",
+    "class": "Classe",
+    "relation": "Relation",
+    "association": "Association",
+    "inheritance": "Héritage",
+    "implementation": "Implémentation",
+    "fit": "Ajuster au cadre",
+    "zoom_in": "Zoom avant",
+    "zoom_out": "Zoom arrière",
+    "remove": "Supprimer la sélection",
+    "invalid": "Impossible d’appliquer cette modification. Votre diagramme est conservé.",
+    "label": "Libellé",
+    "fields": "Attributs",
+    "methods": "Méthodes",
+    "insert_mermaid": "Insérer Mermaid"
   }
 }

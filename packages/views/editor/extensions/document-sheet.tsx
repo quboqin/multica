@@ -1,4 +1,5 @@
 import { Node, type Editor, type JSONContent } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import {
   NodeViewWrapper,
   ReactNodeViewRenderer,
@@ -52,20 +53,35 @@ export const DocumentSheetNode = Node.create({
 });
 
 export function insertDocumentSheet(editor: Editor): boolean {
+  const raw = createSheet();
+  return insertDocumentBlock(editor, documentSheetName, readSheet(raw).id, raw);
+}
+
+export function insertDocumentBlock(
+  editor: Editor,
+  name: string,
+  id: string,
+  raw: string,
+): boolean {
+  const node = editor.state.schema.nodes[name];
+  return !!node && insertDocumentNode(editor, node.create({ raw }), id);
+}
+
+export function insertDocumentNode(
+  editor: Editor,
+  node: PMNode,
+  id: string = crypto.randomUUID(),
+): boolean {
   const { schema, doc, tr } = editor.state;
   const wrapper = schema.nodes.documentSourceBlock,
-    header = schema.nodes.documentSourceHeader,
-    sheetNode = schema.nodes[documentSheetName];
+    header = schema.nodes.documentSourceHeader;
   if (
     !wrapper ||
     !header ||
-    !sheetNode ||
     doc.firstChild?.type.name === "documentSourceUnrecognized"
   )
     return false;
-  const raw = createSheet(),
-    id = readSheet(raw).id;
-  const next = wrapper.create({ id }, sheetNode.create({ raw }));
+  const next = wrapper.create({ id }, node);
   if (doc.firstChild?.type.name !== "documentSourceHeader") {
     const blocks = [header.create()];
     doc.forEach((node) =>

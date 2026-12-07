@@ -60,7 +60,12 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
   const recoveryChoices = recoveries.drafts.filter((item) => item.id !== draft?.id);
 
   return <DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body}}><div>
-    {source.editable && <Button variant="outline" size="sm" className="mb-2" onClick={()=>editorRef.current?.insertDocumentSheet()}>{t(($)=>$.native_sheet.insert)}</Button>}
+    {source.editable && <div className="mb-2 flex flex-wrap gap-2">
+      <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentSheet()}>{t(($)=>$.native_sheet.insert)}</Button>
+      <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentDiagram("flowchart")}>{t(($)=>$.native_diagram.insert_flowchart)}</Button>
+      <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentDiagram("uml")}>{t(($)=>$.native_diagram.insert_uml)}</Button>
+      <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentMermaid()}>{t(($)=>$.native_diagram.insert_mermaid)}</Button>
+    </div>}
     {source.format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
     {!draft && recoveryChoices.length > 0 && <section className="mb-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
       <p className="text-label">{t(($) => $.document_editing.recover_drafts)}</p>

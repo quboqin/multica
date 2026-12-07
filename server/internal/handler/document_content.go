@@ -104,6 +104,9 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	if err == nil {
 		err = documentcontent.ValidateSheets(source)
 	}
+	if err == nil {
+		err = documentcontent.ValidateDiagrams(source)
+	}
 	if err != nil {
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
@@ -199,6 +202,9 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	mergedSource, err := documentcontent.Parse(body)
 	if err == nil {
 		err = documentcontent.ValidateSheets(mergedSource)
+	}
+	if err == nil {
+		err = documentcontent.ValidateDiagrams(mergedSource)
 	}
 	if err != nil {
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())

@@ -6,6 +6,8 @@ import { documentBlock, documentSourceHeader, parseDocumentSource } from "@multi
 import { createDocumentSourceExtensions, parseDocumentEditorSource } from "./document-source";
 import { insertDocumentSheet, documentSheetName } from "./document-sheet";
 import { editSheetCell, readSheet } from "@multica/core/documents/sheet";
+import { insertDocumentDiagram, insertDocumentMermaid, documentDiagramName } from "./document-diagram";
+import { addDiagramNode, readDiagram } from "@multica/core/documents/diagram";
 
 const a = "019abcde-1111-7111-8111-111111111111";
 const b = "019abcde-2222-7111-8111-111111111111";
@@ -20,6 +22,34 @@ function editorFor(source: string) {
   return editor;
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); });
+
+it("inserts Mermaid as editable code with a stable source block identity", () => {
+  const editor=editorFor("Existing text");
+  expect(insertDocumentMermaid(editor)).toBe(true);
+  const source=parseDocumentSource(editor.getMarkdown());
+  const block=source.blocks.at(-1)!;
+  expect(block.kind).toBe("mermaid");
+  expect(editor.state.doc.lastChild!.firstChild?.type.name).toBe("codeBlock");
+  expect(editorFor(editor.getMarkdown()).getMarkdown()).toBe(editor.getMarkdown());
+});
+
+it("upgrades, reopens and copies editable diagram source with fresh identities", () => {
+  const editor=editorFor("Existing text");
+  expect(insertDocumentDiagram(editor,"uml")).toBe(true);
+  const block=parseDocumentSource(editor.getMarkdown()).blocks.at(-1)!;
+  expect(editor.state.doc.lastChild!.firstChild?.type.name).toBe(documentDiagramName);
+  const raw=addDiagramNode(block.payload!,"class","用户");
+  const last=editor.state.doc.lastChild!;
+  editor.view.dispatch(editor.state.tr.setNodeMarkup(editor.state.doc.content.size-last.nodeSize+1,undefined,{raw}));
+  expect(editorFor(editor.getMarkdown()).getMarkdown()).toBe(editor.getMarkdown());
+  editor.commands.insertContentAt(editor.state.doc.content.size,editor.state.doc.lastChild!.toJSON());
+  const copies=parseDocumentSource(editor.getMarkdown()).blocks.filter(block=>block.kind==="multica-diagram");
+  expect(copies).toHaveLength(2);
+  const a=readDiagram(copies[0]!.payload!),b=readDiagram(copies[1]!.payload!);
+  expect(a.id).not.toBe(b.id); expect(b.id).toBe(copies[1]!.id);
+  expect(a.nodes[0]!.id).not.toBe(b.nodes[0]!.id);
+  expect(b.nodes[0]!.label).toBe("用户");
+});
 
 it("upgrades on explicit sheet insertion and preserves editable sheet identities on reopen", () => {
   const editor=editorFor("# Existing\n\nBody");
