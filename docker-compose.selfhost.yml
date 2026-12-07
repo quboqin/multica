@@ -73,12 +73,36 @@ services:
     cpus: 1.0
     restart: unless-stopped
 
+  plantuml:
+    # GPL-3.0-or-later; retain matching source and license when redistributing.
+    # https://github.com/plantuml/plantuml-server/tree/v1.2026.10
+    image: plantuml/plantuml-server:jetty-v1.2026.10@sha256:3719f4a9b0b061f1aa42d14d130388f831954ca65685d521b6c5b72301e993e6
+    environment:
+      PLANTUML_SECURITY_PROFILE: SANDBOX
+      JAVA_TOOL_OPTIONS: "-Xmx256m -Djava.awt.headless=true"
+    networks:
+      - plantuml
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 128
+    cpus: 1.0
+    restart: unless-stopped
+
   backend:
     image: ${MULTICA_BACKEND_IMAGE:-ghcr.io/quboqin/multica-backend}:${MULTICA_IMAGE_TAG:-latest}
     networks:
       - default
       - office-preview
+      - plantuml
     depends_on:
+      plantuml:
+        condition: service_started
       office-preview:
         condition: service_started
       postgres:
@@ -121,6 +145,7 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       OFFICE_PREVIEW_URL: http://office-preview:3000
+      PLANTUML_URL: http://plantuml:8080
       ATTACHMENT_DOWNLOAD_MODE: ${ATTACHMENT_DOWNLOAD_MODE:-auto}
       ATTACHMENT_DOWNLOAD_URL_TTL: ${ATTACHMENT_DOWNLOAD_URL_TTL:-30m}
       MULTICA_MAX_PREVIEW_SIZE: ${MULTICA_MAX_PREVIEW_SIZE:-2MiB}
@@ -289,5 +314,7 @@ volumes:
   backend_uploads:
 
 networks:
+  plantuml:
+    internal: true
   office-preview:
     internal: true

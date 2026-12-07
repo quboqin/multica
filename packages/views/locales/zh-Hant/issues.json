@@ -2553,6 +2553,11 @@
     "label": "標籤",
     "fields": "屬性",
     "methods": "方法",
-    "insert_mermaid": "插入 Mermaid"
+    "insert_mermaid": "插入 Mermaid",
+    "insert_plantuml": "插入 PlantUML",
+    "render_pending": "等待預覽",
+    "render_failed": "預覽暫不可用。請檢查原始碼或連線後重試；原始碼已保留。",
+    "render_retry": "重試預覽",
+    "plantuml": "PlantUML"
   }
 }

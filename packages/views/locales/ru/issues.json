@@ -2850,6 +2850,11 @@
     "label": "Подпись",
     "fields": "Поля",
     "methods": "Методы",
-    "insert_mermaid": "Вставить Mermaid"
+    "insert_mermaid": "Вставить Mermaid",
+    "insert_plantuml": "Вставить PlantUML",
+    "render_pending": "Ожидание предпросмотра",
+    "render_failed": "Предпросмотр недоступен. Проверьте исходный код или повторите при подключении. Исходный код сохранён.",
+    "render_retry": "Повторить предпросмотр",
+    "plantuml": "PlantUML"
   }
 }

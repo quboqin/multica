@@ -260,6 +260,8 @@ export function DocumentVersionPreview({
                 </h1>
                 <DocumentContent
                   content={snapshot.data.body}
+                  documentId={issue.id}
+                  workspaceId={issue.workspace_id}
                   snapshot={snapshot.data}
                   attachments={attachments}
                 />

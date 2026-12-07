@@ -1,6 +1,6 @@
 import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
 import {
-  DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema,
+  PlantUMLPreviewSchema, DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema,
   type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions,
   type DocumentContent, type DocumentCommitInput,
 } from "../documents/schema";
@@ -2194,6 +2194,14 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/documents/${id}/access`, {signal: options.signal, headers: {"X-Workspace-ID": options.workspaceId}});
     const result = parseWithFallback<DocumentAccess | null>(raw, DocumentAccessSchema, null, {endpoint: "GET /api/documents/:id/access"});
     if (!result) throw new Error("Invalid document sharing response");
+    return result;
+  }
+  async renderDocumentPlantUML(id: string, source: string, options: { workspaceId: string; signal?: AbortSignal }) {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/render/plantuml`, {
+      method: "POST", signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId }, body: JSON.stringify({ source }),
+    });
+    const result = parseWithFallback<{ source_hash: string; png: string } | null>(raw, PlantUMLPreviewSchema, null, { endpoint: "POST /api/documents/:id/render/plantuml" });
+    if (!result) throw new Error("Invalid PlantUML preview response");
     return result;
   }
   async getDocumentContent(id: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<DocumentContent> {

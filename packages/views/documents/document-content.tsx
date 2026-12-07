@@ -6,6 +6,7 @@ import { api } from "@multica/core/api";
 import { parseDocumentSource } from "@multica/core/documents/source";
 import { readSheet } from "@multica/core/documents/sheet";
 import { readDiagram } from "@multica/core/documents/diagram";
+import { DocumentRenderContext } from "./document-render-context";
 import { NativeDiagram } from "./native-diagram";
 import { documentContentKey } from "@multica/core/documents/session";
 import { ReadonlyContent } from "../editor/readonly-content";
@@ -33,7 +34,7 @@ export function DocumentContent({
         workspaceId: workspaceId!,
         signal,
       }),
-    enabled: !!documentId && !!workspaceId,
+    enabled: !!documentId && !!workspaceId && !snapshot,
   });
   const source = useMemo(() => {
     try {
@@ -43,7 +44,7 @@ export function DocumentContent({
     }
   }, [content]);
   if (source?.format === 0)
-    return <ReadonlyContent {...props} content={content} />;
+    return <DocumentRenderContext.Provider value={documentId && workspaceId ? {documentId, workspaceId} : null}><ReadonlyContent {...props} content={content} /></DocumentRenderContext.Provider>;
   if (!source || source.format !== 1)
     return (
       <pre className="max-h-96 overflow-auto whitespace-pre-wrap">
@@ -51,7 +52,7 @@ export function DocumentContent({
       </pre>
     );
   return (
-    <DocumentCalculationContext.Provider
+    <DocumentRenderContext.Provider value={documentId && workspaceId ? {documentId, workspaceId} : null}><DocumentCalculationContext.Provider
       value={{ snapshot: snapshot ?? query.data, currentBody: content }}
     >
       <div>
@@ -88,6 +89,6 @@ export function DocumentContent({
           );
         })}
       </div>
-    </DocumentCalculationContext.Provider>
+    </DocumentCalculationContext.Provider></DocumentRenderContext.Provider>
   );
 }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { parse } from "yaml";
 
 const script = fileURLToPath(new URL("./deploy-selfhost.sh", import.meta.url));
 const sha = "a".repeat(40);
@@ -235,3 +236,29 @@ for (const failure of ["FAIL_DB_QUERY", "DB_BAD_SCHEMA", "DB_COUNTS_REDUCED"]) {
     assert.equal(existsSync(join(deploy, ".deploy-lock")), false);
   });
 }
+
+test("upgrades fetch configured private renderers before quiescing writers", (t) => {
+  const compose = parse(readFileSync(new URL("../docker-compose.selfhost.yml", import.meta.url), "utf8"));
+  const { log, run } = setup(t);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  const calls = readFileSync(log, "utf8").split("\n");
+  const pulled = calls.find((call) => call.includes(" pull ")).split(" pull ")[1].split(" ");
+  for (const variable of ["OFFICE_PREVIEW_URL", "PLANTUML_URL"]) {
+    const service = new URL(compose.services.backend.environment[variable]).hostname;
+    assert.ok(pulled.includes(service), `${service} image is fetched before writers stop`);
+    assert.ok(compose.services.backend.depends_on[service], `${service} starts when the backend starts`);
+  }
+  assert.ok(calls.findIndex((call) => call.includes(" pull ")) < calls.findIndex((call) => call.includes(" stop ")));
+});
+
+test("the PlantUML source renderer is pinned and isolated from public networks and host data", () => {
+  const compose = parse(readFileSync(new URL("../docker-compose.selfhost.yml", import.meta.url), "utf8"));
+  const renderer = compose.services.plantuml;
+  assert.match(renderer.image, /@sha256:[0-9a-f]{64}$/);
+  assert.equal(renderer.environment.PLANTUML_SECURITY_PROFILE, "SANDBOX");
+  assert.equal(renderer.read_only, true);
+  assert.ok(!renderer.ports?.length && !renderer.volumes?.length);
+  assert.ok(renderer.mem_limit && renderer.pids_limit);
+  for (const network of renderer.networks) assert.equal(compose.networks[network].internal, true);
+});

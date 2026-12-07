@@ -11,6 +11,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useDebouncedValue } from "../../common/use-debounced-value";
 import { useT } from "../../i18n";
+import { PlantUMLPreview } from "../../documents/plantuml-preview";
 import { MermaidDiagram } from "../mermaid-diagram";
 import { CodeBlockIframe } from "../code-block-iframe";
 import { useThemeVersion } from "../hooks/use-theme-version";
@@ -92,6 +93,7 @@ function CodeBlockView({ node }: NodeViewProps) {
 
   return (
     <NodeViewWrapper className="code-block-wrapper group/code relative my-3">
+      {language === "plantuml" && <div contentEditable={false}><PlantUMLPreview source={chart} /></div>}
       {isMermaid && debouncedChart.trim() && (
         <div
           contentEditable={false}

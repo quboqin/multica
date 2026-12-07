@@ -81,3 +81,10 @@ export function insertDocumentMermaid(editor: Editor): boolean {
     )
   );
 }
+
+export function insertDocumentPlantUML(editor: Editor): boolean {
+  const node = editor.state.schema.nodes.codeBlock;
+  return !!node && insertDocumentNode(editor, node.create(
+    { language: "plantuml" }, editor.state.schema.text("@startuml\nAlice -> Bob: Hello\n@enduml"),
+  ));
+}

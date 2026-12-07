@@ -2650,6 +2650,11 @@
     "label": "Label",
     "fields": "Fields",
     "methods": "Methods",
-    "insert_mermaid": "Insert Mermaid"
+    "insert_mermaid": "Insert Mermaid",
+    "insert_plantuml": "Insert PlantUML",
+    "render_pending": "Preview pending",
+    "render_failed": "Preview unavailable. Check the source or retry when online; your source is preserved.",
+    "render_retry": "Retry preview",
+    "plantuml": "PlantUML"
   }
 }

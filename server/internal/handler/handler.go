@@ -126,6 +126,7 @@ type Config struct {
 	CloudURL                 string
 	CloudTimeout             time.Duration
 	OfficePreviewURL         string
+	PlantUMLURL              string
 	AttachmentDownloadMode   string
 	AttachmentDownloadURLTTL time.Duration
 	// MaxPreviewSizeBytes bounds text-backed attachment previews independently

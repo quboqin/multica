@@ -2650,6 +2650,11 @@
     "label": "Etiqueta",
     "fields": "Atributos",
     "methods": "Métodos",
-    "insert_mermaid": "Insertar Mermaid"
+    "insert_mermaid": "Insertar Mermaid",
+    "insert_plantuml": "Insertar PlantUML",
+    "render_pending": "Vista previa pendiente",
+    "render_failed": "Vista previa no disponible. Revisa el código o reinténtalo al conectarte; el código se conserva.",
+    "render_retry": "Reintentar vista previa",
+    "plantuml": "PlantUML"
   }
 }

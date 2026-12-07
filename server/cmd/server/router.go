@@ -457,6 +457,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		ServerVersion:                  normalizeServerVersion(version),
 		GitExtraCACerts:                gitca.Load(slog.Default()),
 		OfficePreviewURL:               os.Getenv("OFFICE_PREVIEW_URL"),
+		PlantUMLURL:                    os.Getenv("PLANTUML_URL"),
 	}
 	h := handler.New(queries, pool, hub, bus, emailSvc, store, cfSigner, analyticsClient, signupConfig, daemonHub)
 	invitationRateLimits := handler.DefaultInvitationRateLimits()
@@ -2188,6 +2189,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/api/documents", h.ListDocuments)
 			r.Get("/api/documents/{id}/access", h.GetDocumentAccess)
 			r.Get("/api/documents/{id}/content", h.GetDocumentContent)
+			r.Post("/api/documents/{id}/render/plantuml", h.RenderDocumentPlantUML)
 			r.Post("/api/documents/{id}/content/commit", h.CommitDocumentContent)
 			r.Put("/api/documents/{id}/access", h.UpdateDocumentAccess)
 			r.Get("/api/documents/{id}/versions", h.ListDocumentVersions)

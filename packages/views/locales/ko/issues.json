@@ -2553,6 +2553,11 @@
     "label": "레이블",
     "fields": "속성",
     "methods": "메서드",
-    "insert_mermaid": "Mermaid 삽입"
+    "insert_mermaid": "Mermaid 삽입",
+    "insert_plantuml": "PlantUML 삽입",
+    "render_pending": "미리보기 대기 중",
+    "render_failed": "미리보기를 표시할 수 없습니다. 소스를 확인하거나 연결 후 다시 시도하세요. 소스는 보존됩니다.",
+    "render_retry": "미리보기 다시 시도",
+    "plantuml": "PlantUML"
   }
 }

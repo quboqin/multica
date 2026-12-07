@@ -66,3 +66,8 @@ export interface DocumentCommitInput {
   body: string;
   document_format: number;
 }
+
+export const PlantUMLPreviewSchema = z.object({
+  source_hash: z.string().regex(/^[0-9a-f]{64}$/),
+  png: z.string().min(1).max(12_000_000).regex(/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/),
+});

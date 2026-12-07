@@ -2553,6 +2553,11 @@
     "label": "ラベル",
     "fields": "属性",
     "methods": "メソッド",
-    "insert_mermaid": "Mermaid を挿入"
+    "insert_mermaid": "Mermaid を挿入",
+    "insert_plantuml": "PlantUML を挿入",
+    "render_pending": "プレビュー待機中",
+    "render_failed": "プレビューできません。ソースを確認するか、接続後に再試行してください。ソースは保持されています。",
+    "render_retry": "プレビューを再試行",
+    "plantuml": "PlantUML"
   }
 }

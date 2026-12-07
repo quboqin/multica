@@ -2650,6 +2650,11 @@
     "label": "Libellé",
     "fields": "Attributs",
     "methods": "Méthodes",
-    "insert_mermaid": "Insérer Mermaid"
+    "insert_mermaid": "Insérer Mermaid",
+    "insert_plantuml": "Insérer PlantUML",
+    "render_pending": "Aperçu en attente",
+    "render_failed": "Aperçu indisponible. Vérifiez le code source ou réessayez une fois connecté ; le code est conservé.",
+    "render_retry": "Réessayer l’aperçu",
+    "plantuml": "PlantUML"
   }
 }

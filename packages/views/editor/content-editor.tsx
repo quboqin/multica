@@ -61,7 +61,7 @@ import { createEditorExtensions } from "./extensions";
 import { documentFormat } from "@multica/core/documents/source";
 import { parseDocumentEditorSource } from "./extensions/document-source";
 import { insertDocumentSheet } from "./extensions/document-sheet";
-import { insertDocumentDiagram, insertDocumentMermaid } from "./extensions/document-diagram";
+import { insertDocumentDiagram, insertDocumentMermaid, insertDocumentPlantUML } from "./extensions/document-diagram";
 import { restoreDocumentSelection } from "./utils/document-selection";
 import {
   uploadAndInsertFile,
@@ -274,6 +274,7 @@ interface ContentEditorRef {
   insertDocumentSheet: () => boolean;
   insertDocumentDiagram: (kind: "flowchart" | "uml") => boolean;
   insertDocumentMermaid: () => boolean;
+  insertDocumentPlantUML: () => boolean;
   getMarkdown: () => string;
   clearContent: () => void;
   focus: () => void;
@@ -1044,6 +1045,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       },
       insertDocumentSheet: () => !!editor && !editor.isDestroyed && insertDocumentSheet(editor),
       insertDocumentDiagram: (kind) => !!editor && !editor.isDestroyed && insertDocumentDiagram(editor,kind),
+      insertDocumentPlantUML: () => !!editor && !editor.isDestroyed && insertDocumentPlantUML(editor),
       insertDocumentMermaid: () => !!editor && !editor.isDestroyed && insertDocumentMermaid(editor),
       insertText: (text: string) => {
         if (!editor || editor.isDestroyed) return false;
