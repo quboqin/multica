@@ -70,13 +70,26 @@ func (q *Queries) DeleteTaskTokensByTask(ctx context.Context, taskID pgtype.UUID
 }
 
 const getTaskTokenByHash = `-- name: GetTaskTokenByHash :one
-SELECT id, token_hash, task_id, agent_id, workspace_id, user_id, expires_at, created_at FROM task_token
-WHERE token_hash = $1 AND expires_at > now()
+SELECT tt.id, tt.token_hash, tt.task_id, tt.agent_id, tt.workspace_id, tt.user_id, tt.expires_at, tt.created_at, COALESCE(t.context->>'type' = 'document_translation', false)::boolean AS translation_read_only
+FROM task_token tt LEFT JOIN agent_task_queue t ON t.id = tt.task_id
+WHERE tt.token_hash = $1 AND tt.expires_at > now()
 `
 
-func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (TaskToken, error) {
+type GetTaskTokenByHashRow struct {
+	ID                  pgtype.UUID        `json:"id"`
+	TokenHash           string             `json:"token_hash"`
+	TaskID              pgtype.UUID        `json:"task_id"`
+	AgentID             pgtype.UUID        `json:"agent_id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	UserID              pgtype.UUID        `json:"user_id"`
+	ExpiresAt           pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	TranslationReadOnly bool               `json:"translation_read_only"`
+}
+
+func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (GetTaskTokenByHashRow, error) {
 	row := q.db.QueryRow(ctx, getTaskTokenByHash, tokenHash)
-	var i TaskToken
+	var i GetTaskTokenByHashRow
 	err := row.Scan(
 		&i.ID,
 		&i.TokenHash,
@@ -86,6 +99,7 @@ func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (Tas
 		&i.UserID,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.TranslationReadOnly,
 	)
 	return i, err
 }

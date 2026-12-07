@@ -1,5 +1,19 @@
 import { z } from "zod";
 
+export const DocumentTranslationStartSchema = z.object({
+  task_id: z.string().uuid(),
+  status: z.enum(["queued", "dispatched", "running", "completed", "failed", "cancelled", "deferred", "unknown"]).catch("unknown"),
+});
+export const DocumentTranslationSchema = DocumentTranslationStartSchema.extend({
+  quote: z.string(), target_language: z.string(), output: z.string().catch("").default(""),
+});
+export type DocumentTranslation = z.infer<typeof DocumentTranslationSchema>;
+export type DocumentTranslationStart = z.infer<typeof DocumentTranslationStartSchema>;
+export interface DocumentTranslationInput {
+  agent_id: string; source_version: number; block_id: string;
+  start: number; end: number; quote: string; target_language: string;
+}
+
 const sheetCalculationsSchema = z.record(z.string(), z.object({
   cells: z.record(z.string(), z.object({ display: z.string(), error: z.string().optional() })),
   error: z.string().optional(),

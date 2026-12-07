@@ -514,6 +514,14 @@ SELECT
 FROM enqueue_agent
 RETURNING *;
 
+-- name: InitializeDocumentTranslationTask :one
+-- Called only inside the creation transaction, before task notification.
+UPDATE agent_task_queue SET context = sqlc.arg(context)::jsonb,
+    workflow_step = NULL, max_attempts = 1
+WHERE id = sqlc.arg(id) AND issue_id = sqlc.arg(issue_id)
+    AND status = 'queued' AND context IS NULL
+RETURNING *;
+
 -- name: LinkTaskToIssue :exec
 -- Fenced against workspace teardown: lock_task_owner_rows (migration 284)
 -- locks the owners' workspace rows in the writer's own transaction and returns
@@ -1111,7 +1119,7 @@ RETURNING *;
 -- Reduce to the newest terminal row per session before applying safety filters;
 -- otherwise an older healthy row could revive the same poisoned session.
 -- Exclude explicitly retired sessions even when clean older rows still name them.
--- Triage sessions must never cross into execution or vice versa.
+-- Triage and selection-only translation sessions never resume ordinary execution.
 --
 -- Keep failure-reason and text guards aligned with GetLastChatTaskSession and
 -- resumeUnsafeFailureReason. Text guards protect legacy or unclassified rows.
@@ -1121,13 +1129,13 @@ WITH retired_sessions AS (
     SELECT DISTINCT r.retired_session_id AS session_id
     FROM agent_task_queue r
     WHERE r.agent_id = $1 AND r.issue_id = $2
-      AND COALESCE(r.context->>'type', '') <> 'triage'
+      AND COALESCE(r.context->>'type', '') NOT IN ('triage', 'document_translation')
       AND r.retired_session_id IS NOT NULL
 ), resume_overflow_at AS (
     SELECT MAX(COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at)) AS at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
-      AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND COALESCE(t.context->>'type', '') NOT IN ('triage', 'document_translation')
       AND t.status = 'failed'
       AND (
         COALESCE(t.failure_reason, '') = 'codex_resume_oversized'
@@ -1143,7 +1151,7 @@ WITH retired_sessions AS (
         COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) AS terminal_at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
-      AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND COALESCE(t.context->>'type', '') NOT IN ('triage', 'document_translation')
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
@@ -1217,7 +1225,7 @@ LIMIT 1;
 -- context could not be carried over — about a turn it was never entitled to.
 SELECT COALESCE(session_rollout_missing, FALSE) FROM agent_task_queue
 WHERE agent_id = $1 AND issue_id = $2
-  AND COALESCE(context->>'type', '') <> 'triage'
+  AND COALESCE(context->>'type', '') NOT IN ('triage', 'document_translation')
   AND status IN ('completed', 'failed')
   AND started_at IS NOT NULL
 ORDER BY COALESCE(completed_at, started_at, dispatched_at, created_at) DESC

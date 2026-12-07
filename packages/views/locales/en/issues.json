@@ -2715,5 +2715,18 @@
     "modified": "Modified",
     "moved": "Moved",
     "absent": "Not present in this version"
+  },
+  "document_translation": {
+    "agent": "Agent",
+    "language": "Target language code",
+    "translate": "Translate selection",
+    "cancel": "Cancel translation",
+    "close": "Close translation",
+    "failed": "Translation failed or access changed. Select saved text (up to 4 KB) and retry.",
+    "result": "Translation",
+    "original": "Original",
+    "cancelled": "Cancelled",
+    "pending": "Translating…",
+    "permission": "Only the selection is sent. This run receives read-only access and returns the translation without posting a comment."
   }
 }

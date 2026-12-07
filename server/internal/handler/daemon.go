@@ -2851,7 +2851,7 @@ func rerunSourceMatchesTaskScope(task, source db.AgentTaskQueue) bool {
 	// (agent, issue) lookup. RerunIssue already refuses a triage source, so this
 	// is the second lock on the same door — and the one that still holds for a
 	// row written by an older server mid rolling-deploy.
-	if service.IsTriageTask(source) {
+	if service.IsTriageTask(source) || service.IsDocumentTranslation(source) {
 		return false
 	}
 	if task.IssueID.Valid {
@@ -3206,7 +3206,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// Include workspace ID and repos so the daemon can set up worktrees.
 	// Project context, repo precedence and the tenant/failure rules around both
 	// live in resolveClaimProjectContext, which every claim path shares.
-	if task.IssueID.Valid {
+	if service.IsDocumentTranslation(*task) {
+		input, valid := service.ReadDocumentTranslation(*task)
+		doc, err := h.Queries.GetIssue(r.Context(), task.IssueID)
+		grant, grantErr := h.Queries.GetDocumentRunGrant(r.Context(), db.GetDocumentRunGrantParams{TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: agent.WorkspaceID})
+		if !requestHasClientCapability(r, protocol.DaemonCapabilityDocumentTranslationV1) || !valid || err != nil || doc.WorkspaceID != agent.WorkspaceID || grantErr != nil || grant.SourceKind != "translation" || grant.Permission != "view" || grant.GrantedBy != task.OriginatorUserID || grant.AgentID != task.AgentID || h.documentPermission(r.Context(), h.Queries, doc, uuidToString(task.OriginatorUserID)) == "" || !h.canInvokeAgent(r.Context(), agent, "member", uuidToString(task.OriginatorUserID), uuidToString(task.OriginatorUserID), uuidToString(doc.WorkspaceID)) {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task, "Translation requires current authorization and an updated runtime.", taskfailure.ReasonInvalidTaskIdentity, "translation_unavailable", http.StatusConflict, "translation unavailable")
+		}
+		selection, _ := json.Marshal(map[string]string{"quote": input.Quote, "target_language": input.TargetLanguage})
+		resp.TranslationPrompt = string(selection)
+		resp.WorkspaceID = uuidToString(doc.WorkspaceID)
+		resp.ThreadName = "Document translation"
+	} else if task.IssueID.Valid {
 		issue, issueErr := h.Queries.GetIssue(r.Context(), task.IssueID)
 		if issueErr != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
@@ -6035,7 +6046,8 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if workspaceID != "" {
+	if workspaceID != "" && !service.IsDocumentTranslation(task) {
+		// Translation transcripts are read through current-permission HTTP gates.
 		// CreateTaskMessages orders its result by seq, which is the daemon's
 		// own within-batch ordering — so this publishes in the same order the
 		// per-message loop did. A bare INSERT ... RETURNING has no row-order

@@ -2715,5 +2715,18 @@
     "modified": "Modificado",
     "moved": "Movido",
     "absent": "No existe en esta versión"
+  },
+  "document_translation": {
+    "agent": "Agente",
+    "language": "Código del idioma de destino",
+    "translate": "Traducir selección",
+    "cancel": "Cancelar traducción",
+    "close": "Cerrar traducción",
+    "failed": "La traducción falló o cambió el acceso. Selecciona texto guardado (hasta 4 KB) y vuelve a intentarlo.",
+    "result": "Traducción",
+    "original": "Original",
+    "cancelled": "Cancelada",
+    "pending": "Traduciendo…",
+    "permission": "Solo se envía la selección. Esta ejecución recibe acceso de solo lectura y no publica la traducción como comentario."
   }
 }

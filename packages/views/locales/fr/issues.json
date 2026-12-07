@@ -2715,5 +2715,18 @@
     "modified": "Modifié",
     "moved": "Déplacé",
     "absent": "Absent de cette version"
+  },
+  "document_translation": {
+    "agent": "Agent",
+    "language": "Code de langue cible",
+    "translate": "Traduire la sélection",
+    "cancel": "Annuler la traduction",
+    "close": "Fermer la traduction",
+    "failed": "Échec de la traduction ou accès modifié. Sélectionnez du texte enregistré (4 Ko maximum) et réessayez.",
+    "result": "Traduction",
+    "original": "Original",
+    "cancelled": "Annulée",
+    "pending": "Traduction en cours…",
+    "permission": "Seule la sélection est envoyée. Cette exécution reçoit un accès en lecture seule et ne publie pas la traduction en commentaire."
   }
 }

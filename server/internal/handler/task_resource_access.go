@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -134,6 +135,9 @@ func (h *Handler) effectiveDocumentPermission(ctx context.Context, q *db.Queries
 				(grant.SourceKind == "translation" && !grant.SourceCommentID.Valid && !task.TriggerCommentID.Valid)) {
 			effective = maxPermission(effective, minPermission(grant.Permission, minPermission(inviter, "edit")))
 		}
+	}
+	if service.IsDocumentTranslation(task) {
+		return minPermission(effective, "view")
 	}
 	return effective
 }

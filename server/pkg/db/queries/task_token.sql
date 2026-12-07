@@ -4,8 +4,9 @@ VALUES ($1, $2, $3, $4, $5, $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid(
 RETURNING *;
 
 -- name: GetTaskTokenByHash :one
-SELECT * FROM task_token
-WHERE token_hash = $1 AND expires_at > now();
+SELECT tt.*, COALESCE(t.context->>'type' = 'document_translation', false)::boolean AS translation_read_only
+FROM task_token tt LEFT JOIN agent_task_queue t ON t.id = tt.task_id
+WHERE tt.token_hash = $1 AND tt.expires_at > now();
 
 -- name: DeleteTaskTokensByTask :exec
 DELETE FROM task_token WHERE task_id = $1;

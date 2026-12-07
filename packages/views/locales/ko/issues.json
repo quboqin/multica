@@ -2618,5 +2618,18 @@
     "modified": "수정됨",
     "moved": "이동됨",
     "absent": "이 버전에는 없음"
+  },
+  "document_translation": {
+    "agent": "에이전트",
+    "language": "대상 언어 코드",
+    "translate": "선택 영역 번역",
+    "cancel": "번역 취소",
+    "close": "번역 닫기",
+    "failed": "번역에 실패했거나 권한이 변경되었습니다. 저장된 텍스트(최대 4 KB)를 선택하고 다시 시도하세요.",
+    "result": "번역",
+    "original": "원문",
+    "cancelled": "취소됨",
+    "pending": "번역 중…",
+    "permission": "선택 영역만 전송합니다. 이번 실행에는 읽기 전용 권한이 부여되며 번역은 댓글로 게시되지 않습니다."
   }
 }

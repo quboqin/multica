@@ -2618,5 +2618,18 @@
     "modified": "修改",
     "moved": "移動",
     "absent": "此版本中不存在"
+  },
+  "document_translation": {
+    "agent": "智慧體",
+    "language": "目標語言代碼",
+    "translate": "翻譯選取內容",
+    "cancel": "取消翻譯",
+    "close": "關閉翻譯",
+    "failed": "翻譯失敗或權限已變更。請選取已儲存的文字（最多4 KB）後重試。",
+    "result": "譯文",
+    "original": "原文",
+    "cancelled": "已取消",
+    "pending": "正在翻譯…",
+    "permission": "僅傳送選取內容。本次執行獲得唯讀權限，譯文不會自動發為留言。"
   }
 }

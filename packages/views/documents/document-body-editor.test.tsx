@@ -14,7 +14,7 @@ import { createExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
-const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn() }));
+const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), listAgents: vi.fn().mockResolvedValue([]) }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
 vi.mock("@multica/core/api", () => ({ api }));
 vi.mock("./document-content", () => ({ DocumentContent: ({ content }: { content: string }) => <div aria-label="Saved body">{content}</div> }));

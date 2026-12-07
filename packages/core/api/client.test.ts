@@ -12,6 +12,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("document translation response boundaries", () => {
+  it("rejects malformed task identities and results from a different request", async () => {
+    const taskId = crypto.randomUUID();
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ task_id: "bad", status: "queued" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.createDocumentTranslation("doc", { agent_id: "agent", source_version: 1, block_id: "", start: 0, end: 1, quote: "a", target_language: "zh" }, "ws")).rejects.toThrow("Invalid translation response");
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ task_id: crypto.randomUUID(), status: "completed", quote: "a", target_language: "zh", output: "译文" }), { status: 200 }));
+    await expect(client.getDocumentTranslation("doc", taskId, "ws")).rejects.toThrow("Invalid translation response");
+    await expect(client.cancelDocumentTranslation("doc", taskId, "ws")).rejects.toThrow("Invalid translation cancellation response");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ headers: expect.objectContaining({ "X-Workspace-ID": "ws" }) });
+  });
+});
+
 describe("ApiClient status reorder", () => {
   it("opts into built-in ordering and tolerates malformed responses", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ statuses: "invalid" }), {

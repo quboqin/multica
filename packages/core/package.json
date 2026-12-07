@@ -227,6 +227,7 @@
     "./documents/session": "./documents/use-document-session.ts",
     "./documents/drafts": "./documents/draft-repository.ts",
     "./documents/schema": "./documents/schema.ts",
+    "./documents/translation": "./documents/translation.ts",
     "./collections": "./collections/index.ts",
     "./runtimes/qoder": "./runtimes/qoder.ts"
   },

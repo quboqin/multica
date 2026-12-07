@@ -2618,5 +2618,18 @@
     "modified": "修改",
     "moved": "移动",
     "absent": "此版本中不存在"
+  },
+  "document_translation": {
+    "agent": "智能体",
+    "language": "目标语言代码",
+    "translate": "翻译选区",
+    "cancel": "取消翻译",
+    "close": "关闭翻译",
+    "failed": "翻译失败或权限已变更。请选中已保存的文本（最多4 KB）后重试。",
+    "result": "译文",
+    "original": "原文",
+    "cancelled": "已取消",
+    "pending": "正在翻译…",
+    "permission": "仅发送选区。本次运行获得只读权限，译文不会自动发为评论。"
   }
 }

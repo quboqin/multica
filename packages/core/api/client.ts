@@ -1,4 +1,5 @@
 import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
+import { DocumentTranslationStartSchema, DocumentTranslationSchema, type DocumentTranslationInput, type DocumentTranslationStart, type DocumentTranslation } from "../documents/schema";
 import {
   PlantUMLPreviewSchema, DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema,
   type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions,
@@ -2212,6 +2213,24 @@ export class ApiClient {
       endpoint: "GET /api/documents/:id/content",
     });
     if (!result) throw new Error("Invalid document content response");
+    return result;
+  }
+  async createDocumentTranslation(id: string, input: DocumentTranslationInput, workspaceId: string): Promise<DocumentTranslationStart> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/translations`, { method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input) });
+    const result = parseWithFallback<DocumentTranslationStart | null>(raw, DocumentTranslationStartSchema, null, { endpoint: "POST /api/documents/:id/translations" });
+    if (!result) throw new Error("Invalid translation response");
+    return result;
+  }
+  async getDocumentTranslation(id: string, taskId: string, workspaceId: string, signal?: AbortSignal): Promise<DocumentTranslation> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/translations/${taskId}`, { signal, headers: { "X-Workspace-ID": workspaceId } });
+    const result = parseWithFallback<DocumentTranslation | null>(raw, DocumentTranslationSchema, null, { endpoint: "GET /api/documents/:id/translations/:taskId" });
+    if (!result || result.task_id !== taskId) throw new Error("Invalid translation response");
+    return result;
+  }
+  async cancelDocumentTranslation(id: string, taskId: string, workspaceId: string): Promise<DocumentTranslationStart> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/translations/${taskId}/cancel`, { method: "POST", headers: { "X-Workspace-ID": workspaceId } });
+    const result = parseWithFallback<DocumentTranslationStart | null>(raw, DocumentTranslationStartSchema, null, { endpoint: "POST /api/documents/:id/translations/:taskId/cancel" });
+    if (!result || result.task_id !== taskId) throw new Error("Invalid translation cancellation response");
     return result;
   }
   async commitDocumentContent(id: string, input: DocumentCommitInput, workspaceId: string): Promise<DocumentContent> {
