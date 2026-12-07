@@ -17,6 +17,7 @@ import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn() }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
 vi.mock("@multica/core/api", () => ({ api }));
+vi.mock("./document-content", () => ({ DocumentContent: ({ content }: { content: string }) => <div aria-label="Saved body">{content}</div> }));
 vi.mock("@multica/core/auth", () => {
   const state = auth;
   return { useAuthStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) };
@@ -58,11 +59,11 @@ function DraftObserver() {
   const body = useActiveDocumentDraftBody(scope);
   return <output aria-label="Draft observer">{JSON.stringify({ present, body })}</output>;
 }
-async function mount(issue = original, onUploadFile?: () => Promise<UploadResult | null>, onCopyCreated?: (id: string) => void) {
+async function mount(issue = original, onUploadFile?: () => Promise<UploadResult | null>, onCopyCreated?: (id: string) => void, readOnly = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const ui = (value: Issue) => <QueryClientProvider client={client}><DocumentBodyEditor issue={value} attachmentIds={() => []} onUploadFile={onUploadFile} onCopyCreated={onCopyCreated} /><DraftObserver /></QueryClientProvider>;
+  const ui = (value: Issue, readonly = readOnly) => <QueryClientProvider client={client}><DocumentBodyEditor issue={value} readOnly={readonly} attachmentIds={() => []} onUploadFile={onUploadFile} onCopyCreated={onCopyCreated} /><DraftObserver /></QueryClientProvider>;
   const result = renderWithI18n(ui(issue));
-  await screen.findByLabelText("Body");
+  await screen.findByLabelText(readOnly ? "Saved body" : "Body");
   return { ...result, ui, client };
 }
 
@@ -87,6 +88,48 @@ it.each(["navigate", "typing", "unmount", "account"])("settles a private copy wi
     else if (scenario === "account") expect(repository.list(scope).drafts[0]?.body).toBe("retained draft");
     else expect(repository.list(scope).drafts).toHaveLength(0);
   });
+});
+it("preserves the active draft through a permission downgrade and copies without writing the source", async () => {
+  const navigate = vi.fn();
+  api.copyDocument.mockResolvedValue({ id: "copy", workspace_id: "ws", kind: "doc" });
+  const view = await mount(original, undefined, navigate);
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "local before downgrade" } });
+  view.rerender(view.ui(original, true));
+  await screen.findByLabelText("Saved body");
+  expect(screen.queryByLabelText("Body")).toBeNull();
+  expect(screen.getByLabelText("Saved body")).toHaveTextContent("Original");
+  expect(screen.getByText("local before downgrade")).toBeVisible();
+  await act(async () => { window.dispatchEvent(new Event("online")); window.dispatchEvent(new Event("focus")); });
+  expect(api.commitDocumentContent).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Save private copy" }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith("copy"));
+  expect(api.copyDocument).toHaveBeenCalledWith("doc", expect.objectContaining({ body: "local before downgrade" }), "ws");
+  expect(repository.list(scope).drafts).toHaveLength(0);
+});
+it("recovers a read-only draft and preserves it if current read access is revoked", async () => {
+  repository.save({ scope, id: crypto.randomUUID(), generation: 1, body: "offline draft", base: { body: "Original", version: 4, documentRevision: 1 }, attachmentIds: [], operation: null, updatedAt: Date.now() });
+  api.copyDocument.mockRejectedValue(Object.assign(new Error("not found"), { status: 404 }));
+  await mount(original, undefined, vi.fn(), true);
+  fireEvent.click(screen.getByRole("button", { name: /^Recover local drafts / }));
+  fireEvent.click(screen.getByRole("button", { name: "Save private copy" }));
+  await screen.findByText("Copy failed. Your draft is preserved. Retry the same copy.");
+  expect(api.commitDocumentContent).not.toHaveBeenCalled();
+  expect(repository.list(scope).drafts.every((draft) => draft.body === "offline draft")).toBe(true);
+  expect(screen.getByText("offline draft")).toBeVisible();
+});
+it("does not send a save that finishes reading after edit permission is removed", async () => {
+  const view = await mount();
+  let read!: (value: DocumentContent) => void;
+  api.getDocumentContent.mockImplementationOnce(() => new Promise<DocumentContent>((resolve) => { read = resolve; }));
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "pending read" } });
+  fireEvent.blur(screen.getByLabelText("Body"));
+  await waitFor(() => expect(read).toBeDefined());
+  view.rerender(view.ui(original, true));
+  await act(async () => read(snapshot("Original", 4, 1)));
+  expect(api.commitDocumentContent).not.toHaveBeenCalled();
+  expect(repository.list(scope).drafts[0]?.body).toBe("pending read");
+  view.rerender(view.ui(original, false));
+  expect(await screen.findByLabelText("Body")).toHaveValue("pending read");
 });
 it.each([false, true])("settles an image after unmount against current draft; account switch=%s", async (switchAccount) => {
   const id = "00000000-0000-4000-8000-000000000001";

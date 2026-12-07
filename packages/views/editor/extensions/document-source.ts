@@ -15,6 +15,8 @@ import {
 
 import { readExcalidrawSource, duplicateExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { DocumentExcalidrawNode, documentExcalidrawName } from "./document-excalidraw";
+import { DocumentHeading } from "./document-heading";
+import { markdownHeadings, headingIdFromMarker, headingMarker } from "@multica/core/documents/headings";
 
 const blockName = "documentSourceBlock";
 const headerName = "documentSourceHeader";
@@ -43,6 +45,9 @@ export function parseDocumentEditorSource(source: string, parseMarkdown: (body: 
     const children = sheet ? [sheet] : block.kind.startsWith("multica-")
       ? [{ type: opaqueName, attrs: { raw: block.content } }]
       : parseMarkdown(block.content).content ?? [];
+    const headings = markdownHeadings(block.content);
+    let index = 0;
+    for (const child of children) if (child.type === "heading") child.attrs = { ...child.attrs, headingId: headings[index++]?.id ?? null };
     return { type: blockName, attrs: { id: block.id, raw: block.raw }, content: children.length ? children : [{ type: "paragraph" }] };
   });
   if (!blocks.length) blocks.push({ type: blockName, attrs: { id: crypto.randomUUID() }, content: [{ type: "paragraph" }] });
@@ -225,6 +230,14 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
             } else seen.add(id.toLowerCase());
           });
           if (!hasHeader) tr.insert(0, oldHeader ?? state.schema.nodes[headerName]!.create());
+          const headingIds = new Set<string>();
+          tr.doc.descendants((node, pos) => {
+            if (node.type.name !== "heading" || tr.doc.resolve(pos).parent.type.name !== blockName) return;
+            let id = typeof node.attrs.headingId === "string" ? headingIdFromMarker(headingMarker(node.attrs.headingId)) : undefined;
+            if (!id || headingIds.has(id)) id = crypto.randomUUID();
+            if (id !== node.attrs.headingId) tr.setNodeMarkup(pos, undefined, { ...node.attrs, headingId: id });
+            headingIds.add(id);
+          });
           return tr.docChanged ? tr : null;
         },
       })];
@@ -241,5 +254,5 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
     renderHTML: ({ node }) => ["pre", { "data-type": name, contenteditable: "false", class: "overflow-auto whitespace-pre-wrap" }, ["code", {}, node.attrs.raw]],
     renderMarkdown: (node: JSONContent) => node.attrs?.raw ?? "",
   });
-  return [root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode, DocumentDiagramNode, DocumentExcalidrawNode];
+  return [DocumentHeading, root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode, DocumentDiagramNode, DocumentExcalidrawNode];
 }

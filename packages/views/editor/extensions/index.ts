@@ -213,7 +213,7 @@ export function createEditorExtensions(
       // parseHTML, so it also decides whether a pasted `<h4>` survives as a
       // heading. This is about rendering headings the content already has; the
       // bubble menu still offers only H1–H3 as authoring choices.
-      heading: { levels: [1, 2, 3, 4, 5, 6] },
+      heading: options.documentMode ? false : { levels: [1, 2, 3, 4, 5, 6] },
       link: false,
       codeBlock: false,
       // Underline has no Markdown representation. Tiptap's extension serializes

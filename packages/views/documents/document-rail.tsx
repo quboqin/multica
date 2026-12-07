@@ -152,7 +152,7 @@ function Outline({ body }: { body: string }) {
     <nav aria-label={t(($) => $.cortex_docs.tab_outline)}>
       <ul className="border-l">
         {headings.map((heading, index) => (
-          <li key={`${index}:${heading.text}`}>
+          <li key={heading.id ?? `${index}:${heading.text}`}>
             <button
               type="button"
               className="-ml-px block w-full truncate border-l-2 border-transparent py-1 pr-1 text-left text-label text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"

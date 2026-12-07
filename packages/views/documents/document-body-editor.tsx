@@ -11,6 +11,8 @@ import { appendExcalidrawImage, documentSceneAttachmentIds } from "@multica/core
 import { DocumentAnchorPicker } from "./document-anchor-picker";
 import { DocumentReplaceAction } from "./document-replace-action";
 import { DocumentCopyAction } from "./document-copy-action";
+import { DocumentContent } from "./document-content";
+import { documentHeadings, ensureDocumentHeadingIds } from "@multica/core/documents/headings";
 import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
@@ -25,10 +27,11 @@ function downloadSource(body: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, ...editorProps }: {
+export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOnly = false, ...editorProps }: {
   issue: Issue;
   attachmentIds: (markdown: string) => string[];
   onCopyCreated?: (id: string) => void;
+  readOnly?: boolean;
 } & Omit<ComponentProps<typeof ContentEditor>, "value" | "defaultValue" | "onUpdate" | "ref">) {
   const { t } = useT("issues");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
@@ -41,7 +44,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, ...edi
     // Identical acknowledged bytes do not trigger the editor's adoption effect.
     // The next edit still needs the new baseline after this draft is cleared.
     adopted.current = { body: saved.body, version: saved.version, documentRevision: saved.document_revision };
-  });
+  }, !readOnly);
   const readRecoveries = useCallback(() => {
     try { return session.repository.list(session.scope); }
     catch { return { drafts: [], unreadable: 1 }; }
@@ -60,6 +63,10 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, ...edi
     try { const format = parseDocumentSource(body).format; return { editable: [0, 1].includes(format), format }; }
     catch { return { editable: false }; }
   }, [body]);
+  const needsHeadingIds = useMemo(() => {
+    try { return documentHeadings(body).some((heading) => !heading.id); }
+    catch { return false; }
+  }, [body]);
   if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
   const baseline = { body: remote.body, version: remote.version, documentRevision: remote.document_revision };
   const referencedAttachments = (body: string) => [...new Set([...attachmentIds(body), ...documentSceneAttachmentIds(body)])];
@@ -77,6 +84,31 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, ...edi
   } : null;
   const pending = status === "saving";
   const recoveryChoices = recoveries.drafts.filter((item) => item.id !== draft?.id);
+  const recoveryPanel = <>
+    {!draft && recoveryChoices.length > 0 && <section className="mb-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
+      <p className="text-label">{t(($) => $.document_editing.recover_drafts)}</p>
+      {recoveryChoices.map((item) => <div key={item.id} className="flex items-center gap-2">
+        <Button variant="outline" size="sm" aria-label={t(($) => $.document_editing.recover_drafts) + " " + new Date(item.updatedAt).toLocaleString()} onClick={() => { session.recover(item); setRecoveries(readRecoveries()); }}>
+          {new Date(item.updatedAt).toLocaleString()}
+        </Button>
+        <span className="min-w-0 flex-1 truncate text-caption">{item.body.slice(0, 120)}</span>
+        <Button variant="ghost" size="sm" onClick={() => downloadSource(item.body)}>{t(($) => $.document_editing.download_source)}</Button>
+        <Button variant="ghost" size="sm" onClick={() => { session.repository.remove(session.scope, item.id); setRecoveries(readRecoveries()); }}>{t(($) => $.document_editing.discard_local)}</Button>
+      </div>)}
+    </section>}
+    {recoveries.unreadable > 0 && <p role="alert">{t(($) => $.document_editing.recovery_unreadable)}</p>}
+  </>;
+  if (readOnly) return <div>
+    <DocumentContent content={remote.body} documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} />
+    {recoveryPanel}
+    {draft && <section className="mt-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
+      <p>{t(($) => $.document_editing.read_only_draft)}</p>
+      <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{draft.body}</pre>
+      {status === "unsafe-local" && <p role="alert">{t(($) => $.document_editing.unsafe_local)}</p>}
+      <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>
+    </section>}
+    <DocumentCopyAction key={session.id} available={!!draft && !query.isError} pending={copying} retrying={!!draft?.copyOperation} copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
+  </div>;
 
   return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body}}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} version={remote.version} save={async () => {
       editorRef.current?.flushPendingUpdate();
@@ -93,19 +125,9 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, ...edi
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentMermaid()}>{t(($)=>$.native_diagram.insert_mermaid)}</Button>
     </div>}
     {source.format === 0 && <Button size="sm" variant="outline" onClick={() => { edit(documentSourceHeader + "\n\n" + documentBlock(crypto.randomUUID(), body)); void session.flush(); }}>{t(($) => $.document_anchor.enable)}</Button>}
+    {source.editable && needsHeadingIds && <Button size="sm" variant="outline" onClick={() => { editorRef.current?.flushPendingUpdate(); edit(ensureDocumentHeadingIds(session.store.getState().draft?.body ?? body)); void session.flush(); }}>{t(($) => $.document_editing.enable_heading_ids)}</Button>}
     {source.format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
-    {!draft && recoveryChoices.length > 0 && <section className="mb-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
-      <p className="text-label">{t(($) => $.document_editing.recover_drafts)}</p>
-      {recoveryChoices.map((item) => <div key={item.id} className="flex items-center gap-2">
-        <Button variant="outline" size="sm" aria-label={t(($) => $.document_editing.recover_drafts) + " " + new Date(item.updatedAt).toLocaleString()} onClick={() => { session.recover(item); setRecoveries(readRecoveries()); }}>
-          {new Date(item.updatedAt).toLocaleString()}
-        </Button>
-        <span className="min-w-0 flex-1 truncate text-caption">{item.body.slice(0, 120)}</span>
-        <Button variant="ghost" size="sm" onClick={() => downloadSource(item.body)}>{t(($) => $.document_editing.download_source)}</Button>
-        <Button variant="ghost" size="sm" onClick={() => { session.repository.remove(session.scope, item.id); setRecoveries(readRecoveries()); }}>{t(($) => $.document_editing.discard_local)}</Button>
-      </div>)}
-    </section>}
-    {recoveries.unreadable > 0 && <p role="alert">{t(($) => $.document_editing.recovery_unreadable)}</p>}
+    {recoveryPanel}
     {source.editable ? <ContentEditor
       {...editorProps}
       ref={editorRef}

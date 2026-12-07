@@ -14,6 +14,8 @@
     "not_visible": "Ouvrez le contenu du document pour retrouver cette cible."
   },
   "document_editing": {
+    "enable_heading_ids": "Activer les liens de section stables",
+    "read_only_draft": "Ce document est en lecture seule. Votre brouillon local est conservé ; vous pouvez le télécharger ou enregistrer une copie privée.",
     "discard_local": "Supprimer ce brouillon local",
     "recover_drafts": "Récupérer les brouillons locaux",
     "download_source": "Télécharger la source",

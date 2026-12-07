@@ -40,8 +40,10 @@ export function useActiveDocumentDraftBody(scope: DraftScope) {
   return useDocumentDraftIndex((state) => Object.values(state.active).reverse().find((draft) => draft.scope === key)?.body);
 }
 
-export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: (content: DocumentContent) => void) {
+export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: (content: DocumentContent) => void, canEdit = true) {
   const queryClient = useQueryClient();
+  const canEditRef = useRef(canEdit);
+  canEditRef.current = canEdit;
   const onAcknowledgeRef = useRef(onAcknowledge);
   onAcknowledgeRef.current = onAcknowledge;
   const { actorId, workspaceId, documentId } = scope;
@@ -72,6 +74,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
       },
       commit: (input) => {
         requireActor();
+        if (!canEditRef.current) throw new Error("Document is read-only. Your draft is preserved.");
         return api.commitDocumentContent(documentId, input, workspaceId);
       },
       copy: async (input) => {
@@ -104,7 +107,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
     void queryClient.invalidateQueries({ queryKey: documentContentKey(workspaceId, documentId) });
   }, [workspaceId, documentId, documentRevision, queryClient]);
   useEffect(() => {
-    const reconnect = () => { void session.flush(); };
+    const reconnect = () => { if (canEditRef.current) void session.flush(); };
     window.addEventListener("online", reconnect);
     window.addEventListener("focus", reconnect);
     return () => { window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };

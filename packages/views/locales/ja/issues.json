@@ -14,6 +14,8 @@
     "not_visible": "文書の本文を開いてください。"
   },
   "document_editing": {
+    "enable_heading_ids": "固定セクションリンクを有効化",
+    "read_only_draft": "このドキュメントは読み取り専用です。ローカルの下書きは保持され、ダウンロードまたは非公開コピーとして保存できます。",
     "discard_local": "この端末の下書きを破棄",
     "recover_drafts": "ローカルの下書きを復元",
     "download_source": "ソースをダウンロード",

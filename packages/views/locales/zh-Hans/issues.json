@@ -14,6 +14,8 @@
     "not_visible": "请打开文档正文后定位。"
   },
   "document_editing": {
+    "enable_heading_ids": "启用稳定章节链接",
+    "read_only_draft": "本文档为只读。本地草稿已保留，可下载或另存私有副本。",
     "discard_local": "丢弃此本地草稿",
     "recover_drafts": "恢复本地草稿",
     "download_source": "下载源码",

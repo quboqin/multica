@@ -14,6 +14,8 @@
     "not_visible": "Abre el contenido del documento para localizarlo."
   },
   "document_editing": {
+    "enable_heading_ids": "Activar enlaces estables de sección",
+    "read_only_draft": "Este documento es de solo lectura. Tu borrador local se conserva; puedes descargarlo o guardar una copia privada.",
     "discard_local": "Descartar este borrador local",
     "recover_drafts": "Recuperar borradores locales",
     "download_source": "Descargar código fuente",

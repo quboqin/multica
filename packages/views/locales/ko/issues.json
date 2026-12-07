@@ -14,6 +14,8 @@
     "not_visible": "문서 본문을 열어 대상을 찾으세요."
   },
   "document_editing": {
+    "enable_heading_ids": "고정 섹션 링크 활성화",
+    "read_only_draft": "이 문서는 읽기 전용입니다. 로컬 초안은 유지되며 다운로드하거나 비공개 사본으로 저장할 수 있습니다.",
     "discard_local": "이 로컬 초안 삭제",
     "recover_drafts": "로컬 초안 복구",
     "download_source": "원본 소스 다운로드",

@@ -217,6 +217,7 @@
     "./documents/anchor-draft": "./documents/anchor-draft.ts",
     "./documents/anchors": "./documents/anchors.ts",
     "./documents/source": "./documents/source.ts",
+    "./documents/headings": "./documents/headings.ts",
     "./documents/diff": "./documents/diff.ts",
     "./documents/sheet": "./documents/sheet.ts",
     "./documents/diagram": "./documents/diagram.ts",

@@ -14,6 +14,8 @@
     "not_visible": "Open the document content to locate this target."
   },
   "document_editing": {
+    "enable_heading_ids": "Enable stable section links",
+    "read_only_draft": "This document is read-only. Your local draft is preserved; you can download it or save a private copy.",
     "discard_local": "Discard this local draft",
     "recover_drafts": "Recover local drafts",
     "download_source": "Download source",

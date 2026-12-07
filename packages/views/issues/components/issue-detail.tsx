@@ -52,7 +52,6 @@ import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { documentAccessOptions } from "@multica/core/documents";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import { DocumentBodyEditor } from "../../documents/document-body-editor";
-import { DocumentContent } from "../../documents/document-content";
 import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
 import {
   WAKEUP_ACTIVITY_ACTIONS,
@@ -4000,8 +3999,8 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
           >
             {descriptionAnnotations.popup}
             <div data-document-owner={issue.kind === "doc" ? issue.id : undefined} data-comment-content={descriptionSourceId} data-document-body={isDocumentVariant ? "" : undefined}>
-              {documentReadOnly ? <DocumentContent content={issue.description ?? ""} documentId={issue.id} workspaceId={issue.workspace_id} attachments={issueAttachments}/> : issue.kind === "doc" ? <DocumentBodyEditor
-                key={id} issue={issue}
+              {issue.kind === "doc" ? <DocumentBodyEditor
+                key={id} issue={issue} readOnly={documentReadOnly}
                 onCopyCreated={(copyID) => navigation.push(paths.documentDetail(copyID))}
                 attachmentIds={(markdown)=>descPendingAttachmentsRef.current.filter(a=>contentReferencesAttachment(markdown,a)).map(a=>a.id)}
                 onUploadFile={handleDescriptionUpload} debounceMs={1500} flushPendingOnUnmount

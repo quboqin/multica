@@ -10,6 +10,7 @@ import { insertDocumentDiagram, insertDocumentMermaid, documentDiagramName } fro
 import { addDiagramNode, readDiagram } from "@multica/core/documents/diagram";
 import { insertDocumentExcalidraw, documentExcalidrawName } from "./document-excalidraw";
 import { readExcalidrawSource, updateExcalidrawSource } from "@multica/core/documents/excalidraw";
+import { documentHeadings, ensureDocumentHeadingIds } from "@multica/core/documents/headings";
 
 const a = "019abcde-1111-7111-8111-111111111111";
 const b = "019abcde-2222-7111-8111-111111111111";
@@ -17,13 +18,37 @@ const prefix = documentSourceHeader + "\n\n";
 const editors: Editor[] = [];
 function editorFor(source: string) {
   const editor = new Editor({
-    extensions: [StarterKit.configure({ document: false, trailingNode: false }), ...createDocumentSourceExtensions(), Markdown],
+    extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Markdown],
   });
   editor.commands.setContent(parseDocumentEditorSource(source, (body) => editor.markdown!.parse(body)), { emitUpdate: false });
   editors.push(editor);
   return editor;
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); });
+
+it("keeps heading identities through rename and reopen, and renews pasted identities", () => {
+  const source = ensureDocumentHeadingIds("# Chapter\n\n## Same\n\n## Same");
+  const editor = editorFor(source);
+  expect(editor.getMarkdown()).toBe(source);
+  const headings = documentHeadings(source);
+  const target = editor.view.dom.querySelector(`[data-document-heading-id="${headings[1]!.id}"]`)!;
+  expect(target.textContent).toBe("Same");
+  let position = 0;
+  editor.state.doc.descendants((node, pos) => { if (node.attrs.headingId === headings[1]!.id) position = pos; });
+  editor.commands.insertContentAt({ from: position + 1, to: position + 5 }, "Renamed");
+  expect(documentHeadings(editor.getMarkdown())[1]).toMatchObject({ id: headings[1]!.id, text: "Renamed" });
+  const moved = editor.state.doc.nodeAt(position)!;
+  const move = editor.state.tr.delete(position, position + moved.nodeSize);
+  move.insert(move.doc.content.size - 1, moved);
+  editor.view.dispatch(move);
+  expect(documentHeadings(editor.getMarkdown()).map((heading) => heading.id)).toEqual([headings[0]!.id, headings[2]!.id, headings[1]!.id]);
+  const block = editor.state.doc.lastChild!;
+  editor.commands.insertContentAt(editor.state.doc.content.size, block.toJSON());
+  const pasted = documentHeadings(editor.getMarkdown());
+  expect(pasted).toHaveLength(6);
+  expect(new Set(pasted.map((heading) => heading.id)).size).toBe(6);
+  expect(editorFor(editor.getMarkdown()).getMarkdown()).toBe(editor.getMarkdown());
+});
 
 it("reopens and copies a whiteboard with fresh scene and element IDs", () => {
   const editor = editorFor("Existing text");

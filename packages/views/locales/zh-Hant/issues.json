@@ -14,6 +14,8 @@
     "not_visible": "請開啟文件內文後定位。"
   },
   "document_editing": {
+    "enable_heading_ids": "啟用穩定章節連結",
+    "read_only_draft": "此文件為唯讀。本機草稿已保留，可下載或另存私人副本。",
     "discard_local": "捨棄此本機草稿",
     "recover_drafts": "恢復本機草稿",
     "download_source": "下載原始碼",

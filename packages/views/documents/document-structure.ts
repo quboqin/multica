@@ -1,4 +1,6 @@
 import type { Issue } from "@multica/core/types";
+import { documentHeadings } from "@multica/core/documents/headings";
+import { documentFormat } from "@multica/core/documents/source";
 
 export type DocumentLifecycle = "draft" | "reviewing" | "published";
 
@@ -20,7 +22,8 @@ export function documentLifecycle(
 }
 
 export interface OutlineHeading {
-  level: 1 | 2 | 3;
+  level: 1 | 2 | 3 | 4 | 5 | 6;
+  id?: string;
   text: string;
   /** Occurrence of this exact text among earlier headings, for DOM lookup. */
   occurrence: number;
@@ -37,8 +40,12 @@ export function plainInline(text: string): string {
     .trim();
 }
 
-/** H1–H3 headings of a Markdown body, skipping fenced code and embeds. */
+/** Stable source headings, or the legacy H1–H3 outline for plain Markdown. */
 export function parseOutline(markdown: string): OutlineHeading[] {
+  if (documentFormat(markdown) !== 0) {
+    try { return documentHeadings(markdown).map(({ id, level, text, occurrence }) => ({ id, level, text, occurrence })); }
+    catch { return []; }
+  }
   const headings: OutlineHeading[] = [];
   const seen = new Map<string, number>();
   let fence: string | null = null;
@@ -114,12 +121,18 @@ export function incomingReferences(
 /** Scroll the rendered editor to the heading an outline entry points at. */
 export function scrollToHeading(
   root: ParentNode,
-  heading: Pick<OutlineHeading, "text" | "occurrence">,
+  heading: Pick<OutlineHeading, "text" | "occurrence" | "id">,
 ): boolean {
-  const matches = [...root.querySelectorAll("h1, h2, h3")].filter(
+  if (heading.id) {
+    const targets = [...root.querySelectorAll<HTMLElement>("[data-document-heading-id]")].filter((node) => node.dataset.documentHeadingId === heading.id);
+    if (targets.length !== 1) return false;
+    targets[0]!.scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+  }
+  const matches = [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter(
     (element) => element.textContent?.trim() === heading.text,
   );
-  const target = matches[heading.occurrence] ?? matches[0];
+  const target = matches[heading.occurrence];
   if (!target) return false;
   target.scrollIntoView({ behavior: "smooth", block: "start" });
   return true;

@@ -33,6 +33,7 @@ import ReactMarkdown, {
 } from "react-markdown";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import rehypeKatex from "rehype-katex";
+import { remarkDocumentHeadings } from "./remark-document-headings";
 import remarkBreaks from "remark-breaks";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
@@ -520,6 +521,7 @@ const COMPONENTS: Partial<Components> = {
 // react-markdown's own option types, so a bad plugin tuple fails here instead of
 // being silenced.
 const REMARK_PLUGINS = [
+  remarkDocumentHeadings,
   [remarkMath, { singleDollarTextMath: false }],
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],
