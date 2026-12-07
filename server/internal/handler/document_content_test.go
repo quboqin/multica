@@ -1,0 +1,152 @@
+package handler
+
+import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+)
+
+func readContent(t *testing.T, id string) documentContentResponse {
+	t.Helper()
+	var out documentContentResponse
+	testutil.Call(t, testHandler.GetDocumentContent, withURLParam(newRequest("GET", "/api/documents/"+id+"/content", nil), "id", id)).Want(200).JSON(&out)
+	return out
+}
+
+func commitContent(t *testing.T, id string, input documentCommitInput, status int) documentContentResponse {
+	t.Helper()
+	response := testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequest("POST", "/api/documents/"+id+"/content/commit", input), "id", id)).Want(status)
+	var out documentContentResponse
+	if status == 200 {
+		response.JSON(&out)
+	}
+	return out
+}
+
+func contentInput(base documentContentResponse, body string) documentCommitInput {
+	return documentCommitInput{MutationID: uuidToString(dbid.NewV7()), BaseVersion: base.Version, ExpectedDocumentRevision: base.DocumentRevision, Body: body, DocumentFormat: documentcontent.Format(body)}
+}
+
+func TestDocumentContentReceiptsAndLegacyProtection(t *testing.T) {
+	doc := createTestDocument(t, "")
+	body := documentcontent.Header + "\n\n<!-- multica:block " + uuidToString(dbid.NewV7()) + " -->\n# Preserved\n"
+	input := contentInput(readContent(t, doc.ID), body)
+	first := commitContent(t, doc.ID, input, 200)
+	if first.Body != body || first.DocumentFormat != 1 || first.DocumentRevision != 2 || first.Version != 2 || first.SourceHash != documentcontent.Hash(body) {
+		t.Fatalf("bad snapshot: %+v", first)
+	}
+	next := commitContent(t, doc.ID, contentInput(first, strings.Replace(body, "Preserved", "Next", 1)), 200)
+	replay := commitContent(t, doc.ID, input, 200)
+	if replay.Body != first.Body || replay.Version != first.Version || replay.DocumentRevision != first.DocumentRevision || replay.Merged != first.Merged {
+		t.Fatal("receipt did not return original confirmation")
+	}
+	input.Body = strings.Replace(body, "Preserved", "Different", 1)
+	commitContent(t, doc.ID, input, 409)
+	if current := readContent(t, doc.ID); current.Version != next.Version || current.Body != next.Body {
+		t.Fatal("replay changed current source")
+	}
+	testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest("PUT", "/api/issues/"+doc.ID, map[string]any{"description": "lossy old client", "expected_document_revision": next.DocumentRevision}), "id", doc.ID)).Want(412)
+	tx, err := testPool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	q := testHandler.Queries.WithTx(tx)
+	if err := q.AuthorizeDocumentWrite(context.Background(), fmt.Sprintf("%s:%d", doc.ID, next.DocumentRevision)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(context.Background(), "UPDATE issue SET description='old backend loss' WHERE id=$1", doc.ID); err == nil {
+		t.Fatal("database accepted an old format-unaware writer")
+	}
+	_ = tx.Rollback(context.Background())
+	if readContent(t, doc.ID).Body != next.Body {
+		t.Fatal("legacy write damaged source")
+	}
+	// A source-aware restore can deliberately return to a plain historical
+	// snapshot and later restore the complete structured source again.
+	for _, step := range []struct {
+		version    int64
+		capability bool
+		status     int
+	}{{1, false, 412}, {1, true, 200}, {2, false, 412}, {2, true, 200}} {
+		issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(doc.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := map[string]any{"expected_revision": issue.Revision}
+		if step.capability {
+			input["document_format"] = 1
+		}
+		testutil.Call(t, testHandler.RestoreDocumentVersion, withURLParams(newRequest("POST", "/api/documents/"+doc.ID+"/versions/restore", input), "id", doc.ID, "version", fmt.Sprint(step.version))).Want(step.status)
+	}
+	if readContent(t, doc.ID).Body != body {
+		t.Fatal("restore lost structured source")
+	}
+}
+
+func TestDocumentContentConcurrentCommitsMergeAndConflict(t *testing.T) {
+	doc := createTestDocument(t, "")
+	block := func(id, body string) string { return "<!-- multica:block " + id + " -->\n" + body + "\n\n" }
+	a, b := uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7())
+	body := documentcontent.Header + "\n\n" + block(a, "alpha") + block(b, "beta")
+	base := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
+	inputs := []documentCommitInput{
+		contentInput(base, strings.Replace(body, "alpha", "ALPHA", 1)),
+		contentInput(base, strings.Replace(body, "beta", "BETA", 1)),
+	}
+	responses := make([]*httptest.ResponseRecorder, 2)
+	var group sync.WaitGroup
+	for i, input := range inputs {
+		group.Add(1)
+		go func(i int, input documentCommitInput) {
+			defer group.Done()
+			responses[i] = httptest.NewRecorder()
+			testHandler.CommitDocumentContent(responses[i], withURLParam(newRequest("POST", "/api/documents/"+doc.ID+"/content/commit", input), "id", doc.ID))
+		}(i, input)
+	}
+	group.Wait()
+	for _, response := range responses {
+		if response.Code != 200 {
+			t.Fatalf("concurrent save: %d %s", response.Code, response.Body.String())
+		}
+	}
+	current := readContent(t, doc.ID)
+	if !strings.Contains(current.Body, "ALPHA") || !strings.Contains(current.Body, "BETA") || current.Version != 4 {
+		t.Fatalf("did not converge: %+v", current)
+	}
+	winner := commitContent(t, doc.ID, contentInput(current, strings.Replace(current.Body, "ALPHA", "winner", 1)), 200)
+	loser := contentInput(current, strings.Replace(current.Body, "ALPHA", "private-draft-must-not-echo", 1))
+	response := testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequest("POST", "/api/documents/"+doc.ID+"/content/commit", loser), "id", doc.ID)).Want(409)
+	for _, secret := range []string{loser.Body, winner.Body, "private-draft-must-not-echo"} {
+		if strings.Contains(response.Body.String(), secret) {
+			t.Fatal("conflict echoed source instead of references")
+		}
+	}
+	if readContent(t, doc.ID).Body != winner.Body {
+		t.Fatal("conflicting save overwrote winner")
+	}
+}
+
+func TestDocumentContentChecksCurrentAudienceAndSource(t *testing.T) {
+	doc := createTestDocument(t, "")
+	outsider := newWorkspaceMember(t, "outsider")
+	testutil.Call(t, testHandler.GetDocumentContent, withURLParam(newRequestAs(outsider, "GET", "/api/documents/"+doc.ID+"/content", nil), "id", doc.ID)).Want(404)
+	base := readContent(t, doc.ID)
+	bad := contentInput(base, documentcontent.Header+"\n\nmissing stable marker")
+	commitContent(t, doc.ID, bad, 422)
+	bad = contentInput(base, "<!-- multica-document:27 -->\nfuture")
+	commitContent(t, doc.ID, bad, 412)
+	if current := readContent(t, doc.ID); current.Body != base.Body || current.Version != base.Version {
+		t.Fatal("invalid save modified document")
+	}
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": outsider, "role": "view"}}, 1, 200)
+	testutil.Call(t, testHandler.GetDocumentContent, withURLParam(newRequestAs(outsider, "GET", "/api/documents/"+doc.ID+"/content", nil), "id", doc.ID)).Want(200)
+	testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequestAs(outsider, "POST", "/api/documents/"+doc.ID+"/content/commit", contentInput(base, "forbidden")), "id", doc.ID)).Want(403)
+}

@@ -214,6 +214,7 @@
     "./skills/stores": "./skills/stores/index.ts",
     "./autopilots/stores": "./autopilots/stores/index.ts",
     "./documents": "./documents/index.ts",
+    "./documents/source": "./documents/source.ts",
     "./collections": "./collections/index.ts",
     "./runtimes/qoder": "./runtimes/qoder.ts"
   },

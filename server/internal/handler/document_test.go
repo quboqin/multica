@@ -43,6 +43,7 @@ func createTestDocument(t *testing.T, parent string) IssueResponse {
 	dbfx.Cleanup(t, "DELETE FROM document_collaborator WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_version WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_run_grant WHERE issue_id=$1", doc.ID)
+	dbfx.Cleanup(t, "DELETE FROM document_operation WHERE issue_id=$1", doc.ID)
 	if doc.Kind != "doc" || doc.DocumentRevision != 1 || doc.Status != "draft" {
 		t.Fatalf("document defaults: %+v", doc)
 	}

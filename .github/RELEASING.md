@@ -312,6 +312,16 @@ access; do not restore the old authorization lookup. The down migration removes
 the grant intents and task grants, so no old comment can revive permission.
 Retain the database backup for audit; rollback does not restore temporary grants.
 
+Structured document source is protected by the database write guard as well as
+the content commit endpoint. Apply this guard before enabling structured editing.
+Older clients can read these documents, but their legacy body writes return 412;
+they must not strip the format header or block markers to retry. Version restore
+also requires an explicit format capability when either snapshot is structured.
+Keep the guard and saved source when rolling back the application. Its down
+migration is only safe before structured source has been written, or after an
+explicit, backed-up data conversion; dropping the guard alone allows old writers
+to discard data they cannot represent.
+
 ## Collection database compatibility (v0.8.0)
 
 Upgrading from v0.7.7 applies migrations 590–592. The upgrade adds a nullable

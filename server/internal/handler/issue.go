@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
@@ -3391,6 +3392,11 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Kind == "doc" && req.Description != nil && documentcontent.Format(*req.Description) != 0 {
+		writeErrorCode(w, 412, "document_format_required", "create the document, then save its source through the content commit endpoint")
+		return
+	}
+
 	if req.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
@@ -3992,6 +3998,10 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 
 	if current.Kind == "doc" && params.Description.Valid {
+		if params.Description.String != current.Description.String &&
+			(documentcontent.Format(params.Description.String) != 0 || documentcontent.Format(current.Description.String) != 0) {
+			return db.Issue{}, current, false, errDocumentFormatRequired
+		}
 		if documentRevision == nil || *documentRevision != current.DocumentRevision {
 			return db.Issue{}, current, false, errDocumentConflict
 		}
@@ -4391,6 +4401,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errDocumentAccessRevoked) {
 			writeError(w, 403, err.Error())
+			return
+		}
+		if errors.Is(err, errDocumentFormatRequired) {
+			writeErrorCode(w, 412, "document_format_required", err.Error())
 			return
 		}
 		if errors.Is(err, errDocumentConflict) {
@@ -4863,6 +4877,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 			return issueDeleteResult{}, err
 		}
 		if err := qtx.DeleteDocumentRunGrants(ctx, db.DeleteDocumentRunGrantsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
+			return issueDeleteResult{}, err
+		}
+		if err := qtx.DeleteDocumentOperations(ctx, db.DeleteDocumentOperationsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
 			return issueDeleteResult{}, err
 		}
 		if err := qtx.DeleteDocumentAccess(ctx, db.DeleteDocumentAccessParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {

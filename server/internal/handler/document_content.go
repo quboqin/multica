@@ -1,0 +1,223 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+var errDocumentFormatRequired = errors.New("document source requires the content commit endpoint")
+
+type documentContentResponse struct {
+	Title                   string `json:"title"`
+	Body                    string `json:"body"`
+	DocumentRevision        int64  `json:"document_revision"`
+	Version                 int64  `json:"version"`
+	SourceHash              string `json:"source_hash"`
+	DocumentFormat          int    `json:"document_format"`
+	SupportedFormatVersions []int  `json:"supported_format_versions"`
+	Merged                  bool   `json:"merged"`
+}
+
+func contentResponse(title, body string, revision, version int64, merged bool) documentContentResponse {
+	return documentContentResponse{Title: title, Body: body, DocumentRevision: revision, Version: version,
+		SourceHash: documentcontent.Hash(body), DocumentFormat: documentcontent.Format(body), SupportedFormatVersions: []int{0, 1}, Merged: merged}
+}
+
+func (h *Handler) GetDocumentContent(w http.ResponseWriter, r *http.Request) {
+	doc, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	if doc.Kind != "doc" {
+		writeError(w, 400, "not a document")
+		return
+	}
+	snapshot, err := h.Queries.GetDocumentContent(r.Context(), db.GetDocumentContentParams{WorkspaceID: doc.WorkspaceID, ID: doc.ID})
+	if err != nil {
+		writeError(w, 500, "failed to read document content")
+		return
+	}
+	writeJSON(w, 200, contentResponse(snapshot.Title, snapshot.Body, snapshot.DocumentRevision, snapshot.Version, false))
+}
+
+type documentCommitInput struct {
+	MutationID               string `json:"mutation_id"`
+	BaseVersion              int64  `json:"base_version"`
+	ExpectedDocumentRevision int64  `json:"expected_document_revision"`
+	Body                     string `json:"body"`
+	DocumentFormat           int    `json:"document_format"`
+}
+
+func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) {
+	doc, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	if doc.Kind != "doc" {
+		writeError(w, 400, "not a document")
+		return
+	}
+	var input documentCommitInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, documentcontent.MaxSourceBytes*6+4096)).Decode(&input); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, 413, "document source is too large")
+		} else {
+			writeError(w, 400, "invalid document commit")
+		}
+		return
+	}
+	mutationID, ok := parseUUIDOrBadRequest(w, input.MutationID, "mutation_id")
+	if !ok {
+		return
+	}
+	if input.BaseVersion < 1 || input.ExpectedDocumentRevision < 1 {
+		writeError(w, 400, "a saved base version and document revision are required")
+		return
+	}
+	if len(input.Body) > documentcontent.MaxSourceBytes {
+		writeError(w, 413, "document source is too large")
+		return
+	}
+	if input.DocumentFormat != 0 && input.DocumentFormat != 1 {
+		writeErrorCode(w, 412, "unsupported_format", "this document format is read-only")
+		return
+	}
+	if documentcontent.Format(input.Body) != input.DocumentFormat {
+		writeErrorCode(w, 422, "invalid_document_source", "document format does not match the source")
+		return
+	}
+	if _, err := documentcontent.Parse(input.Body); err != nil {
+		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		return
+	}
+	requestBytes, _ := json.Marshal(input)
+	requestHash := documentcontent.Hash(string(requestBytes))
+	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))
+	tx, err := h.beginWakeupWrite(r.Context())
+	if err != nil {
+		writeError(w, 500, "failed to begin document commit")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	q := h.Queries.WithTx(tx)
+	doc, err = q.LockIssueForDescriptionUpdate(r.Context(), db.LockIssueForDescriptionUpdateParams{ID: doc.ID, WorkspaceID: doc.WorkspaceID})
+	if err != nil {
+		writeError(w, 404, "document not found")
+		return
+	}
+	permission := h.requestDocumentPermission(r, q, doc)
+	if permission == "" {
+		writeError(w, 404, "document not found")
+		return
+	}
+	if permission != "owner" && permission != "edit" {
+		writeError(w, 403, "document is read-only")
+		return
+	}
+	receipt, err := q.GetDocumentOperation(r.Context(), db.GetDocumentOperationParams{
+		WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, ActorType: actorType, ActorID: parseUUID(actorID), MutationID: mutationID,
+	})
+	if err == nil {
+		if receipt.Operation != "commit" || receipt.RequestSha256 != requestHash {
+			writeErrorCode(w, 409, "idempotency_mismatch", "mutation_id already identifies a different operation")
+			return
+		}
+		snapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: receipt.ResultVersion})
+		if err != nil {
+			writeError(w, 500, "saved commit result is unavailable")
+			return
+		}
+		writeJSON(w, 200, contentResponse(snapshot.Title, snapshot.Body, receipt.ResultDocumentRevision, snapshot.Version, receipt.ResultMerged))
+		return
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, 500, "failed to read commit receipt")
+		return
+	}
+	currentFormat := documentcontent.Format(doc.Description.String)
+	if currentFormat != 0 && (currentFormat != 1 || input.DocumentFormat != 1) {
+		writeErrorCode(w, 412, "document_format_required", "use a client that preserves this document source")
+		return
+	}
+	current, err := q.GetCurrentDocumentVersion(r.Context(), db.GetCurrentDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID})
+	if err != nil {
+		writeError(w, 500, "failed to read current document version")
+		return
+	}
+	base, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: input.BaseVersion})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeErrorCode(w, 409, "document_conflict", "the saved base version is unavailable")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "failed to read base version")
+		return
+	}
+	body, conflicts, err := documentcontent.Merge(base.Body, input.Body, current.Body)
+	if err != nil {
+		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		return
+	}
+	if len(conflicts) > 0 {
+		slog.Info("document commit conflict", "document_id", uuidToString(doc.ID), "base_version", base.Version, "current_version", current.Version, "conflicts", len(conflicts))
+		writeJSON(w, 409, map[string]any{"error": "document content conflicts", "code": "document_conflict", "base_version": base.Version, "current_version": current.Version, "document_revision": doc.DocumentRevision, "source_hash": documentcontent.Hash(current.Body), "conflicts": conflicts})
+		return
+	}
+	merged := doc.DocumentRevision != input.ExpectedDocumentRevision || current.Body != base.Body
+	if _, err := documentcontent.Parse(body); err != nil {
+		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		return
+	}
+	if err := documentcontent.ValidateReplacement(current.Body, body); err != nil {
+		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		return
+	}
+	changed := body != current.Body
+	if changed {
+		err = q.SetDocumentAuditActor(r.Context(), db.SetDocumentAuditActorParams{ActorType: actorType, ActorID: actorID, Action: "edit"})
+		if err == nil {
+			err = q.AuthorizeDocumentWrite(r.Context(), uuidToString(doc.ID)+":"+strconv.FormatInt(doc.DocumentRevision, 10))
+		}
+		if err == nil {
+			err = q.AuthorizeDocumentFormat(r.Context())
+		}
+		if err == nil {
+			doc, err = q.UpdateDocumentBody(r.Context(), db.UpdateDocumentBodyParams{WorkspaceID: doc.WorkspaceID, ID: doc.ID, Description: pgtype.Text{String: body, Valid: true}})
+		}
+		if err == nil {
+			current, err = q.GetCurrentDocumentVersion(r.Context(), db.GetCurrentDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID})
+		}
+		if err != nil {
+			writeError(w, 500, "failed to save document source")
+			return
+		}
+	}
+	err = q.CreateDocumentOperation(r.Context(), db.CreateDocumentOperationParams{
+		ID: dbid.NewV7(), WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, MutationID: mutationID, ActorType: actorType, ActorID: parseUUID(actorID),
+		Operation: "commit", RequestSha256: requestHash, ResultIssueID: doc.ID, ResultVersion: current.Version, ResultDocumentRevision: doc.DocumentRevision, ResultMerged: merged,
+	})
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		writeError(w, 500, "failed to commit document source")
+		return
+	}
+	if changed {
+		h.publish(protocol.EventIssueUpdated, uuidToString(doc.WorkspaceID), actorType, actorID, map[string]any{"issue": issueToResponse(doc, h.getIssuePrefix(r.Context(), doc.WorkspaceID))})
+	}
+	slog.Info("document content committed", "document_id", uuidToString(doc.ID), "base_version", base.Version, "result_version", current.Version, "merged", merged)
+	writeJSON(w, 200, contentResponse(current.Title, current.Body, doc.DocumentRevision, current.Version, merged))
+}

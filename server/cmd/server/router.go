@@ -2187,6 +2187,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Documents have owner-controlled sharing and immutable version history.
 			r.Get("/api/documents", h.ListDocuments)
 			r.Get("/api/documents/{id}/access", h.GetDocumentAccess)
+			r.Get("/api/documents/{id}/content", h.GetDocumentContent)
+			r.Post("/api/documents/{id}/content/commit", h.CommitDocumentContent)
 			r.Put("/api/documents/{id}/access", h.UpdateDocumentAccess)
 			r.Get("/api/documents/{id}/versions", h.ListDocumentVersions)
 			r.Get("/api/documents/{id}/versions/{version}", h.GetDocumentVersion)

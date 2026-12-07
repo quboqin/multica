@@ -1,0 +1,115 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { z } from "zod";
+
+export const documentSourceHeader = "<!-- multica-document:1 -->";
+export const maxDocumentSourceBytes = 2 * 1024 * 1024;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const structuredDataSchema = z.object({
+  id: z.string(),
+  schemaVersion: z.number().int().positive(),
+}).passthrough();
+
+export interface DocumentSourceBlock {
+  id: string;
+  raw: string;
+  content: string;
+  kind: string;
+  data?: z.infer<typeof structuredDataSchema>;
+  readOnly: boolean;
+}
+
+export interface DocumentSource {
+  format: number;
+  preamble: string;
+  blocks: DocumentSourceBlock[];
+}
+
+export class DocumentSourceError extends Error {
+  constructor(message: string, readonly blockId?: string) {
+    super(message);
+    this.name = "DocumentSourceError";
+  }
+}
+
+export function documentFormat(body: string): number {
+  const first = (body.trimStart().split("\n", 1)[0] ?? "").trim();
+  if (!first.startsWith("<!-- multica-document:") || !first.endsWith(" -->")) return 0;
+  const version = first.slice("<!-- multica-document:".length, -" -->".length);
+  return /^[0-9]+$/.test(version) && Number.isSafeInteger(Number(version)) && Number(version) > 0
+    ? Number(version)
+    : -1;
+}
+
+/** Only root HTML nodes can be block markers; quoted and fenced examples stay content. */
+export function parseDocumentSource(body: string): DocumentSource {
+  if (new TextEncoder().encode(body).length > maxDocumentSourceBytes) {
+    throw new DocumentSourceError("source exceeds 2 MiB");
+  }
+  const format = documentFormat(body);
+  if (format !== 1) return { format, preamble: body, blocks: [] };
+  const markers: { id: string; start: number; end: number }[] = [];
+  const seen = new Set<string>();
+  for (const node of fromMarkdown(body).children) {
+    if (node.type !== "html") continue;
+    const literal = node.value.trim();
+    if (!literal.startsWith("<!-- multica:block ")) continue;
+    const id = literal.slice("<!-- multica:block ".length, -" -->".length);
+    if (!literal.endsWith(" -->") || !uuid.test(id)) throw new DocumentSourceError("invalid block ID", id);
+    if (seen.has(id.toLowerCase())) throw new DocumentSourceError("duplicate block ID", id);
+    seen.add(id.toLowerCase());
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) throw new DocumentSourceError("missing block position", id);
+    markers.push({ id, start, end });
+  }
+  const firstMarker = markers[0];
+  if (!firstMarker) {
+    if (body.trim() !== documentSourceHeader) throw new DocumentSourceError("structured source requires stable block markers");
+    return { format, preamble: body, blocks: [] };
+  }
+  const preamble = body.slice(0, firstMarker.start);
+  if (preamble.trim() !== documentSourceHeader) throw new DocumentSourceError("content before first block marker");
+  const blocks = markers.map((marker, index): DocumentSourceBlock => {
+    const end = markers[index + 1]?.start ?? body.length;
+    const content = body.slice(marker.end, end).replace(/^\r?\n/, "");
+    const block: DocumentSourceBlock = {
+      id: marker.id, raw: body.slice(marker.start, end), content, kind: "markdown", readOnly: false,
+    };
+    const nodes = fromMarkdown(content).children;
+    const fence = nodes[0];
+    if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) return block;
+    if (fence.lang === "mermaid" || fence.lang === "plantuml") block.kind = fence.lang;
+    if (!fence.lang.startsWith("multica-")) return block;
+    block.kind = fence.lang;
+    if (!["multica-sheet", "multica-diagram", "multica-columns"].includes(fence.lang)) {
+      block.readOnly = true;
+      return block;
+    }
+    let json: unknown;
+    try { json = JSON.parse(fence.value); }
+    catch { throw new DocumentSourceError("structured block must contain a JSON object", marker.id); }
+    const parsed = structuredDataSchema.safeParse(json);
+    if (!parsed.success) throw new DocumentSourceError("invalid structured block", marker.id);
+    if (parsed.data.id !== marker.id) throw new DocumentSourceError("structured ID must match block marker", marker.id);
+    block.data = parsed.data;
+    block.readOnly = parsed.data.schemaVersion !== 1;
+    return block;
+  });
+  return { format, preamble, blocks };
+}
+
+export function encodeDocumentSource(source: DocumentSource): string {
+  return source.preamble + source.blocks.map((block) => block.raw).join("");
+}
+
+export function documentFence(language: string, payload: string): string {
+  let longest = 2;
+  for (const match of payload.matchAll(/`+/g)) longest = Math.max(longest, match[0].length);
+  const fence = "`".repeat(longest + 1);
+  return fence + language + "\n" + payload.replace(/\n$/, "") + "\n" + fence + "\n";
+}
+
+export function documentBlock(id: string, content: string): string {
+  if (!uuid.test(id)) throw new DocumentSourceError("invalid block ID", id);
+  return "<!-- multica:block " + id + " -->\n" + content.replace(/\n*$/, "") + "\n\n";
+}

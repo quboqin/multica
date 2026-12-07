@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
 	"github.com/multica-ai/multica/server/internal/events"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -351,7 +352,8 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		Revision int64 `json:"expected_revision"`
+		Revision       int64 `json:"expected_revision"`
+		DocumentFormat *int  `json:"document_format"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
 		writeError(w, 400, "invalid restore request")
@@ -382,6 +384,22 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeError(w, 404, "version not found")
 		return
+	}
+	if documentcontent.Format(doc.Description.String) != 0 || documentcontent.Format(snapshot.Body) != 0 {
+		if req.DocumentFormat == nil || *req.DocumentFormat != 1 ||
+			documentcontent.Format(doc.Description.String) != 0 && documentcontent.Format(doc.Description.String) != 1 ||
+			documentcontent.Format(snapshot.Body) != 0 && documentcontent.Format(snapshot.Body) != 1 {
+			writeErrorCode(w, 412, "document_format_required", "use a client that preserves the complete document source")
+			return
+		}
+		if _, err := documentcontent.Parse(snapshot.Body); err != nil {
+			writeErrorCode(w, 422, "invalid_document_source", err.Error())
+			return
+		}
+		if err := q.AuthorizeDocumentFormat(r.Context()); err != nil {
+			writeError(w, 500, "failed to authorize document format")
+			return
+		}
 	}
 	kind, actor := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))
 	if err = q.SetDocumentAuditActor(r.Context(), db.SetDocumentAuditActorParams{ActorType: kind, ActorID: actor, Action: "restore", RestoredFrom: strconv.FormatInt(version, 10)}); err != nil {

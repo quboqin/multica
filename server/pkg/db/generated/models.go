@@ -932,6 +932,22 @@ type DocumentCollaborator struct {
 	Role        string      `json:"role"`
 }
 
+type DocumentOperation struct {
+	ID                     pgtype.UUID        `json:"id"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	IssueID                pgtype.UUID        `json:"issue_id"`
+	MutationID             pgtype.UUID        `json:"mutation_id"`
+	ActorType              string             `json:"actor_type"`
+	ActorID                pgtype.UUID        `json:"actor_id"`
+	Operation              string             `json:"operation"`
+	RequestSha256          string             `json:"request_sha256"`
+	ResultIssueID          pgtype.UUID        `json:"result_issue_id"`
+	ResultVersion          int64              `json:"result_version"`
+	ResultDocumentRevision int64              `json:"result_document_revision"`
+	ResultMerged           bool               `json:"result_merged"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+}
+
 type DocumentPublication struct {
 	IssueID          pgtype.UUID        `json:"issue_id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`

@@ -1,0 +1,8 @@
+[
+  {"name":"legacy","body":"# Legacy\n\nBody\n","format":0,"ids":[]},
+  {"name":"unicode","body":"<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n## 标题\n\n","format":1,"ids":["019abcde-1111-7111-8111-111111111111"]},
+  {"name":"future format","body":"<!-- multica-document:27 -->\nfuture source","format":27,"ids":[]},
+  {"name":"literal marker","body":"<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n```text\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n```\n","format":1,"ids":["019abcde-1111-7111-8111-111111111111"]},
+  {"name":"duplicate","body":"<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\none\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\ntwo\n","error":true},
+  {"name":"invalid data","body":"<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n```multica-sheet\nbroken\n```\n","error":true}
+]

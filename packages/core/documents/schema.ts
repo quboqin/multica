@@ -38,3 +38,22 @@ export type DocumentVersion = z.infer<typeof DocumentVersionSchema>;
 
 export type DocumentSnapshot = z.infer<typeof DocumentSnapshotSchema>;
 export type DocumentVersions = z.infer<typeof DocumentVersionsSchema>;
+
+export const DocumentContentSchema = z.object({
+  title: z.string(),
+  body: z.string(),
+  document_revision: z.number().int().positive(),
+  version: z.number().int().positive(),
+  source_hash: z.string().regex(/^[0-9a-f]{64}$/),
+  document_format: z.number().int().catch(-1).default(0),
+  supported_format_versions: z.array(z.number().int().nonnegative()).catch([]).default([]),
+  merged: z.boolean().catch(false).default(false),
+});
+export type DocumentContent = z.infer<typeof DocumentContentSchema>;
+export interface DocumentCommitInput {
+  mutation_id: string;
+  base_version: number;
+  expected_document_revision: number;
+  body: string;
+  document_format: number;
+}

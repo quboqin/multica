@@ -1,5 +1,9 @@
 import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
-import { DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions } from "../documents/schema";
+import {
+  DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema,
+  type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions,
+  type DocumentContent, type DocumentCommitInput,
+} from "../documents/schema";
 import { CollectionSchema, CollectionDetailSchema, CollectionPageSchema, CollectionRecordSchema, CollectionFieldSchema, CollectionTrashSchema, RecordBacklinksSchema, type CollectionFieldInput, type CollectionFieldPatch, type CollectionPatch, type CollectionQuery, type RecordBacklink } from "../collections/schema";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -2192,6 +2196,26 @@ export class ApiClient {
     if (!result) throw new Error("Invalid document sharing response");
     return result;
   }
+  async getDocumentContent(id: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<DocumentContent> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/content`, {
+      signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId },
+    });
+    const result = parseWithFallback<DocumentContent | null>(raw, DocumentContentSchema, null, {
+      endpoint: "GET /api/documents/:id/content",
+    });
+    if (!result) throw new Error("Invalid document content response");
+    return result;
+  }
+  async commitDocumentContent(id: string, input: DocumentCommitInput, workspaceId: string): Promise<DocumentContent> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/content/commit`, {
+      method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input),
+    });
+    const result = parseWithFallback<DocumentContent | null>(raw, DocumentContentSchema, null, {
+      endpoint: "POST /api/documents/:id/content/commit",
+    });
+    if (!result) throw new Error("Invalid document content response");
+    return result;
+  }
   async updateDocumentAccess(id: string, input: DocumentSharingInput, workspaceId: string) {
     const raw = await this.fetch<unknown>(`/api/documents/${id}/access`, {method:"PUT",headers:{"X-Workspace-ID":workspaceId},body:JSON.stringify(input)});
     const result = parseWithFallback<DocumentAccess | null>(raw, DocumentAccessSchema, null, {endpoint: "PUT /api/documents/:id/access"});
@@ -2210,8 +2234,8 @@ export class ApiClient {
     if (!result) throw new Error("Invalid document version response");
     return result;
   }
-  async restoreDocumentVersion(id: string, version: number, revision: number) {
-    return this.documentCommand(id, `versions/${version}/restore`, {expected_revision: revision});
+  async restoreDocumentVersion(id: string, version: number, revision: number, documentFormat?: number) {
+    return this.documentCommand(id, `versions/${version}/restore`, {expected_revision: revision, document_format: documentFormat});
   }
 
   async moveDocument(
