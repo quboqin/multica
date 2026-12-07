@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -81,7 +82,7 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 	if h.respondDocumentCopyReceipt(w, r, h.Queries, receiptKey, requestHash) {
 		return
 	}
-	attachments, ok := h.documentCopyAttachments(w, r, h.Queries, doc.WorkspaceID, ids)
+	attachments, ok := h.documentCopyAttachments(w, r, h.Queries, doc.WorkspaceID, doc.ID, ids)
 	if !ok {
 		return
 	}
@@ -137,7 +138,7 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, 412, "document_format_required", "preserve the complete source format")
 		return
 	}
-	currentAttachments, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, ids)
+	currentAttachments, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, doc.ID, ids)
 	if !ok {
 		return
 	}
@@ -246,18 +247,34 @@ func (h *Handler) respondCopiedDocument(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, 201, response)
 }
 
-func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request, q *db.Queries, workspaceID pgtype.UUID, ids []string) ([]db.Attachment, bool) {
+func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request, q *db.Queries, workspaceID, sourceIssueID pgtype.UUID, ids []string) ([]db.Attachment, bool) {
 	result := make([]db.Attachment, 0, len(ids))
 	for _, id := range ids {
 		att, err := q.GetAttachment(r.Context(), db.GetAttachmentParams{WorkspaceID: workspaceID, ID: parseUUID(id)})
+		if errors.Is(err, pgx.ErrNoRows) && sourceIssueID.Valid && h.Storage != nil {
+			retained, retainedErr := q.FindDocumentResourceInIssue(r.Context(), db.FindDocumentResourceInIssueParams{WorkspaceID: workspaceID, IssueID: sourceIssueID, AttachmentID: parseUUID(id)})
+			if retainedErr == nil {
+				att, err = documentresource.SnapshotAttachment(retained, h.Storage), nil
+			}
+		}
 		if err != nil {
 			writeError(w, 404, "attachment not found")
 			return nil, false
 		}
-		if !h.requireAttachmentVisible(w, r, uuidToString(workspaceID), att) {
+		ownerID := att.IssueID
+		visibleAttachment := att
+		if att.SourceContextID.Valid {
+			source, err := q.GetIssueSourceContextByID(r.Context(), db.GetIssueSourceContextByIDParams{WorkspaceID: workspaceID, ID: att.SourceContextID})
+			if err != nil || source.State != "attached" || !source.IssueID.Valid {
+				writeError(w, 404, "attachment not found")
+				return nil, false
+			}
+			ownerID = source.IssueID
+			visibleAttachment.IssueID = ownerID
+		}
+		if !h.requireAttachmentVisible(w, r, uuidToString(workspaceID), visibleAttachment) {
 			return nil, false
 		}
-		ownerID := att.IssueID
 		if att.CommentID.Valid {
 			comment, err := q.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{ID: att.CommentID, WorkspaceID: workspaceID})
 			if err != nil {

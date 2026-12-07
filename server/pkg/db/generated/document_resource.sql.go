@@ -113,6 +113,36 @@ func (q *Queries) DocumentStorageKeyIsReferenced(ctx context.Context, storageKey
 	return exists, err
 }
 
+const findDocumentResourceInIssue = `-- name: FindDocumentResourceInIssue :one
+SELECT workspace_id, issue_id, version, attachment_id, storage_key, content_sha256, filename, content_type, size_bytes, created_at FROM document_version_resource
+WHERE workspace_id=$1 AND issue_id=$2 AND attachment_id=$3
+ORDER BY version DESC LIMIT 1
+`
+
+type FindDocumentResourceInIssueParams struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	IssueID      pgtype.UUID `json:"issue_id"`
+	AttachmentID pgtype.UUID `json:"attachment_id"`
+}
+
+func (q *Queries) FindDocumentResourceInIssue(ctx context.Context, arg FindDocumentResourceInIssueParams) (DocumentVersionResource, error) {
+	row := q.db.QueryRow(ctx, findDocumentResourceInIssue, arg.WorkspaceID, arg.IssueID, arg.AttachmentID)
+	var i DocumentVersionResource
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.Version,
+		&i.AttachmentID,
+		&i.StorageKey,
+		&i.ContentSha256,
+		&i.Filename,
+		&i.ContentType,
+		&i.SizeBytes,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const findDocumentResourceMetadata = `-- name: FindDocumentResourceMetadata :one
 SELECT workspace_id, issue_id, version, attachment_id, storage_key, content_sha256, filename, content_type, size_bytes, created_at FROM document_version_resource WHERE workspace_id=$1 AND attachment_id=$2
 ORDER BY created_at LIMIT 1
@@ -311,6 +341,96 @@ func (q *Queries) ListDocumentVersionsForResourceBackfill(ctx context.Context, a
 			&i.ActorID,
 			&i.Action,
 			&i.RestoredFrom,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listResourceAttachmentsByIssueOrComments = `-- name: ListResourceAttachmentsByIssueOrComments :many
+SELECT a.id, a.workspace_id, a.issue_id, a.comment_id, a.uploader_type, a.uploader_id, a.filename, a.url, a.content_type, a.size_bytes, a.created_at, a.chat_session_id, a.chat_message_id, a.task_id, a.source_context_id, a.width, a.height FROM attachment a
+WHERE a.workspace_id=$1 AND (a.issue_id=$2 OR a.comment_id IN (
+ SELECT id FROM comment WHERE workspace_id=$1 AND issue_id=$2))
+ORDER BY a.id
+`
+
+type ListResourceAttachmentsByIssueOrCommentsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) ListResourceAttachmentsByIssueOrComments(ctx context.Context, arg ListResourceAttachmentsByIssueOrCommentsParams) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, listResourceAttachmentsByIssueOrComments, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.UploaderType,
+			&i.UploaderID,
+			&i.Filename,
+			&i.Url,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.ChatSessionID,
+			&i.ChatMessageID,
+			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRetainedDocumentResourceOwners = `-- name: ListRetainedDocumentResourceOwners :many
+SELECT DISTINCT ON (vr.workspace_id, vr.issue_id) vr.workspace_id, vr.issue_id, vr.version, vr.attachment_id, vr.storage_key, vr.content_sha256, vr.filename, vr.content_type, vr.size_bytes, vr.created_at
+FROM document_version_resource vr
+JOIN issue i ON i.workspace_id=vr.workspace_id AND i.id=vr.issue_id AND i.kind='doc'
+WHERE vr.attachment_id=$1
+ORDER BY vr.workspace_id,vr.issue_id,vr.version DESC
+`
+
+// The caller must check document and project access before exposing any row.
+func (q *Queries) ListRetainedDocumentResourceOwners(ctx context.Context, attachmentID pgtype.UUID) ([]DocumentVersionResource, error) {
+	rows, err := q.db.Query(ctx, listRetainedDocumentResourceOwners, attachmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DocumentVersionResource{}
+	for rows.Next() {
+		var i DocumentVersionResource
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.Version,
+			&i.AttachmentID,
+			&i.StorageKey,
+			&i.ContentSha256,
+			&i.Filename,
+			&i.ContentType,
+			&i.SizeBytes,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

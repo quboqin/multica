@@ -14,8 +14,35 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
+
+type documentExportCountingStorage struct {
+	storage.Storage
+	reads map[string]int
+}
+
+func (s *documentExportCountingStorage) GetReader(ctx context.Context, key string) (io.ReadCloser, error) {
+	s.reads[key]++
+	return s.Storage.GetReader(ctx, key)
+}
+
+func TestDocumentExportResourceDoesNotRereadOtherAssets(t *testing.T) {
+	store := documentResourceStorage(t)
+	doc := createTestDocument(t, "")
+	first := documentResourceUpload(t, store, doc.ID, "first")
+	second := documentResourceUpload(t, store, doc.ID, "second")
+	body := "[first](/api/attachments/" + first + "/download)\n\n[second](/api/attachments/" + second + "/download)"
+	saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
+	counted := &documentExportCountingStorage{Storage: store, reads: map[string]int{}}
+	testHandler.Storage = counted
+	request := withURLParams(newRequest("GET", fmt.Sprintf("/api/documents/%s/exports/resources/%s?version=%d&source_hash=%s", doc.ID, first, saved.Version, saved.SourceHash), nil), "id", doc.ID, "attachmentId", first)
+	response := testutil.Call(t, testHandler.GetDocumentExportResource, request).Want(200)
+	if response.Body.String() != "first" || counted.reads["document-resource/"+first] != 1 || counted.reads["document-resource/"+second] != 0 {
+		t.Fatal("asset download re-read unrelated resource bytes", counted.reads)
+	}
+}
 
 func documentExportDOCX(t *testing.T) string {
 	t.Helper()

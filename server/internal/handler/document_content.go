@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
-	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -239,7 +239,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
 	}
-	if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, resourceIDs); !ok {
+	if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, doc.ID, resourceIDs); !ok {
 		return
 	}
 	if changed {
@@ -277,7 +277,11 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	if err := service.CaptureDocumentResources(r.Context(), q, h.Storage, doc); err != nil {
+	if err := documentresource.CaptureDocumentResources(r.Context(), q, h.Storage, doc); err != nil {
+		if errors.Is(err, documentresource.ErrPersistence) {
+			writeError(w, 500, "failed to preserve document resources")
+			return
+		}
 		writeErrorCode(w, 422, "document_resource_unavailable", "document resources could not be preserved")
 		return
 	}

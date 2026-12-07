@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -4007,6 +4008,13 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	})
 	if err != nil {
 		return out, err
+	}
+	resources, resourceErr := qtx.ListAttachmentsByComment(ctx, db.ListAttachmentsByCommentParams{WorkspaceID: target.WorkspaceID, CommentID: target.ID})
+	if resourceErr != nil {
+		return out, resourceErr
+	}
+	if resourceErr = documentresource.BackfillBeforeAttachmentDeletion(ctx, qtx, h.Storage, resources); resourceErr != nil {
+		return out, resourceErr
 	}
 	out.AttachmentURLs, err = qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{
 		CommentID:   target.ID,

@@ -20,8 +20,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/imagemetadata"
-	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -855,6 +855,9 @@ func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Reques
 		ID:          attUUID,
 		WorkspaceID: wsUUID,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		att, err = h.retainedAttachmentForRequest(r, wsUUID, attUUID)
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
@@ -889,6 +892,9 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 		return db.Attachment{}, false
 	}
 	att, err := h.Queries.GetAttachmentByIDOnly(r.Context(), attUUID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		att, err = h.retainedAttachmentForRequest(r, pgtype.UUID{}, attUUID)
+	}
 	if err != nil {
 		// Non-member and non-existent look identical to outside callers.
 		writeError(w, http.StatusNotFound, "attachment not found")
@@ -1501,7 +1507,7 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	var deleted db.DeleteAttachmentRow
 	deleteParams := db.DeleteAttachmentParams{ID: att.ID, WorkspaceID: att.WorkspaceID}
 	err = h.withAttachmentOwnerLock(r.Context(), att, func(qtx *db.Queries) error {
-		referenced, err := service.DocumentAttachmentIsReferenced(r.Context(), qtx, att)
+		referenced, err := documentresource.DocumentAttachmentIsReferenced(r.Context(), qtx, att)
 		if err != nil {
 			return err
 		}

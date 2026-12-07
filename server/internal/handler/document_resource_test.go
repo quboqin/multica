@@ -93,7 +93,7 @@ func TestDocumentResourceCaptureFailureRollsBackSource(t *testing.T) {
 		dbfx.Exec(t, "DROP FUNCTION IF EXISTS "+name+"()")
 	})
 	input := contentInput(base, "[resource](/api/attachments/"+id+"/download)")
-	commitContent(t, doc.ID, input, 422)
+	commitContent(t, doc.ID, input, 500)
 	if got := readContent(t, doc.ID); got.Body != base.Body || got.Version != base.Version {
 		t.Fatal("resource failure committed source or version")
 	}

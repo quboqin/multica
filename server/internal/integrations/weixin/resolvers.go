@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/storage"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
@@ -17,7 +18,7 @@ import (
 
 const originWeixinChat = "weixin_chat"
 
-func NewWeixinResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver) engine.ResolverSet {
+func NewWeixinResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver, store storage.Storage) engine.ResolverSet {
 	return engine.ResolverSet{
 		Installation: &installationResolver{q: q},
 		Identity:     &identityResolver{q: q},
@@ -26,7 +27,7 @@ func NewWeixinResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.Out
 			Group:    "WeChat group",
 			Direct:   "WeChat direct message",
 			Fallback: "WeChat chat",
-		})},
+		}, store)},
 		Media:      media,
 		Audit:      &auditor{q: q},
 		Replier:    replier,

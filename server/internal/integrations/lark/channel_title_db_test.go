@@ -85,7 +85,7 @@ func TestFeishuChannelTitleUsesCurrentInstructionDB(t *testing.T) {
 			if tc.start {
 				msg.CommandText, _ = engine.ParseNewChatCommand(msg.CommandText)
 			}
-			binder := &feishuSessionBinder{session: engine.NewChatSession(db.New(pool), pool, channel.TypeFeishu, engine.SessionTitles{})}
+			binder := &feishuSessionBinder{session: engine.NewChatSession(db.New(pool), pool, channel.TypeFeishu, engine.SessionTitles{}, nil)}
 			var sessionID pgtype.UUID
 			var result engine.AppendResult
 			if tc.start {

@@ -92,7 +92,7 @@ func TestChannelContextLockOrder(t *testing.T) {
 		t.Fatalf("seed channel installation: %v", err)
 	}
 
-	session := engine.NewChatSession(queries, testPool, channel.Type("slack"), engine.SessionTitles{Direct: "Lock order test"})
+	session := engine.NewChatSession(queries, testPool, channel.Type("slack"), engine.SessionTitles{Direct: "Lock order test"}, nil)
 	sessionID, err := session.EnsureSession(ctx, engine.EnsureSessionInput{
 		WorkspaceID:    util.MustParseUUID(testWorkspaceID),
 		AgentID:        util.MustParseUUID(agentID),
@@ -153,7 +153,7 @@ func TestChannelContextLockOrder(t *testing.T) {
 	bindingAttempted := make(chan struct{})
 	appendSession := engine.NewChatSession(queries, &contextLockTestStarter{
 		pool: testPool, observeBefore: "LockCurrentChannelChatSessionBindingBySession", observed: bindingAttempted,
-	}, channel.Type("slack"), engine.SessionTitles{Direct: "Lock order test"})
+	}, channel.Type("slack"), engine.SessionTitles{Direct: "Lock order test"}, nil)
 	appendResult := make(chan error, 1)
 	go func() {
 		_, err := appendSession.AppendUserMessage(ctx, engine.AppendInput{

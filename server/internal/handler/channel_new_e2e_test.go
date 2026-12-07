@@ -148,7 +148,7 @@ func TestChannelChatCommandE2ERotatesRouteAndFreezesTaskDelivery(t *testing.T) {
 	}
 	chatSession := engine.NewChatSession(queries, testPool, channelType, engine.SessionTitles{
 		Direct: "Channel E2E conversation", Group: "Channel E2E group", Fallback: "Channel E2E conversation",
-	})
+	}, nil)
 	binder := &channelNewE2ESessionBinder{session: chatSession}
 	router := engine.NewRouter(nil, testHandler.TaskService, queries, engine.RouterConfig{})
 	// Hold ordinary runs in the debounce window until after /new retires the
@@ -441,7 +441,7 @@ func TestChannelChatStaleTaskPreparationLeavesRouteAndChatUntouched(t *testing.T
 		testPool.Exec(context.Background(), `DELETE FROM channel_installation WHERE id = $1`, installationID)
 	})
 
-	sessions := engine.NewChatSession(queries, testPool, channel.Type("slack"), engine.SessionTitles{})
+	sessions := engine.NewChatSession(queries, testPool, channel.Type("slack"), engine.SessionTitles{}, nil)
 	oldSessionID, err := sessions.EnsureSession(ctx, engine.EnsureSessionInput{
 		WorkspaceID: util.MustParseUUID(testWorkspaceID), AgentID: util.MustParseUUID(agentID),
 		InstallationID: util.MustParseUUID(installationID), Sender: util.MustParseUUID(testUserID),
@@ -530,7 +530,7 @@ func TestSlackNativeNewCommandCreatesMessageTaskAndDeliveryAtomically(t *testing
 		ID: util.MustParseUUID(installationID), WorkspaceID: util.MustParseUUID(testWorkspaceID),
 		AgentID: util.MustParseUUID(agentID), InstallerUserID: util.MustParseUUID(testUserID), Active: true,
 	}
-	sessions := engine.NewChatSession(queries, testPool, channel.Type("slack"), engine.SessionTitles{})
+	sessions := engine.NewChatSession(queries, testPool, channel.Type("slack"), engine.SessionTitles{}, nil)
 	starter := slackintegration.NewSlackDMControlStarter(queries, testPool, testHandler.TaskService, testHandler)
 	if err := starter.StartSlackDMChat(ctx, installation, util.MustParseUUID(testUserID), slackapi.SlashCommand{
 		ChannelID: "D-native-chat", Text: "investigate native command",
@@ -788,7 +788,7 @@ func runChannelClearCommandE2E(t *testing.T, channelType channel.Type, text, com
 		Direct:   "Channel E2E conversation",
 		Group:    "Channel E2E group",
 		Fallback: "Channel E2E conversation",
-	})
+	}, nil)
 	binder := &channelNewE2ESessionBinder{session: chatSession}
 
 	// Seed the same channel conversation with a provider session/workdir. A

@@ -28,6 +28,7 @@ func TestDocumentImageAnchorRequiresExistingImage(t *testing.T) {
 		saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
 		if tc.status == 404 {
 			dbfx.Exec(t, "DELETE FROM attachment WHERE id=$1", attachmentID)
+			dbfx.Exec(t, "DELETE FROM document_version_resource WHERE attachment_id=$1", attachmentID)
 		}
 		anchor := documentcontent.Anchor{Kind: "image", BlockID: blockID, BaseVersion: saved.Version, Target: documentcontent.AnchorTarget{AttachmentID: attachmentID}}
 		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest("POST", "/api/issues/"+doc.ID+"/comments", map[string]any{"content": "review", "document_anchor": anchor}), "id", doc.ID)).Want(tc.status)

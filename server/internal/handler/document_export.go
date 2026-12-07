@@ -18,12 +18,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
-	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type documentExportResource struct {
+	storageKey   string
 	AttachmentID string `json:"attachment_id"`
 	Filename     string `json:"filename"`
 	ContentType  string `json:"content_type"`
@@ -32,21 +33,49 @@ type documentExportResource struct {
 	DownloadURL  string `json:"download_url"`
 }
 
+func exportResource(row db.DocumentVersionResource) documentExportResource {
+	return documentExportResource{storageKey: row.StorageKey, AttachmentID: uuidToString(row.AttachmentID), Filename: row.Filename,
+		ContentType: row.ContentType, SizeBytes: row.SizeBytes, SHA256: row.ContentSha256, DownloadURL: util.AttachmentDownloadPath(uuidToString(row.AttachmentID))}
+}
+
 func (h *Handler) GetDocumentExportResource(w http.ResponseWriter, r *http.Request) {
 	attachmentID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "attachmentId"), "attachment_id")
 	if !ok {
 		return
 	}
 	version, _ := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
-	snapshot, ok := h.prepareDocumentExport(w, r, version, r.URL.Query().Get("source_hash"))
+	doc, ok := h.loadIssueForUserAccess(w, r, chi.URLParam(r, "id"), false)
 	if !ok {
 		return
 	}
+	if _, ok := h.fixedDocumentExportVersion(w, r, h.Queries, doc, version, r.URL.Query().Get("source_hash")); !ok {
+		return
+	}
+	resources, err := h.Queries.ListDocumentVersionResources(r.Context(), db.ListDocumentVersionResourcesParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: version})
+	if err != nil {
+		writeError(w, 500, "failed to read document resources")
+		return
+	}
 	var resource *documentExportResource
-	for index := range snapshot.Resources {
-		if snapshot.Resources[index].AttachmentID == uuidToString(attachmentID) {
-			resource = &snapshot.Resources[index]
+	for _, row := range resources {
+		if row.AttachmentID == attachmentID {
+			value := exportResource(row)
+			resource = &value
 			break
+		}
+	}
+	// Only an unindexed legacy version needs full preparation. A normal asset
+	// download verifies its own bytes instead of re-reading every other asset.
+	if resource == nil {
+		snapshot, ok := h.prepareDocumentExport(w, r, version, r.URL.Query().Get("source_hash"))
+		if !ok {
+			return
+		}
+		for index := range snapshot.Resources {
+			if snapshot.Resources[index].AttachmentID == uuidToString(attachmentID) {
+				resource = &snapshot.Resources[index]
+				break
+			}
 		}
 	}
 	if resource == nil {
@@ -57,11 +86,19 @@ func (h *Handler) GetDocumentExportResource(w http.ResponseWriter, r *http.Reque
 		writeError(w, 413, "resource is too large to export")
 		return
 	}
-	att, ok := h.documentCopyAttachments(w, r, h.Queries, snapshot.workspaceID, []string{resource.AttachmentID})
+	att, ok := h.documentCopyAttachments(w, r, h.Queries, doc.WorkspaceID, doc.ID, []string{resource.AttachmentID})
 	if !ok {
 		return
 	}
-	reader, err := h.Storage.GetReader(r.Context(), h.Storage.KeyFromURL(att[0].Url))
+	if h.Storage == nil {
+		writeError(w, 503, "document resource storage unavailable")
+		return
+	}
+	if h.Storage.KeyFromURL(att[0].Url) != resource.storageKey {
+		writeErrorCode(w, 422, "document_resource_unavailable", "resource storage key changed")
+		return
+	}
+	reader, err := h.Storage.GetReader(r.Context(), resource.storageKey)
 	if err != nil {
 		writeError(w, 404, "resource bytes not found")
 		return
@@ -72,7 +109,7 @@ func (h *Handler) GetDocumentExportResource(w http.ResponseWriter, r *http.Reque
 		writeErrorCode(w, 422, "document_resource_unavailable", "resource bytes do not match the saved version")
 		return
 	}
-	doc, ok := h.loadIssueForUserAccess(w, r, chi.URLParam(r, "id"), false)
+	doc, ok = h.loadIssueForUserAccess(w, r, chi.URLParam(r, "id"), false)
 	if !ok {
 		return
 	}
@@ -85,7 +122,7 @@ func (h *Handler) GetDocumentExportResource(w http.ResponseWriter, r *http.Reque
 		writeError(w, 403, "version history requires edit access")
 		return
 	}
-	if _, ok := h.documentCopyAttachments(w, r, h.Queries, snapshot.workspaceID, []string{resource.AttachmentID}); !ok {
+	if _, ok := h.documentCopyAttachments(w, r, h.Queries, doc.WorkspaceID, doc.ID, []string{resource.AttachmentID}); !ok {
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -98,6 +135,7 @@ func (h *Handler) GetDocumentExportResource(w http.ResponseWriter, r *http.Reque
 
 type documentExportSnapshot struct {
 	workspaceID pgtype.UUID
+	issueID     pgtype.UUID
 	documentContentResponse
 	Resources        []documentExportResource `json:"resources"`
 	MissingResources []string                 `json:"missing_resources"`
@@ -127,22 +165,8 @@ func (h *Handler) prepareDocumentExport(w http.ResponseWriter, r *http.Request, 
 		writeError(w, 404, "document not found")
 		return empty, false
 	}
-	current, err := q.GetCurrentDocumentVersion(r.Context(), db.GetCurrentDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID})
-	if err != nil {
-		writeError(w, 500, "failed to read document version")
-		return empty, false
-	}
-	if current.Version != version && h.requestDocumentPermission(r, q, doc) == "view" {
-		writeError(w, 403, "version history requires edit access")
-		return empty, false
-	}
-	snapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: version})
-	if err != nil {
-		writeError(w, 404, "version not found")
-		return empty, false
-	}
-	if documentcontent.Hash(snapshot.Body) != hash {
-		writeErrorCode(w, 409, "document_conflict", "source_hash does not match saved version")
+	snapshot, ok := h.fixedDocumentExportVersion(w, r, q, doc, version, hash)
+	if !ok {
 		return empty, false
 	}
 	ids, err := documentcontent.DocumentResourceIDs(snapshot.Body)
@@ -155,11 +179,11 @@ func (h *Handler) prepareDocumentExport(w http.ResponseWriter, r *http.Request, 
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
-		if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, []string{id}); !ok {
+		if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, doc.ID, []string{id}); !ok {
 			return empty, false
 		}
 	}
-	missing, err := service.CaptureDocumentVersionResources(r.Context(), q, h.Storage, snapshot, true)
+	missing, err := documentresource.CaptureDocumentVersionResources(r.Context(), q, h.Storage, snapshot, true)
 	if err != nil {
 		writeErrorCode(w, 422, "document_resource_unavailable", "document resources could not be verified")
 		return empty, false
@@ -169,7 +193,7 @@ func (h *Handler) prepareDocumentExport(w http.ResponseWriter, r *http.Request, 
 		writeError(w, 500, "failed to read document resources")
 		return empty, false
 	}
-	out := documentExportSnapshot{workspaceID: doc.WorkspaceID, documentContentResponse: contentResponse(snapshot.Title, snapshot.Body, doc.DocumentRevision, snapshot.Version, false), Resources: []documentExportResource{}, MissingResources: missing}
+	out := documentExportSnapshot{workspaceID: doc.WorkspaceID, issueID: doc.ID, documentContentResponse: contentResponse(snapshot.Title, snapshot.Body, doc.DocumentRevision, snapshot.Version, false), Resources: []documentExportResource{}, MissingResources: missing}
 	absent := map[string]bool{}
 	for _, id := range missing {
 		absent[id] = true
@@ -177,7 +201,7 @@ func (h *Handler) prepareDocumentExport(w http.ResponseWriter, r *http.Request, 
 	for _, resource := range resources {
 		id := uuidToString(resource.AttachmentID)
 		if !absent[id] {
-			out.Resources = append(out.Resources, documentExportResource{id, resource.Filename, resource.ContentType, resource.SizeBytes, resource.ContentSha256, util.AttachmentDownloadPath(id)})
+			out.Resources = append(out.Resources, exportResource(resource))
 		}
 	}
 	if err := tx.Commit(r.Context()); err != nil {
@@ -185,6 +209,36 @@ func (h *Handler) prepareDocumentExport(w http.ResponseWriter, r *http.Request, 
 		return empty, false
 	}
 	return out, true
+}
+
+func (h *Handler) fixedDocumentExportVersion(w http.ResponseWriter, r *http.Request, q *db.Queries, doc db.Issue, version int64, hash string) (db.DocumentVersion, bool) {
+	if doc.Kind != "doc" || version < 1 || len(hash) != 64 {
+		writeError(w, 400, "a saved document version and source_hash are required")
+		return db.DocumentVersion{}, false
+	}
+	if h.requestDocumentPermission(r, q, doc) == "" {
+		writeError(w, 404, "document not found")
+		return db.DocumentVersion{}, false
+	}
+	current, err := q.GetCurrentDocumentVersion(r.Context(), db.GetCurrentDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID})
+	if err != nil {
+		writeError(w, 500, "failed to read document version")
+		return db.DocumentVersion{}, false
+	}
+	if current.Version != version && h.requestDocumentPermission(r, q, doc) == "view" {
+		writeError(w, 403, "version history requires edit access")
+		return db.DocumentVersion{}, false
+	}
+	snapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: version})
+	if err != nil {
+		writeError(w, 404, "version not found")
+		return db.DocumentVersion{}, false
+	}
+	if documentcontent.Hash(snapshot.Body) != hash {
+		writeErrorCode(w, 409, "document_conflict", "source_hash does not match saved version")
+		return db.DocumentVersion{}, false
+	}
+	return snapshot, true
 }
 
 func (h *Handler) GetDocumentExportSnapshot(w http.ResponseWriter, r *http.Request) {

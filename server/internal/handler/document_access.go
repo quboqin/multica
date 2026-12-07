@@ -10,8 +10,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -416,7 +416,7 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		writeErrorCode(w, 422, "invalid_document_source", resourceErr.Error())
 		return
 	}
-	if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, resourceIDs); !ok {
+	if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, doc.ID, resourceIDs); !ok {
 		return
 	}
 	if err = q.SetDocumentAuditActor(r.Context(), db.SetDocumentAuditActorParams{ActorType: kind, ActorID: actor, Action: "restore", RestoredFrom: strconv.FormatInt(version, 10)}); err != nil {
@@ -432,7 +432,7 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		writeError(w, 500, "failed to restore version")
 		return
 	}
-	if err := service.CaptureDocumentResources(r.Context(), q, h.Storage, updated); err != nil {
+	if err := documentresource.CaptureDocumentResources(r.Context(), q, h.Storage, updated); err != nil {
 		writeErrorCode(w, 422, "document_resource_unavailable", "historical resources are unavailable")
 		return
 	}

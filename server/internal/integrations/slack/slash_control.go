@@ -35,7 +35,7 @@ const maxSlackControlRouteRetries = 8
 func NewSlackDMControlStarter(q *db.Queries, tx engine.TxStarter, tasks slashControlTasks, lifecycle engine.ChannelChatLifecycle) slashControlStarter {
 	return &slackDMControlStarter{
 		q: q, tasks: tasks, lifecycle: lifecycle,
-		session: engine.NewChatSession(q, tx, TypeSlack, engine.SessionTitles{}),
+		session: engine.NewChatSession(q, tx, TypeSlack, engine.SessionTitles{}, nil),
 	}
 }
 

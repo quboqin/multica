@@ -14,7 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/storage"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
@@ -81,10 +83,13 @@ type SessionQueries interface {
 // dbSessionQueries adapts *db.Queries to SessionQueries — the only purpose is
 // to give WithTx an interface return type so the transactional path stays
 // behind SessionQueries.
-type dbSessionQueries struct{ q *db.Queries }
+type dbSessionQueries struct {
+	q     *db.Queries
+	store storage.Storage
+}
 
 func (a dbSessionQueries) WithTx(tx pgx.Tx) SessionQueries {
-	return dbSessionQueries{q: a.q.WithTx(tx)}
+	return dbSessionQueries{q: a.q.WithTx(tx), store: a.store}
 }
 func (a dbSessionQueries) GetChannelChatSessionBinding(ctx context.Context, arg db.GetChannelChatSessionBindingParams) (db.ChannelChatSessionBinding, error) {
 	return a.q.GetChannelChatSessionBinding(ctx, arg)
@@ -173,7 +178,11 @@ func (a dbSessionQueries) UpdateChatMessageContentForChannelMedia(ctx context.Co
 	return a.q.UpdateChatMessageContentForChannelMedia(ctx, arg)
 }
 func (a dbSessionQueries) MaterializeIssueChannelMediaMarkdown(ctx context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams) (db.Issue, error) {
-	return a.q.MaterializeIssueChannelMediaMarkdown(ctx, arg)
+	issue, err := a.q.MaterializeIssueChannelMediaMarkdown(ctx, arg)
+	if err == nil {
+		err = documentresource.CaptureDocumentResources(ctx, a.q, a.store, issue)
+	}
+	return issue, err
 }
 func (a dbSessionQueries) CreateAttachment(ctx context.Context, arg db.CreateAttachmentParams) (db.Attachment, error) {
 	created, err := a.q.CreateAttachment(ctx, arg)
@@ -237,8 +246,8 @@ type ChatSession struct {
 // NewChatSession builds the shared service over the generated queries. tx is
 // required: AppendUserMessage runs the dedup Mark inside the chat_message
 // transaction so the durable write and the Mark commit (or roll back) together.
-func NewChatSession(q *db.Queries, tx TxStarter, channelType channel.Type, titles SessionTitles) *ChatSession {
-	return &ChatSession{q: dbSessionQueries{q: q}, tx: tx, channelType: channelType, titles: titles}
+func NewChatSession(q *db.Queries, tx TxStarter, channelType channel.Type, titles SessionTitles, store storage.Storage) *ChatSession {
+	return &ChatSession{q: dbSessionQueries{q: q, store: store}, tx: tx, channelType: channelType, titles: titles}
 }
 
 // newChatSessionWith is the test seam: it accepts a SessionQueries directly so

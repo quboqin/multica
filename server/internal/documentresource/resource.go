@@ -1,7 +1,6 @@
-package service
+package documentresource
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +19,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+var ErrPersistence = errors.New("document resource persistence failed")
+
 // CaptureDocumentResources must run in the writer's transaction, after the
 // issue write has captured its version and before that transaction commits.
 func CaptureDocumentResources(ctx context.Context, q *db.Queries, store storage.Storage, issue db.Issue) error {
@@ -27,7 +29,7 @@ func CaptureDocumentResources(ctx context.Context, q *db.Queries, store storage.
 	}
 	version, err := q.GetCurrentDocumentVersion(ctx, db.GetCurrentDocumentVersionParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrPersistence, err)
 	}
 	_, err = CaptureDocumentVersionResources(ctx, q, store, version, false)
 	return err
@@ -58,11 +60,22 @@ func CaptureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 			return nil, err
 		}
 		att, err := q.GetAttachmentForDocumentResource(ctx, db.GetAttachmentForDocumentResourceParams{WorkspaceID: version.WorkspaceID, ID: attachmentID})
+		if errors.Is(err, pgx.ErrNoRows) && store != nil {
+			retained, retainedErr := q.FindDocumentResourceInIssue(ctx, db.FindDocumentResourceInIssueParams{WorkspaceID: version.WorkspaceID, IssueID: version.IssueID, AttachmentID: attachmentID})
+			if retainedErr == nil {
+				att, err = SnapshotAttachment(retained, store), nil
+			} else if !errors.Is(retainedErr, pgx.ErrNoRows) {
+				return nil, fmt.Errorf("%w: %w", ErrPersistence, retainedErr)
+			}
+		}
 		if errors.Is(err, pgx.ErrNoRows) && allowMissing {
 			missing = append(missing, id)
 			continue
 		}
 		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return nil, fmt.Errorf("%w: %w", ErrPersistence, err)
+			}
 			return nil, fmt.Errorf("document resource %s unavailable: %w", id, err)
 		}
 		if err := documentcontent.ValidateSceneResourceMIME(source, id, att.ContentType); err != nil {
@@ -83,7 +96,7 @@ func CaptureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 			}
 			hash = metadata.ContentSha256
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrPersistence, err)
 		}
 		if hash == "" || sceneIDs[id] || allowMissing {
 			reader, err := store.GetReader(ctx, key)
@@ -95,20 +108,13 @@ func CaptureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 				return nil, fmt.Errorf("document resource bytes unavailable: %w", err)
 			}
 			digest := sha256.New()
-			limited := io.LimitReader(reader, att.SizeBytes+1)
-			prefix := make([]byte, 512)
-			prefixSize, prefixErr := io.ReadFull(limited, prefix)
-			if prefixErr != nil && prefixErr != io.EOF && prefixErr != io.ErrUnexpectedEOF {
-				reader.Close()
-				return nil, prefixErr
-			}
-			if sceneIDs[id] && !documentImageBytesMatch(prefix[:prefixSize], att.ContentType) {
+			limited := &io.LimitedReader{R: reader, N: att.SizeBytes + 1}
+			if sceneIDs[id] && !documentImageBytesMatch(io.TeeReader(limited, digest), att.ContentType) {
 				reader.Close()
 				return nil, errors.New("whiteboard image bytes do not match MIME type")
 			}
-			digest.Write(prefix[:prefixSize])
-			n, readErr := io.Copy(digest, limited)
-			n += int64(prefixSize)
+			_, readErr := io.Copy(digest, limited)
+			n := att.SizeBytes + 1 - limited.N
 			closeErr := reader.Close()
 			if err := errors.Join(readErr, closeErr); err != nil {
 				return nil, err
@@ -134,17 +140,55 @@ func CaptureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 			WorkspaceID: version.WorkspaceID, IssueID: version.IssueID, Version: version.Version,
 			AttachmentID: attachmentID, StorageKey: key, ContentSha256: hash, Filename: att.Filename, ContentType: att.ContentType, SizeBytes: att.SizeBytes,
 		}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrPersistence, err)
 		}
 	}
 	return missing, nil
 }
 
-func documentImageBytesMatch(prefix []byte, mime string) bool {
-	if mime != "image/svg+xml" {
-		return strings.HasPrefix(mime, "image/") && http.DetectContentType(prefix) == mime
+// SnapshotAttachment resolves an already-authorized document resource without
+// recreating upload ownership or changing the persisted source identity.
+func SnapshotAttachment(resource db.DocumentVersionResource, store storage.Storage) db.Attachment {
+	return db.Attachment{ID: resource.AttachmentID, WorkspaceID: resource.WorkspaceID,
+		IssueID: resource.IssueID, Filename: resource.Filename, ContentType: resource.ContentType,
+		SizeBytes: resource.SizeBytes, Url: store.ObjectURL(resource.StorageKey),
+		CreatedAt: resource.CreatedAt, UploaderType: "system"}
+}
+
+// BackfillBeforeAttachmentDeletion runs inside the owner deletion transaction,
+// while attachment metadata and bytes are still available. Missing legacy bytes
+// stay missing; no replacement object or checksum is fabricated.
+func BackfillBeforeAttachmentDeletion(ctx context.Context, q *db.Queries, store storage.Storage, attachments []db.Attachment) error {
+	versions := map[string]db.DocumentVersion{}
+	for _, att := range attachments {
+		rows, err := q.ListDocumentVersionsForResource(ctx, db.ListDocumentVersionsForResourceParams{WorkspaceID: att.WorkspaceID, AttachmentIDText: util.UUIDToString(att.ID)})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			versions[util.UUIDToString(row.IssueID)+fmt.Sprint(row.Version)] = row
+		}
 	}
-	decoder := xml.NewDecoder(bytes.NewReader(prefix))
+	keys := make([]string, 0, len(versions))
+	for key := range versions {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if _, err := CaptureDocumentVersionResources(ctx, q, store, versions[key], true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func documentImageBytesMatch(reader io.Reader, mime string) bool {
+	if mime != "image/svg+xml" {
+		prefix := make([]byte, 512)
+		n, err := io.ReadFull(reader, prefix)
+		return (err == nil || err == io.EOF || err == io.ErrUnexpectedEOF) && strings.HasPrefix(mime, "image/") && http.DetectContentType(prefix[:n]) == mime
+	}
+	decoder := xml.NewDecoder(reader)
 	for {
 		token, err := decoder.Token()
 		if err != nil {

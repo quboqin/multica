@@ -55,15 +55,11 @@ func (h *Handler) saveDocumentAnchor(w http.ResponseWriter, r *http.Request, q *
 		if !ok {
 			return false
 		}
-		attachment, err := q.GetAttachment(r.Context(), db.GetAttachmentParams{ID: attachmentID, WorkspaceID: c.WorkspaceID})
-		if err != nil {
-			writeError(w, 404, "attachment not found")
+		attachments, ok := h.documentCopyAttachments(w, r, q, c.WorkspaceID, c.IssueID, []string{uuidToString(attachmentID)})
+		if !ok {
 			return false
 		}
-		if !h.requireAttachmentVisible(w, r, uuidToString(c.WorkspaceID), attachment) || !h.checkDocumentAttachment(w, r, attachment) {
-			return false
-		}
-		if !strings.HasPrefix(attachment.ContentType, "image/") {
+		if !strings.HasPrefix(attachments[0].ContentType, "image/") {
 			writeErrorCode(w, 400, "invalid_document_anchor", "image anchor requires an image attachment")
 			return false
 		}

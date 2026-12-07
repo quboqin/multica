@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
@@ -3590,7 +3591,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, 422, "invalid_document_source", err.Error())
 			return
 		}
-		if _, ok := h.documentCopyAttachments(w, r, h.Queries, wsUUID, ids); !ok {
+		if _, ok := h.documentCopyAttachments(w, r, h.Queries, wsUUID, pgtype.UUID{}, ids); !ok {
 			return
 		}
 	}
@@ -4089,7 +4090,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			}
 		}
 	}
-	if err := service.CaptureDocumentResources(ctx, qtx, h.Storage, issue); err != nil {
+	if err := documentresource.CaptureDocumentResources(ctx, qtx, h.Storage, issue); err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("capture document resources: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -4399,7 +4400,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, 422, "invalid_document_source", err.Error())
 			return
 		}
-		if _, ok := h.documentCopyAttachments(w, r, h.Queries, prevIssue.WorkspaceID, ids); !ok {
+		if _, ok := h.documentCopyAttachments(w, r, h.Queries, prevIssue.WorkspaceID, prevIssue.ID, ids); !ok {
 			return
 		}
 	}
@@ -4854,6 +4855,15 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 			result.ClearedDuplicates = append(result.ClearedDuplicates, clearedDuplicate{Issue: duplicate, Original: issue})
 		}
 		attachmentURLs, err := qtx.ListAttachmentURLsByIssueOrComments(ctx, issue.ID)
+		if err == nil {
+			attachments, listErr := qtx.ListResourceAttachmentsByIssueOrComments(ctx, db.ListResourceAttachmentsByIssueOrCommentsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+			if listErr != nil {
+				return issueDeleteResult{}, listErr
+			}
+			if captureErr := documentresource.BackfillBeforeAttachmentDeletion(ctx, qtx, h.Storage, attachments); captureErr != nil {
+				return issueDeleteResult{}, captureErr
+			}
+		}
 		if err != nil {
 			return issueDeleteResult{}, fmt.Errorf("list issue attachment URLs: %w", err)
 		}
@@ -4864,6 +4874,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 			})
 			if listErr != nil {
 				return issueDeleteResult{}, fmt.Errorf("list source context attachments: %w", listErr)
+			}
+			if captureErr := documentresource.BackfillBeforeAttachmentDeletion(ctx, qtx, h.Storage, contextAttachments); captureErr != nil {
+				return issueDeleteResult{}, captureErr
 			}
 			// The storage interface's legacy bulk delete has no result channel. Keep
 			// durable object intents before removing DB ownership so the periodic

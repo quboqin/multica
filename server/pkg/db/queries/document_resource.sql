@@ -38,3 +38,22 @@ RETURNING storage_key;
 
 -- name: ListDocumentVersionsForResourceBackfill :many
 SELECT * FROM document_version WHERE workspace_id=$1 AND issue_id=$2 ORDER BY version;
+
+-- name: FindDocumentResourceInIssue :one
+SELECT * FROM document_version_resource
+WHERE workspace_id=$1 AND issue_id=$2 AND attachment_id=$3
+ORDER BY version DESC LIMIT 1;
+
+-- name: ListRetainedDocumentResourceOwners :many
+-- The caller must check document and project access before exposing any row.
+SELECT DISTINCT ON (vr.workspace_id, vr.issue_id) vr.*
+FROM document_version_resource vr
+JOIN issue i ON i.workspace_id=vr.workspace_id AND i.id=vr.issue_id AND i.kind='doc'
+WHERE vr.attachment_id=$1
+ORDER BY vr.workspace_id,vr.issue_id,vr.version DESC;
+
+-- name: ListResourceAttachmentsByIssueOrComments :many
+SELECT a.* FROM attachment a
+WHERE a.workspace_id=$1 AND (a.issue_id=$2 OR a.comment_id IN (
+ SELECT id FROM comment WHERE workspace_id=$1 AND issue_id=$2))
+ORDER BY a.id;

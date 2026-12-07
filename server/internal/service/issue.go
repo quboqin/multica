@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/documentresource"
+	"github.com/multica-ai/multica/server/internal/storage"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,7 +24,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
-	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -640,7 +641,7 @@ func (s *IssueService) createInTransaction(ctx context.Context, tx pgx.Tx, p Iss
 		}
 	}
 
-	if err := CaptureDocumentResources(ctx, qtx, s.DocumentStorage, issue); err != nil {
+	if err := documentresource.CaptureDocumentResources(ctx, qtx, s.DocumentStorage, issue); err != nil {
 		return IssueCreateResult{}, fmt.Errorf("capture document resources: %w", err)
 	}
 	return IssueCreateResult{Issue: issue, Labels: labels, deferredTask: assignedTask}, nil

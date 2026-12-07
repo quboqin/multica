@@ -82,7 +82,7 @@ func testOutboundSealedInput(t *testing.T, scenario string, restart bool) {
 		return ack
 	}
 	ack := newAck(client)
-	set := NewDingTalkResolverSet(q, pool, nil, ack, nil, nil)
+	set := NewDingTalkResolverSet(q, pool, nil, ack, nil, nil, nil)
 	cb := textCallback(convTypeGroup, true)
 	cb.ConversationId = "group-" + suffix
 	cb.MsgId = "first-message"
