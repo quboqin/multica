@@ -25,7 +25,7 @@ export function DocumentAnchorBadge({ documentId, anchor }: { documentId: string
   try { if (body !== undefined) { const resolved = resolveDocumentAnchor(parseDocumentSource(body), anchor); valid = resolved.valid; reason = resolved.reason ?? ""; } } catch { /* Unsupported content cannot be located safely. */ }
   const locate = () => {
     const owner = [...document.querySelectorAll<HTMLElement>("[data-document-owner]")].find((el) => el.dataset.documentOwner === documentId);
-    const block = owner && [...owner.querySelectorAll<HTMLElement>("[data-document-block-id]")].find((el) => el.dataset.documentBlockId === anchor.block_id);
+    const block = owner && [...owner.querySelectorAll<HTMLElement>("[data-document-block-id]")].find((el) => el.dataset.documentBlockId?.toLowerCase() === anchor.block_id.toLowerCase());
     if (!block) { setNotVisible(true); return; }
     if (anchor.kind === "text") {
       const range = documentAnchorRange(block, anchor);
@@ -39,6 +39,12 @@ export function DocumentAnchorBadge({ documentId, anchor }: { documentId: string
     const element = anchor.kind === "diagram" && anchor.target.element_id
       ? [...block.querySelectorAll<HTMLElement>("[data-id]")].find((el) => el.dataset.id === anchor.target.element_id)
       : anchor.kind === "image" ? [...block.querySelectorAll<HTMLElement>("[data-document-attachment]")].find((el) => el.dataset.documentAttachment === anchor.target.attachment_id) : block;
+    if (anchor.kind === "diagram" && anchor.target.element_id && !element) {
+      const request = new CustomEvent("multica:locate-diagram-element", { detail: anchor.target, cancelable: true });
+      block.querySelector("[data-native-excalidraw]")?.dispatchEvent(request);
+      setNotVisible(!request.defaultPrevented);
+      return;
+    }
     element?.scrollIntoView({ block: "center", inline: "nearest" });
     element?.animate?.([{ outline: "2px solid var(--primary)" }, { outline: "2px solid transparent" }], { duration: 1600 });
     setNotVisible(false);

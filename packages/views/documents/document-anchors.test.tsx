@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { anchorDraftKey, useDocumentAnchorDraft } from "@multica/core/documents/anchor-draft";
 import { textSelectionAnchor } from "@multica/core/documents/anchors";
-import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
+import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
 import { renderWithI18n } from "../test/i18n";
 import { DocumentCommentInput } from "./document-comment-input";
 import { DocumentAnchorPicker } from "./document-anchor-picker";
@@ -70,4 +70,26 @@ it("disables locate when the target is gone and enables it when the same source 
   expect(screen.getByRole("button", { name: "Locate source" })).toBeDisabled();
   act(() => client.setQueryData(["documents", "ws", "content", "doc"], { body }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Locate source" })).toBeEnabled());
+});
+
+it("scrolls to the whiteboard and reports an unavailable element until its canvas accepts location", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const source = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", JSON.stringify({
+    id, schemaVersion: 1, kind: "excalidraw", elements: [{ id: "rect", type: "rectangle", x: 0, y: 0, width: 100, height: 100 }], files: {}, appState: {},
+  })));
+  api.getDocumentContent.mockResolvedValue({ body: source });
+  const view = renderWithI18n(<QueryClientProvider client={client}>
+    <div data-document-owner="doc"><div data-document-block-id={id}><div data-native-excalidraw /></div></div>
+    <DocumentAnchorBadge documentId="doc" anchor={{ kind: "diagram", block_id: id, base_version: 2, quote: "", target: { element_id: "rect" }, revision: 1, location: { valid: true } }} />
+  </QueryClientProvider>);
+  const block = view.container.querySelector<HTMLElement>("[data-document-block-id]")!;
+  const scroll = vi.fn();
+  block.scrollIntoView = scroll;
+  await waitFor(() => expect(screen.getByRole("button", { name: "Locate source" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Locate source" }));
+  expect(scroll).toHaveBeenCalledWith({ block: "center" });
+  expect(screen.getByRole("status")).toBeVisible();
+  block.querySelector("[data-native-excalidraw]")!.addEventListener("multica:locate-diagram-element", (event) => event.preventDefault());
+  fireEvent.click(screen.getByRole("button", { name: "Locate source" }));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });

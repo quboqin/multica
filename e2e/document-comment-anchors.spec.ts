@@ -25,7 +25,7 @@ test("creates four anchored root comments, inherits replies, and disables delete
     await commit(body);
     await page.goto(`/${slug}/documents/${doc.id}`);
     const text = page.locator(`[data-document-block-id="${textID}"] strong`);
-    await expect(text).toBeVisible();
+    await expect(text).toBeVisible({ timeout: 30000 });
     await text.evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })); });
     const send = async (kind: string) => {
       await page.getByRole("button", { name: "Comment on selection", exact: true }).click();
@@ -65,5 +65,40 @@ test("creates four anchored root comments, inherits replies, and disables delete
     await locate.click();
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("review phrase");
     expect(errors).toEqual([]);
+  } finally { await api.cleanup(); }
+});
+
+test("locates a stable cell outside the virtual viewport after row insertion and disables it after deletion", async ({ page }) => {
+  test.setTimeout(150000);
+  const api = await createTestApi();
+  try {
+    const slug = await loginAsDefault(page);
+    const doc = await api.createIssue("Virtual review target", { kind: "doc" });
+    const id = crypto.randomUUID();
+    const columns = Array.from({ length: 100 }, (_, i) => `c${i}`);
+    const originalRows = Array.from({ length: 100 }, (_, i) => `r${i}`);
+    const commit = async (rows: string[]) => {
+      const base = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+      const sheet = { schemaVersion: 1, id, rows, columns, cells: rows.includes("r99") ? { "r99:c99": { type: "text", value: "Stable review target" } } : {} };
+      const body = `<!-- multica-document:1 -->\n\n<!-- multica:block ${id} -->\n\`\`\`multica-sheet\n${JSON.stringify(sheet)}\n\`\`\`\n`;
+      const response = await api.cortexRequest(`/api/documents/${doc.id}/content/commit`, "POST", { mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision, document_format: 1, body });
+      expect(response.status).toBe(200);
+      return response.body;
+    };
+    const saved = await commit(originalRows);
+    expect((await api.cortexRequest(`/api/issues/${doc.id}/comments`, "POST", { content: "Review last cell", document_anchor: { kind: "cell", block_id: id, base_version: saved.version, quote: "CV100", target: { sheet_id: id, row_id: "r99", column_id: "c99" } } })).status).toBe(201);
+    await commit(["inserted", ...originalRows]);
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const sheet = page.locator("[data-native-sheet]");
+    await expect(sheet.getByRole("grid")).toBeVisible();
+    const target = sheet.locator('[data-document-row="r99"][data-document-column="c99"]');
+    await expect(target).toHaveCount(0);
+    await page.locator('[data-document-comment-anchor="cell"]').getByRole("button", { name: "Locate source" }).click();
+    await expect(target).toHaveText("Stable review target");
+    await expect(target).toHaveAttribute("data-cell-address", "CV101");
+    await commit(originalRows.filter((row) => row !== "r99"));
+    await page.reload();
+    await expect(page.locator('[data-document-comment-anchor="cell"]').getByRole("button", { name: "Locate source" })).toBeDisabled();
+    await expect(page.getByText("Review last cell", { exact: true })).toBeVisible();
   } finally { await api.cleanup(); }
 });

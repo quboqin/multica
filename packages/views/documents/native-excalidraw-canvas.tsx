@@ -34,6 +34,7 @@ export default function NativeExcalidrawCanvas({ raw, onChange }: { raw: string;
   const emitted = useRef(raw);
   const previous = useRef(identity(restored, scene.appState));
   const [canvas, setCanvas] = useState<ExcalidrawImperativeAPI | null>(null);
+  const root = useRef<HTMLElement>(null);
   const [error, setError] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -54,6 +55,21 @@ export default function NativeExcalidrawCanvas({ raw, onChange }: { raw: string;
   useEffect(() => {
     if (canvas && images.data) canvas.addFiles(images.data);
   }, [canvas, images.data]);
+  useEffect(() => {
+    const node = root.current;
+    if (!node || !canvas) return;
+    const locate = (event: Event) => {
+      const id: unknown = (event as CustomEvent).detail?.element_id;
+      if (typeof id !== "string") return;
+      const element = canvas.getSceneElements().find((item) => item.id === id && !item.isDeleted);
+      if (!element) return;
+      event.preventDefault();
+      canvas.scrollToContent(element, { fitToContent: true, animate: false });
+      canvas.updateScene({ appState: { selectedElementIds: { [id]: true } }, captureUpdate: CaptureUpdateAction.NEVER });
+    };
+    node.addEventListener("multica:locate-diagram-element", locate);
+    return () => node.removeEventListener("multica:locate-diagram-element", locate);
+  }, [canvas]);
   useEffect(() => {
     if (!canvas || raw === emitted.current) return;
     emitted.current = raw;
@@ -77,7 +93,7 @@ export default function NativeExcalidrawCanvas({ raw, onChange }: { raw: string;
     finally { setUploading(false); }
   };
 
-  return <section aria-label={t(($) => $.native_diagram.excalidraw)} className="my-3 rounded-md border p-2">
+  return <section ref={root} data-native-excalidraw aria-label={t(($) => $.native_diagram.excalidraw)} className="my-3 rounded-md border p-2">
     {onChange && uploadImage && <><input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void addImage(file); }} />
       <Button variant="outline" size="sm" disabled={uploading} aria-busy={uploading} onClick={() => fileInput.current?.click()}>{t(($) => $.native_diagram.add_image)}</Button></>}
     {(error || images.error) && <p role="alert">{t(($) => $.native_diagram.image_failed)} <Button variant="ghost" size="sm" onClick={() => { setError(false); void images.refetch(); }}>{t(($) => $.native_diagram.render_retry)}</Button></p>}
@@ -88,6 +104,12 @@ export default function NativeExcalidrawCanvas({ raw, onChange }: { raw: string;
         onPaste={(data) => { if (data.files?.length || data.elements?.some((element) => element.type === "image")) { setError(true); return false; } return true; }}
         UIOptions={{ tools: { image: false }, canvasActions: { loadScene: false, export: false, saveAsImage: false, saveToActiveFile: false, toggleTheme: false } }}
         onChange={(elements, appState) => {
+          const selected = elements.filter((element) => !element.isDeleted && appState.selectedElementIds[element.id]);
+          const selectedId = selected.length === 1 ? selected[0]!.id : "";
+          if (root.current && root.current.dataset.excalidrawSelected !== selectedId) {
+            root.current.dataset.excalidrawSelected = selectedId;
+            root.current.dispatchEvent(new CustomEvent("multica:diagram-selection", { bubbles: true }));
+          }
           const nextIdentity = identity(elements, appState);
           if (!latest.current.onChange || nextIdentity === previous.current) return;
           try {

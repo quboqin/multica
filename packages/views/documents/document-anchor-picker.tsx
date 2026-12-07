@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { anchorDraftKey, useDocumentAnchorDraft } from "@multica/core/documents/anchor-draft";
 import { DocumentAnchorSchema, resolveDocumentAnchor, textSelectionAnchor, type DocumentAnchor } from "@multica/core/documents/anchors";
@@ -21,7 +21,7 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
   const [selection, setSelection] = useState<Selection | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const capture = (target: EventTarget | null) => {
+  const capture = useCallback((target: EventTarget | null) => {
     if (!(target instanceof Element)) return;
     const block = target.closest<HTMLElement>("[data-document-block-id]");
     const blockId = block?.dataset.documentBlockId;
@@ -40,7 +40,7 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
       if (cell && source.kind === "multica-sheet") anchor = { ...common, kind: "cell", quote: Array.from(cell.getAttribute("aria-label") ?? "").slice(0, 160).join(""), target: { sheet_id: String(source.data?.id), row_id: cell.dataset.documentRow!, column_id: cell.dataset.documentColumn! } };
       else if (["multica-diagram", "mermaid", "plantuml"].includes(source.kind)) {
         const elementNode = target.closest<HTMLElement>(".react-flow__node[data-id],.react-flow__edge[data-id]");
-        const element = elementNode?.dataset.id;
+        const element = elementNode?.dataset.id || target.closest<HTMLElement>("[data-native-excalidraw]")?.dataset.excalidrawSelected;
         anchor = { ...common, kind: "diagram", quote: Array.from(elementNode?.textContent?.trim() ?? "").slice(0, 160).join(""), target: element ? { element_id: element } : {} };
       } else if (target.closest("[data-document-attachment]")) {
         const attachmentId = target.closest<HTMLElement>("[data-document-attachment]")?.dataset.documentAttachment;
@@ -48,7 +48,13 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
       }
       setSelection(anchor ? { anchor } : null); setFailed(false);
     } catch { setSelection(null); }
-  };
+  }, [body, version]);
+  useEffect(() => {
+    const node = root.current;
+    const selected = (event: Event) => capture(event.target);
+    node?.addEventListener("multica:diagram-selection", selected);
+    return () => node?.removeEventListener("multica:diagram-selection", selected);
+  }, [capture]);
   const add = async () => {
     if (!selection) return;
     setBusy(true); setFailed(false);

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/documentcontent"
@@ -31,6 +32,35 @@ func TestDocumentImageAnchorRequiresExistingImage(t *testing.T) {
 	dbfx.QueryRow(t, "SELECT count(*) FROM comment WHERE issue_id=$1", doc.ID).Scan(&count)
 	if count != 1 {
 		t.Fatalf("failed image targets left %d comments", count)
+	}
+}
+
+func TestDocumentAnchorPermissionChanges(t *testing.T) {
+	doc := createTestDocument(t, "")
+	member := newWorkspaceMember(t, "anchor-reader")
+	id := uuidToString(dbid.NewV7())
+	body := documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\nprivate quote\n"
+	saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
+	start, end := 0, 13
+	a := documentcontent.Anchor{Kind: "text", BlockID: id, BaseVersion: saved.Version, Quote: "private quote", Target: documentcontent.AnchorTarget{Start: &start, End: &end}}
+	post := func(status int) {
+		t.Helper()
+		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequestAs(member, "POST", "/api/issues/"+doc.ID+"/comments", map[string]any{"content": "review", "document_anchor": a}), "id", doc.ID)).Want(status)
+	}
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": member, "role": "view"}}, 1, 200)
+	post(403)
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": member, "role": "edit"}}, 2, 200)
+	post(201)
+	shareDocument(t, doc.ID, "private", "view", nil, nil, 3, 200)
+	post(404)
+	response := testutil.Call(t, testHandler.ListComments, withURLParam(newRequestAs(member, "GET", "/api/issues/"+doc.ID+"/comments", nil), "id", doc.ID)).Want(404)
+	if strings.Contains(response.Body.String(), "private quote") {
+		t.Fatal("revoked reader received private anchor text")
+	}
+	var count int
+	dbfx.QueryRow(t, "SELECT count(*) FROM comment WHERE issue_id=$1", doc.ID).Scan(&count)
+	if count != 1 {
+		t.Fatalf("denied writes created comments: %d", count)
 	}
 }
 
