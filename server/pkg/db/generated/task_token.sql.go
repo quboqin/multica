@@ -71,8 +71,9 @@ func (q *Queries) DeleteTaskTokensByTask(ctx context.Context, taskID pgtype.UUID
 
 const getTaskTokenByHash = `-- name: GetTaskTokenByHash :one
 SELECT tt.id, tt.token_hash, tt.task_id, tt.agent_id, tt.workspace_id, tt.user_id, tt.expires_at, tt.created_at, COALESCE(t.context->>'type' = 'document_translation', false)::boolean AS translation_read_only
-FROM task_token tt LEFT JOIN agent_task_queue t ON t.id = tt.task_id
+FROM task_token tt JOIN agent_task_queue t ON t.id = tt.task_id
 WHERE tt.token_hash = $1 AND tt.expires_at > now()
+  AND t.status NOT IN ('completed', 'failed', 'cancelled')
 `
 
 type GetTaskTokenByHashRow struct {

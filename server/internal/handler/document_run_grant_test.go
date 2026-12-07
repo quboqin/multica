@@ -269,6 +269,67 @@ func TestDocumentDeferredGrantBindsOnlyOriginalContinuation(t *testing.T) {
 	}
 }
 
+func TestDocumentDeferredGrantRechecksCurrentAuthority(t *testing.T) {
+	for _, revoke := range []string{"document", "invocation"} {
+		t.Run(revoke, func(t *testing.T) {
+			ctx := context.Background()
+			doc := createTestDocument(t, "")
+			grantor := newWorkspaceMember(t, "deferred-grantor")
+			runner := newWorkspaceMember(t, "deferred-runner")
+			agentID, _ := agentOnRuntimeOwnedBy(t, runner)
+			shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": grantor, "role": "edit"}}, 1, 200)
+			taskID := mentionWithGrants(t, doc, agentID, documentGrantInput(agentID, "view"), 201)
+			original, _ := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
+			_, err := testHandler.Queries.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
+				AgentID: original.AgentID, RuntimeID: original.RuntimeID, PrepareLeaseSecs: 60, RuntimeStaleSecs: 120,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dbfx.Exec(t, "UPDATE agent_task_queue SET delivered_comment_ids=ARRAY[$2::uuid] WHERE id=$1", taskID, uuidToString(original.TriggerCommentID))
+			var comment CommentResponse
+			testutil.Call(t, testHandler.CreateComment, withURLParam(newRequestAs(grantor, "POST", "/api/issues/"+doc.ID+"/comments", map[string]any{
+				"content":   "[@Agent](mention://agent/" + agentID + ") deferred review",
+				"parent_id": uuidToString(original.TriggerCommentID), "agent_grants": documentGrantInput(agentID, "edit"),
+			}), "id", doc.ID)).Want(201).JSON(&comment)
+			assertDocumentGrantOutcome(t, comment, agentID, DispatchDeferred)
+			if revoke == "document" {
+				shareDocument(t, doc.ID, "private", "view", nil, nil, 2, 200)
+			} else {
+				dbfx.Exec(t, "DELETE FROM agent_invocation_target WHERE agent_id=$1", agentID)
+			}
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", taskID)
+			completed, _ := testHandler.Queries.GetAgentTask(ctx, original.ID)
+			testHandler.reconcileCommentsOnCompletion(ctx, &completed)
+			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", doc.ID)
+			var grants, tasks int
+			dbfx.QueryRow(t, "SELECT count(*) FROM document_run_grant WHERE issue_id=$1 AND source_comment_id=$2", doc.ID, comment.ID).Scan(&grants)
+			dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND trigger_comment_id=$2", doc.ID, comment.ID).Scan(&tasks)
+			wantTasks := 0
+			if revoke == "document" {
+				// Existing reconciliation may still queue the comment after the
+				// rejected intent is closed, but it must not restore document access.
+				wantTasks = 1
+			}
+			if grants != 0 || tasks != wantTasks {
+				t.Fatalf("revoked deferred authority grants/tasks: %d/%d, want 0/%d", grants, tasks, wantTasks)
+			}
+			if tasks == 1 {
+				var successor string
+				dbfx.QueryRow(t, "SELECT id FROM agent_task_queue WHERE issue_id=$1 AND trigger_comment_id=$2", doc.ID, comment.ID).Scan(&successor)
+				token := documentTaskToken(t, successor, runner)
+				documentTokenRequest(t, token, "GET", "/api/issues/"+doc.ID, nil).Want(404)
+			}
+			intent, err := testHandler.Queries.GetCommentAgentGrant(ctx, db.GetCommentAgentGrantParams{
+				WorkspaceID: parseUUID(testWorkspaceID), CommentID: parseUUID(comment.ID), AgentID: original.AgentID,
+			})
+			if err != nil || intent.BoundTaskID.Valid {
+				t.Fatalf("revoked intent was consumed: %+v %v", intent, err)
+			}
+		})
+	}
+}
+
 func TestDocumentGrantMergeAndClaimSerialize(t *testing.T) {
 	for _, claimFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("claimFirst=%t", claimFirst), func(t *testing.T) {

@@ -7,12 +7,45 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/documentcontent"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+func TestDocumentTranslationNestedReadOnlySelection(t *testing.T) {
+	doc := createTestDocument(t, "")
+	root, column, block := uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7())
+	child := documentcontent.Header + "\n\n<!-- multica:block " + block + " -->\nBefore 😀 **你好** after\n"
+	payload, _ := json.Marshal(map[string]any{"schemaVersion": 1, "id": root, "columns": []map[string]string{{"id": column, "body": child}}})
+	body := documentcontent.Header + "\n\n<!-- multica:block " + root + " -->\n" + documentcontent.Fence("multica-columns", string(payload))
+	saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
+	reader := newWorkspaceMember(t, "nested-reader")
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": reader, "role": "view"}}, 1, 200)
+	agentID, _ := agentOnRuntimeOwnedBy(t, testUserID)
+	input := documentTranslationInput{AgentID: agentID, SourceVersion: saved.Version, BlockID: block, Quote: "你好", Start: 10, End: 12, TargetLanguage: "en"}
+	id := translateSelection(t, reader, doc.ID, input, 201)
+	task, err := testHandler.Queries.GetAgentTask(context.Background(), parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	context, valid := service.ReadDocumentTranslation(task)
+	if !valid || context.Quote != "你好" || context.BlockID != block || strings.Contains(string(task.Context), "Before") {
+		t.Fatal("nested selection included unselected source")
+	}
+	bad := input
+	bad.BlockID = root
+	translateSelection(t, reader, doc.ID, bad, 409)
+	bad = input
+	bad.Start--
+	translateSelection(t, reader, doc.ID, bad, 409)
+	if readContent(t, doc.ID).Body != saved.Body {
+		t.Fatal("read-only translation changed source")
+	}
+}
 
 func translateSelection(t *testing.T, user, id string, input documentTranslationInput, status int) string {
 	t.Helper()
