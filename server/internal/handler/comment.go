@@ -1890,7 +1890,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	var created db.CreateCommentRow
 	var err error
-	if len(attachmentIDs) > 0 {
+	if len(attachmentIDs) > 0 || issue.Kind == "doc" {
 		// A comment and the attachments it was posted with are one visible
 		// change, and one database outcome. Committing the comment first leaves
 		// a window in which it can gain a reply and be deleted into a
@@ -1920,6 +1920,13 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		})
 		if err == nil {
 			created, err = qtx.CreateComment(r.Context(), createParams)
+		}
+		if err == nil && issue.Kind == "doc" {
+			if permissionRank[h.requestDocumentPermission(r, qtx, issue)] < permissionRank["edit"] {
+				writeError(w, http.StatusForbidden, "document edit permission required")
+				return
+			}
+			err = h.recordCommentAgentGrants(r, qtx, issue, created.Comment(), agentGrants)
 		}
 		if err == nil {
 			var missing pgtype.UUID
@@ -1978,13 +1985,18 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), rootComment, uuidToString(issue.WorkspaceID), authorType, authorID, h.wakeupSourceTaskID(r))
 
 	originatorUserID := h.invokeOriginatorFromRequest(r, authorType, authorID)
-	// Grants are recorded before the runs they apply to are enqueued, so a run
-	// claimed straight away already finds them.
-	h.recordCommentAgentGrants(r, issue, comment, agentGrants)
 	// The comment is already saved; a blocked mention must not fail the whole
 	// request. Surface the per-target outcomes so the client can show partial
 	// success instead of a silent no-op (MUL-4525 §2).
-	resp.TriggerOutcomes = h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	dispatchCtx := service.OriginalDocumentCommentDispatch(r.Context(), comment.ID)
+	resp.TriggerOutcomes = h.triggerTasksForComment(dispatchCtx, issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	if issue.Kind == "doc" {
+		if err := h.Queries.CloseUnboundCommentAgentGrants(r.Context(), db.CloseUnboundCommentAgentGrantsParams{
+			WorkspaceID: issue.WorkspaceID, CommentID: comment.ID,
+		}); err != nil {
+			slog.Warn("close undispatched document intents failed", "comment_id", uuidToString(comment.ID), "error", err)
+		}
+	}
 	if !steer.empty() {
 		applyCommentSupplements(&resp, h.listCommentSupplements(r.Context(), issue.WorkspaceID, []pgtype.UUID{comment.ID})[uuidToString(comment.ID)])
 	}
@@ -2212,7 +2224,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 			}
 			// No same-head QUEUED row to fold into (merge missed). The two paths
 			// resolve differently.
-			if !lostRace && !trigger.NonLeaderAgentReply {
+			if !lostRace && !trigger.NonLeaderAgentReply && issue.Kind != "doc" {
 				// (b) AlreadyPending path: this comment arrived AFTER its task, so
 				// it is newer than the task and completion reconcile covers it by
 				// timestamp; MUL-4195 leaves the claimed task untouched. Defer to
@@ -2339,6 +2351,9 @@ func commentBlockedTargetOutcomes(targets []commentMentionTarget) []CommentTrigg
 // infrastructure error that stays an unclassified internal error rather than
 // leaking the raw message.
 func commentEnqueueFailureReason(err error) DispatchReasonCode {
+	if errors.Is(err, service.ErrDocumentGrantDenied) {
+		return ReasonInvocationNotAllowed
+	}
 	if errors.Is(err, service.ErrAttributionFailClosed) {
 		return ReasonAttributionBlocked
 	}
@@ -2420,6 +2435,7 @@ const (
 	// the merge. The original task is kept and no fresh task is enqueued, but the
 	// re-attribution did NOT happen → outcome attribution_blocked, not success.
 	commentMergeAttributionBlocked
+	commentMergeInvocationBlocked
 	// commentMergeError: an unknown attribution/DB error. Fail closed (keep the
 	// task, no duplicate enqueue), but the merge did not complete → outcome
 	// internal_error, not success.
@@ -2436,6 +2452,8 @@ func commentMergeTerminalOutcome(result commentMergeResult) (status DispatchStat
 		return DispatchCoalesced, ReasonCoalesced, true
 	case commentMergeAttributionBlocked:
 		return DispatchBlocked, ReasonAttributionBlocked, true
+	case commentMergeInvocationBlocked:
+		return DispatchBlocked, ReasonInvocationNotAllowed, true
 	case commentMergeError:
 		return DispatchBlocked, ReasonInternalError, true
 	default: // commentMergeNoPendingTask
@@ -2481,7 +2499,20 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		return commentMergeError
 	}
 	overlay, connectedApps := h.TaskService.BuildRuntimeMCPOverlayForMerge(ctx, attr.UserID, trigger.Agent)
-	row, err := h.Queries.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
+	q := h.Queries
+	var tx pgx.Tx
+	if issue.Kind == "doc" {
+		tx, err = h.TaskService.TxStarter.Begin(ctx)
+		if err != nil {
+			return commentMergeError
+		}
+		defer tx.Rollback(ctx)
+		q = q.WithTx(tx)
+		if _, err = q.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+			return commentMergeError
+		}
+	}
+	row, err := q.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
 		IssueID:                 issue.ID,
 		AgentID:                 trigger.Agent.ID,
 		NewTriggerCommentID:     newTriggerCommentID,
@@ -2497,7 +2528,19 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		NewRuntimeConnectedApps: connectedApps,
 		HeadSha:                 headSha,
 	})
+	if err == nil && tx != nil {
+		err = service.BindDocumentCommentGrant(ctx, q, issue, row, true)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+	}
 	if err != nil {
+		if errors.Is(err, service.ErrDocumentGrantDenied) {
+			return commentMergeInvocationBlocked
+		}
+		if errors.Is(err, service.ErrAttributionFailClosed) {
+			return commentMergeAttributionBlocked
+		}
 		if isNotFound(err) {
 			// No pre-claim (queued/deferred) task to merge into. The caller
 			// defers to completion reconcile when an active task exists, or
@@ -2537,7 +2580,21 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 // decision. Delivered ids are untouched, so completion reconcile replays the
 // comment as a single bounded follow-up (#5914). See the query doc.
 func (h *Handler) registerPlannedCommentForActiveTask(ctx context.Context, issue db.Issue, agentID, commentID pgtype.UUID, headSha pgtype.Text) (bool, error) {
-	row, err := h.Queries.RegisterPlannedCommentForActiveTask(ctx, db.RegisterPlannedCommentForActiveTaskParams{
+	q := h.Queries
+	var tx pgx.Tx
+	if issue.Kind == "doc" {
+		var err error
+		tx, err = h.TaskService.TxStarter.Begin(ctx)
+		if err != nil {
+			return false, err
+		}
+		defer tx.Rollback(ctx)
+		q = q.WithTx(tx)
+		if _, err = q.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+			return false, err
+		}
+	}
+	row, err := q.RegisterPlannedCommentForActiveTask(ctx, db.RegisterPlannedCommentForActiveTaskParams{
 		CommentID: commentID,
 		IssueID:   issue.ID,
 		AgentID:   agentID,
@@ -2548,6 +2605,18 @@ func (h *Handler) registerPlannedCommentForActiveTask(ctx context.Context, issue
 			return false, nil
 		}
 		return false, err
+	}
+	if tx != nil {
+		task, err := q.GetAgentTask(ctx, row.ID)
+		if err != nil {
+			return false, err
+		}
+		if err := service.DeferDocumentCommentGrant(ctx, q, issue, task, commentID); err != nil {
+			return false, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return false, err
+		}
 	}
 	slog.Info("registered comment as planned follow-up input",
 		"task_id", uuidToString(row.ID),

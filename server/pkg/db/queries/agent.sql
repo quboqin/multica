@@ -1918,6 +1918,7 @@ WHERE id = (
     ORDER BY t.created_at DESC
     LIMIT 1
 )
+AND (status = 'queued' OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true'))
 RETURNING *;
 
 -- name: RegisterPlannedCommentForActiveTask :one

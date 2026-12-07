@@ -73,6 +73,8 @@ Les autres opérations se répartissent ainsi :
 
 Les éléments de configuration susceptibles de contenir des identifiants, comme les variables d'environnement et MCP, obéissent à des règles de lecture plus strictes : voir [Créer et configurer un agent](/agents-create#variables-denvironnement-et-identifiants).
 
+Dans un commentaire de document, une autorisation temporaire explicitement accordée à un agent mentionné ne vaut que pour le Run qui traite ce commentaire. Si un commentaire ultérieur rejoint le même Run en attente, son autorisation remplace la précédente ; sans nouvelle autorisation, celle-ci est retirée. Une nouvelle tentative ne l’hérite pas. Le partage existant du document reste inchangé et les droits temporaires ne dépassent jamais ceux que possède actuellement la personne qui les a accordés.
+
 ## En ligne, hors ligne et charge
 
 La liste des agents affiche deux types de statut côte à côte :

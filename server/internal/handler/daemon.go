@@ -5309,7 +5309,15 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 		// task and is not in its planned ids), so dropping the failure here is
 		// exactly how a promised follow-up is lost. Hand the obligation to that
 		// blocker instead, keeping it alive until some run provably covers it.
-		res := h.enqueueCommentAgentTriggers(ctx, issue, c.ID, scoped)[agentID]
+		dispatchCtx := service.DeferredDocumentCommentDispatch(ctx, task.ID, c.ID)
+		res := h.enqueueCommentAgentTriggers(dispatchCtx, issue, c.ID, scoped)[agentID]
+		if issue.Kind == "doc" {
+			if err := h.Queries.CloseDeferredCommentAgentGrant(ctx, db.CloseDeferredCommentAgentGrantParams{
+				WorkspaceID: issue.WorkspaceID, CommentID: c.ID, AgentID: task.AgentID, DeferredFromTaskID: task.ID,
+			}); err != nil {
+				slog.Warn("close deferred document intent failed", "task_id", uuidToString(task.ID), "error", err)
+			}
+		}
 		handled := res.status != DispatchBlocked
 		if res.status == DispatchBlocked {
 			headSha := h.TaskService.ResolveIssueReviewSHAParam(ctx, task.IssueID)

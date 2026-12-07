@@ -58,6 +58,7 @@ Multica 코드를 작성하거나, 번역을 변경하거나, 중국어 제품 �
 - 마이그레이션 파일: `NNN_descriptive_name.up.sql` + `.down.sql` — 항상 양방향을 모두 제공
 - 데이터베이스 foreign key, cascade delete, cascade update를 만들지 않고 관계 검사와 정리는 애플리케이션 계층에서 수행
 - 모든 index는 `CREATE INDEX CONCURRENTLY` 또는 `CREATE UNIQUE INDEX CONCURRENTLY`를 사용하고 각 concurrent index를 단일 문장 migration 파일에 분리
+- 이 포크에서는 마이그레이션을 push하기 전에 최신 `origin/qqb_main`으로 rebase합니다. 번호는 `origin/main`과 `origin/qqb_main` 양쪽의 최댓값보다 크게 정하고, 배포된 파일명은 유지합니다. `server/`에서 `go test ./cmd/migrate ./internal/migrations`를 실행합니다.
 
 ### Go
 

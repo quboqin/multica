@@ -815,13 +815,20 @@ type Comment struct {
 }
 
 type CommentAgentGrant struct {
-	CommentID   pgtype.UUID        `json:"comment_id"`
-	AgentID     pgtype.UUID        `json:"agent_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	Permission  string             `json:"permission"`
-	GrantedBy   pgtype.UUID        `json:"granted_by"`
-	GrantedAt   pgtype.Timestamptz `json:"granted_at"`
+	CommentID          pgtype.UUID        `json:"comment_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	Permission         string             `json:"permission"`
+	GrantedBy          pgtype.UUID        `json:"granted_by"`
+	GrantedAt          pgtype.Timestamptz `json:"granted_at"`
+	BindingState       string             `json:"binding_state"`
+	BoundTaskID        pgtype.UUID        `json:"bound_task_id"`
+	DeferredFromTaskID pgtype.UUID        `json:"deferred_from_task_id"`
+	DeferredThreadID   pgtype.UUID        `json:"deferred_thread_id"`
+	DeferredHeadSha    string             `json:"deferred_head_sha"`
+	BoundAt            pgtype.Timestamptz `json:"bound_at"`
+	ClosureReason      string             `json:"closure_reason"`
 }
 
 type CommentReaction struct {
@@ -934,6 +941,18 @@ type DocumentPublication struct {
 	Body             string             `json:"body"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	IngestionState   string             `json:"ingestion_state"`
+}
+
+type DocumentRunGrant struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	SourceKind      string             `json:"source_kind"`
+	SourceCommentID pgtype.UUID        `json:"source_comment_id"`
+	Permission      string             `json:"permission"`
+	GrantedBy       pgtype.UUID        `json:"granted_by"`
+	GrantedAt       pgtype.Timestamptz `json:"granted_at"`
 }
 
 type DocumentVersion struct {
