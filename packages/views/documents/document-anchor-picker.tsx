@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useAuthStore } from "@multica/core/auth";
 import { anchorDraftKey, useDocumentAnchorDraft } from "@multica/core/documents/anchor-draft";
 import { DocumentAnchorSchema, resolveDocumentAnchor, textSelectionAnchor, type DocumentAnchor } from "@multica/core/documents/anchors";
-import { parseDocumentSource } from "@multica/core/documents/source";
+import { documentBlocks, parseDocumentSource } from "@multica/core/documents/source";
 import { Button } from "@multica/ui/components/ui/button";
 import { documentAnchorSelection } from "./document-anchor-range";
 import { useT } from "../i18n";
@@ -32,7 +32,7 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
       setSelection(selected ? { blockId, ...selected } : null); setFailed(false); return;
     }
     try {
-      const source = parseDocumentSource(body).blocks.find((item) => item.id === blockId);
+      const source = documentBlocks(parseDocumentSource(body)).find((item) => item.id === blockId);
       if (!source) return;
       const common = { block_id: blockId, base_version: version, quote: "" };
       let anchor: DocumentAnchor | null = null;

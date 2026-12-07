@@ -1,4 +1,10 @@
 {
+  "document_columns": {
+    "insert": "Вставить колонки",
+    "column": "Колонка {{count}}",
+    "move_left": "Переместить колонку {{count}} влево",
+    "move_right": "Переместить колонку {{count}} вправо"
+  },
   "document_reading": {
     "collapse_all": "Свернуть все разделы",
     "expand_all": "Развернуть все разделы",

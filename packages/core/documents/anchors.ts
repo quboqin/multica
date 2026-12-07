@@ -2,7 +2,7 @@ import { z } from "zod";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import { parseDocumentSource, type DocumentSource } from "./source";
+import { documentBlocks, parseDocumentSource, type DocumentSource } from "./source";
 
 const offset = z.number().int().nonnegative();
 const common = { block_id: z.string().uuid(), base_version: z.number().int().positive(), quote: z.string().refine((value) => new TextEncoder().encode(value).length <= 4096) };
@@ -35,7 +35,7 @@ export function anchorText(source: string): string {
 }
 
 export function resolveDocumentAnchor(source: DocumentSource, anchor: DocumentAnchor): AnchorLocation {
-  const block = source.blocks.find((block) => block.id.toLowerCase() === anchor.block_id.toLowerCase());
+  const block = documentBlocks(source).find((block) => block.id.toLowerCase() === anchor.block_id.toLowerCase());
   if (!block) return { valid: false, reason: "block_deleted" };
   if (block.readOnly) return { valid: false, reason: "unsupported_block" };
   const invalid = (reason: string): AnchorLocation => ({ valid: false, reason });
@@ -80,7 +80,7 @@ export function resolveDocumentAnchor(source: DocumentSource, anchor: DocumentAn
 /** A selection is only offered when it identifies one occurrence in one block. */
 export function textSelectionAnchor(body: string, version: number, blockId: string, quote: string, context?: { prefix: string; suffix: string }): DocumentAnchor | null {
   const source = parseDocumentSource(body);
-  const block = source.blocks.find((block) => block.id === blockId && block.kind === "markdown");
+  const block = documentBlocks(source).find((block) => block.id === blockId && block.kind === "markdown");
   if (!block) return null;
   const text = anchorText(block.content);
   quote = quote.replace(/\s+/gu, " ").trim();

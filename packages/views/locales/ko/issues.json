@@ -1,4 +1,10 @@
 {
+  "document_columns": {
+    "insert": "단 삽입",
+    "column": "{{count}}열",
+    "move_left": "{{count}}열 왼쪽으로 이동",
+    "move_right": "{{count}}열 오른쪽으로 이동"
+  },
   "document_reading": {
     "collapse_all": "모든 섹션 접기",
     "expand_all": "모든 섹션 펼치기",

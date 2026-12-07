@@ -1,4 +1,10 @@
 {
+  "document_columns": {
+    "insert": "插入分栏",
+    "column": "第 {{count}} 栏",
+    "move_left": "第 {{count}} 栏左移",
+    "move_right": "第 {{count}} 栏右移"
+  },
   "document_reading": {
     "collapse_all": "折叠全部章节",
     "expand_all": "展开全部章节",

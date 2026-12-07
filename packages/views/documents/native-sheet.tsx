@@ -21,7 +21,7 @@ import {
   type SheetCell,
   type SheetStyle,
 } from "@multica/core/documents/sheet";
-import { parseDocumentSource } from "@multica/core/documents/source";
+import { documentBlocks, parseDocumentSource } from "@multica/core/documents/source";
 import type { DocumentContent } from "@multica/core/documents/schema";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -79,7 +79,7 @@ export function NativeSheet({
     try {
       return (
         snapshot &&
-        parseDocumentSource(snapshot.body).blocks.find(
+        documentBlocks(parseDocumentSource(snapshot.body)).find(
           (block) => block.id === sheet.id,
         )?.payload
       );

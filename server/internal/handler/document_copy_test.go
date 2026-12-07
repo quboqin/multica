@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"strings"
 	"sync"
@@ -43,6 +44,9 @@ func TestDocumentCopyPrivateResourcesAndReplay(t *testing.T) {
 	scene := uuidToString(dbid.NewV7())
 	body := documentcontent.Header + "\n\n<!-- multica:block " + block + " -->\n![sample](/api/attachments/" + attachmentID + "/download)\n\n<!-- multica:block " + scene + " -->\n" +
 		documentcontent.Fence("multica-diagram", `{"schemaVersion":1,"id":"`+scene+`","kind":"excalidraw","elements":[{"id":"image","type":"image","x":0,"y":0,"width":100,"height":100,"fileId":"file"}],"appState":{},"files":{"file":{"attachmentId":"`+attachmentID+`"}},"future":900719925474099312345}`)
+	nested, _ := json.Marshal(body)
+	columnsID, columnID := uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7())
+	body = documentcontent.Header + "\n\n<!-- multica:block " + columnsID + " -->\n" + documentcontent.Fence("multica-columns", `{"schemaVersion":1,"id":"`+columnsID+`","columns":[{"id":"`+columnID+`","body":`+string(nested)+`}]}`)
 	saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
 	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": reader, "role": "view"}}, 1, 200)
 	input := documentCopyInput{MutationID: uuidToString(dbid.NewV7()), SourceVersion: saved.Version, Title: "My private copy", Body: body, DocumentFormat: 1}

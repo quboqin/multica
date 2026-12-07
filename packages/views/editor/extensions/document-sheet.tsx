@@ -89,7 +89,12 @@ export function insertDocumentNode(
     );
     blocks.push(next);
     tr.replaceWith(0, doc.content.size, blocks);
-  } else tr.insert(doc.content.size, next);
+  } else {
+    const selection = editor.state.selection.$from;
+    let depth = selection.depth;
+    while (depth > 0 && selection.node(depth).type.name !== "documentColumn") depth--;
+    tr.insert(depth ? selection.end(depth) : doc.content.size, next);
+  }
   editor.view.dispatch(tr);
   return true;
 }

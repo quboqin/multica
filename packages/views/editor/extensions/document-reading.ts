@@ -7,15 +7,18 @@ import { getDocumentReading, resolveDocumentSections, useDocumentReading, type R
 const key = new PluginKey<DecorationSet>("documentReading");
 function decorate(doc: ProseMirrorNode, scope: string) {
   const units: (ReadingUnit & { node: ProseMirrorNode; pos: number })[] = [];
-  const collect = (node: ProseMirrorNode, pos: number) => {
+  const collect = (node: ProseMirrorNode, pos: number, scope = "", parentScope = "") => {
     if (node.type.name === "documentSourceHeader") return;
-    units.push({ node, pos, text: node.textContent, id: node.attrs.headingId ?? undefined,
-      level: node.type.name === "heading" ? node.attrs.level : undefined });
+    if (node.type.name === "documentSourceBlock") {
+      node.forEach((child, offset) => collect(child, pos + 1 + offset, scope, parentScope)); return;
+    }
+    units.push({ node, pos, text: node.type.name === "documentColumns" ? "" : node.textContent, id: node.attrs.headingId ?? undefined,
+      scope, parentScope, level: node.type.name === "heading" ? node.attrs.level : undefined });
+    if (node.type.name === "documentColumns") node.forEach((column, offset) => {
+      column.forEach((child, childOffset) => collect(child, pos + 2 + offset + childOffset, column.attrs.id, scope));
+    });
   };
-  doc.forEach((node, pos) => {
-    if (node.type.name === "documentSourceBlock") node.forEach((child, offset) => collect(child, pos + 1 + offset));
-    else collect(node, pos);
-  });
+  doc.forEach((node, pos) => collect(node, pos));
   const resolved = resolveDocumentSections(units, getDocumentReading(scope));
   const matches = new Set(resolved.matches);
   return DecorationSet.create(doc, units.flatMap(({ node, pos }, index) => {

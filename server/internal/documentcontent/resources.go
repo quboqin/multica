@@ -34,11 +34,41 @@ func DocumentResourceIDs(body string) ([]string, error) {
 			ids = append(ids, span.id)
 		}
 	}
+	source, err := Parse(body)
+	if err != nil {
+		return nil, err
+	}
+	for _, block := range source.Blocks {
+		for _, column := range block.Columns {
+			children, err := DocumentResourceIDs(column.Body)
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range children {
+				if !seen[id] {
+					seen[id] = true
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
 	sort.Strings(ids)
 	return ids, nil
 }
 
 func RewriteDocumentResources(body string, replacements map[string]string) (string, error) {
+	source, err := Parse(body)
+	if err != nil {
+		return "", err
+	}
+	for index, block := range source.Blocks {
+		rewritten, err := rewriteColumnBodies(block, func(child string) (string, error) { return RewriteDocumentResources(child, replacements) })
+		if err != nil {
+			return "", err
+		}
+		source.Blocks[index].Raw = rewritten
+	}
+	body = source.Encode()
 	spans, err := documentResourceSpans(body)
 	if err != nil {
 		return "", err

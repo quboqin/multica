@@ -1,5 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
+import { applyEdits, modify } from "jsonc-parser";
 
 export const documentSourceHeader = "<!-- multica-document:1 -->";
 export const maxDocumentSourceBytes = 2 * 1024 * 1024;
@@ -17,6 +18,7 @@ export interface DocumentSourceBlock {
   data?: z.infer<typeof structuredDataSchema>;
   payload?: string;
   readOnly: boolean;
+  columns?: { id: string; body: string; source: DocumentSource }[];
 }
 
 export interface DocumentSource {
@@ -42,14 +44,14 @@ export function documentFormat(body: string): number {
 }
 
 /** Only root HTML nodes can be block markers; quoted and fenced examples stay content. */
-export function parseDocumentSource(body: string): DocumentSource {
+export function parseDocumentSource(body: string, identities = new Set<string>()): DocumentSource {
   if (new TextEncoder().encode(body).length > maxDocumentSourceBytes) {
     throw new DocumentSourceError("source exceeds 2 MiB");
   }
   const format = documentFormat(body);
   if (format !== 1) return { format, preamble: body, blocks: [] };
   const markers: { id: string; start: number; end: number }[] = [];
-  const seen = new Set<string>();
+  const seen = identities;
   for (const node of fromMarkdown(body).children) {
     if (node.type !== "html") continue;
     const literal = node.value.trim();
@@ -95,9 +97,45 @@ export function parseDocumentSource(body: string): DocumentSource {
     block.data = parsed.data;
     block.payload = fence.value;
     block.readOnly = parsed.data.schemaVersion !== 1;
+    if (block.kind === "multica-columns" && !block.readOnly) {
+      const columns = z.array(z.object({ id: z.string().regex(uuid), body: z.string() })).min(1).safeParse(parsed.data.columns);
+      if (!columns.success) throw new DocumentSourceError("columns require stable IDs and child source", marker.id);
+      block.columns = columns.data.map((column) => {
+        const key = column.id.toLowerCase();
+        if (seen.has(key)) throw new DocumentSourceError("duplicate column ID", column.id);
+        seen.add(key);
+        const source = parseDocumentSource(column.body, identities);
+        if (source.format !== 1) throw new DocumentSourceError("column requires structured child source", column.id);
+        return { ...column, source };
+      });
+    }
     return block;
   });
   return { format, preamble, blocks };
+}
+
+/** Document-wide identity traversal, including typed children but never opaque payloads. */
+export function documentBlocks(source: DocumentSource): DocumentSourceBlock[] {
+  return source.blocks.flatMap((block) => [block, ...(block.columns?.flatMap((column) => documentBlocks(column.source)) ?? [])]);
+}
+
+/** Rewrite descendants first, preserving JSON fields and untouched block bytes. */
+export function mapDocumentBlocks(body: string, transform: (block: DocumentSourceBlock) => string): string {
+  const source = parseDocumentSource(body);
+  return source.preamble + source.blocks.map((block) => {
+    if (block.columns && block.payload) {
+      let payload = block.payload;
+      block.columns.forEach((column, index) => {
+        const next = mapDocumentBlocks(column.body, transform);
+        if (next !== column.body) payload = applyEdits(payload, modify(payload, ["columns", index, "body"], next, {}));
+      });
+      if (payload !== block.payload) {
+        const raw = documentBlock(block.id, documentFence(block.kind, payload));
+        block = parseDocumentSource(documentSourceHeader + "\n\n" + raw).blocks[0]!;
+      }
+    }
+    return transform(block);
+  }).join("");
 }
 
 export function encodeDocumentSource(source: DocumentSource): string {

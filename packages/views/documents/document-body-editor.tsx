@@ -120,6 +120,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       return adopted.current ?? baseline;
     }}><div>
     {source.editable && <div className="mb-2 flex flex-wrap gap-2">
+      <Button variant="outline" size="sm" onClick={() => editorRef.current?.insertDocumentColumns()}>{t(($) => $.document_columns.insert)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentSheet()}>{t(($)=>$.native_sheet.insert)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentDiagram("flowchart")}>{t(($)=>$.native_diagram.insert_flowchart)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentDiagram("uml")}>{t(($)=>$.native_diagram.insert_uml)}</Button>

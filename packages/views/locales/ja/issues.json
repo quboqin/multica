@@ -1,4 +1,10 @@
 {
+  "document_columns": {
+    "insert": "段組みを挿入",
+    "column": "列 {{count}}",
+    "move_left": "列 {{count}} を左に移動",
+    "move_right": "列 {{count}} を右に移動"
+  },
   "document_reading": {
     "collapse_all": "すべてのセクションを折りたたむ",
     "expand_all": "すべてのセクションを展開",

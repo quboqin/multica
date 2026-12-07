@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
-import { documentBlock, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
+import { documentBlock, documentBlocks, documentFence, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
 import { createDocumentSourceExtensions, parseDocumentEditorSource } from "./document-source";
 import { insertDocumentSheet, documentSheetName } from "./document-sheet";
 import { editSheetCell, readSheet } from "@multica/core/documents/sheet";
@@ -211,4 +211,35 @@ it("preserves CRLF, final whitespace and source-like examples inside code", () =
   const editor = editorFor(source);
   expect(editor.getMarkdown()).toBe(source);
   expect(parseDocumentSource(editor.getMarkdown()).blocks).toHaveLength(2);
+});
+
+
+it("edits a native column and reorders it while preserving nested source and future numeric fields", async () => {
+  const { createColumns, readColumns, writeColumns } = await import("@multica/core/documents/columns");
+  let raw = createColumns().replace('"schemaVersion":1', '"future":9007199254740993123,"schemaVersion":1');
+  const columns = readColumns(raw).columns;
+  raw = writeColumns(raw, columns.map((column, i) => ({ ...column, body: ensureDocumentHeadingIds(i ? "# Right\n\nRight text" : "# Left\n\nLeft text") })));
+  const source = prefix + documentBlock(readColumns(raw).id, documentFence("multica-columns", raw));
+  const editor = editorFor(source, "native-columns");
+  expect(editor.getMarkdown()).toBe(source);
+  let position = 0;
+  editor.state.doc.descendants((node,pos) => { if (node.isText && node.text === "Left text") position=pos; });
+  editor.commands.insertContentAt({from:position,to:position+9},"Edited left");
+  let saved = parseDocumentSource(editor.getMarkdown()).blocks[0]!;
+  expect(saved.payload).toContain("9007199254740993123");
+  expect(saved.columns![0]!.body).toContain("Edited left");
+  expect(saved.columns![1]!.body).toBe(readColumns(raw).columns[1]!.body);
+  const node = editor.state.doc.child(1).firstChild!;
+  const pos = editor.state.doc.child(0).nodeSize + 1;
+  editor.view.dispatch(editor.state.tr.replaceWith(pos+1,pos+node.nodeSize-1,[node.child(1),node.child(0)]));
+  saved = parseDocumentSource(editor.getMarkdown()).blocks[0]!;
+  expect(saved.columns!.map(c => c.id)).toEqual([columns[1]!.id,columns[0]!.id]);
+  const reopened = editorFor(editor.getMarkdown());
+  expect(reopened.getMarkdown()).toBe(editor.getMarkdown());
+  const sourceBlock = editor.state.doc.child(1);
+  editor.view.dispatch(editor.state.tr.insert(editor.state.doc.content.size, sourceBlock));
+  const duplicate = parseDocumentSource(editor.getMarkdown());
+  expect(new Set(documentBlocks(duplicate).map(b => b.id)).size).toBe(documentBlocks(duplicate).length);
+  expect(duplicate.blocks[1]!.columns![0]!.id).not.toBe(duplicate.blocks[0]!.columns![0]!.id);
+  expect(duplicate.blocks[1]!.payload).toContain("9007199254740993123");
 });

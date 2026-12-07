@@ -46,14 +46,19 @@ function idItems(items: Value[]): Map<string, Value> | null {
   return result;
 }
 
-function merge(base: Value | undefined, local: Value | undefined, remote: Value | undefined): string | undefined | typeof conflict {
+type MergeStrings = (base: string, local: string, remote: string) => string | null;
+function merge(base: Value | undefined, local: Value | undefined, remote: Value | undefined, childMerge?: MergeStrings, path: string[] = []): string | undefined | typeof conflict {
   if (local?.signature === remote?.signature || base?.signature === remote?.signature) return local?.raw;
   if (base?.signature === local?.signature) return remote?.raw;
+  if (childMerge && path.length === 3 && path[0] === "columns" && path[2] === "body" && base?.string !== undefined && local?.string !== undefined && remote?.string !== undefined) {
+    const value = childMerge(base.string, local.string, remote.string);
+    return value === null ? conflict : JSON.stringify(value);
+  }
   if (base?.fields && local?.fields && remote?.fields) {
     const keys = new Set([...remote.fields.keys(), ...local.fields.keys(), ...base.fields.keys()]);
     const fields: string[] = [];
     for (const key of keys) {
-      const value = merge(base.fields.get(key), local.fields.get(key), remote.fields.get(key));
+      const value = merge(base.fields.get(key), local.fields.get(key), remote.fields.get(key), childMerge, [...path, key]);
       if (value === conflict) return conflict;
       if (value !== undefined) fields.push(JSON.stringify(key) + ":" + value);
     }
@@ -66,7 +71,7 @@ function merge(base: Value | undefined, local: Value | undefined, remote: Value 
     if (!order || new Set(order).size !== order.length) return conflict;
     const values = new Map<string, string>();
     for (const id of new Set([...b.keys(), ...l.keys(), ...r.keys()])) {
-      const value = merge(b.get(id), l.get(id), r.get(id));
+      const value = merge(b.get(id), l.get(id), r.get(id), childMerge, [...path, id]);
       if (value === conflict) return conflict;
       if (value !== undefined) values.set(id, value);
     }
@@ -76,9 +81,9 @@ function merge(base: Value | undefined, local: Value | undefined, remote: Value 
 }
 
 /** Three-way field merge, retaining each unchanged value's original JSON bytes. */
-export function mergeRawJson(base: string, local: string, remote: string): string | null {
+export function mergeRawJson(base: string, local: string, remote: string, childMerge?: MergeStrings): string | null {
   try {
-    const result = merge(parse(base), parse(local), parse(remote));
+    const result = merge(parse(base), parse(local), parse(remote), childMerge);
     return typeof result === "string" ? result : null;
   } catch { return null; }
 }

@@ -61,6 +61,7 @@ import { createEditorExtensions } from "./extensions";
 import { documentFormat } from "@multica/core/documents/source";
 import { parseDocumentEditorSource } from "./extensions/document-source";
 import { insertDocumentExcalidraw } from "./extensions/document-excalidraw";
+import { insertDocumentColumns } from "./extensions/document-columns";
 import { insertDocumentSheet } from "./extensions/document-sheet";
 import { insertDocumentDiagram, insertDocumentMermaid, insertDocumentPlantUML } from "./extensions/document-diagram";
 import { restoreDocumentSelection } from "./utils/document-selection";
@@ -275,6 +276,7 @@ type ContentEditorProps = ContentEditorBaseProps & ContentEditorValueProps;
 interface ContentEditorRef {
   insertDocumentExcalidraw: () => boolean;
   insertDocumentSheet: () => boolean;
+  insertDocumentColumns: () => boolean;
   insertDocumentDiagram: (kind: "flowchart" | "uml") => boolean;
   insertDocumentMermaid: () => boolean;
   insertDocumentPlantUML: () => boolean;
@@ -1049,6 +1051,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         return true;
       },
       insertDocumentExcalidraw: () => !!editor && !editor.isDestroyed && insertDocumentExcalidraw(editor),
+      insertDocumentColumns: () => !!editor && !editor.isDestroyed && insertDocumentColumns(editor, (body) => parseDocumentEditorSource(body, (markdown) => editor.markdown!.parse(markdown))),
       insertDocumentSheet: () => !!editor && !editor.isDestroyed && insertDocumentSheet(editor),
       insertDocumentDiagram: (kind) => !!editor && !editor.isDestroyed && insertDocumentDiagram(editor,kind),
       insertDocumentPlantUML: () => !!editor && !editor.isDestroyed && insertDocumentPlantUML(editor),

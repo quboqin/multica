@@ -12,16 +12,24 @@ import "./document-reading.css";
 export function readingDOMUnits(root: HTMLElement) {
   const editor = root.querySelector<HTMLElement>(".tiptap");
   const blocks = [...root.querySelectorAll<HTMLElement>("[data-document-block-id]")];
-  const elements = editor ? [...editor.children].flatMap((node) => node.hasAttribute("data-document-source-header") ? [] : node.hasAttribute("data-document-block-id") ? [...node.children] as HTMLElement[] : [node as HTMLElement]) : blocks.length ? blocks.flatMap((block) => {
+  const elements = blocks.length ? blocks.flatMap((block) => {
+    const columns = block.querySelector<HTMLElement>("[data-document-columns]");
+    if (columns && columns.closest("[data-document-block-id]") === block) return [columns];
+    if (editor) return [...block.children] as HTMLElement[];
     const markdown = block.querySelector<HTMLElement>("[data-rich-content]");
     return markdown ? [...markdown.children] as HTMLElement[] : [block];
-  }) : [...(root.querySelector("[data-rich-content]")?.children ?? [])] as HTMLElement[];
-  return elements.map((element) => ({
-    element,
-    text: element.hasAttribute("data-document-block-id") ? "" : element.textContent ?? "",
-    id: element.dataset.documentHeadingId,
-    level: /^H[1-6]$/.test(element.tagName) ? Number(element.tagName.slice(1)) : undefined,
-  }));
+  }) : [...(editor?.children ?? root.querySelector("[data-rich-content]")?.children ?? [])] as HTMLElement[];
+  return elements.filter((element) => !element.hasAttribute("data-document-source-header")).map((element) => {
+    const column = element.closest<HTMLElement>("[data-document-column]");
+    return {
+      element,
+      text: element.hasAttribute("data-document-block-id") || element.hasAttribute("data-document-columns") ? "" : element.textContent ?? "",
+      scope: column?.dataset.documentColumn,
+      parentScope: column?.parentElement?.closest<HTMLElement>("[data-document-column]")?.dataset.documentColumn,
+      id: element.dataset.documentHeadingId,
+      level: /^H[1-6]$/.test(element.tagName) ? Number(element.tagName.slice(1)) : undefined,
+    };
+  });
 }
 
 export function applyReadonlySections(root: HTMLElement, state: DocumentReadingState) {
@@ -57,7 +65,8 @@ export function DocumentReadingSurface({ scope, body, title, readOnly, children 
       const target = (event as CustomEvent<Element>).detail;
       if (!(target instanceof Element) || !element.contains(target)) return;
       const units = readingDOMUnits(element);
-      const index = units.findIndex((unit) => unit.element.contains(target) || target.contains(unit.element));
+      const containing = units.findLastIndex((unit) => unit.element.contains(target));
+      const index = containing >= 0 ? containing : units.findIndex((unit) => target.contains(unit.element));
       if (index < 0) return;
       revealDocumentAncestors(scope, resolveDocumentSections(units, getDocumentReading(scope)).parents[index]!);
       if (readOnly) applyReadonlySections(element, getDocumentReading(scope));

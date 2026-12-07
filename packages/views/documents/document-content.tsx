@@ -1,5 +1,6 @@
 "use client";
 
+import "../editor/extensions/document-columns.css";
 import { useMemo, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
@@ -23,12 +24,14 @@ export function DocumentContent({
   documentId,
   workspaceId,
   snapshot,
+  rootBody,
   block,
   ...props
 }: ComponentProps<typeof ReadonlyContent> & {
   documentId?: string;
   workspaceId?: string;
   snapshot?: DocumentCalculationSnapshot;
+  rootBody?: string;
   block?: DocumentSourceBlock;
 }) {
   const query = useQuery({
@@ -58,7 +61,7 @@ export function DocumentContent({
     );
   return (
     <DocumentRenderContext.Provider value={documentId && workspaceId ? {documentId, workspaceId} : null}><DocumentCalculationContext.Provider
-      value={{ snapshot: snapshot ?? query.data, currentBody: content }}
+      value={{ snapshot: snapshot ?? query.data, currentBody: rootBody ?? content }}
     >
       <div>
         {source.blocks.map((block) => {
@@ -82,7 +85,7 @@ export function DocumentContent({
           }
           return (
             <div key={block.id} data-document-block-id={block.id}>
-              {canvas ? <NativeExcalidraw raw={block.payload!} /> : diagram ? <NativeDiagram raw={block.payload!} /> : sheet ? (
+              {block.columns ? <div className="document-columns-layout"><div data-document-columns="" className="document-columns-grid" style={{ gridTemplateColumns: `repeat(${block.columns.length}, minmax(0, 1fr))` }}>{block.columns.map((column) => <div key={column.id} data-document-column={column.id} className="document-column"><DocumentContent {...props} content={column.body} rootBody={rootBody ?? content} documentId={documentId} workspaceId={workspaceId} snapshot={snapshot ?? query.data} /></div>)}</div></div> : canvas ? <NativeExcalidraw raw={block.payload!} /> : diagram ? <NativeDiagram raw={block.payload!} /> : sheet ? (
                 <NativeSheet raw={block.payload!} />
               ) : block.kind.startsWith("multica-") ? (
                 <pre className="overflow-auto whitespace-pre-wrap">

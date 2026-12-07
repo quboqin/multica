@@ -1,4 +1,6 @@
 import { Node, type AnyExtension, type JSONContent, type MarkdownToken } from "@tiptap/core";
+import { columnsWithId } from "@multica/core/documents/columns";
+import { DocumentColumnsNode, DocumentColumnNode, documentColumnsName, documentColumnName, columnsJSON } from "./document-columns";
 import { Plugin } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { readSheet, duplicateSheet } from "@multica/core/documents/sheet";
@@ -7,6 +9,7 @@ import { DocumentDiagramNode, documentDiagramName } from "./document-diagram";
 import { DocumentSheetNode, documentSheetName } from "./document-sheet";
 import {
   documentBlock,
+  documentBlocks,
   documentFormat,
   documentSourceHeader,
   parseDocumentSource,
@@ -23,7 +26,8 @@ const headerName = "documentSourceHeader";
 const opaqueName = "documentSourceOpaque";
 const wholeName = "documentSourceUnrecognized";
 
-function structuredChild(block: DocumentSourceBlock): JSONContent | null {
+function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: string) => JSONContent): JSONContent | null {
+  if (block.columns && block.payload && parseMarkdown) return columnsJSON(block.payload, (body) => parseDocumentEditorSource(body, parseMarkdown));
   if(block.kind === "multica-diagram" && !block.readOnly && block.payload) {
     try { readDiagram(block.payload); return {type:documentDiagramName,attrs:{raw:block.payload}}; }
     catch {
@@ -41,7 +45,7 @@ export function parseDocumentEditorSource(source: string, parseMarkdown: (body: 
   if (parsed.format === 0) return parseMarkdown(source);
   if (parsed.format !== 1) return { type: "doc", content: [{ type: wholeName, attrs: { raw: source } }] };
   const blocks: JSONContent[] = parsed.blocks.map((block) => {
-    const sheet = structuredChild(block);
+    const sheet = structuredChild(block, parseMarkdown);
     const children = sheet ? [sheet] : block.kind.startsWith("multica-")
       ? [{ type: opaqueName, attrs: { raw: block.content } }]
       : parseMarkdown(block.content).content ?? [];
@@ -69,7 +73,7 @@ function contentIdentity(content: JSONContent[] | undefined): string {
 
 function opaqueBlocks(doc: PMNode): Map<string, string> {
   const result = new Map<string, string>();
-  doc.forEach((node) => {
+  doc.descendants((node) => {
     if (node.type.name === wholeName) result.set("document", node.attrs.raw);
     if (node.type.name === blockName && node.firstChild?.type.name === opaqueName) {
       result.set(node.attrs.id, node.firstChild.attrs.raw);
@@ -80,9 +84,24 @@ function opaqueBlocks(doc: PMNode): Map<string, string> {
 
 /** A fresh factory per editor keeps byte-preserving baselines out of shared state. */
 export function createDocumentSourceExtensions(): AnyExtension[] {
+  const renew = (node: PMNode, id?: string): PMNode => {
+    const attrs = { ...node.attrs };
+    const children: PMNode[] = [];
+    node.forEach((child) => children.push(renew(child)));
+    if (node.type.name === blockName) {
+      attrs.id = id ?? crypto.randomUUID(); attrs.raw = "";
+      if (node.firstChild?.type.name === documentSheetName) children[0] = node.firstChild.type.create({ raw: duplicateSheet(node.firstChild.attrs.raw, attrs.id) });
+      if (node.firstChild?.type.name === documentDiagramName) children[0] = node.firstChild.type.create({ raw: duplicateDiagram(node.firstChild.attrs.raw, attrs.id) });
+      if (node.firstChild?.type.name === documentExcalidrawName) children[0] = node.firstChild.type.create({ raw: duplicateExcalidrawSource(node.firstChild.attrs.raw, attrs.id) });
+      if (node.firstChild?.type.name === documentColumnsName) children[0] = children[0]!.type.create({ raw: columnsWithId(node.firstChild.attrs.raw, attrs.id) }, children[0]!.content);
+    }
+    if (node.type.name === documentColumnName) attrs.id = crypto.randomUUID();
+    if (node.type.name === "heading") attrs.headingId = crypto.randomUUID();
+    return node.isText ? node : node.type.create(attrs, children, node.marks);
+  };
   const originals = new Map<string, { raw: string; content: string }>();
   const remember = (doc: PMNode) => {
-    doc.forEach((node) => {
+    doc.descendants((node) => {
       if (node.type.name !== blockName || !node.attrs.raw) return;
       const previous = originals.get(node.attrs.id);
       if (previous?.raw === node.attrs.raw) return;
@@ -126,29 +145,16 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
           type: headerName,
           raw: source,
           source: parsed,
-          blocks: parsed.blocks.map((block) => ({
-            block,
-            // Typed node views replace these atoms when their schema is supported.
-            tokens: block.kind.startsWith("multica-") ? [] : lexer.blockTokens(block.content),
-          })),
+          markdownTokens: Object.fromEntries(documentBlocks(parsed).filter((block) => !block.kind.startsWith("multica-")).map((block) => [block.content, lexer.blockTokens(block.content)])),
         };
       },
     },
     parseMarkdown(token, helpers) {
       const source = token.source as ReturnType<typeof parseDocumentSource>;
       if (source.format !== 1) return helpers.createNode(wholeName, { raw: token.raw });
-      const blocks = token.blocks as { block: DocumentSourceBlock; tokens: MarkdownToken[] }[];
-      return [
-        helpers.createNode(headerName, { raw: source.preamble }),
-        ...blocks.map(({ block, tokens }) => {
-          const children = helpers.parseChildren(tokens);
-          const sheet = structuredChild(block);
-          return helpers.createNode(blockName, { id: block.id, raw: block.raw }, sheet ? [helpers.createNode(sheet.type!,sheet.attrs)] : block.kind.startsWith("multica-")
-            ? [helpers.createNode(opaqueName, { raw: block.content })]
-            : children.length ? children : [helpers.createNode("paragraph")]);
-        }),
-        ...(blocks.length ? [] : [helpers.createNode(blockName, { id: crypto.randomUUID() }, [helpers.createNode("paragraph")])]),
-      ];
+      const markdownTokens = token.markdownTokens as Record<string, MarkdownToken[]>;
+      return parseDocumentEditorSource(source.preamble + source.blocks.map((block) => block.raw).join(""), (body) => ({ type: "doc", content: helpers.parseChildren(markdownTokens[body] ?? []) })).content!;
+
     },
   });
 
@@ -187,7 +193,7 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
           for (const [id, raw] of before) if (after.get(id) !== raw) return false;
           const opaqueIds = new Set<string>();
           let duplicateOpaque = false;
-          transaction.doc.forEach((node) => {
+          transaction.doc.descendants((node) => {
             if (node.type.name !== blockName || node.firstChild?.type.name !== opaqueName) return;
             if (opaqueIds.has(node.attrs.id)) duplicateOpaque = true;
             opaqueIds.add(node.attrs.id);
@@ -222,14 +228,20 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
             const id = node.attrs.id;
             if (!id || seen.has(id.toLowerCase())) {
               const newId = crypto.randomUUID();
-              tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: newId, raw: "" });
-              if(node.firstChild?.type.name===documentSheetName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateSheet(node.firstChild.attrs.raw,newId)});
-              if(node.firstChild?.type.name===documentDiagramName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateDiagram(node.firstChild.attrs.raw,newId)});
-              if(node.firstChild?.type.name===documentExcalidrawName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateExcalidrawSource(node.firstChild.attrs.raw,newId)});
+              tr.replaceWith(pos, pos + node.nodeSize, renew(node, newId));
               seen.add(newId);
             } else seen.add(id.toLowerCase());
           });
           if (!hasHeader) tr.insert(0, oldHeader ?? state.schema.nodes[headerName]!.create());
+          const allIds = new Set<string>();
+          const duplicates: { node: PMNode; pos: number }[] = [];
+          tr.doc.descendants((node, pos) => {
+            if (node.type.name !== blockName) return true;
+            if (!node.attrs.id || allIds.has(node.attrs.id.toLowerCase())) { duplicates.push({node,pos}); return false; }
+            allIds.add(node.attrs.id.toLowerCase());
+            return true;
+          });
+          for (const {node,pos} of duplicates.reverse()) tr.replaceWith(pos, pos+node.nodeSize,renew(node));
           const headingIds = new Set<string>();
           tr.doc.descendants((node, pos) => {
             if (node.type.name !== "heading" || tr.doc.resolve(pos).parent.type.name !== blockName) return;
@@ -254,5 +266,5 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
     renderHTML: ({ node }) => ["pre", { "data-type": name, contenteditable: "false", class: "overflow-auto whitespace-pre-wrap" }, ["code", {}, node.attrs.raw]],
     renderMarkdown: (node: JSONContent) => node.attrs?.raw ?? "",
   });
-  return [DocumentHeading, root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode, DocumentDiagramNode, DocumentExcalidrawNode];
+  return [DocumentHeading, root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode, DocumentDiagramNode, DocumentExcalidrawNode, DocumentColumnsNode, DocumentColumnNode];
 }

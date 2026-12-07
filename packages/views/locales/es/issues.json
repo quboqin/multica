@@ -1,4 +1,10 @@
 {
+  "document_columns": {
+    "insert": "Insertar columnas",
+    "column": "Columna {{count}}",
+    "move_left": "Mover columna {{count}} a la izquierda",
+    "move_right": "Mover columna {{count}} a la derecha"
+  },
   "document_reading": {
     "collapse_all": "Contraer todas las secciones",
     "expand_all": "Expandir todas las secciones",

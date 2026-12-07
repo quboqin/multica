@@ -1,6 +1,6 @@
 import { applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser";
 import { z } from "zod";
-import { parseDocumentSource } from "./source";
+import { documentBlocks, mapDocumentBlocks, parseDocumentSource } from "./source";
 
 const elementSchema = z.object({
   id: z.string().min(1),
@@ -137,7 +137,7 @@ export function excalidrawAttachmentIds(raw: string): string[] {
 }
 
 export function documentSceneAttachmentIds(body: string): string[] {
-  return [...new Set(parseDocumentSource(body).blocks.flatMap((block) => {
+  return [...new Set(documentBlocks(parseDocumentSource(body)).flatMap((block) => {
     if (block.kind !== "multica-diagram" || block.readOnly || !block.payload) return [];
     try { return excalidrawAttachmentIds(block.payload); } catch { return []; }
   }))];
@@ -146,10 +146,10 @@ export function documentSceneAttachmentIds(body: string): string[] {
 /** Settle against the latest draft, never a scene captured before an upload. */
 export function appendExcalidrawImage(body: string, sceneId: string, element: ExcalidrawSourceElement, attachmentId: string): string | null {
   const source = parseDocumentSource(body);
-  const block = source.blocks.find((block) => block.id === sceneId);
+  const block = documentBlocks(source).find((block) => block.id === sceneId);
   if (!block || block.readOnly || block.kind !== "multica-diagram" || !block.payload || !element.fileId) return null;
   const scene = readExcalidrawSource(block.payload);
   if (scene.id !== sceneId || scene.elements.some((item) => item.id === element.id)) return null;
   const raw = updateExcalidrawSource(block.payload, [...scene.elements, element], scene.appState, { ...scene.files, [element.fileId]: { attachmentId } });
-  return source.preamble + source.blocks.map((item) => item === block ? item.raw.replace(block.payload!, raw) : item.raw).join("");
+  return mapDocumentBlocks(body, (item) => item.id === block.id ? item.raw.replace(block.payload!, raw) : item.raw);
 }

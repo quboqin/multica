@@ -12,7 +12,7 @@ type SheetCalculation struct {
 }
 
 func ValidateSheets(source Source) error {
-	for _, block := range source.Blocks {
+	for _, block := range source.AllBlocks() {
 		if block.Kind != "multica-sheet" || block.ReadOnly {
 			continue
 		}
@@ -35,7 +35,7 @@ func SheetCalculations(body string) map[string]SheetCalculation {
 	if err != nil {
 		return results
 	}
-	for _, block := range source.Blocks {
+	for _, block := range source.AllBlocks() {
 		if block.Kind != "multica-sheet" || block.ReadOnly {
 			continue
 		}

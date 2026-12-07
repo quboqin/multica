@@ -24,6 +24,8 @@ export function documentLifecycle(
 export interface OutlineHeading {
   level: 1 | 2 | 3 | 4 | 5 | 6;
   id?: string;
+  scope?: string;
+  parentScope?: string;
   text: string;
   /** Occurrence of this exact text among earlier headings, for DOM lookup. */
   occurrence: number;
@@ -43,7 +45,7 @@ export function plainInline(text: string): string {
 /** Stable source headings, or the legacy H1–H3 outline for plain Markdown. */
 export function parseOutline(markdown: string): OutlineHeading[] {
   if (documentFormat(markdown) !== 0) {
-    try { return documentHeadings(markdown).map(({ id, level, text, occurrence }) => ({ id, level, text, occurrence })); }
+    try { return documentHeadings(markdown).map(({ id, level, text, occurrence, scope, parentScope }) => ({ id, level, text, occurrence, scope, parentScope })); }
     catch { return []; }
   }
   const headings: OutlineHeading[] = [];

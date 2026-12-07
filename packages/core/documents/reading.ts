@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { DraftScope } from "./draft-repository";
 import { draftScopeKey } from "./draft-presence";
 
-export interface ReadingUnit { id?: string; level?: number; text: string }
+export interface ReadingUnit { id?: string; level?: number; text: string; scope?: string; parentScope?: string }
 export interface DocumentReadingState {
   collapsed: readonly string[];
   query: string;
@@ -31,9 +31,13 @@ export function toggleDocumentSection(key: string, id: string) {
 
 /** A heading closes peers and children, including across source block boundaries. */
 export function resolveDocumentSections(units: readonly ReadingUnit[], state: DocumentReadingState) {
-  const stack: { id: string; level: number }[] = [];
+  const scopes = new Map<string, { id: string; level: number }[]>([["", []]]);
   const parents = units.map((unit) => {
-    if (unit.level) while (stack.length && stack.at(-1)!.level >= unit.level) stack.pop();
+    const key = unit.scope ?? "";
+    if (!scopes.has(key)) scopes.set(key, [...(scopes.get(unit.parentScope ?? "") ?? [])]);
+    const stack = scopes.get(key)!;
+    const inherited = key ? (scopes.get(unit.parentScope ?? "") ?? []).length : 0;
+    if (unit.level) while (stack.length > inherited && stack.at(-1)!.level >= unit.level) stack.pop();
     const ancestors = stack.map((heading) => heading.id);
     if (unit.level && unit.id) stack.push({ id: unit.id, level: unit.level });
     return ancestors;

@@ -8,6 +8,15 @@ const units = [
   { id: "c", level: 1, text: "Same" }, { text: "Ending" },
 ];
 beforeEach(() => useDocumentReading.setState({ views: {} }));
+it("isolates column sections while inheriting the surrounding document section", () => {
+  const units = [{ id: "outer", level: 1, text: "Outer" }, { text: "" },
+    { id: "left", level: 1, text: "Left", scope: "col-left" }, { text: "Left body", scope: "col-left" },
+    { text: "Right body", scope: "col-right" }, { id: "after", level: 1, text: "After" }, { text: "End" }];
+  const state = { ...emptyDocumentReading, collapsed: ["outer", "left"] };
+  expect(resolveDocumentSections(units, state).hidden).toEqual([false,true,true,true,true,false,false]);
+  const found = resolveDocumentSections(units, { ...state, query: "Right body" });
+  expect(found.hidden).toEqual([false,false,false,true,false,false,false]);
+});
 it("folds only descendants, across block boundaries, retaining nested preferences after a search", () => {
   const state = { ...emptyDocumentReading, collapsed: ["a", "b", "c"] };
   expect(resolveDocumentSections(units, state).hidden).toEqual([false, true, true, true, false, true]);

@@ -152,7 +152,7 @@ func utf16Length(s string) int { return len(utf16.Encode([]rune(s))) }
 // ambiguous. A restored stable ID is eligible again without mutating the anchor.
 func ResolveAnchor(source Source, a Anchor) AnchorLocation {
 	invalid := func(reason string) AnchorLocation { return AnchorLocation{Reason: reason} }
-	for _, b := range source.Blocks {
+	for _, b := range source.AllBlocks() {
 		if !strings.EqualFold(b.ID, a.BlockID) {
 			continue
 		}

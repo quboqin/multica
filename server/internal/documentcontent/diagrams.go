@@ -5,7 +5,7 @@ import "encoding/json"
 // ValidateDiagrams checks the native shapes we can edit. The original raw JSON
 // remains authoritative; decoding here never serializes a replacement payload.
 func ValidateDiagrams(source Source) error {
-	for _, block := range source.Blocks {
+	for _, block := range source.AllBlocks() {
 		if block.Kind != "multica-diagram" || block.ReadOnly {
 			continue
 		}

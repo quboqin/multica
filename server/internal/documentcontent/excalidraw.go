@@ -90,7 +90,7 @@ func validateExcalidraw(block Block) error {
 func SceneAttachmentIDs(source Source) []string {
 	ids := make(map[string]bool)
 	var result []string
-	for _, block := range source.Blocks {
+	for _, block := range source.AllBlocks() {
 		var kind string
 		_ = json.Unmarshal(block.Data["kind"], &kind)
 		if block.Kind != "multica-diagram" || block.ReadOnly || kind != "excalidraw" {

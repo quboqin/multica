@@ -89,7 +89,7 @@ func Merge(base, local, current string) (string, []Conflict, error) {
 		default:
 			var content string
 			if bb.Data != nil && lb.Data != nil && rb.Data != nil {
-				value, paths := mergeJSON(decodeBlockData(bb), decodeBlockData(lb), decodeBlockData(rb), "")
+				value, paths := mergeJSON(decodeBlockData(bb), decodeBlockData(lb), decodeBlockData(rb), "", lb.Kind == "multica-columns")
 				for _, path := range paths {
 					conflicts = append(conflicts, Conflict{BlockID: id, Path: path})
 				}
@@ -143,12 +143,24 @@ func decodeBlockData(block Block) any {
 // deletion conflicts and unknown extension fields.
 type missingValue struct{}
 
-func mergeJSON(base, local, current any, path string) (any, []string) {
+func mergeJSON(base, local, current any, path string, columns bool) (any, []string) {
 	if reflect.DeepEqual(local, current) || reflect.DeepEqual(base, current) {
 		return local, nil
 	}
 	if reflect.DeepEqual(base, local) {
 		return current, nil
+	}
+	if columns && strings.HasPrefix(path, "/columns/") && strings.HasSuffix(path, "/body") && strings.Count(path, "/") == 3 {
+		b, bok := base.(string)
+		l, lok := local.(string)
+		r, rok := current.(string)
+		if bok && lok && rok && Format(b) == 1 && Format(l) == 1 && Format(r) == 1 {
+			merged, conflicts, err := Merge(b, l, r)
+			if err == nil && len(conflicts) == 0 {
+				return merged, nil
+			}
+			return nil, []string{path}
+		}
 	}
 	b, bok := base.(map[string]any)
 	l, lok := local.(map[string]any)
@@ -173,7 +185,7 @@ func mergeJSON(base, local, current any, path string) (any, []string) {
 			return missingValue{}
 		}
 		for key := range keys {
-			value, paths := mergeJSON(get(b, key), get(l, key), get(r, key), path+"/"+key)
+			value, paths := mergeJSON(get(b, key), get(l, key), get(r, key), path+"/"+key, columns)
 			conflicts = append(conflicts, paths...)
 			if _, missing := value.(missingValue); !missing {
 				result[key] = value
@@ -194,7 +206,7 @@ func mergeJSON(base, local, current any, path string) (any, []string) {
 		if bok && lok && rok {
 			order, ok := mergeSequence(bi, li, ri)
 			if ok {
-				merged, conflicts := mergeJSON(bm, lm, rm, path)
+				merged, conflicts := mergeJSON(bm, lm, rm, path, columns)
 				if len(conflicts) > 0 {
 					return nil, conflicts
 				}

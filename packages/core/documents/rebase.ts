@@ -36,7 +36,7 @@ export function rebaseDocumentDraft(sent: string, local: string, saved: string):
     if (!bb || lb.readOnly || rb.readOnly || bb.readOnly || lb.kind !== rb.kind || lb.kind !== bb.kind) return null;
     const content = bb.payload !== undefined && lb.payload !== undefined && rb.payload !== undefined
       ? (() => {
-          const merged = mergeRawJson(bb.payload, lb.payload, rb.payload);
+          const merged = mergeRawJson(bb.payload, lb.payload, rb.payload, lb.kind === "multica-columns" ? rebaseDocumentDraft : undefined);
           return merged === null ? null : documentFence(lb.kind, merged);
         })()
       : mergeText(bb.content, lb.content, rb.content);

@@ -32,9 +32,17 @@ type Block struct {
 	ID       string
 	Raw      string
 	Content  string
+	Payload  string
 	Kind     string
 	Data     map[string]json.RawMessage
 	ReadOnly bool
+	Columns  []Column
+}
+
+type Column struct {
+	ID     string
+	Body   string
+	Source Source
 }
 
 type SourceError struct {
@@ -83,10 +91,10 @@ func ValidateReplacement(before, after string) error {
 		return err
 	}
 	byID := make(map[string]Block, len(next.Blocks))
-	for _, block := range next.Blocks {
+	for _, block := range next.AllBlocks() {
 		byID[block.ID] = block
 	}
-	for _, block := range previous.Blocks {
+	for _, block := range previous.AllBlocks() {
 		if block.ReadOnly && byID[block.ID].Raw != block.Raw {
 			return &SourceError{BlockID: block.ID, Message: "unknown block must remain unchanged"}
 		}
@@ -97,6 +105,10 @@ func ValidateReplacement(before, after string) error {
 // Parse uses Markdown block nodes to identify markers. A marker printed in a
 // code fence, list or quote is content, never a document boundary.
 func Parse(body string) (Source, error) {
+	return parseSource(body, map[string]bool{})
+}
+
+func parseSource(body string, seen map[string]bool) (Source, error) {
 	source := Source{Format: Format(body)}
 	if len(body) > MaxSourceBytes {
 		return source, &SourceError{Message: "source exceeds 2 MiB"}
@@ -112,7 +124,6 @@ func Parse(body string) (Source, error) {
 		start, end int
 	}
 	var markers []marker
-	seen := map[string]bool{}
 	for node := root.FirstChild(); node != nil; node = node.NextSibling() {
 		html, ok := node.(*ast.HTMLBlock)
 		if !ok {
@@ -182,7 +193,8 @@ func Parse(body string) (Source, error) {
 					source.Blocks = append(source.Blocks, block)
 					continue
 				}
-				if err := json.Unmarshal(fence.Lines().Value(content), &block.Data); err != nil || block.Data == nil {
+				block.Payload = string(fence.Lines().Value(content))
+				if err := json.Unmarshal([]byte(block.Payload), &block.Data); err != nil || block.Data == nil {
 					return source, &SourceError{BlockID: m.id, Message: "structured block must contain a JSON object"}
 				}
 				var version int
@@ -194,6 +206,30 @@ func Parse(body string) (Source, error) {
 					return source, &SourceError{BlockID: m.id, Message: "structured ID must match block marker"}
 				}
 				block.ReadOnly = version != 1 || (kind != "multica-sheet" && kind != "multica-diagram" && kind != "multica-columns")
+			}
+		}
+		if block.Kind == "multica-columns" && !block.ReadOnly {
+			var columns []struct {
+				ID   string  `json:"id"`
+				Body *string `json:"body"`
+			}
+			if json.Unmarshal(block.Data["columns"], &columns) != nil || len(columns) == 0 {
+				return source, &SourceError{BlockID: block.ID, Message: "columns require stable IDs and child source"}
+			}
+			for _, column := range columns {
+				key := strings.ToLower(column.ID)
+				if _, err := util.ParseUUID(column.ID); err != nil || len(column.ID) != 36 || seen[key] || column.Body == nil {
+					return source, &SourceError{BlockID: block.ID, Message: "invalid or duplicate column ID or source"}
+				}
+				seen[key] = true
+				child, err := parseSource(*column.Body, seen)
+				if err != nil {
+					return source, err
+				}
+				if child.Format != 1 {
+					return source, &SourceError{BlockID: column.ID, Message: "column requires structured child source"}
+				}
+				block.Columns = append(block.Columns, Column{ID: column.ID, Body: *column.Body, Source: child})
 			}
 		}
 		source.Blocks = append(source.Blocks, block)
@@ -217,4 +253,16 @@ func Fence(language, payload string) string {
 	}
 	delimiter := strings.Repeat("`", longest+1)
 	return delimiter + language + "\n" + strings.TrimSuffix(payload, "\n") + "\n" + delimiter + "\n"
+}
+
+// AllBlocks traverses known typed children; opaque payloads never define targets.
+func (s Source) AllBlocks() []Block {
+	var blocks []Block
+	for _, block := range s.Blocks {
+		blocks = append(blocks, block)
+		for _, column := range block.Columns {
+			blocks = append(blocks, column.Source.AllBlocks()...)
+		}
+	}
+	return blocks
 }
