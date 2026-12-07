@@ -34,6 +34,7 @@ import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { DocumentBreadcrumb } from "./document-breadcrumb";
 import { DocumentSharing } from "./document-sharing";
+import { DocumentExport } from "./document-export";
 import { DocumentVersionPreview, useDocumentHistory } from "./document-history";
 import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -294,6 +295,7 @@ function DocumentView({ documentId }: { documentId: string }) {
               {t(($) => $.cortex_docs.share)}
             </span>
           </Button>
+          <DocumentExport documentId={documentId} workspaceId={wsId} />
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

@@ -2631,5 +2631,13 @@
     "cancelled": "已取消",
     "pending": "正在翻譯…",
     "permission": "僅傳送選取內容。本次執行獲得唯讀權限，譯文不會自動發為留言。"
+  },
+  "document_export": {
+    "markdown_zip": "Markdown ZIP",
+    "title": "匯出文件",
+    "saved_version": "匯出最新已儲存版本。未儲存的草稿保留在本機。",
+    "pending": "正在產生檔案…",
+    "cancel": "取消",
+    "failed": "匯出失敗，未下載檔案。請檢查以下資源後重試。"
   }
 }

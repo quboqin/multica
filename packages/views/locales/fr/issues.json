@@ -2728,5 +2728,13 @@
     "cancelled": "Annulée",
     "pending": "Traduction en cours…",
     "permission": "Seule la sélection est envoyée. Cette exécution reçoit un accès en lecture seule et ne publie pas la traduction en commentaire."
+  },
+  "document_export": {
+    "markdown_zip": "Markdown ZIP",
+    "title": "Exporter le document",
+    "saved_version": "Exporte la dernière version enregistrée. Les brouillons non enregistrés restent sur cet appareil.",
+    "pending": "Préparation du fichier…",
+    "cancel": "Annuler",
+    "failed": "Échec de l’exportation. Aucun fichier téléchargé. Vérifiez les ressources ci-dessous et réessayez."
   }
 }

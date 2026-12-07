@@ -658,3 +658,5 @@ An attachment referenced by a saved document version cannot be deleted individua
 After the source task or comment is deleted, retained version resources remain readable through the referencing document’s permissions. View-only access cannot read resources that exist only in history. Missing legacy files are reported rather than recreated.
 
 Plugin document reads and comments use the verified member’s current document permissions. Installation credentials alone do not grant document access. The generic Plugin issue patch endpoint rejects document writes (412); save through the versioned document content endpoint. Translation transcripts remain limited to their requester with current read access.
+
+**Export document** downloads the latest saved version as DOCX, PDF, or Markdown ZIP; local drafts stay untouched. PDF uses the private Office converter. The ZIP includes a reading copy, lossless source, actual resource files, and a checksum manifest. Missing or unsupported content stops the export with a list to fix. File attachment links currently require Markdown ZIP. Sections and columns export in full reading order, independent of screen folds.

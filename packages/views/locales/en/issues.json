@@ -2728,5 +2728,13 @@
     "cancelled": "Cancelled",
     "pending": "Translating…",
     "permission": "Only the selection is sent. This run receives read-only access and returns the translation without posting a comment."
+  },
+  "document_export": {
+    "markdown_zip": "Markdown ZIP",
+    "title": "Export document",
+    "saved_version": "Exports the latest saved version. Unsaved drafts stay on this device.",
+    "pending": "Preparing file…",
+    "cancel": "Cancel",
+    "failed": "Export failed. No file was downloaded. Check the resources below and retry."
   }
 }

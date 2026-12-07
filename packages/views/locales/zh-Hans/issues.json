@@ -2631,5 +2631,13 @@
     "cancelled": "已取消",
     "pending": "正在翻译…",
     "permission": "仅发送选区。本次运行获得只读权限，译文不会自动发为评论。"
+  },
+  "document_export": {
+    "markdown_zip": "Markdown ZIP",
+    "title": "导出文档",
+    "saved_version": "导出最新已保存版本。未保存的草稿保留在本机。",
+    "pending": "正在生成文件…",
+    "cancel": "取消",
+    "failed": "导出失败，未下载文件。请检查以下资源后重试。"
   }
 }
