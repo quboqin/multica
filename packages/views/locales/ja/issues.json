@@ -21,7 +21,11 @@
     "unsupported_source": "このバージョンでは文書ソースを編集できません。ダウンロードして原稿を保存できます。",
     "unsafe_local": "下書きはこの端末に安全に保存されていません",
     "saved_locally": "端末に保存済み・未同期",
-    "compare_latest": "最新バージョンと比較"
+    "compare_latest": "最新バージョンと比較",
+    "replace": "下書きで置き換える",
+    "replace_consequence": "保存済みの v{{version}} をこの下書きで置き換えます。その後のサーバー変更には再確認が必要です。",
+    "confirm_replace": "置き換えを確認",
+    "replace_failed": "バージョンや下書きが変わったか、保存に失敗しました。キャンセルして再比較してください。"
   },
   "web": {
     "open_in_desktop": "デスクトップで開く"
@@ -2577,5 +2581,18 @@
     "excalidraw": "ホワイトボード",
     "add_image": "画像を追加",
     "image_failed": "画像を表示できません。「画像を追加」からアップロードするか、プレビューを再試行してください。図は保持されています。"
+  },
+  "document_history": {
+    "compare_versions": "保存済みバージョンを比較",
+    "left_version": "左のバージョン",
+    "right_version": "右のバージョン",
+    "comparison": "バージョン比較",
+    "next_difference": "次の差分",
+    "unchanged": "変更なし",
+    "added": "追加",
+    "removed": "削除",
+    "modified": "変更",
+    "moved": "移動",
+    "absent": "このバージョンにはありません"
   }
 }

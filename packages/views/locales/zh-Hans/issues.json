@@ -21,7 +21,11 @@
     "unsupported_source": "当前版本无法编辑此文档源码，可下载以保留原稿。",
     "unsafe_local": "草稿尚未安全保存到此设备",
     "saved_locally": "已保存到本地 · 尚未同步",
-    "compare_latest": "比较最新版本"
+    "compare_latest": "比较最新版本",
+    "replace": "用草稿替换",
+    "replace_consequence": "将已存版本 v{{version}} 替换为此草稿。若远端再次变化，需要重新确认。",
+    "confirm_replace": "确认替换",
+    "replace_failed": "版本或草稿已变化，或保存失败。请取消，重新比较后重试。"
   },
   "web": {
     "open_in_desktop": "在桌面端打开"
@@ -2577,5 +2581,18 @@
     "excalidraw": "白板",
     "add_image": "添加图片",
     "image_failed": "图片不可用。请通过“添加图片”上传，或重试预览；绘图已保留。"
+  },
+  "document_history": {
+    "compare_versions": "比较已存版本",
+    "left_version": "左侧版本",
+    "right_version": "右侧版本",
+    "comparison": "版本比较",
+    "next_difference": "下一处差异",
+    "unchanged": "未变化",
+    "added": "新增",
+    "removed": "删除",
+    "modified": "修改",
+    "moved": "移动",
+    "absent": "此版本中不存在"
   }
 }

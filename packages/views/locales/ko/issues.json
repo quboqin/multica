@@ -21,7 +21,11 @@
     "unsupported_source": "이 버전에서는 문서 소스를 편집할 수 없습니다. 다운로드하여 원본을 보관하세요.",
     "unsafe_local": "초안이 이 기기에 안전하게 저장되지 않았습니다",
     "saved_locally": "기기에 저장됨 · 동기화되지 않음",
-    "compare_latest": "최신 버전과 비교"
+    "compare_latest": "최신 버전과 비교",
+    "replace": "초안으로 바꾸기",
+    "replace_consequence": "저장된 v{{version}}을 이 초안으로 바꿉니다. 이후 서버 변경 사항은 다시 확인해야 합니다.",
+    "confirm_replace": "바꾸기 확인",
+    "replace_failed": "버전이나 초안이 변경되었거나 저장에 실패했습니다. 취소하고 다시 비교하세요."
   },
   "web": {
     "open_in_desktop": "데스크톱에서 열기"
@@ -2577,5 +2581,18 @@
     "excalidraw": "화이트보드",
     "add_image": "이미지 추가",
     "image_failed": "이미지를 사용할 수 없습니다. 이미지 추가로 업로드하거나 미리보기를 다시 시도하세요. 그림은 보존됩니다."
+  },
+  "document_history": {
+    "compare_versions": "저장된 버전 비교",
+    "left_version": "왼쪽 버전",
+    "right_version": "오른쪽 버전",
+    "comparison": "버전 비교",
+    "next_difference": "다음 차이",
+    "unchanged": "변경 없음",
+    "added": "추가됨",
+    "removed": "삭제됨",
+    "modified": "수정됨",
+    "moved": "이동됨",
+    "absent": "이 버전에는 없음"
   }
 }

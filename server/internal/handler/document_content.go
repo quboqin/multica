@@ -53,6 +53,7 @@ func (h *Handler) GetDocumentContent(w http.ResponseWriter, r *http.Request) {
 }
 
 type documentCommitInput struct {
+	RequireCurrentVersion    bool     `json:"require_current_version,omitempty"`
 	AttachmentIDs            []string `json:"attachment_ids,omitempty"`
 	MutationID               string   `json:"mutation_id"`
 	BaseVersion              int64    `json:"base_version"`
@@ -197,6 +198,12 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	}
 	if err != nil {
 		writeError(w, 500, "failed to read base version")
+		return
+	}
+	// Explicit replacement is bound to the version the user confirmed. Even
+	// disjoint edits or title-only versions must return to confirmation.
+	if input.RequireCurrentVersion && (current.Version != input.BaseVersion || doc.DocumentRevision != input.ExpectedDocumentRevision) {
+		writeJSON(w, 409, map[string]any{"error": "document changed after confirmation", "code": "document_conflict", "base_version": base.Version, "current_version": current.Version, "document_revision": doc.DocumentRevision})
 		return
 	}
 	body, conflicts, err := documentcontent.Merge(base.Body, input.Body, current.Body)

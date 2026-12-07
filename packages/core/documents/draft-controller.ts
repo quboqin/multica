@@ -93,10 +93,16 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     // Recovery forks the local session; another window may still own the original key.
     persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() });
   }
-  function resolve(body: string, base: DraftBase, attachmentIds: string[]) {
+  function resolve(body: string, base: DraftBase, attachmentIds: string[], requireCurrentVersion = false) {
     if (active) throw new Error("Wait for the current save before resolving a conflict");
     const previous = store.getState().draft;
-    persist({ scope, id: previous?.id ?? crypto.randomUUID(), generation: (previous?.generation ?? 0) + 1, body, base, attachmentIds, operation: null, updatedAt: Date.now() });
+    const generation = (previous?.generation ?? 0) + 1;
+    const operation = requireCurrentVersion ? { generation, input: {
+      mutation_id: crypto.randomUUID(), base_version: base.version,
+      expected_document_revision: base.documentRevision, body,
+      document_format: documentFormat(body), attachment_ids: attachmentIds, require_current_version: true,
+    } } : null;
+    persist({ scope, id: previous?.id ?? crypto.randomUUID(), generation, body, base, attachmentIds, operation, updatedAt: Date.now() });
   }
   return { store, edit, flush, recover, resolve };
 }

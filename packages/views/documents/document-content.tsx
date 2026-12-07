@@ -3,7 +3,7 @@
 import { useMemo, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
-import { parseDocumentSource } from "@multica/core/documents/source";
+import { parseDocumentSource, type DocumentSourceBlock } from "@multica/core/documents/source";
 import { readSheet } from "@multica/core/documents/sheet";
 import { readDiagram } from "@multica/core/documents/diagram";
 import { DocumentRenderContext } from "./document-render-context";
@@ -23,11 +23,13 @@ export function DocumentContent({
   documentId,
   workspaceId,
   snapshot,
+  block,
   ...props
 }: ComponentProps<typeof ReadonlyContent> & {
   documentId?: string;
   workspaceId?: string;
   snapshot?: DocumentCalculationSnapshot;
+  block?: DocumentSourceBlock;
 }) {
   const query = useQuery({
     queryKey: documentContentKey(workspaceId ?? "", documentId ?? ""),
@@ -39,12 +41,13 @@ export function DocumentContent({
     enabled: !!documentId && !!workspaceId && !snapshot,
   });
   const source = useMemo(() => {
+    if (block) return { format: 1, preamble: "", blocks: [block] };
     try {
       return parseDocumentSource(content);
     } catch {
       return null;
     }
-  }, [content]);
+  }, [content, block]);
   if (source?.format === 0)
     return <DocumentRenderContext.Provider value={documentId && workspaceId ? {documentId, workspaceId} : null}><ReadonlyContent {...props} content={content} /></DocumentRenderContext.Provider>;
   if (!source || source.format !== 1)

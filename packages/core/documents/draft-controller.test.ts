@@ -132,3 +132,21 @@ it("reports corrupt recovery records without erasing them", () => {
   expect(repository.list(scope)).toEqual({ drafts: [], unreadable: 1 });
   expect(entries.get(key)).toBe("broken");
 });
+
+it("persists strict replacement identity over failure/recovery and retains the draft on a second conflict", async () => {
+  const { controller, repository, transport } = setup();
+  controller.edit("Local", base, []);
+  controller.resolve("Local", { body: "Confirmed remote", version: 5, documentRevision: 3 }, [], true);
+  transport.commit.mockRejectedValueOnce(new Error("response lost"));
+  await controller.flush();
+  const saved = repository.list(scope).drafts[0]!;
+  expect(saved.operation?.input).toMatchObject({ require_current_version: true, base_version: 5, expected_document_revision: 3 });
+  const reopened = createDocumentDraftController(scope, repository, transport);
+  reopened.recover(saved);
+  transport.commit.mockRejectedValueOnce(Object.assign(new Error("remote changed"), { status: 409 }));
+  await reopened.flush();
+  expect(transport.commit.mock.calls[1]![0]).toEqual(saved.operation!.input);
+  expect(reopened.store.getState()).toMatchObject({ status: "conflict", draft: { body: "Local" } });
+  await reopened.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(2);
+});

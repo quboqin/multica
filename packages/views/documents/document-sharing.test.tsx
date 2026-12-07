@@ -181,7 +181,7 @@ it("previews history then restores with the currently read issue revision", asyn
     versions: [{ ...snapshot, version: 2 }, { ...snapshot }],
     next_cursor: null,
   });
-  api.getDocumentVersion.mockResolvedValue(snapshot);
+  api.getDocumentVersion.mockImplementation(async (_id, version) => ({ ...snapshot, version, body: version === 1 ? "Old body" : "Saved second body" }));
   api.restoreDocumentVersion.mockRejectedValue(new Error("Document changed"));
   const history = (revision: number) => (
     <HistoryPage
@@ -201,9 +201,10 @@ it("previews history then restores with the currently read issue revision", asyn
   await screen.findByText("Old body");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("Current body")).toBeNull();
-  fireEvent.click(screen.getByRole("switch", { name: "Compare with current" }));
-  expect(screen.getByText("Current body")).toBeTruthy();
-  fireEvent.click(screen.getByRole("switch", { name: "Compare with current" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
+  await screen.findByText("Saved second body");
+  expect(screen.queryByText("Current body")).toBeNull();
+  fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
   expect(screen.queryByText("Current body")).toBeNull();
   await waitFor(() =>
     expect(
@@ -238,6 +239,22 @@ it("does not fetch history when the Versions tab is inactive or access is read-o
   );
   expect(api.listDocumentVersions).not.toHaveBeenCalled();
   expect(api.getDocumentVersion).not.toHaveBeenCalled();
+});
+
+it("selects two arbitrary stored versions and never renders the live body or local draft", async () => {
+  const version = (n: number) => ({ version: n, title: `Title ${n}`, body: `Stored ${n}`, actor_type: "member", actor_id: "owner", action: "edit", restored_from: null, created_at: "2026-09-22T10:00:00Z" });
+  api.listDocumentVersions.mockResolvedValue({ versions: [version(3), version(2), version(1)], next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, n) => version(n));
+  mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws", title: "Live", description: "Unsaved live projection", revision: 4 } as Issue} />);
+  await screen.findByText("Stored 3");
+  fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
+  fireEvent.change(screen.getByLabelText("Left version"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Right version"), { target: { value: "2" } });
+  await screen.findByText("Stored 1");
+  await screen.findByText("Stored 2");
+  expect(screen.queryByText("Stored 3")).toBeNull();
+  expect(screen.queryByText("Unsaved live projection")).toBeNull();
+  expect(screen.getAllByText("Not present in this version")).toHaveLength(2);
 });
 
 it("uses the collection endpoint for named collaborators and a shared edit audience", async () => {

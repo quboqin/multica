@@ -21,7 +21,11 @@
     "unsupported_source": "This document source cannot be edited by this version. Download it to keep the original.",
     "unsafe_local": "Draft is not safely saved on this device",
     "saved_locally": "Saved locally · not yet synced",
-    "compare_latest": "Compare latest version"
+    "compare_latest": "Compare latest version",
+    "replace": "Replace with draft",
+    "replace_consequence": "Replace saved version v{{version}} with this draft. Later server changes require confirmation again.",
+    "confirm_replace": "Confirm replacement",
+    "replace_failed": "The version or draft changed, or saving failed. Cancel, compare again, then retry."
   },
   "web": {
     "open_in_desktop": "Open in Desktop"
@@ -2674,5 +2678,18 @@
     "excalidraw": "Whiteboard",
     "add_image": "Add image",
     "image_failed": "Image unavailable. Use Add image to upload, or retry the preview. Your drawing is preserved."
+  },
+  "document_history": {
+    "compare_versions": "Compare saved versions",
+    "left_version": "Left version",
+    "right_version": "Right version",
+    "comparison": "Version comparison",
+    "next_difference": "Next difference",
+    "unchanged": "Unchanged",
+    "added": "Added",
+    "removed": "Removed",
+    "modified": "Modified",
+    "moved": "Moved",
+    "absent": "Not present in this version"
   }
 }

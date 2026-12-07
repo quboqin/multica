@@ -34,6 +34,37 @@ func contentInput(base documentContentResponse, body string) documentCommitInput
 	return documentCommitInput{MutationID: uuidToString(dbid.NewV7()), BaseVersion: base.Version, ExpectedDocumentRevision: base.DocumentRevision, Body: body, DocumentFormat: documentcontent.Format(body)}
 }
 
+func TestDocumentReplacementRequiresConfirmedVersion(t *testing.T) {
+	doc := createTestDocument(t, "")
+	base := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), "first\n\nlast"), 200)
+	input := contentInput(base, "replacement\n\nlast")
+	input.RequireCurrentVersion = true
+	remote := commitContent(t, doc.ID, contentInput(base, "first\n\nremote last"), 200)
+	commitContent(t, doc.ID, input, 409)
+	if current := readContent(t, doc.ID); current.Body != remote.Body || current.Version != remote.Version {
+		t.Fatal("stale replacement changed the document")
+	}
+	confirmed := contentInput(remote, input.Body)
+	confirmed.RequireCurrentVersion = true
+	saved := commitContent(t, doc.ID, confirmed, 200)
+	next := commitContent(t, doc.ID, contentInput(saved, "later"), 200)
+	replay := commitContent(t, doc.ID, confirmed, 200)
+	if replay.Version != saved.Version || readContent(t, doc.ID).Version != next.Version {
+		t.Fatal("lost-response replay overwrote a later save")
+	}
+	confirmed.RequireCurrentVersion = false
+	commitContent(t, doc.ID, confirmed, 409)
+	current := readContent(t, doc.ID)
+	testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest("PUT", "/api/issues/"+doc.ID, map[string]any{"title": "Title changed after confirmation"}), "id", doc.ID)).Want(200)
+	titleOnly := readContent(t, doc.ID)
+	if titleOnly.DocumentRevision != current.DocumentRevision || titleOnly.Version == current.Version {
+		t.Fatal("title-only version fixture did not preserve the content revision")
+	}
+	stale := contentInput(current, "replace after title change")
+	stale.RequireCurrentVersion = true
+	commitContent(t, doc.ID, stale, 409)
+}
+
 func TestDocumentContentDiagramValidationAndMerge(t *testing.T) {
 	doc := createTestDocument(t, "")
 	id := uuidToString(dbid.NewV7())

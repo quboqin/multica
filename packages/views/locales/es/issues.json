@@ -21,7 +21,11 @@
     "unsupported_source": "Esta versión no puede editar la fuente del documento. Descárgala para conservar el original.",
     "unsafe_local": "El borrador no se ha guardado de forma segura en este dispositivo",
     "saved_locally": "Guardado localmente · sin sincronizar",
-    "compare_latest": "Comparar la última versión"
+    "compare_latest": "Comparar la última versión",
+    "replace": "Reemplazar con borrador",
+    "replace_consequence": "Reemplazar la versión guardada v{{version}} con este borrador. Los cambios posteriores del servidor requieren otra confirmación.",
+    "confirm_replace": "Confirmar reemplazo",
+    "replace_failed": "La versión o el borrador cambió, o falló el guardado. Cancela, compara de nuevo y reintenta."
   },
   "web": {
     "open_in_desktop": "Abrir en la aplicación de escritorio"
@@ -2674,5 +2678,18 @@
     "excalidraw": "Pizarra",
     "add_image": "Añadir imagen",
     "image_failed": "Imagen no disponible. Use Añadir imagen o reintente la vista previa. Su dibujo se conserva."
+  },
+  "document_history": {
+    "compare_versions": "Comparar versiones guardadas",
+    "left_version": "Versión izquierda",
+    "right_version": "Versión derecha",
+    "comparison": "Comparación de versiones",
+    "next_difference": "Siguiente diferencia",
+    "unchanged": "Sin cambios",
+    "added": "Añadido",
+    "removed": "Eliminado",
+    "modified": "Modificado",
+    "moved": "Movido",
+    "absent": "No existe en esta versión"
   }
 }

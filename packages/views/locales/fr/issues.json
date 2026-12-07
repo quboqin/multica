@@ -21,7 +21,11 @@
     "unsupported_source": "Cette version ne peut pas modifier la source du document. Téléchargez-la pour conserver l’original.",
     "unsafe_local": "Le brouillon n’est pas enregistré en sécurité sur cet appareil",
     "saved_locally": "Enregistré localement · non synchronisé",
-    "compare_latest": "Comparer la dernière version"
+    "compare_latest": "Comparer la dernière version",
+    "replace": "Remplacer par le brouillon",
+    "replace_consequence": "Remplacer la version enregistrée v{{version}} par ce brouillon. Toute modification ultérieure du serveur nécessite une nouvelle confirmation.",
+    "confirm_replace": "Confirmer le remplacement",
+    "replace_failed": "La version ou le brouillon a changé, ou l’enregistrement a échoué. Annulez, comparez à nouveau et réessayez."
   },
   "web": {
     "open_in_desktop": "Ouvrir dans l’application de bureau"
@@ -2674,5 +2678,18 @@
     "excalidraw": "Tableau blanc",
     "add_image": "Ajouter une image",
     "image_failed": "Image indisponible. Utilisez Ajouter une image ou réessayez l’aperçu. Votre dessin est conservé."
+  },
+  "document_history": {
+    "compare_versions": "Comparer les versions enregistrées",
+    "left_version": "Version de gauche",
+    "right_version": "Version de droite",
+    "comparison": "Comparaison des versions",
+    "next_difference": "Différence suivante",
+    "unchanged": "Inchangé",
+    "added": "Ajouté",
+    "removed": "Supprimé",
+    "modified": "Modifié",
+    "moved": "Déplacé",
+    "absent": "Absent de cette version"
   }
 }

@@ -59,6 +59,7 @@ export const DocumentContentSchema = z.object({
 });
 export type DocumentContent = z.infer<typeof DocumentContentSchema>;
 export interface DocumentCommitInput {
+  require_current_version?: boolean;
   attachment_ids?: string[];
   mutation_id: string;
   base_version: number;

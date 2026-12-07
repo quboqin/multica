@@ -64,7 +64,7 @@ it.each([
 });
 
 it("sends the same mutation identity and source without silently retrying a conflict", async () => {
-  const input = { mutation_id: "mutation", base_version: 1, expected_document_revision: 1, body: "draft", document_format: 0 };
+  const input = { mutation_id: "mutation", base_version: 1, expected_document_revision: 1, body: "draft", document_format: 0, require_current_version: true };
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
     code: "document_conflict", current_version: 2, conflicts: [{ block_id: "block", path: "/cells/a/value" }],
   }), { status: 409, headers: { "Content-Type": "application/json" } }));

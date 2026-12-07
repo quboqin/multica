@@ -177,3 +177,25 @@ it("keeps a failed draft durable and retries on a browser online event", async (
   await waitFor(() => expect(repository.list(scope).drafts).toEqual([]));
   expect(api.commitDocumentContent.mock.calls[1]![1].mutation_id).toBe(api.commitDocumentContent.mock.calls[0]![1].mutation_id);
 });
+
+it("cancels replacement without clearing a draft and submits the confirmed version despite background refresh", async () => {
+  api.commitDocumentContent.mockRejectedValue(Object.assign(new Error("conflict"), { status: 409 }));
+  const view = await mount();
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Local" } });
+  api.getDocumentContent.mockResolvedValue(snapshot("Remote", 6, 2));
+  fireEvent.blur(screen.getByLabelText("Body"));
+  await screen.findByText("Remote");
+  fireEvent.click(screen.getByRole("button", { name: "Replace with draft" }));
+  await screen.findByRole("alertdialog");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(repository.list(scope).drafts[0]?.body).toBe("Local");
+  expect(api.commitDocumentContent).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Replace with draft" }));
+  await screen.findByRole("alertdialog");
+  await act(async () => view.client.setQueryData(["documents", "ws", "content", "doc"], snapshot("Remote newer", 7, 3)));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm replacement" }));
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Local", base_version: 6, expected_document_revision: 2, require_current_version: true }), "ws"));
+  await screen.findByText("The version or draft changed, or saving failed. Cancel, compare again, then retry.");
+  expect(repository.list(scope).drafts[0]?.body).toBe("Local");
+});

@@ -1,5 +1,4 @@
 "use client";
-
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { useDocumentSession } from "@multica/core/documents/session";
@@ -10,6 +9,7 @@ import { ContentEditor, type ContentEditorRef } from "../editor";
 import { useT } from "../i18n";
 import { appendExcalidrawImage, documentSceneAttachmentIds } from "@multica/core/documents/excalidraw";
 import { DocumentAnchorPicker } from "./document-anchor-picker";
+import { DocumentReplaceAction } from "./document-replace-action";
 import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
@@ -142,5 +142,11 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
         }}>{t(($) => $.cortex.merge_retry)}</Button>
       </>}
     </section>}
+    <DocumentReplaceAction available={status === "conflict"} body={draft?.body ?? body} baseline={baseline} replace={async (body, base) => {
+      if (useAuthStore.getState().user?.id !== actorId || session.store.getState().draft?.body !== body) return false;
+      session.resolve(body, base, referencedAttachments(body), true);
+      await session.flush();
+      return !session.store.getState().draft;
+    }} />
   </div></DocumentAnchorPicker></DocumentCalculationContext.Provider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
 }
