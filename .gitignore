@@ -81,6 +81,8 @@ data/
 __pycache__/
 *.pyc
 perf-report/
+apps/web/public/excalidraw/
+apps/desktop/src/renderer/public/excalidraw/
 
 # Claude Code local artifacts
 Claude outputs/

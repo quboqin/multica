@@ -1,10 +1,23 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { createExcalidrawSource, duplicateExcalidrawSource, excalidrawAttachmentIds, readExcalidrawSource, updateExcalidrawSource } from "./excalidraw";
+import { appendExcalidrawImage, documentSceneAttachmentIds, createExcalidrawSource, duplicateExcalidrawSource, excalidrawAttachmentIds, readExcalidrawSource, updateExcalidrawSource } from "./excalidraw";
+import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "./source";
 
 const id = "00000000-0000-4000-8000-000000000001";
 const attachmentId = "00000000-0000-4000-8000-000000000002";
 const rectangle = { id: "rect", type: "rectangle" as const, x: 0, y: 0, width: 100, height: 100 };
+
+it("settles an uploaded image against the latest source and never resurrects a deleted target", () => {
+  const raw = updateExcalidrawSource(createExcalidrawSource(id), [rectangle], {}, {});
+  const body = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", raw)) + documentBlock(attachmentId, "# Newer typing\n");
+  const element = { ...rectangle, id: "image", type: "image" as const, fileId: "upload" };
+  const next = appendExcalidrawImage(body, id, element, attachmentId)!;
+  expect(next).toContain("# Newer typing");
+  expect(readExcalidrawSource(parseDocumentSource(next).blocks[0]!.payload!).elements).toHaveLength(2);
+  expect(documentSceneAttachmentIds(next)).toEqual([attachmentId]);
+  expect(appendExcalidrawImage(next, id, element, attachmentId)).toBeNull();
+  expect(appendExcalidrawImage(documentSourceHeader + "\n\n", id, element, attachmentId)).toBeNull();
+});
 
 it("saves scene changes while excluding viewport/selection and retaining unknown numeric bytes", () => {
   const raw = `{"schemaVersion":1,"id":"${id}","kind":"excalidraw","elements":[{"id":"rect","type":"rectangle","x":0,"y":0,"width":100,"height":100,"future":900719925474099312345}],"appState":{"future":900719925474099312345},"files":{},"future":900719925474099312345}`;
@@ -63,4 +76,11 @@ it("retains unknown bytes inside edited binding objects", () => {
   const result = updateExcalidrawSource(first, [rectangle, { ...scene.elements[1]!, startBinding: { elementId: "rect", focus: 0.5, gap: 1 } }], {}, {});
   expect(result).toContain("900719925474099312345");
   expect(readExcalidrawSource(result).elements[1]!.startBinding).toMatchObject({ focus: 0.5 });
+});
+
+it("preserves future binding fields when the engine reorders or edits bindings", () => {
+  const raw = updateExcalidrawSource(createExcalidrawSource(id), [{ ...rectangle, boundElements: [{ id: "a", type: "text", future: "NUMBER" }, { id: "b", type: "arrow" }] }], {}, {}).replace('"NUMBER"', "900719925474099312345");
+  const next = updateExcalidrawSource(raw, [{ ...rectangle, boundElements: [{ id: "b", type: "arrow" }, { id: "a", type: "arrow" }] }], {}, {});
+  expect(next).toContain("900719925474099312345");
+  expect(readExcalidrawSource(next).elements[0]!.boundElements).toEqual([{ id: "b", type: "arrow" }, { id: "a", type: "arrow", future: Number("900719925474099312345") }]);
 });

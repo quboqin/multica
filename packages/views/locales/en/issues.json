@@ -2655,6 +2655,10 @@
     "render_pending": "Preview pending",
     "render_failed": "Preview unavailable. Check the source or retry when online; your source is preserved.",
     "render_retry": "Retry preview",
-    "plantuml": "PlantUML"
+    "plantuml": "PlantUML",
+    "insert_excalidraw": "Insert whiteboard",
+    "excalidraw": "Whiteboard",
+    "add_image": "Add image",
+    "image_failed": "Image unavailable. Use Add image to upload, or retry the preview. Your drawing is preserved."
   }
 }

@@ -8,6 +8,8 @@ import { insertDocumentSheet, documentSheetName } from "./document-sheet";
 import { editSheetCell, readSheet } from "@multica/core/documents/sheet";
 import { insertDocumentDiagram, insertDocumentMermaid, documentDiagramName } from "./document-diagram";
 import { addDiagramNode, readDiagram } from "@multica/core/documents/diagram";
+import { insertDocumentExcalidraw, documentExcalidrawName } from "./document-excalidraw";
+import { readExcalidrawSource, updateExcalidrawSource } from "@multica/core/documents/excalidraw";
 
 const a = "019abcde-1111-7111-8111-111111111111";
 const b = "019abcde-2222-7111-8111-111111111111";
@@ -22,6 +24,22 @@ function editorFor(source: string) {
   return editor;
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); });
+
+it("reopens and copies a whiteboard with fresh scene and element IDs", () => {
+  const editor = editorFor("Existing text");
+  expect(insertDocumentExcalidraw(editor)).toBe(true);
+  const block = parseDocumentSource(editor.getMarkdown()).blocks.at(-1)!;
+  expect(editor.state.doc.lastChild!.firstChild?.type.name).toBe(documentExcalidrawName);
+  const raw = updateExcalidrawSource(block.payload!, [{id:"shape",type:"rectangle",x:0,y:0,width:100,height:100}], {}, {});
+  const last = editor.state.doc.lastChild!;
+  editor.view.dispatch(editor.state.tr.setNodeMarkup(editor.state.doc.content.size-last.nodeSize+1,undefined,{raw}));
+  expect(editorFor(editor.getMarkdown()).getMarkdown()).toBe(editor.getMarkdown());
+  editor.commands.insertContentAt(editor.state.doc.content.size, editor.state.doc.lastChild!.toJSON());
+  const copies = parseDocumentSource(editor.getMarkdown()).blocks.filter(block => block.kind === "multica-diagram").map(block => readExcalidrawSource(block.payload!));
+  expect(copies).toHaveLength(2);
+  expect(copies[0]!.id).not.toBe(copies[1]!.id);
+  expect(copies[0]!.elements[0]!.id).not.toBe(copies[1]!.elements[0]!.id);
+});
 
 it("inserts Mermaid as editable code with a stable source block identity", () => {
   const editor=editorFor("Existing text");

@@ -60,6 +60,7 @@ import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command
 import { createEditorExtensions } from "./extensions";
 import { documentFormat } from "@multica/core/documents/source";
 import { parseDocumentEditorSource } from "./extensions/document-source";
+import { insertDocumentExcalidraw } from "./extensions/document-excalidraw";
 import { insertDocumentSheet } from "./extensions/document-sheet";
 import { insertDocumentDiagram, insertDocumentMermaid, insertDocumentPlantUML } from "./extensions/document-diagram";
 import { restoreDocumentSelection } from "./utils/document-selection";
@@ -271,6 +272,7 @@ type ContentEditorValueProps =
 type ContentEditorProps = ContentEditorBaseProps & ContentEditorValueProps;
 
 interface ContentEditorRef {
+  insertDocumentExcalidraw: () => boolean;
   insertDocumentSheet: () => boolean;
   insertDocumentDiagram: (kind: "flowchart" | "uml") => boolean;
   insertDocumentMermaid: () => boolean;
@@ -1043,6 +1045,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         });
         return true;
       },
+      insertDocumentExcalidraw: () => !!editor && !editor.isDestroyed && insertDocumentExcalidraw(editor),
       insertDocumentSheet: () => !!editor && !editor.isDestroyed && insertDocumentSheet(editor),
       insertDocumentDiagram: (kind) => !!editor && !editor.isDestroyed && insertDocumentDiagram(editor,kind),
       insertDocumentPlantUML: () => !!editor && !editor.isDestroyed && insertDocumentPlantUML(editor),

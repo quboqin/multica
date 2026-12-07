@@ -1,5 +1,6 @@
 import { applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser";
 import { z } from "zod";
+import { parseDocumentSource } from "./source";
 
 const elementSchema = z.object({
   id: z.string().min(1),
@@ -48,6 +49,18 @@ function patch(raw: string, path: (string | number)[], value: unknown): string {
 
 function projectField(raw: string, path: (string | number)[], previous: unknown, value: unknown): string {
   if (JSON.stringify(previous) === JSON.stringify(value)) return raw;
+  if (Array.isArray(previous) && Array.isArray(value)) {
+    const tree = parseTree(raw)!;
+    const array = findNodeAtLocation(tree, path)!;
+    const items = value.map((item, index) => {
+      const id = item && typeof item === "object" && !Array.isArray(item) ? item.id : undefined;
+      const oldIndex = typeof id === "string" ? previous.findIndex((old) => old?.id === id) : index;
+      const oldNode = oldIndex >= 0 ? findNodeAtLocation(tree, [...path, oldIndex]) : undefined;
+      if (!oldNode) return JSON.stringify(item);
+      return projectField(raw.slice(oldNode.offset, oldNode.offset + oldNode.length), [], previous[oldIndex], item);
+    });
+    return raw.slice(0, array.offset) + "[" + items.join(",") + "]" + raw.slice(array.offset + array.length);
+  }
   if (previous && value && typeof previous === "object" && typeof value === "object" && !Array.isArray(previous) && !Array.isArray(value)) {
     for (const [key, field] of Object.entries(value)) raw = projectField(raw, [...path, key], Reflect.get(previous, key), field);
     return raw;
@@ -121,4 +134,22 @@ export function duplicateExcalidrawSource(raw: string, id: string = crypto.rando
 export function excalidrawAttachmentIds(raw: string): string[] {
   const scene = readExcalidrawSource(raw);
   return [...new Set(scene.elements.flatMap((element) => element.type === "image" && !element.isDeleted && element.fileId ? [scene.files[element.fileId]!.attachmentId] : []))];
+}
+
+export function documentSceneAttachmentIds(body: string): string[] {
+  return [...new Set(parseDocumentSource(body).blocks.flatMap((block) => {
+    if (block.kind !== "multica-diagram" || block.readOnly || !block.payload) return [];
+    try { return excalidrawAttachmentIds(block.payload); } catch { return []; }
+  }))];
+}
+
+/** Settle against the latest draft, never a scene captured before an upload. */
+export function appendExcalidrawImage(body: string, sceneId: string, element: ExcalidrawSourceElement, attachmentId: string): string | null {
+  const source = parseDocumentSource(body);
+  const block = source.blocks.find((block) => block.id === sceneId);
+  if (!block || block.readOnly || block.kind !== "multica-diagram" || !block.payload || !element.fileId) return null;
+  const scene = readExcalidrawSource(block.payload);
+  if (scene.id !== sceneId || scene.elements.some((item) => item.id === element.id)) return null;
+  const raw = updateExcalidrawSource(block.payload, [...scene.elements, element], scene.appState, { ...scene.files, [element.fileId]: { attachmentId } });
+  return source.preamble + source.blocks.map((item) => item === block ? item.raw.replace(block.payload!, raw) : item.raw).join("");
 }

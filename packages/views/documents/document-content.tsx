@@ -7,6 +7,8 @@ import { parseDocumentSource } from "@multica/core/documents/source";
 import { readSheet } from "@multica/core/documents/sheet";
 import { readDiagram } from "@multica/core/documents/diagram";
 import { DocumentRenderContext } from "./document-render-context";
+import { readExcalidrawSource } from "@multica/core/documents/excalidraw";
+import { NativeExcalidraw } from "./native-excalidraw";
 import { NativeDiagram } from "./native-diagram";
 import { documentContentKey } from "@multica/core/documents/session";
 import { ReadonlyContent } from "../editor/readonly-content";
@@ -59,8 +61,9 @@ export function DocumentContent({
         {source.blocks.map((block) => {
           let sheet = false;
           let diagram = false;
+          let canvas = false;
           if(block.kind === "multica-diagram" && block.payload && !block.readOnly) {
-            try { readDiagram(block.payload); diagram=true; } catch { /* Preserve unsupported source. */ }
+            try { readDiagram(block.payload); diagram=true; } catch { try { readExcalidrawSource(block.payload); canvas=true; } catch { /* Preserve unsupported source. */ } }
           }
           if (
             block.kind === "multica-sheet" &&
@@ -76,7 +79,7 @@ export function DocumentContent({
           }
           return (
             <div key={block.id} data-document-block-id={block.id}>
-              {diagram ? <NativeDiagram raw={block.payload!} /> : sheet ? (
+              {canvas ? <NativeExcalidraw raw={block.payload!} /> : diagram ? <NativeDiagram raw={block.payload!} /> : sheet ? (
                 <NativeSheet raw={block.payload!} />
               ) : block.kind.startsWith("multica-") ? (
                 <pre className="overflow-auto whitespace-pre-wrap">

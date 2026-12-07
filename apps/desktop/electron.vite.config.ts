@@ -1,7 +1,10 @@
 import { resolve } from "path";
+import { prepareExcalidrawAssets } from "../../scripts/excalidraw-assets.mjs";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+
+prepareExcalidrawAssets(resolve(__dirname, "src/renderer/public"));
 
 export default defineConfig({
   main: {

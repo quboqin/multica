@@ -13,6 +13,9 @@ import {
   type DocumentSourceBlock,
 } from "@multica/core/documents/source";
 
+import { readExcalidrawSource, duplicateExcalidrawSource } from "@multica/core/documents/excalidraw";
+import { DocumentExcalidrawNode, documentExcalidrawName } from "./document-excalidraw";
+
 const blockName = "documentSourceBlock";
 const headerName = "documentSourceHeader";
 const opaqueName = "documentSourceOpaque";
@@ -21,7 +24,9 @@ const wholeName = "documentSourceUnrecognized";
 function structuredChild(block: DocumentSourceBlock): JSONContent | null {
   if(block.kind === "multica-diagram" && !block.readOnly && block.payload) {
     try { readDiagram(block.payload); return {type:documentDiagramName,attrs:{raw:block.payload}}; }
-    catch { return null; }
+    catch {
+      try { readExcalidrawSource(block.payload); return {type:documentExcalidrawName,attrs:{raw:block.payload}}; } catch { return null; }
+    }
   }
   if (block.kind !== "multica-sheet" || block.readOnly || !block.payload) return null;
   try { readSheet(block.payload); return {type:documentSheetName,attrs:{raw:block.payload}}; }
@@ -204,7 +209,7 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
             }
             if (node.type.name !== blockName) {
               const id = crypto.randomUUID();
-              const child = node.type.name===documentSheetName ? node.type.create({raw:duplicateSheet(node.attrs.raw,id)}) : node.type.name===documentDiagramName ? node.type.create({raw:duplicateDiagram(node.attrs.raw,id)}) : node;
+              const child = node.type.name===documentSheetName ? node.type.create({raw:duplicateSheet(node.attrs.raw,id)}) : node.type.name===documentDiagramName ? node.type.create({raw:duplicateDiagram(node.attrs.raw,id)}) : node.type.name===documentExcalidrawName ? node.type.create({raw:duplicateExcalidrawSource(node.attrs.raw,id)}) : node;
               tr.replaceWith(pos, pos + node.nodeSize, wrapper.create({ id }, child));
               seen.add(id);
               return;
@@ -215,6 +220,7 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
               tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: newId, raw: "" });
               if(node.firstChild?.type.name===documentSheetName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateSheet(node.firstChild.attrs.raw,newId)});
               if(node.firstChild?.type.name===documentDiagramName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateDiagram(node.firstChild.attrs.raw,newId)});
+              if(node.firstChild?.type.name===documentExcalidrawName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateExcalidrawSource(node.firstChild.attrs.raw,newId)});
               seen.add(newId);
             } else seen.add(id.toLowerCase());
           });
@@ -235,5 +241,5 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
     renderHTML: ({ node }) => ["pre", { "data-type": name, contenteditable: "false", class: "overflow-auto whitespace-pre-wrap" }, ["code", {}, node.attrs.raw]],
     renderMarkdown: (node: JSONContent) => node.attrs?.raw ?? "",
   });
-  return [root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode, DocumentDiagramNode];
+  return [root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode, DocumentDiagramNode, DocumentExcalidrawNode];
 }

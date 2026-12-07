@@ -2558,6 +2558,10 @@
     "render_pending": "プレビュー待機中",
     "render_failed": "プレビューできません。ソースを確認するか、接続後に再試行してください。ソースは保持されています。",
     "render_retry": "プレビューを再試行",
-    "plantuml": "PlantUML"
+    "plantuml": "PlantUML",
+    "insert_excalidraw": "ホワイトボードを挿入",
+    "excalidraw": "ホワイトボード",
+    "add_image": "画像を追加",
+    "image_failed": "画像を表示できません。「画像を追加」からアップロードするか、プレビューを再試行してください。図は保持されています。"
   }
 }

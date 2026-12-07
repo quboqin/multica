@@ -8,6 +8,11 @@ import { DocumentDraftRepository } from "@multica/core/documents/drafts";
 import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import { renderWithI18n } from "../test/i18n";
 import { DocumentBodyEditor } from "./document-body-editor";
+import { useContext } from "react";
+import { DocumentImageContext } from "./document-image-context";
+import { createExcalidrawSource } from "@multica/core/documents/excalidraw";
+import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
+import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
 const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn() }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
@@ -19,7 +24,11 @@ vi.mock("@multica/core/auth", () => {
 vi.mock("../editor", () => ({
   ContentEditor: ({ value, onDraftChange, onUpdate, onContentAdopt }: {
     value: string; onDraftChange: (body: string, base: string) => void; onUpdate: (body: string, base: string) => void; onContentAdopt?: (source: string) => void;
-  }) => <textarea aria-label="Body" value={value} onFocus={() => onContentAdopt?.(value)} onChange={(event) => onDraftChange(event.target.value, "Original")} onBlur={(event) => onUpdate(event.target.value, "Original")} />,
+  }) => {
+    const upload = useContext(DocumentImageContext);
+    return <><textarea aria-label="Body" value={value} onFocus={() => onContentAdopt?.(value)} onChange={(event) => onDraftChange(event.target.value, "Original")} onBlur={(event) => onUpdate(event.target.value, "Original")} />
+      <button onClick={() => { void upload?.("00000000-0000-4000-8000-000000000001", new File(["image"], "image.png"), { id: "image", type: "image", fileId: "file", x: 0, y: 0, width: 10, height: 10 }); }}>Upload image</button></>;
+  },
 }));
 const original = { id: "doc", workspace_id: "ws", kind: "doc", description: "Original", document_revision: 1, revision: 1 } as Issue;
 const scope = { actorId: "alice", workspaceId: "ws", documentId: "doc" };
@@ -49,13 +58,38 @@ function DraftObserver() {
   const body = useActiveDocumentDraftBody(scope);
   return <output aria-label="Draft observer">{JSON.stringify({ present, body })}</output>;
 }
-async function mount(issue = original) {
+async function mount(issue = original, onUploadFile?: () => Promise<UploadResult | null>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const ui = (value: Issue) => <QueryClientProvider client={client}><DocumentBodyEditor issue={value} attachmentIds={() => []} /><DraftObserver /></QueryClientProvider>;
+  const ui = (value: Issue) => <QueryClientProvider client={client}><DocumentBodyEditor issue={value} attachmentIds={() => []} onUploadFile={onUploadFile} /><DraftObserver /></QueryClientProvider>;
   const result = renderWithI18n(ui(issue));
   await screen.findByLabelText("Body");
   return { ...result, ui, client };
 }
+it.each([false, true])("settles an image after unmount against current draft; account switch=%s", async (switchAccount) => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const body = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", createExcalidrawSource(id)));
+  api.getDocumentContent.mockResolvedValue({ ...snapshot(body), document_format: 1 });
+  let complete!: (result: UploadResult) => void;
+  const upload = vi.fn(() => new Promise<UploadResult>((resolve) => { complete = resolve; }));
+  const view = await mount(original, upload);
+  fireEvent.click(screen.getByText("Upload image"));
+  const latest = body + documentBlock("00000000-0000-4000-8000-000000000002", "Newer text");
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: latest } });
+  view.unmount();
+  if (switchAccount) auth.user = { id: "bob" };
+  await act(async () => { complete({ id: "00000000-0000-4000-8000-000000000003" } as UploadResult); });
+  if (switchAccount) {
+    expect(api.commitDocumentContent).not.toHaveBeenCalled();
+    expect(repository.list(scope).drafts[0]!.body).toBe(latest);
+  } else {
+    await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalled());
+    const input = api.commitDocumentContent.mock.calls[0]![1];
+    expect(input.body).toContain("Newer text");
+    expect(input.body).toContain('"attachmentId":"00000000-0000-4000-8000-000000000003"');
+    expect(input.attachment_ids).toEqual(["00000000-0000-4000-8000-000000000003"]);
+    await waitFor(() => expect(repository.list(scope).drafts).toEqual([]));
+  }
+});
 it("discovers another window's draft, removes stale protection, and keeps active input visible", async () => {
   await mount();
   const id = crypto.randomUUID();

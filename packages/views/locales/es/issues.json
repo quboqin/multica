@@ -2655,6 +2655,10 @@
     "render_pending": "Vista previa pendiente",
     "render_failed": "Vista previa no disponible. Revisa el código o reinténtalo al conectarte; el código se conserva.",
     "render_retry": "Reintentar vista previa",
-    "plantuml": "PlantUML"
+    "plantuml": "PlantUML",
+    "insert_excalidraw": "Insertar pizarra",
+    "excalidraw": "Pizarra",
+    "add_image": "Añadir imagen",
+    "image_failed": "Imagen no disponible. Use Añadir imagen o reintente la vista previa. Su dibujo se conserva."
   }
 }

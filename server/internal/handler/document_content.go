@@ -113,13 +113,24 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	}
 	requestBytes, _ := json.Marshal(input)
 	requestHash := documentcontent.Hash(string(requestBytes))
-	attachmentIDs, ok := parseUUIDSliceOrBadRequest(w, input.AttachmentIDs, "attachment_ids")
+	resourceIDs := append(append([]string{}, input.AttachmentIDs...), documentcontent.SceneAttachmentIDs(source)...)
+	attachmentIDs, ok := parseUUIDSliceOrBadRequest(w, resourceIDs, "attachment_ids")
 	if !ok {
 		return
 	}
 	attachmentIDs, ok = h.visibleAttachmentIDs(w, r, doc.WorkspaceID, attachmentIDs)
 	if !ok {
 		return
+	}
+	for _, id := range documentcontent.SceneAttachmentIDs(source) {
+		att, err := h.Queries.GetAttachment(r.Context(), db.GetAttachmentParams{ID: parseUUID(id), WorkspaceID: doc.WorkspaceID})
+		if err != nil {
+			writeError(w, 404, "attachment not found")
+			return
+		}
+		if !h.requireAttachmentVisible(w, r, uuidToString(doc.WorkspaceID), att) || !h.checkDocumentAttachment(w, r, att) {
+			return
+		}
 	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))
 	tx, err := h.beginWakeupWrite(r.Context())

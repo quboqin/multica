@@ -2655,6 +2655,10 @@
     "render_pending": "Aperçu en attente",
     "render_failed": "Aperçu indisponible. Vérifiez le code source ou réessayez une fois connecté ; le code est conservé.",
     "render_retry": "Réessayer l’aperçu",
-    "plantuml": "PlantUML"
+    "plantuml": "PlantUML",
+    "insert_excalidraw": "Insérer un tableau blanc",
+    "excalidraw": "Tableau blanc",
+    "add_image": "Ajouter une image",
+    "image_failed": "Image indisponible. Utilisez Ajouter une image ou réessayez l’aperçu. Votre dessin est conservé."
   }
 }

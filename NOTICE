@@ -12,3 +12,8 @@ attribution for non-interface use. See the LICENSE file for the full text.
 
 This NOTICE file is provided for attribution purposes only and does not
 modify the Multica License.
+
+The document whiteboard includes Excalidraw (MIT) and its bundled fonts
+(SIL OFL 1.1 and MIT). Notices are in
+packages/views/documents/excalidraw-licenses and are distributed with the
+web and desktop assets under excalidraw/licenses.

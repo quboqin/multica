@@ -51,6 +51,29 @@ func TestDocumentContentDiagramValidationAndMerge(t *testing.T) {
 	}
 }
 
+func TestDocumentContentWhiteboardResources(t *testing.T) {
+	doc := createTestDocument(t, "")
+	attachmentID := unlinkedIssueAttachment(t, "")
+	id := uuidToString(dbid.NewV7())
+	body := documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n" + documentcontent.Fence("multica-diagram",
+		`{"schemaVersion":1,"id":"`+id+`","kind":"excalidraw","elements":[{"id":"image","type":"image","x":0,"y":0,"width":100,"height":100,"fileId":"file"}],"appState":{},"files":{"file":{"attachmentId":"`+attachmentID+`"}}}`)
+	base := readContent(t, doc.ID)
+	commitContent(t, doc.ID, contentInput(base, strings.Replace(body, attachmentID, uuidToString(dbid.NewV7()), 1)), 404)
+	if current := readContent(t, doc.ID); current.Version != base.Version {
+		t.Fatal("missing resource changed source")
+	}
+	saved := commitContent(t, doc.ID, contentInput(base, body), 200)
+	var linked string
+	dbfx.QueryRow(t, "SELECT issue_id::text FROM attachment WHERE id=$1", attachmentID).Scan(&linked)
+	if linked != doc.ID || saved.Body != body {
+		t.Fatal("scene resource was not bound with body")
+	}
+	commitContent(t, doc.ID, contentInput(saved, strings.Replace(body, `"appState":{}`, `"appState":{"scrollX":1}`, 1)), 422)
+	if current := readContent(t, doc.ID); current.Body != body || current.Version != saved.Version {
+		t.Fatal("invalid scene changed source")
+	}
+}
+
 func TestDocumentContentCalculatesSavedSheetAndReplay(t *testing.T) {
 	doc := createTestDocument(t, "")
 	base := readContent(t, doc.ID)

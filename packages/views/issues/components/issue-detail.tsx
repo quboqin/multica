@@ -2853,7 +2853,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
 
   const handleDescriptionUpload = useCallback(
     async (file: File) => {
-      const result = await uploadWithToast(file, issue?.kind === "doc" ? {issueId: id} : undefined);
+      const result = await uploadWithToast(file);
       if (result) {
         descPendingAttachmentsRef.current = [
           ...descPendingAttachmentsRef.current,
@@ -2863,7 +2863,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       }
       return result;
     },
-    [uploadWithToast, issue?.kind, id],
+    [uploadWithToast],
   );
 
   useEffect(() => {

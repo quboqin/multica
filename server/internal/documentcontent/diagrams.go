@@ -11,6 +11,12 @@ func ValidateDiagrams(source Source) error {
 		}
 		var kind string
 		_ = json.Unmarshal(block.Data["kind"], &kind)
+		if kind == "excalidraw" {
+			if err := validateExcalidraw(block); err != nil {
+				return err
+			}
+			continue
+		}
 		if kind != "flowchart" && kind != "uml" {
 			continue
 		}

@@ -8,6 +8,8 @@ import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { ContentEditor, type ContentEditorRef } from "../editor";
 import { useT } from "../i18n";
+import { appendExcalidrawImage, documentSceneAttachmentIds } from "@multica/core/documents/excalidraw";
+import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
 import { DocumentCalculationContext } from "./native-sheet";
 
@@ -56,16 +58,29 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
   }, [body]);
   if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
   const baseline = { body: remote.body, version: remote.version, documentRevision: remote.document_revision };
-  const edit = (body: string) => session.edit(body, adopted.current ?? baseline, attachmentIds(body));
+  const referencedAttachments = (body: string) => [...new Set([...attachmentIds(body), ...documentSceneAttachmentIds(body)])];
+  const edit = (body: string) => session.edit(body, adopted.current ?? baseline, referencedAttachments(body));
+  const uploadImage = editorProps.onUploadFile ? async (sceneId: string, file: File, element: Parameters<typeof appendExcalidrawImage>[2]) => {
+    const uploaded = await editorProps.onUploadFile!(file, crypto.randomUUID());
+    if (!uploaded?.id) throw new Error(t(($) => $.native_diagram.image_failed));
+    if (useAuthStore.getState().user?.id !== actorId) return;
+    const latestBase = adopted.current ?? baseline;
+    const latest = session.store.getState().draft;
+    const updated = appendExcalidrawImage(latest?.body ?? latestBase.body, sceneId, element, uploaded.id);
+    if (updated === null) return;
+    session.edit(updated, latest?.base ?? latestBase, referencedAttachments(updated));
+    void session.flush();
+  } : null;
   const pending = status === "saving";
   const recoveryChoices = recoveries.drafts.filter((item) => item.id !== draft?.id);
 
-  return <DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body}}><div>
+  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body}}><div>
     {source.editable && <div className="mb-2 flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentSheet()}>{t(($)=>$.native_sheet.insert)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentDiagram("flowchart")}>{t(($)=>$.native_diagram.insert_flowchart)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentDiagram("uml")}>{t(($)=>$.native_diagram.insert_uml)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentPlantUML()}>{t(($)=>$.native_diagram.insert_plantuml)}</Button>
+      <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentExcalidraw()}>{t(($)=>$.native_diagram.insert_excalidraw)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentMermaid()}>{t(($)=>$.native_diagram.insert_mermaid)}</Button>
     </div>}
     {source.format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
@@ -114,10 +129,10 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
           <textarea className="min-h-40 w-full rounded-sm border bg-background p-2" value={draft.body} onChange={(event) => edit(event.target.value)} />
         </label>
         <Button disabled={pending} onClick={() => {
-          session.resolve(draft.body, baseline, attachmentIds(draft.body));
+          session.resolve(draft.body, baseline, referencedAttachments(draft.body));
           void session.flush();
         }}>{t(($) => $.cortex.merge_retry)}</Button>
       </>}
     </section>}
-  </div></DocumentCalculationContext.Provider></DocumentRenderContext.Provider>;
+  </div></DocumentCalculationContext.Provider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
 }

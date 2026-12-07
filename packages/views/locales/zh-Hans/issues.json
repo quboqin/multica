@@ -2558,6 +2558,10 @@
     "render_pending": "等待预览",
     "render_failed": "预览暂不可用。请检查源码或联网后重试；源码已保留。",
     "render_retry": "重试预览",
-    "plantuml": "PlantUML"
+    "plantuml": "PlantUML",
+    "insert_excalidraw": "插入白板",
+    "excalidraw": "白板",
+    "add_image": "添加图片",
+    "image_failed": "图片不可用。请通过“添加图片”上传，或重试预览；绘图已保留。"
   }
 }
