@@ -201,8 +201,9 @@ var ErrSourceContextAlreadyAttached = errors.New("source context is already atta
 //   - On ErrActiveDuplicate: DuplicateIssue is the row that blocked the
 //     create; Issue and Attachments are zero.
 type IssueCreateResult struct {
-	Issue       db.Issue
-	Attachments []db.Attachment
+	deferredTask db.AgentTaskQueue
+	Issue        db.Issue
+	Attachments  []db.Attachment
 	// AssignedTaskID is populated when Create enqueues the automatic task for
 	// an agent assignee, including a task deferred by AssignedAgentRunFireAt.
 	AssignedTaskID pgtype.UUID
@@ -280,6 +281,22 @@ func (s *IssueService) Create(ctx context.Context, p IssueCreateParams, opts Iss
 // Caller-owned validation is limited to transport-shaped checks: title
 // required, RFC3339 date format, assignee pair sanity.
 func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts IssueCreateOpts) (IssueCreateResult, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return IssueCreateResult{}, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	result, err := s.createInTransaction(ctx, tx, p, opts)
+	if err != nil {
+		return result, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
+	}
+	return s.completeCreate(ctx, p, opts, result)
+}
+
+func (s *IssueService) createInTransaction(ctx context.Context, tx pgx.Tx, p IssueCreateParams, opts IssueCreateOpts) (IssueCreateResult, error) {
 	if p.Kind == "" {
 		p.Kind = "task"
 	}
@@ -289,11 +306,6 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	if p.Kind == "doc" && p.Status != "draft" {
 		return IssueCreateResult{}, fmt.Errorf("documents must be created as draft")
 	}
-	tx, err := s.TxStarter.Begin(ctx)
-	if err != nil {
-		return IssueCreateResult{}, fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
 	if p.Kind == "doc" {
 		if p.DocumentOwnerID.Valid {
@@ -626,10 +638,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
-	}
+	return IssueCreateResult{Issue: issue, Labels: labels, deferredTask: assignedTask}, nil
+}
 
+func (s *IssueService) completeCreate(ctx context.Context, p IssueCreateParams, opts IssueCreateOpts, result IssueCreateResult) (IssueCreateResult, error) {
+	issue, labels, assignedTask := result.Issue, result.Labels, result.deferredTask
 	attachments := s.linkAttachments(ctx, issue, p.AttachmentIDs)
 
 	actorID := opts.ActorID

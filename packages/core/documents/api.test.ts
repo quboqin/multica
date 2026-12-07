@@ -2,6 +2,27 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiClient } from "../api/client";
 afterEach(() => vi.unstubAllGlobals());
+it("accepts only a document copy in the requested workspace", async () => {
+  const issue = {
+    id: "copy", workspace_id: "ws", kind: "doc", number: 1, identifier: "DOC-1", title: "Copy",
+    description: "draft", status: "draft", priority: "none", assignee_type: null, assignee_id: null,
+    creator_type: "member", creator_id: "user", parent_issue_id: null, project_id: null, position: 0,
+    stage: null, start_date: null, due_date: null, metadata: {}, properties: {},
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+  };
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(response(issue))
+    .mockResolvedValueOnce(response({ ...issue, workspace_id: "other" }))
+    .mockResolvedValueOnce(response({ ...issue, kind: "task" }));
+  vi.stubGlobal("fetch", fetch);
+  const client = new ApiClient("https://example.test");
+  const input = { mutation_id: crypto.randomUUID(), source_version: 1, title: "Copy", body: "draft", document_format: 0 };
+  await expect(client.copyDocument("doc", input, "ws")).resolves.toMatchObject(issue);
+  await expect(client.copyDocument("doc", input, "ws")).rejects.toThrow("Invalid document copy response");
+  await expect(client.copyDocument("doc", input, "ws")).rejects.toThrow("Invalid document copy response");
+  expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body)).toEqual(input);
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Workspace-ID")).toBe("ws");
+});
 const response = (value: unknown) =>
   new Response(JSON.stringify(value), {
     headers: { "Content-Type": "application/json" },
@@ -29,6 +50,7 @@ it("fails closed on malformed sharing and history responses", async () => {
   await expect(client.getDocumentVersion("doc", 1, "ws")).rejects.toThrow(
     "Invalid document version",
   );
+  await expect(client.copyDocument("doc", { mutation_id: crypto.randomUUID(), source_version: 1, title: "Copy", body: "draft", document_format: 0 }, "ws")).rejects.toThrow("Invalid document copy response");
 });
 
 it("validates document snapshots and preserves unknown format versions", async () => {

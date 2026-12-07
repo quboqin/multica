@@ -48,6 +48,10 @@ func (h *Handler) documentPermission(ctx context.Context, q *db.Queries, doc db.
 // Document authorization is independent of workspace administrative roles.
 // The shared issue loader also covers comments, timelines and task-shaped URLs.
 func (h *Handler) checkDocumentAccess(w http.ResponseWriter, r *http.Request, doc db.Issue) bool {
+	return h.checkDocumentAccessLevel(w, r, doc, r.Method != http.MethodGet && r.Method != http.MethodHead)
+}
+
+func (h *Handler) checkDocumentAccessLevel(w http.ResponseWriter, r *http.Request, doc db.Issue, requireEdit bool) bool {
 	if doc.Kind != "doc" {
 		return true
 	}
@@ -61,7 +65,7 @@ func (h *Handler) checkDocumentAccess(w http.ResponseWriter, r *http.Request, do
 		writeError(w, 404, "document not found")
 		return false
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && permission == "view" {
+	if requireEdit && permission == "view" {
 		writeError(w, 403, "document is read-only")
 		return false
 	}

@@ -16,7 +16,7 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useCallback, useMemo, useRef, useId, Fragment, type ComponentProps, type ReactNode } from "react";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { AppLink, useBackOrReplace } from "../../navigation";
+import { AppLink, useBackOrReplace, useNavigation } from "../../navigation";
 import { IssueDuplicateBanner, IssueDuplicatesSection, isDuplicateIssue } from "./issue-duplicates";
 import {
   AlertTriangle,
@@ -1496,6 +1496,7 @@ export function IssueDetailSkeleton({
 // IssueDetail
 
 export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightAppRequestId, leadingAction, variant = "page", trailingActions, documentSlots, notice, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+  const navigation = useNavigation();
   const isPeek = variant === "peek";
   const isDocumentVariant = variant === "document";
   const { t } = useT("issues");
@@ -4001,6 +4002,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
             <div data-document-owner={issue.kind === "doc" ? issue.id : undefined} data-comment-content={descriptionSourceId} data-document-body={isDocumentVariant ? "" : undefined}>
               {documentReadOnly ? <DocumentContent content={issue.description ?? ""} documentId={issue.id} workspaceId={issue.workspace_id} attachments={issueAttachments}/> : issue.kind === "doc" ? <DocumentBodyEditor
                 key={id} issue={issue}
+                onCopyCreated={(copyID) => navigation.push(paths.documentDetail(copyID))}
                 attachmentIds={(markdown)=>descPendingAttachmentsRef.current.filter(a=>contentReferencesAttachment(markdown,a)).map(a=>a.id)}
                 onUploadFile={handleDescriptionUpload} debounceMs={1500} flushPendingOnUnmount
                 currentIssueId={id} attachments={descEditorAttachments}

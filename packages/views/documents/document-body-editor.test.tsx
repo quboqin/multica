@@ -14,7 +14,7 @@ import { createExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
-const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn() }));
+const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn() }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
 vi.mock("@multica/core/api", () => ({ api }));
 vi.mock("@multica/core/auth", () => {
@@ -58,13 +58,36 @@ function DraftObserver() {
   const body = useActiveDocumentDraftBody(scope);
   return <output aria-label="Draft observer">{JSON.stringify({ present, body })}</output>;
 }
-async function mount(issue = original, onUploadFile?: () => Promise<UploadResult | null>) {
+async function mount(issue = original, onUploadFile?: () => Promise<UploadResult | null>, onCopyCreated?: (id: string) => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const ui = (value: Issue) => <QueryClientProvider client={client}><DocumentBodyEditor issue={value} attachmentIds={() => []} onUploadFile={onUploadFile} /><DraftObserver /></QueryClientProvider>;
+  const ui = (value: Issue) => <QueryClientProvider client={client}><DocumentBodyEditor issue={value} attachmentIds={() => []} onUploadFile={onUploadFile} onCopyCreated={onCopyCreated} /><DraftObserver /></QueryClientProvider>;
   const result = renderWithI18n(ui(issue));
   await screen.findByLabelText("Body");
   return { ...result, ui, client };
 }
+
+it.each(["navigate", "typing", "unmount", "account"])("settles a private copy without discarding newer work: %s", async (scenario) => {
+  const navigate = vi.fn();
+  let finish!: (issue: Issue) => void;
+  api.commitDocumentContent.mockRejectedValue(Object.assign(new Error("conflict"), { status: 409 }));
+  api.copyDocument.mockImplementation(() => new Promise<Issue>((resolve) => { finish = resolve; }));
+  const view = await mount(original, undefined, navigate);
+  const editor = screen.getByLabelText("Body");
+  fireEvent.change(editor, { target: { value: "retained draft" } }); fireEvent.blur(editor);
+  fireEvent.click(await screen.findByRole("button", { name: "Save private copy" }));
+  await waitFor(() => expect(api.copyDocument).toHaveBeenCalledTimes(1));
+  if (scenario === "typing") fireEvent.change(editor, { target: { value: "newer typing" } });
+  if (scenario === "unmount") view.unmount();
+  if (scenario === "account") auth.user = { id: "bob" };
+  await act(async () => finish({ id: "copy", workspace_id: "ws", kind: "doc" } as Issue));
+  await waitFor(() => {
+    if (scenario === "navigate") expect(navigate).toHaveBeenCalledWith("copy");
+    else expect(navigate).not.toHaveBeenCalled();
+    if (scenario === "typing") expect(repository.list(scope).drafts[0]?.body).toBe("newer typing");
+    else if (scenario === "account") expect(repository.list(scope).drafts[0]?.body).toBe("retained draft");
+    else expect(repository.list(scope).drafts).toHaveLength(0);
+  });
+});
 it.each([false, true])("settles an image after unmount against current draft; account switch=%s", async (switchAccount) => {
   const id = "00000000-0000-4000-8000-000000000001";
   const body = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", createExcalidrawSource(id)));

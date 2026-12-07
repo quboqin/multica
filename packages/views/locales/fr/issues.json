@@ -25,7 +25,12 @@
     "replace": "Remplacer par le brouillon",
     "replace_consequence": "Remplacer la version enregistrée v{{version}} par ce brouillon. Toute modification ultérieure du serveur nécessite une nouvelle confirmation.",
     "confirm_replace": "Confirmer le remplacement",
-    "replace_failed": "La version ou le brouillon a changé, ou l’enregistrement a échoué. Annulez, comparez à nouveau et réessayez."
+    "replace_failed": "La version ou le brouillon a changé, ou l’enregistrement a échoué. Annulez, comparez à nouveau et réessayez.",
+    "copy_private": "Enregistrer une copie privée",
+    "retry_copy": "Réessayer la copie privée",
+    "copy_failed": "Échec de la copie. Le brouillon est conservé ; réessayez la même copie.",
+    "copy_created": "Copie privée enregistrée. Les modifications plus récentes restent dans ce brouillon.",
+    "open_copy": "Ouvrir la copie"
   },
   "web": {
     "open_in_desktop": "Ouvrir dans l’application de bureau"

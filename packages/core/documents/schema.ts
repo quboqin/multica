@@ -58,6 +58,11 @@ export const DocumentContentSchema = z.object({
   merged: z.boolean().catch(false).default(false),
 });
 export type DocumentContent = z.infer<typeof DocumentContentSchema>;
+export const DocumentCopyInputSchema = z.object({
+  mutation_id: z.string().uuid(), source_version: z.number().int().positive(),
+  title: z.string().min(1), body: z.string(), document_format: z.number().int().nonnegative(),
+});
+export type DocumentCopyInput = z.infer<typeof DocumentCopyInputSchema>;
 export interface DocumentCommitInput {
   require_current_version?: boolean;
   attachment_ids?: string[];

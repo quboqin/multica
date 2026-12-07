@@ -1083,6 +1083,10 @@ func (h *Handler) isWorkspaceEntity(ctx context.Context, userType, userID, works
 }
 
 func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issueID string) (db.Issue, bool) {
+	return h.loadIssueForUserAccess(w, r, issueID, r.Method != http.MethodGet && r.Method != http.MethodHead)
+}
+
+func (h *Handler) loadIssueForUserAccess(w http.ResponseWriter, r *http.Request, issueID string, requireEdit bool) (db.Issue, bool) {
 	if _, ok := requireUserID(w, r); !ok {
 		return db.Issue{}, false
 	}
@@ -1104,7 +1108,7 @@ func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issue
 		if !h.requireProjectVisible(w, r, workspaceID, issue.ProjectID, http.StatusNotFound, "issue not found") {
 			return db.Issue{}, false
 		}
-		return issue, h.checkDocumentAccess(w, r, issue)
+		return issue, h.checkDocumentAccessLevel(w, r, issue, requireEdit)
 	}
 
 	issueUUID, err := util.ParseUUID(issueID)
@@ -1135,7 +1139,7 @@ func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issue
 	if !h.requireProjectVisible(w, r, workspaceID, issue.ProjectID, http.StatusNotFound, "issue not found") {
 		return db.Issue{}, false
 	}
-	return issue, h.checkDocumentAccess(w, r, issue)
+	return issue, h.checkDocumentAccessLevel(w, r, issue, requireEdit)
 }
 
 // resolveIssueByIdentifier tries to look up an issue by "PREFIX-NUMBER" format.

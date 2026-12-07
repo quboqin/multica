@@ -2,7 +2,7 @@ import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
 import {
   PlantUMLPreviewSchema, DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema,
   type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions,
-  type DocumentContent, type DocumentCommitInput,
+  type DocumentContent, type DocumentCommitInput, type DocumentCopyInput,
 } from "../documents/schema";
 import { CollectionSchema, CollectionDetailSchema, CollectionPageSchema, CollectionRecordSchema, CollectionFieldSchema, CollectionTrashSchema, RecordBacklinksSchema, type CollectionFieldInput, type CollectionFieldPatch, type CollectionPatch, type CollectionQuery, type RecordBacklink } from "../collections/schema";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
@@ -2222,6 +2222,14 @@ export class ApiClient {
       endpoint: "POST /api/documents/:id/content/commit",
     });
     if (!result) throw new Error("Invalid document content response");
+    return result;
+  }
+  async copyDocument(id: string, input: DocumentCopyInput, workspaceId: string): Promise<Issue> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/copies`, {
+      method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input),
+    });
+    const result = parseWithFallback<Issue | null>(raw, CreateIssueResponseSchema, null, { endpoint: "POST /api/documents/:id/copies" });
+    if (!result || result.kind !== "doc" || result.workspace_id !== workspaceId) throw new Error("Invalid document copy response");
     return result;
   }
   async updateDocumentAccess(id: string, input: DocumentSharingInput, workspaceId: string) {

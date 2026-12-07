@@ -74,6 +74,14 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         requireActor();
         return api.commitDocumentContent(documentId, input, workspaceId);
       },
+      copy: async (input) => {
+        requireActor();
+        const issue = await api.copyDocument(documentId, input, workspaceId);
+        requireActor();
+        void queryClient.invalidateQueries({ queryKey: ["issues", workspaceId] });
+        void queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
+        return issue;
+      },
       accept: (content) => {
         requireActor();
         onAcknowledgeRef.current?.(content);

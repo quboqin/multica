@@ -25,7 +25,12 @@
     "replace": "用草稿替换",
     "replace_consequence": "将已存版本 v{{version}} 替换为此草稿。若远端再次变化，需要重新确认。",
     "confirm_replace": "确认替换",
-    "replace_failed": "版本或草稿已变化，或保存失败。请取消，重新比较后重试。"
+    "replace_failed": "版本或草稿已变化，或保存失败。请取消，重新比较后重试。",
+    "copy_private": "另存私有副本",
+    "retry_copy": "重试保存副本",
+    "copy_failed": "副本保存失败，草稿已保留。重试会继续同一次复制。",
+    "copy_created": "私有副本已保存，此后新增的修改仍保留在当前草稿中。",
+    "open_copy": "打开副本"
   },
   "web": {
     "open_in_desktop": "在桌面端打开"

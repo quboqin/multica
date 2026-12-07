@@ -25,7 +25,12 @@
     "replace": "Reemplazar con borrador",
     "replace_consequence": "Reemplazar la versión guardada v{{version}} con este borrador. Los cambios posteriores del servidor requieren otra confirmación.",
     "confirm_replace": "Confirmar reemplazo",
-    "replace_failed": "La versión o el borrador cambió, o falló el guardado. Cancela, compara de nuevo y reintenta."
+    "replace_failed": "La versión o el borrador cambió, o falló el guardado. Cancela, compara de nuevo y reintenta.",
+    "copy_private": "Guardar copia privada",
+    "retry_copy": "Reintentar copia privada",
+    "copy_failed": "No se pudo guardar la copia. El borrador se conserva; reintenta la misma copia.",
+    "copy_created": "Copia privada guardada. Los cambios posteriores permanecen en este borrador.",
+    "open_copy": "Abrir copia"
   },
   "web": {
     "open_in_desktop": "Abrir en la aplicación de escritorio"

@@ -4,6 +4,7 @@ import { createDocumentDraftController } from "./draft-controller";
 import { DocumentDraftRepository } from "./draft-repository";
 import type { StorageAdapter } from "../types/storage";
 import type { DocumentContent } from "./schema";
+import type { Issue } from "../types";
 
 const scope = { actorId: "alice", workspaceId: "ws", documentId: "doc" };
 const base = { body: "one\n\ntwo", version: 1, documentRevision: 1 };
@@ -12,7 +13,7 @@ function setup() {
   const entries = new Map<string, string>();
   const storage: StorageAdapter = { getItem: (key) => entries.get(key) ?? null, setItem: (key, value) => { entries.set(key, value); }, removeItem: (key) => { entries.delete(key); }, keys: () => [...entries.keys()] };
   const repository = new DocumentDraftRepository(storage);
-  const transport = { read: vi.fn(async () => content()), commit: vi.fn(async (input) => content(input.body, 2)), accept: vi.fn() };
+  const transport = { read: vi.fn(async () => content()), commit: vi.fn(async (input) => content(input.body, 2)), accept: vi.fn(), copy: vi.fn(async () => ({ id: "copy", workspace_id: "ws", kind: "doc" }) as Issue) };
   const controller = createDocumentDraftController(scope, repository, transport);
   return { entries, storage, repository, transport, controller };
 }
@@ -21,6 +22,36 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+it("persists the copy identity across a lost response and blocks original saves until it settles", async () => {
+  const { controller, transport, repository } = setup();
+  controller.edit("retained draft", base, []);
+  transport.copy.mockRejectedValueOnce(new Error("response lost"));
+  await expect(controller.copy("Title")).rejects.toThrow("response lost");
+  const operation = repository.list(scope).drafts[0]!.copyOperation!;
+  expect(operation.input).toMatchObject({ title: "Title", body: "retained draft", source_version: 1 });
+  controller.edit("newer input", base, []);
+  await controller.flush();
+  expect(transport.commit).not.toHaveBeenCalled();
+  const recovered = createDocumentDraftController(scope, repository, transport);
+  recovered.recover(repository.list(scope).drafts[0]!);
+  const result = await recovered.copy("Another title");
+  expect(transport.copy).toHaveBeenLastCalledWith(operation.input);
+  expect(result.cleared).toBe(false);
+  expect(recovered.store.getState().draft?.body).toBe("newer input");
+  expect(recovered.store.getState().draft?.copyOperation).toBeUndefined();
+  expect(recovered.store.getState().status).toBe("conflict");
+  expect(repository.list(scope).drafts.find((draft) => draft.id === controller.store.getState().draft?.id)?.copyOperation).toEqual(operation);
+});
+
+it("never sends an unpersisted copy", async () => {
+  const { controller, transport, storage, repository } = setup();
+  controller.edit("draft", base, []);
+  storage.setItem = () => { throw new Error("quota"); };
+  await expect(controller.copy("Title")).rejects.toThrow("not safely saved");
+  expect(transport.copy).not.toHaveBeenCalled();
+  expect(repository.list(scope).drafts[0]!.body).toBe("draft");
+});
 
 it("persists before sending and reuses the identical mutation after a lost response", async () => {
   const { controller, transport, repository } = setup();

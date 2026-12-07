@@ -2,20 +2,22 @@ import { createStore } from "zustand/vanilla";
 import { documentFormat, parseDocumentSource } from "./source";
 import { rebaseDocumentDraft } from "./rebase";
 import { type ContentDraft, type DraftBase, type DraftScope, DocumentDraftRepository } from "./draft-repository";
-import type { DocumentCommitInput, DocumentContent } from "./schema";
+import type { DocumentCommitInput, DocumentContent, DocumentCopyInput } from "./schema";
+import type { Issue } from "../types";
 import { recordDocumentDraft } from "./draft-presence";
 
 type SaveStatus = "saved" | "local" | "saving" | "pending-retry" | "conflict" | "unsafe-local";
-export interface DraftState { draft: ContentDraft | null; status: SaveStatus; error: string | null }
+export interface DraftState { draft: ContentDraft | null; status: SaveStatus; error: string | null; copying: boolean }
 interface DraftTransport {
   read: () => Promise<DocumentContent>;
   commit: (input: DocumentCommitInput) => Promise<DocumentContent>;
   accept: (content: DocumentContent) => void;
+  copy?: (input: DocumentCopyInput) => Promise<Issue>;
 }
 
 /** Request completion belongs to the session, so unmounting a view cannot lose an acknowledgment. */
 export function createDocumentDraftController(scope: DraftScope, repository: DocumentDraftRepository, transport: DraftTransport) {
-  const store = createStore<DraftState>(() => ({ draft: null, status: "saved", error: null }));
+  const store = createStore<DraftState>(() => ({ draft: null, status: "saved", error: null, copying: false }));
   let active: Promise<void> | null = null;
   const message = (error: unknown) => error instanceof Error ? error.message : String(error);
   function persist(draft: ContentDraft): boolean {
@@ -34,7 +36,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     if (previous?.body === body && JSON.stringify(previous.attachmentIds) === JSON.stringify(attachmentIds)) return;
     const draft: ContentDraft = {
       scope, id: previous?.id ?? crypto.randomUUID(), generation: (previous?.generation ?? 0) + 1,
-      body, base: previous?.base ?? base, attachmentIds, operation: previous?.operation ?? null, updatedAt: Date.now(),
+      body, base: previous?.base ?? base, attachmentIds, operation: previous?.operation ?? null, copyOperation: previous?.copyOperation, updatedAt: Date.now(),
     };
     const { status, error } = store.getState();
     if (persist(draft) && status === "conflict") store.setState({ status: "conflict", error });
@@ -83,7 +85,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
   }
   function flush(): Promise<void> {
     if (active) return active;
-    if (!store.getState().draft || store.getState().status === "conflict") return Promise.resolve();
+    if (!store.getState().draft || store.getState().draft?.copyOperation || store.getState().status === "conflict") return Promise.resolve();
     active = drain().finally(() => { active = null; });
     return active;
   }
@@ -92,9 +94,10 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     if (draft.scope.actorId !== scope.actorId || draft.scope.workspaceId !== scope.workspaceId || draft.scope.documentId !== scope.documentId) throw new Error("Cannot recover a draft from another account or document");
     // Recovery forks the local session; another window may still own the original key.
     persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() });
+    if (draft.copyOperation) store.setState({ status: "conflict" });
   }
   function resolve(body: string, base: DraftBase, attachmentIds: string[], requireCurrentVersion = false) {
-    if (active) throw new Error("Wait for the current save before resolving a conflict");
+    if (active || store.getState().draft?.copyOperation) throw new Error("Wait for the current operation before resolving a conflict");
     const previous = store.getState().draft;
     const generation = (previous?.generation ?? 0) + 1;
     const operation = requireCurrentVersion ? { generation, input: {
@@ -104,5 +107,32 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     } } : null;
     persist({ scope, id: previous?.id ?? crypto.randomUUID(), generation, body, base, attachmentIds, operation, updatedAt: Date.now() });
   }
-  return { store, edit, flush, recover, resolve };
+  async function copy(title: string): Promise<{ issue: Issue; cleared: boolean }> {
+    if (active || store.getState().copying || !transport.copy) throw new Error("Wait for the current operation");
+    const draft = store.getState().draft;
+    if (!draft) throw new Error("No retained draft to copy");
+    const operation = draft.copyOperation ?? { generation: draft.generation, input: {
+      mutation_id: crypto.randomUUID(), source_version: draft.base.version,
+      title, body: draft.body, document_format: documentFormat(draft.body),
+    } };
+    if (!persist({ ...draft, copyOperation: operation })) throw new Error("Draft is not safely saved");
+    store.setState({ copying: true, status: "conflict" });
+    try {
+      const issue = await transport.copy(operation.input);
+      const latest = store.getState().draft;
+      const cleared = !!latest && latest.generation === operation.generation;
+      if (latest && cleared) {
+        repository.remove(scope, latest.id);
+        store.setState({ draft: null, status: "saved", error: null });
+      } else if (latest) {
+        persist({ ...latest, copyOperation: undefined });
+        store.setState({ status: "conflict" });
+      }
+      return { issue, cleared };
+    } catch (error) {
+      store.setState({ status: "conflict", error: message(error) });
+      throw error;
+    } finally { store.setState({ copying: false }); }
+  }
+  return { store, edit, flush, recover, resolve, copy };
 }

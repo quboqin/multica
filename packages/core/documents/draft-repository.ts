@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { StorageAdapter } from "../types/storage";
 import { recordDocumentDraft } from "./draft-presence";
+import { DocumentCopyInputSchema } from "./schema";
 
 const scopeSchema = z.object({ actorId: z.string().min(1), workspaceId: z.string().min(1), documentId: z.string().min(1) });
 const baseSchema = z.object({ body: z.string(), version: z.number().int().positive(), documentRevision: z.number().int().positive() });
@@ -16,6 +17,7 @@ export const documentDraftSchema = z.object({
   base: baseSchema,
   attachmentIds: z.array(z.string()),
   operation: operationSchema.nullable(),
+  copyOperation: z.object({ generation: z.number().int().positive(), input: DocumentCopyInputSchema }).optional(),
   updatedAt: z.number(),
 });
 export type DraftScope = z.infer<typeof scopeSchema>;

@@ -10,6 +10,7 @@ import { useT } from "../i18n";
 import { appendExcalidrawImage, documentSceneAttachmentIds } from "@multica/core/documents/excalidraw";
 import { DocumentAnchorPicker } from "./document-anchor-picker";
 import { DocumentReplaceAction } from "./document-replace-action";
+import { DocumentCopyAction } from "./document-copy-action";
 import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
@@ -24,15 +25,16 @@ function downloadSource(body: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
+export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, ...editorProps }: {
   issue: Issue;
   attachmentIds: (markdown: string) => string[];
+  onCopyCreated?: (id: string) => void;
 } & Omit<ComponentProps<typeof ContentEditor>, "value" | "defaultValue" | "onUpdate" | "ref">) {
   const { t } = useT("issues");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
   const editorRef = useRef<ContentEditorRef>(null);
   const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
-  const { query, session, draft, status, error } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
+  const { query, session, draft, status, error, copying } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
     // onDraftChange already captured every edit. The controller rebases newer
     // generations; release the debounce guard so its merged value can land.
     editorRef.current?.flushPendingUpdate();
@@ -126,8 +128,8 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
     </div>
     {draft && !pending && status !== "conflict" && source.editable && <Button size="sm" variant="outline" onClick={() => { void session.flush(); }}>{t(($) => $.cortex.retry_save)}</Button>}
     {draft && <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>}
-    {error && <section className="mt-3 space-y-2 rounded-md border border-destructive p-3" aria-label={t(($) => $.cortex.conflict)}>
-      <p role="alert">{error}</p>
+    {(error || status === "conflict") && <section className="mt-3 space-y-2 rounded-md border border-destructive p-3" aria-label={t(($) => $.cortex.conflict)}>
+      {error && <p role="alert">{error}</p>}
       {status === "conflict" && draft && <>
         <Button size="sm" variant="outline" onClick={() => { void query.refetch(); }}>{t(($) => $.document_editing.compare_latest)}</Button>
         <details open><summary>{t(($) => $.cortex.current_version)} · {remote.version}</summary>
@@ -136,17 +138,19 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
         <label className="block">{t(($) => $.cortex.your_draft)}
           <textarea className="min-h-40 w-full rounded-sm border bg-background p-2" value={draft.body} onChange={(event) => edit(event.target.value)} />
         </label>
-        <Button disabled={pending} onClick={() => {
+        <Button disabled={pending || copying || !!draft.copyOperation} onClick={() => {
           session.resolve(draft.body, baseline, referencedAttachments(draft.body));
           void session.flush();
         }}>{t(($) => $.cortex.merge_retry)}</Button>
       </>}
     </section>}
-    <DocumentReplaceAction available={status === "conflict"} body={draft?.body ?? body} baseline={baseline} replace={async (body, base) => {
+    <DocumentReplaceAction available={status === "conflict" && !draft?.copyOperation} body={draft?.body ?? body} baseline={baseline} replace={async (body, base) => {
       if (useAuthStore.getState().user?.id !== actorId || session.store.getState().draft?.body !== body) return false;
       session.resolve(body, base, referencedAttachments(body), true);
       await session.flush();
       return !session.store.getState().draft;
     }} />
+    <DocumentCopyAction key={session.id} available={status === "conflict" && !!draft} pending={copying} retrying={!!draft?.copyOperation}
+      copy={() => { editorRef.current?.flushPendingUpdate(); return session.copy(remote.title); }} onCreated={onCopyCreated} />
   </div></DocumentAnchorPicker></DocumentCalculationContext.Provider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
 }
