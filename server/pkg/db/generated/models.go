@@ -999,6 +999,19 @@ type DocumentVersion struct {
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 }
 
+type DocumentVersionResource struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	Version       int64              `json:"version"`
+	AttachmentID  pgtype.UUID        `json:"attachment_id"`
+	StorageKey    string             `json:"storage_key"`
+	ContentSha256 string             `json:"content_sha256"`
+	Filename      string             `json:"filename"`
+	ContentType   string             `json:"content_type"`
+	SizeBytes     int64              `json:"size_bytes"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type EntitlementLimitOverage struct {
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
 	Gate            string             `json:"gate"`

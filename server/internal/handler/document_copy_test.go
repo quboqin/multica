@@ -26,15 +26,11 @@ func copyDocument(t *testing.T, user, id string, input documentCopyInput, status
 }
 
 func TestDocumentCopyPrivateResourcesAndReplay(t *testing.T) {
-	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
-	store := storage.NewLocalStorageFromEnv()
-	previous := testHandler.Storage
-	testHandler.Storage = store
-	t.Cleanup(func() { testHandler.Storage = previous })
+	store := documentResourceStorage(t)
 	doc := createTestDocument(t, "")
 	reader := newWorkspaceMember(t, "copy-reader")
 	attachmentID := unlinkedIssueAttachment(t, doc.ID)
-	original := "original image bytes"
+	original := documentResourcePNG(t)
 	url, err := store.UploadStream(context.Background(), "source-image", strings.NewReader(original), int64(len(original)), "image/png", "sample.png")
 	if err != nil {
 		t.Fatal(err)
@@ -140,8 +136,7 @@ func (s *documentCopyRevokingStorage) UploadStream(ctx context.Context, key stri
 }
 
 func TestDocumentCopyRechecksPermissionAndCleansUnboundUploads(t *testing.T) {
-	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
-	store := storage.NewLocalStorageFromEnv()
+	store := documentResourceStorage(t)
 	doc := createTestDocument(t, "")
 	reader := newWorkspaceMember(t, "copy-revoked-reader")
 	attachmentID := unlinkedIssueAttachment(t, doc.ID)

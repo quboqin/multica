@@ -72,6 +72,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"document_access":                    workspaceDelete,
 	"document_collaborator":              workspaceDelete,
 	"document_version":                   workspaceDelete,
+	"document_version_resource":          workspaceDelete,
 	"document_publication":               workspaceDelete,
 	"comment_reaction":                   workspaceDelete,
 	"contact_sales_inquiry":              workspaceDeleteKeep,

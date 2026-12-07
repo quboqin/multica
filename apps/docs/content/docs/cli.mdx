@@ -652,3 +652,5 @@ Use the arrows beside outline headings to fold individual sections, or **More ac
 Select saved text (up to 4 KB), choose an agent and a target language code such as `en` or `zh`, then **Translate selection**. Only the selected text is sent to a fresh read-only run. Original and translation appear side by side; success, failure and cancellation do not change the document or post a comment. The requester must still have read access to retrieve results. Retry starts a newly authorized run. The runtime must support document translation; an older runtime rejects this action.
 
 Document comment grants belong to one run. A retry or child run needs its own explicit grant. When a run completes, fails or is cancelled, its task token stops authenticating immediately, even before token cleanup; another active run can still use its current standing access.
+
+An attachment referenced by a saved document version cannot be deleted individually (409), even after removing it from the latest body. Keep the saved version’s resources available when managing files.

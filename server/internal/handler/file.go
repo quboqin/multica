@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/imagemetadata"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1500,10 +1501,21 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	var deleted db.DeleteAttachmentRow
 	deleteParams := db.DeleteAttachmentParams{ID: att.ID, WorkspaceID: att.WorkspaceID}
 	err = h.withAttachmentOwnerLock(r.Context(), att, func(qtx *db.Queries) error {
+		referenced, err := service.DocumentAttachmentIsReferenced(r.Context(), qtx, att)
+		if err != nil {
+			return err
+		}
+		if referenced {
+			return errDocumentResourceReferenced
+		}
 		var deleteErr error
 		deleted, deleteErr = qtx.DeleteAttachment(r.Context(), deleteParams)
 		return deleteErr
 	})
+	if errors.Is(err, errDocumentResourceReferenced) {
+		writeErrorCode(w, http.StatusConflict, "document_resource_referenced", "attachment is retained by document history")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The attachment is gone — with its comment, with its issue, or on its
 		// own — while this waited for the owner lock.
@@ -1538,6 +1550,8 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	h.deleteS3Object(r.Context(), att.Url)
 	w.WriteHeader(http.StatusNoContent)
 }
+
+var errDocumentResourceReferenced = errors.New("attachment is retained by document history")
 
 // Attachment linking
 
@@ -1627,7 +1641,19 @@ func (h *Handler) deleteS3Object(ctx context.Context, url string) {
 	if h.Storage == nil || url == "" {
 		return
 	}
-	h.Storage.Delete(ctx, h.Storage.KeyFromURL(url))
+	key := h.Storage.KeyFromURL(url)
+	if h.canDeleteDocumentStorageObject(ctx, key, url) {
+		h.Storage.Delete(ctx, key)
+	}
+}
+
+func (h *Handler) canDeleteDocumentStorageObject(ctx context.Context, key, url string) bool {
+	retained, err := h.Queries.DocumentStorageKeyIsReferenced(ctx, key)
+	if err != nil || retained {
+		return false
+	}
+	retained, err = h.Queries.AttachmentURLIsReferenced(ctx, url)
+	return err == nil && !retained
 }
 
 // deleteS3Objects removes multiple files from S3 by their CDN URLs.
@@ -1635,9 +1661,12 @@ func (h *Handler) deleteS3Objects(ctx context.Context, urls []string) {
 	if h.Storage == nil || len(urls) == 0 {
 		return
 	}
-	keys := make([]string, len(urls))
-	for i, u := range urls {
-		keys[i] = h.Storage.KeyFromURL(u)
+	keys := make([]string, 0, len(urls))
+	for _, u := range urls {
+		key := h.Storage.KeyFromURL(u)
+		if h.canDeleteDocumentStorageObject(ctx, key, u) {
+			keys = append(keys, key)
+		}
 	}
 	h.Storage.DeleteKeys(ctx, keys)
 }

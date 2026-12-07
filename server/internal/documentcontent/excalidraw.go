@@ -3,6 +3,7 @@ package documentcontent
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/multica-ai/multica/server/internal/util"
 )
@@ -58,6 +59,12 @@ func validateExcalidraw(block Block) error {
 				return fail("whiteboard files must reference attachments")
 			}
 		}
+		if raw, ok := file["mimeType"]; ok {
+			var mime string
+			if json.Unmarshal(raw, &mime) != nil || !strings.HasPrefix(mime, "image/") {
+				return fail("invalid whiteboard image MIME type")
+			}
+		}
 	}
 	ids := make(map[string]bool)
 	for _, element := range elements {
@@ -80,6 +87,29 @@ func validateExcalidraw(block Block) error {
 		}
 		if element.Type == "image" && !deleted && (element.FileID == "" || files[element.FileID] == nil) {
 			return fail("whiteboard image has no attachment")
+		}
+	}
+	return nil
+}
+
+func ValidateSceneResourceMIME(source Source, id, mime string) error {
+	for _, block := range source.AllBlocks() {
+		var kind string
+		_ = json.Unmarshal(block.Data["kind"], &kind)
+		if block.Kind != "multica-diagram" || block.ReadOnly || kind != "excalidraw" {
+			continue
+		}
+		var files map[string]struct {
+			AttachmentID string
+			MIMEType     string
+		}
+		if err := json.Unmarshal(block.Data["files"], &files); err != nil {
+			return err
+		}
+		for _, file := range files {
+			if file.AttachmentID == id && (!strings.HasPrefix(mime, "image/") || file.MIMEType != "" && file.MIMEType != mime) {
+				return &SourceError{BlockID: block.ID, Message: "whiteboard image MIME type does not match attachment"}
+			}
 		}
 	}
 	return nil

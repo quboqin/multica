@@ -4,19 +4,24 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
+	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
+	nethtml "golang.org/x/net/html"
 )
 
 type resourceSpan struct {
 	start, end int
 	id         string
 	json       bool
+	autolink   bool
 }
 
 // DocumentResourceIDs inventories authored references, not URLs in code examples
@@ -88,6 +93,9 @@ func RewriteDocumentResources(body string, replacements map[string]string) (stri
 		if span.json {
 			encoded, _ := json.Marshal(id)
 			out.Write(encoded)
+		} else if span.autolink {
+			label := strings.TrimSuffix(strings.TrimPrefix(body[span.start:span.end], "<"), ">")
+			out.WriteString("[" + label + "](" + util.AttachmentDownloadPath(id) + ")")
 		} else {
 			out.WriteString(util.AttachmentDownloadPath(id))
 		}
@@ -152,6 +160,7 @@ func markdownResourceSpans(body string) ([]resourceSpan, error) {
 	data := []byte(body)
 	tree := goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser().Parse(text.NewReader(data))
 	destinations := map[*byte]resourceSpan{}
+	spans := []resourceSpan{}
 	_ = ast.Walk(tree, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -162,19 +171,42 @@ func markdownResourceSpans(body string) ([]resourceSpan, error) {
 			destination = node.Destination
 		case *ast.Image:
 			destination = node.Destination
+		case *ast.AutoLink:
+			if id, ok := util.AttachmentIDFromDownloadURL(string(node.URL(data))); ok {
+				label := node.Label(data)
+				if len(label) > 0 {
+					destinations[&label[0]] = resourceSpan{end: len(label), id: id, autolink: true}
+				}
+			}
+		case *ast.RawHTML:
+			if node.Segments.Len() > 0 {
+				start, end := node.Segments.At(0).Start, node.Segments.At(node.Segments.Len()-1).Stop
+				spans = append(spans, htmlResourceSpans(data[start:end], start)...)
+			}
+		case *ast.HTMLBlock:
+			if node.Lines().Len() > 0 {
+				start, end := node.Lines().At(0).Start, node.Lines().At(node.Lines().Len()-1).Stop
+				if node.HasClosure() {
+					end = node.ClosureLine.Stop
+				}
+				spans = append(spans, htmlResourceSpans(data[start:end], start)...)
+			}
 		}
 		if id, ok := util.AttachmentIDFromDownloadURL(string(destination)); ok {
 			destinations[&destination[0]] = resourceSpan{end: len(destination), id: id}
 		}
 		return ast.WalkContinue, nil
 	})
-	spans := []resourceSpan{}
 	// Goldmark destinations retain source slices, including reference definitions.
 	// Match their byte addresses so equal URLs in prose/code remain untouched.
 	for i := range data {
 		if span, ok := destinations[&data[i]]; ok {
 			span.start = i
 			span.end += i
+			if span.autolink && i > 0 && data[i-1] == '<' && span.end < len(data) && data[span.end] == '>' {
+				span.start--
+				span.end++
+			}
 			spans = append(spans, span)
 			delete(destinations, &data[i])
 		}
@@ -183,6 +215,57 @@ func markdownResourceSpans(body string) ([]resourceSpan, error) {
 		return nil, fmt.Errorf("attachment destination cannot be located in source")
 	}
 	return spans, nil
+}
+
+// Only tokenize HTML regions identified by the Markdown parser. Attribute
+// spans preserve all surrounding bytes, including unknown attributes and code.
+var resourceHTMLAttribute = regexp.MustCompile("(?s)([^\\s\"'<>/=]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+)))?")
+
+func htmlResourceSpans(data []byte, offset int) []resourceSpan {
+	z := nethtml.NewTokenizer(bytes.NewReader(data))
+	spans := []resourceSpan{}
+	cursor := 0
+	for {
+		kind := z.Next()
+		raw := z.Raw()
+		start := cursor
+		cursor += len(raw)
+		if kind == nethtml.ErrorToken {
+			break
+		}
+		if kind != nethtml.StartTagToken && kind != nethtml.SelfClosingTagToken {
+			continue
+		}
+		name, _ := z.TagName()
+		attribute := ""
+		switch strings.ToLower(string(name)) {
+		case "a":
+			attribute = "href"
+		case "img":
+			attribute = "src"
+		}
+		if attribute == "" {
+			continue
+		}
+		for _, match := range resourceHTMLAttribute.FindAllSubmatchIndex(raw, -1) {
+			if !strings.EqualFold(string(raw[match[2]:match[3]]), attribute) {
+				continue
+			}
+			for group := 4; group <= 8; group += 2 {
+				if match[group] < 0 {
+					continue
+				}
+				valueStart, valueEnd := match[group], match[group+1]
+				if id, ok := util.AttachmentIDFromDownloadURL(html.UnescapeString(string(raw[valueStart:valueEnd]))); ok {
+					spans = append(spans, resourceSpan{start: offset + start + valueStart, end: offset + start + valueEnd, id: id})
+				}
+				break
+			}
+			// Browsers use the first occurrence of a duplicate attribute.
+			break
+		}
+	}
+	return spans
 }
 
 type jsonMember struct {
@@ -243,7 +326,7 @@ func sceneResourceSpans(raw []byte) ([]resourceSpan, error) {
 			return nil, err
 		}
 		start := files.offset + entry.offset + value.offset
-		result = append(result, resourceSpan{start, start + len(value.raw), util.UUIDToString(uuid), true})
+		result = append(result, resourceSpan{start: start, end: start + len(value.raw), id: util.UUIDToString(uuid), json: true})
 	}
 	return result, nil
 }

@@ -83,8 +83,9 @@ func TestDocumentContentDiagramValidationAndMerge(t *testing.T) {
 }
 
 func TestDocumentContentWhiteboardResources(t *testing.T) {
+	store := documentResourceStorage(t)
 	doc := createTestDocument(t, "")
-	attachmentID := unlinkedIssueAttachment(t, "")
+	attachmentID := documentResourceUpload(t, store, "", documentResourcePNG(t))
 	id := uuidToString(dbid.NewV7())
 	body := documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n" + documentcontent.Fence("multica-diagram",
 		`{"schemaVersion":1,"id":"`+id+`","kind":"excalidraw","elements":[{"id":"image","type":"image","x":0,"y":0,"width":100,"height":100,"fileId":"file"}],"appState":{},"files":{"file":{"attachmentId":"`+attachmentID+`"}}}`)
@@ -93,6 +94,10 @@ func TestDocumentContentWhiteboardResources(t *testing.T) {
 	if current := readContent(t, doc.ID); current.Version != base.Version {
 		t.Fatal("missing resource changed source")
 	}
+	dbfx.Exec(t, "UPDATE attachment SET content_type='text/plain' WHERE id=$1", attachmentID)
+	commitContent(t, doc.ID, contentInput(base, body), 422)
+	dbfx.Exec(t, "UPDATE attachment SET content_type='image/png' WHERE id=$1", attachmentID)
+	commitContent(t, doc.ID, contentInput(base, strings.Replace(body, `"attachmentId":`, `"mimeType":"image/jpeg","attachmentId":`, 1)), 422)
 	saved := commitContent(t, doc.ID, contentInput(base, body), 200)
 	var linked string
 	dbfx.QueryRow(t, "SELECT issue_id::text FROM attachment WHERE id=$1", attachmentID).Scan(&linked)

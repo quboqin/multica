@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -410,6 +411,14 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	kind, actor := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))
+	resourceIDs, resourceErr := documentcontent.DocumentResourceIDs(snapshot.Body)
+	if resourceErr != nil {
+		writeErrorCode(w, 422, "invalid_document_source", resourceErr.Error())
+		return
+	}
+	if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, resourceIDs); !ok {
+		return
+	}
 	if err = q.SetDocumentAuditActor(r.Context(), db.SetDocumentAuditActorParams{ActorType: kind, ActorID: actor, Action: "restore", RestoredFrom: strconv.FormatInt(version, 10)}); err != nil {
 		writeError(w, 500, "failed to record restore actor")
 		return
@@ -421,6 +430,10 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 	updated, err := q.RestoreDocumentVersion(r.Context(), db.RestoreDocumentVersionParams{ID: doc.ID, WorkspaceID: doc.WorkspaceID, Title: snapshot.Title, Description: pgtype.Text{String: snapshot.Body, Valid: true}})
 	if err != nil {
 		writeError(w, 500, "failed to restore version")
+		return
+	}
+	if err := service.CaptureDocumentResources(r.Context(), q, h.Storage, updated); err != nil {
+		writeErrorCode(w, 422, "document_resource_unavailable", "historical resources are unavailable")
 		return
 	}
 	if err = tx.Commit(r.Context()); err != nil {

@@ -291,9 +291,10 @@ SELECT EXISTS(SELECT 1 FROM deleted) AS changed,
 
 -- name: DeleteUnboundDocumentCopyUpload :one
 -- A failed/ambiguous copy must never delete an upload adopted by its commit.
-DELETE FROM attachment WHERE workspace_id=$1 AND id=$2
+DELETE FROM attachment WHERE attachment.workspace_id=$1 AND attachment.id=$2
 AND issue_id IS NULL AND comment_id IS NULL AND chat_session_id IS NULL
 AND chat_message_id IS NULL AND task_id IS NULL AND source_context_id IS NULL
+AND NOT EXISTS (SELECT 1 FROM document_version_resource vr WHERE vr.workspace_id=attachment.workspace_id AND vr.attachment_id=attachment.id)
 RETURNING url;
 
 -- name: ListAttachmentsByIDs :many

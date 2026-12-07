@@ -42,6 +42,7 @@ func createTestDocument(t *testing.T, parent string) IssueResponse {
 	dbfx.Cleanup(t, "DELETE FROM document_access WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_collaborator WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_version WHERE issue_id=$1", doc.ID)
+	dbfx.Cleanup(t, "DELETE FROM document_version_resource WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_run_grant WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_operation WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_comment_anchor WHERE issue_id=$1", doc.ID)
@@ -184,8 +185,9 @@ func TestDocumentExplicitSharingReplacesApproval(t *testing.T) {
 }
 
 func TestDocumentLateMediaPreservesDraftVersion(t *testing.T) {
+	store := documentResourceStorage(t)
 	doc := createTestDocument(t, "")
-	attachment := dbfx.Insert(t, "attachment", testutil.Cols{"workspace_id": testWorkspaceID, "issue_id": doc.ID, "uploader_type": "member", "uploader_id": testUserID, "filename": "diagram.png", "url": "https://cdn.example.test/g1-media", "content_type": "image/png", "size_bytes": 3})
+	attachment := documentResourceUpload(t, store, doc.ID, documentResourcePNG(t))
 	block := channelmedia.Block(attachment, "diagram.png", true)
 	materialized, err := testHandler.Queries.MaterializeIssueChannelMediaMarkdown(context.Background(), db.MaterializeIssueChannelMediaMarkdownParams{ID: parseUUID(doc.ID), WorkspaceID: parseUUID(testWorkspaceID), Markdown: pgtype.Text{String: block, Valid: true}})
 	if err != nil {

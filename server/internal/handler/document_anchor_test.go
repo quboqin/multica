@@ -11,27 +11,35 @@ import (
 )
 
 func TestDocumentImageAnchorRequiresExistingImage(t *testing.T) {
-	doc := createTestDocument(t, "")
-	blockID := uuidToString(dbid.NewV7())
-	attachmentID := unlinkedIssueAttachment(t, doc.ID)
+	store := documentResourceStorage(t)
 	for _, tc := range []struct {
-		id, mime string
-		status   int
+		mime   string
+		status int
 	}{
-		{uuidToString(dbid.NewV7()), "image/png", 404},
-		{attachmentID, "text/plain", 400},
-		{attachmentID, "image/png", 201},
+		{"image/png", 404},
+		{"text/plain", 400},
+		{"image/png", 201},
 	} {
+		doc := createTestDocument(t, "")
+		blockID := uuidToString(dbid.NewV7())
+		attachmentID := documentResourceUpload(t, store, doc.ID, documentResourcePNG(t))
 		dbfx.Exec(t, "UPDATE attachment SET content_type=$2 WHERE id=$1", attachmentID, tc.mime)
-		body := documentcontent.Header + "\n\n<!-- multica:block " + blockID + " -->\n![review](/api/attachments/" + tc.id + "/download)\n"
+		body := documentcontent.Header + "\n\n<!-- multica:block " + blockID + " -->\n![review](/api/attachments/" + attachmentID + "/download)\n"
 		saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
-		anchor := documentcontent.Anchor{Kind: "image", BlockID: blockID, BaseVersion: saved.Version, Target: documentcontent.AnchorTarget{AttachmentID: tc.id}}
+		if tc.status == 404 {
+			dbfx.Exec(t, "DELETE FROM attachment WHERE id=$1", attachmentID)
+		}
+		anchor := documentcontent.Anchor{Kind: "image", BlockID: blockID, BaseVersion: saved.Version, Target: documentcontent.AnchorTarget{AttachmentID: attachmentID}}
 		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest("POST", "/api/issues/"+doc.ID+"/comments", map[string]any{"content": "review", "document_anchor": anchor}), "id", doc.ID)).Want(tc.status)
-	}
-	var count int
-	dbfx.QueryRow(t, "SELECT count(*) FROM comment WHERE issue_id=$1", doc.ID).Scan(&count)
-	if count != 1 {
-		t.Fatalf("failed image targets left %d comments", count)
+		var count int
+		dbfx.QueryRow(t, "SELECT count(*) FROM comment WHERE issue_id=$1", doc.ID).Scan(&count)
+		want := 0
+		if tc.status == 201 {
+			want = 1
+		}
+		if count != want {
+			t.Fatalf("image target left %d comments, want %d", count, want)
+		}
 	}
 }
 

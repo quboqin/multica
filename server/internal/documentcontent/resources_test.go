@@ -47,3 +47,34 @@ func TestDocumentSceneCopyPreservesUnknownBytes(t *testing.T) {
 		t.Fatal("allowed missing resource")
 	}
 }
+
+func TestDocumentResourcesAutolinksAndHTML(t *testing.T) {
+	old := "11111111-1111-4111-8111-111111111111"
+	next := "22222222-2222-4222-8222-222222222222"
+	url := "https://example.test/api/attachments/" + old + "/download"
+	path := "/api/attachments/" + next + "/download"
+	for _, tc := range []struct{ body, want string }{
+		{url, "[" + url + "](" + path + ")"},
+		{"<" + url + ">", "[" + url + "](" + path + ")"},
+		{"<div>\n<IMG alt='a > b' SRC=\"" + url + "\">\n</div>", "<div>\n<IMG alt='a > b' SRC=\"" + path + "\">\n</div>"},
+		{"text <a href='" + url + "' title='keep'>open</a>", "text <a href='" + path + "' title='keep'>open</a>"},
+		{"<img src=" + url + ">", "<img src=" + path + ">"},
+		{"<img data-src='" + url + "' src='" + url + "'>", "<img data-src='" + url + "' src='" + path + "'>"},
+		{"<img src='" + strings.Replace(url, "/api/", "&#47;api/", 1) + "'>", "<img src='" + path + "'>"},
+	} {
+		ids, err := DocumentResourceIDs(tc.body)
+		if err != nil || len(ids) != 1 || ids[0] != old {
+			t.Fatalf("inventory %q: %v %v", tc.body, ids, err)
+		}
+		got, err := RewriteDocumentResources(tc.body, map[string]string{old: next})
+		if err != nil || got != tc.want {
+			t.Fatalf("rewrite %q: got %q, want %q (%v)", tc.body, got, tc.want, err)
+		}
+	}
+	for _, body := range []string{"`" + url + "`", "```html\n<img src='" + url + "'>\n```", "<!-- <img src='" + url + "'> -->", "<script>const a = \"<img src='" + url + "'>\";</script>"} {
+		ids, err := DocumentResourceIDs(body)
+		if err != nil || len(ids) != 0 {
+			t.Fatalf("inventoried code %q: %v %v", body, ids, err)
+		}
+	}
+}

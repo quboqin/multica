@@ -292,6 +292,7 @@ deleted_collection_collaborators AS (DELETE FROM collection_collaborator WHERE w
 deleted_document_access AS (DELETE FROM document_access WHERE workspace_id=$1),
 deleted_document_collaborators AS (DELETE FROM document_collaborator WHERE workspace_id=$1),
 deleted_document_versions AS (DELETE FROM document_version WHERE workspace_id=$1),
+deleted_document_version_resources AS (DELETE FROM document_version_resource WHERE workspace_id=$1),
 ws_agents AS MATERIALIZED (
     SELECT id FROM agent WHERE workspace_id = $1
 ),

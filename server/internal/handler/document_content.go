@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -233,6 +234,14 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	changed := body != current.Body
+	resourceIDs, err = documentcontent.DocumentResourceIDs(body)
+	if err != nil {
+		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		return
+	}
+	if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, resourceIDs); !ok {
+		return
+	}
 	if changed {
 		err = q.SetDocumentAuditActor(r.Context(), db.SetDocumentAuditActorParams{ActorType: actorType, ActorID: actorID, Action: "edit"})
 		if err == nil {
@@ -267,6 +276,10 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		}
+	}
+	if err := service.CaptureDocumentResources(r.Context(), q, h.Storage, doc); err != nil {
+		writeErrorCode(w, 422, "document_resource_unavailable", "document resources could not be preserved")
+		return
 	}
 	err = q.CreateDocumentOperation(r.Context(), db.CreateDocumentOperationParams{
 		ID: dbid.NewV7(), WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, MutationID: mutationID, ActorType: actorType, ActorID: parseUUID(actorID),

@@ -1,7 +1,7 @@
 import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
 import { DocumentTranslationStartSchema, DocumentTranslationSchema, type DocumentTranslationInput, type DocumentTranslationStart, type DocumentTranslation } from "../documents/schema";
 import {
-  PlantUMLPreviewSchema, DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema,
+  PlantUMLPreviewSchema, DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema, DocumentExportSnapshotSchema, type DocumentExportSnapshot,
   type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions,
   type DocumentContent, type DocumentCommitInput, type DocumentCopyInput,
 } from "../documents/schema";
@@ -2220,6 +2220,30 @@ export class ApiClient {
     const result = parseWithFallback<DocumentTranslationStart | null>(raw, DocumentTranslationStartSchema, null, { endpoint: "POST /api/documents/:id/translations" });
     if (!result) throw new Error("Invalid translation response");
     return result;
+  }
+
+  async getDocumentExportSnapshot(id: string, version: number, sourceHash: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<DocumentExportSnapshot> {
+    const query = new URLSearchParams({ version: String(version), source_hash: sourceHash });
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/exports/snapshot?${query}`, { signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId } });
+    const result = parseWithFallback<DocumentExportSnapshot | null>(raw, DocumentExportSnapshotSchema, null, { endpoint: "GET /api/documents/:id/exports/snapshot" });
+    if (!result || result.version !== version || result.source_hash !== sourceHash) throw new Error("Invalid document export snapshot");
+    return result;
+  }
+
+  async exportDocumentPDF(id: string, version: number, sourceHash: string, docx: Blob, options: { workspaceId: string; signal?: AbortSignal }): Promise<Blob> {
+    const body = new FormData();
+    body.append("format", "pdf"); body.append("version", String(version)); body.append("source_hash", sourceHash);
+    body.append("file", docx, "document.docx");
+    const response = await this.fetchRaw(`/api/documents/${id}/exports`, { method: "POST", body, signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId } });
+    const pdf = await response.blob();
+    if (pdf.type !== "application/pdf" || pdf.size > 50 * 1024 * 1024 || await pdf.slice(0, 5).text() !== "%PDF-") throw new Error("Invalid document PDF export");
+    return pdf;
+  }
+
+  async getDocumentExportResource(id: string, attachmentId: string, version: number, sourceHash: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<Uint8Array> {
+    const query = new URLSearchParams({ version: String(version), source_hash: sourceHash });
+    const response = await this.fetchRaw(`/api/documents/${id}/exports/resources/${attachmentId}?${query}`, { signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId } });
+    return new Uint8Array(await response.arrayBuffer());
   }
   async getDocumentTranslation(id: string, taskId: string, workspaceId: string, signal?: AbortSignal): Promise<DocumentTranslation> {
     const raw = await this.fetch<unknown>(`/api/documents/${id}/translations/${taskId}`, { signal, headers: { "X-Workspace-ID": workspaceId } });

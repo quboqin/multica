@@ -1236,6 +1236,16 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		failWorkspaceDelete(w, r, workspaceID, "list source context pending objects", err)
 		return
 	}
+	resourceKeys, err := qtx.ListDocumentResourceKeysByWorkspace(r.Context(), requester.WorkspaceID)
+	if err != nil {
+		failWorkspaceDelete(w, r, workspaceID, "list document resources", err)
+		return
+	}
+	if h.Storage != nil {
+		for _, key := range resourceKeys {
+			sourceContextAttachmentURLs = append(sourceContextAttachmentURLs, h.Storage.ObjectURL(key))
+		}
+	}
 
 	// Keep the relationship graph in the application layer. Each step is a
 	// set-based delete scoped by workspace_id; the legacy cascades remain only

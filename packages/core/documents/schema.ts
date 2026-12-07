@@ -72,6 +72,15 @@ export const DocumentContentSchema = z.object({
   merged: z.boolean().catch(false).default(false),
 });
 export type DocumentContent = z.infer<typeof DocumentContentSchema>;
+export const DocumentExportSnapshotSchema = DocumentContentSchema.extend({
+  resources: z.array(z.object({
+    attachment_id: z.string().uuid(), filename: z.string(), content_type: z.string(),
+    size_bytes: z.number().int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    download_url: z.string().regex(/^\/api\/attachments\/[0-9a-f-]+\/download$/),
+  })),
+  missing_resources: z.array(z.string().uuid()),
+});
+export type DocumentExportSnapshot = z.infer<typeof DocumentExportSnapshotSchema>;
 export const DocumentCopyInputSchema = z.object({
   mutation_id: z.string().uuid(), source_version: z.number().int().positive(),
   title: z.string().min(1), body: z.string(), document_format: z.number().int().nonnegative(),

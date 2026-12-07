@@ -3584,6 +3584,16 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Kind == "doc" && req.Description != nil {
+		ids, err := documentcontent.DocumentResourceIDs(*req.Description)
+		if err != nil {
+			writeErrorCode(w, 422, "invalid_document_source", err.Error())
+			return
+		}
+		if _, ok := h.documentCopyAttachments(w, r, h.Queries, wsUUID, ids); !ok {
+			return
+		}
+	}
 	labelIDs, ok := parseUUIDSliceOrBadRequest(w, req.LabelIDs, "label_ids")
 	if !ok {
 		return
@@ -4079,6 +4089,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			}
 		}
 	}
+	if err := service.CaptureDocumentResources(ctx, qtx, h.Storage, issue); err != nil {
+		return db.Issue{}, current, false, fmt.Errorf("capture document resources: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("commit atomic issue update: %w", err)
 	}
@@ -4379,6 +4392,16 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	attachmentIDs, ok = h.visibleAttachmentIDs(w, r, prevIssue.WorkspaceID, attachmentIDs)
 	if !ok {
 		return
+	}
+	if prevIssue.Kind == "doc" && req.Description != nil {
+		ids, err := documentcontent.DocumentResourceIDs(*req.Description)
+		if err != nil {
+			writeErrorCode(w, 422, "invalid_document_source", err.Error())
+			return
+		}
+		if _, ok := h.documentCopyAttachments(w, r, h.Queries, prevIssue.WorkspaceID, ids); !ok {
+			return
+		}
 	}
 
 	// The agent this write hands the issue to gets the change as its own run,
@@ -4874,6 +4897,15 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		}
 		if err := qtx.ClearDocumentCollaborators(ctx, db.ClearDocumentCollaboratorsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
 			return issueDeleteResult{}, err
+		}
+		resourceKeys, err := qtx.DeleteDocumentVersionResources(ctx, db.DeleteDocumentVersionResourcesParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+		if err != nil {
+			return issueDeleteResult{}, err
+		}
+		if h.Storage != nil {
+			for _, key := range resourceKeys {
+				result.AttachmentURLs = append(result.AttachmentURLs, h.Storage.ObjectURL(key))
+			}
 		}
 		if err := qtx.DeleteDocumentVersions(ctx, db.DeleteDocumentVersionsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
 			return issueDeleteResult{}, err
