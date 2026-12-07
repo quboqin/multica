@@ -217,6 +217,7 @@
     "./documents/source": "./documents/source.ts",
     "./documents/sheet": "./documents/sheet.ts",
     "./documents/diagram": "./documents/diagram.ts",
+    "./documents/excalidraw": "./documents/excalidraw.ts",
     "./documents/session": "./documents/use-document-session.ts",
     "./documents/drafts": "./documents/draft-repository.ts",
     "./documents/schema": "./documents/schema.ts",
