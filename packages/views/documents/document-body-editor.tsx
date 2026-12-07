@@ -8,6 +8,7 @@ import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { ContentEditor, type ContentEditorRef } from "../editor";
 import { useT } from "../i18n";
+import { DocumentCalculationContext } from "./native-sheet";
 
 function downloadSource(body: string) {
   const url = URL.createObjectURL(new Blob([body], { type: "text/markdown;charset=utf-8" }));
@@ -25,10 +26,14 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
   const { t } = useT("issues");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
   const editorRef = useRef<ContentEditorRef>(null);
-  const { query, session, draft, status, error } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, () => {
+  const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
+  const { query, session, draft, status, error } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
     // onDraftChange already captured every edit. The controller rebases newer
     // generations; release the debounce guard so its merged value can land.
     editorRef.current?.flushPendingUpdate();
+    // Identical acknowledged bytes do not trigger the editor's adoption effect.
+    // The next edit still needs the new baseline after this draft is cleared.
+    adopted.current = { body: saved.body, version: saved.version, documentRevision: saved.document_revision };
   });
   const readRecoveries = useCallback(() => {
     try { return session.repository.list(session.scope); }
@@ -43,10 +48,9 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
     return () => { unsubscribe(); window.removeEventListener("focus", refresh); };
   }, [readRecoveries, session]);
   const remote = query.data;
-  const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
   const body = draft?.body ?? remote?.body ?? "";
   const source = useMemo(() => {
-    try { return { editable: [0, 1].includes(parseDocumentSource(body).format) }; }
+    try { const format = parseDocumentSource(body).format; return { editable: [0, 1].includes(format), format }; }
     catch { return { editable: false }; }
   }, [body]);
   if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
@@ -55,7 +59,9 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
   const pending = status === "saving";
   const recoveryChoices = recoveries.drafts.filter((item) => item.id !== draft?.id);
 
-  return <div>
+  return <DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body}}><div>
+    {source.editable && <Button variant="outline" size="sm" className="mb-2" onClick={()=>editorRef.current?.insertDocumentSheet()}>{t(($)=>$.native_sheet.insert)}</Button>}
+    {source.format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
     {!draft && recoveryChoices.length > 0 && <section className="mb-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
       <p className="text-label">{t(($) => $.document_editing.recover_drafts)}</p>
       {recoveryChoices.map((item) => <div key={item.id} className="flex items-center gap-2">
@@ -106,5 +112,5 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
         }}>{t(($) => $.cortex.merge_retry)}</Button>
       </>}
     </section>}
-  </div>;
+  </div></DocumentCalculationContext.Provider>;
 }

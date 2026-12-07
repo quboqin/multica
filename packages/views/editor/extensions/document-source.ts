@@ -1,6 +1,8 @@
 import { Node, type AnyExtension, type JSONContent, type MarkdownToken } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
+import { readSheet, duplicateSheet } from "@multica/core/documents/sheet";
+import { DocumentSheetNode, documentSheetName } from "./document-sheet";
 import {
   documentBlock,
   documentFormat,
@@ -14,13 +16,20 @@ const headerName = "documentSourceHeader";
 const opaqueName = "documentSourceOpaque";
 const wholeName = "documentSourceUnrecognized";
 
+function sheetChild(block: DocumentSourceBlock): JSONContent | null {
+  if (block.kind !== "multica-sheet" || block.readOnly || !block.payload) return null;
+  try { readSheet(block.payload); return {type:documentSheetName,attrs:{raw:block.payload}}; }
+  catch { return null; }
+}
+
 /** Bypass marked's newline normalization for the enclosing, authoritative source. */
 export function parseDocumentEditorSource(source: string, parseMarkdown: (body: string) => JSONContent): JSONContent {
   const parsed = parseDocumentSource(source);
   if (parsed.format === 0) return parseMarkdown(source);
   if (parsed.format !== 1) return { type: "doc", content: [{ type: wholeName, attrs: { raw: source } }] };
   const blocks: JSONContent[] = parsed.blocks.map((block) => {
-    const children = block.kind.startsWith("multica-")
+    const sheet = sheetChild(block);
+    const children = sheet ? [sheet] : block.kind.startsWith("multica-")
       ? [{ type: opaqueName, attrs: { raw: block.content } }]
       : parseMarkdown(block.content).content ?? [];
     return { type: blockName, attrs: { id: block.id, raw: block.raw }, content: children.length ? children : [{ type: "paragraph" }] };
@@ -117,7 +126,8 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
         helpers.createNode(headerName, { raw: source.preamble }),
         ...blocks.map(({ block, tokens }) => {
           const children = helpers.parseChildren(tokens);
-          return helpers.createNode(blockName, { id: block.id, raw: block.raw }, block.kind.startsWith("multica-")
+          const sheet = sheetChild(block);
+          return helpers.createNode(blockName, { id: block.id, raw: block.raw }, sheet ? [helpers.createNode(documentSheetName,sheet.attrs)] : block.kind.startsWith("multica-")
             ? [helpers.createNode(opaqueName, { raw: block.content })]
             : children.length ? children : [helpers.createNode("paragraph")]);
         }),
@@ -187,12 +197,18 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
               return;
             }
             if (node.type.name !== blockName) {
-              tr.replaceWith(pos, pos + node.nodeSize, wrapper.create({ id: crypto.randomUUID() }, node));
+              const id = crypto.randomUUID();
+              const child = node.type.name===documentSheetName ? node.type.create({raw:duplicateSheet(node.attrs.raw,id)}) : node;
+              tr.replaceWith(pos, pos + node.nodeSize, wrapper.create({ id }, child));
+              seen.add(id);
               return;
             }
             const id = node.attrs.id;
             if (!id || seen.has(id.toLowerCase())) {
-              tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: crypto.randomUUID(), raw: "" });
+              const newId = crypto.randomUUID();
+              tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: newId, raw: "" });
+              if(node.firstChild?.type.name===documentSheetName) tr.setNodeMarkup(pos+1,undefined,{raw:duplicateSheet(node.firstChild.attrs.raw,newId)});
+              seen.add(newId);
             } else seen.add(id.toLowerCase());
           });
           if (!hasHeader) tr.insert(0, oldHeader ?? state.schema.nodes[headerName]!.create());
@@ -212,5 +228,5 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
     renderHTML: ({ node }) => ["pre", { "data-type": name, contenteditable: "false", class: "overflow-auto whitespace-pre-wrap" }, ["code", {}, node.attrs.raw]],
     renderMarkdown: (node: JSONContent) => node.attrs?.raw ?? "",
   });
-  return [root, header, block, opaque(opaqueName), opaque(wholeName)];
+  return [root, header, block, opaque(opaqueName), opaque(wholeName), DocumentSheetNode];
 }

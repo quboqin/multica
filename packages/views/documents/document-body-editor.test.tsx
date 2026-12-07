@@ -17,9 +17,9 @@ vi.mock("@multica/core/auth", () => {
   return { useAuthStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) };
 });
 vi.mock("../editor", () => ({
-  ContentEditor: ({ value, onDraftChange, onUpdate }: {
-    value: string; onDraftChange: (body: string, base: string) => void; onUpdate: (body: string, base: string) => void;
-  }) => <textarea aria-label="Body" value={value} onChange={(event) => onDraftChange(event.target.value, "Original")} onBlur={(event) => onUpdate(event.target.value, "Original")} />,
+  ContentEditor: ({ value, onDraftChange, onUpdate, onContentAdopt }: {
+    value: string; onDraftChange: (body: string, base: string) => void; onUpdate: (body: string, base: string) => void; onContentAdopt?: (source: string) => void;
+  }) => <textarea aria-label="Body" value={value} onFocus={() => onContentAdopt?.(value)} onChange={(event) => onDraftChange(event.target.value, "Original")} onBlur={(event) => onUpdate(event.target.value, "Original")} />,
 }));
 const original = { id: "doc", workspace_id: "ws", kind: "doc", description: "Original", document_revision: 1, revision: 1 } as Issue;
 const scope = { actorId: "alice", workspaceId: "ws", documentId: "doc" };
@@ -33,6 +33,17 @@ beforeEach(() => {
   api.commitDocumentContent.mockImplementation(async (_id, input) => snapshot(input.body, 5, 2));
 });
 afterEach(cleanup);
+it("advances the adopted baseline after ACK even when the editor does not replace identical content", async () => {
+  await mount();
+  const editor = screen.getByLabelText("Body");
+  fireEvent.focus(editor);
+  fireEvent.change(editor, { target: { value: "First saved edit" } });
+  fireEvent.blur(editor);
+  await waitFor(() => expect(repository.list(scope).drafts).toEqual([]));
+  fireEvent.change(editor, { target: { value: "Next edit" } });
+  fireEvent.blur(editor);
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Next edit", base_version: 5, expected_document_revision: 2 }), "ws"));
+});
 function DraftObserver() {
   const present = useDocumentDraftPresence(scope);
   const body = useActiveDocumentDraftBody(scope);

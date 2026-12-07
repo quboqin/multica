@@ -40,7 +40,7 @@ export function useActiveDocumentDraftBody(scope: DraftScope) {
   return useDocumentDraftIndex((state) => Object.values(state.active).reverse().find((draft) => draft.scope === key)?.body);
 }
 
-export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: () => void) {
+export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: (content: DocumentContent) => void) {
   const queryClient = useQueryClient();
   const onAcknowledgeRef = useRef(onAcknowledge);
   onAcknowledgeRef.current = onAcknowledge;
@@ -76,7 +76,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
       },
       accept: (content) => {
         requireActor();
-        onAcknowledgeRef.current?.();
+        onAcknowledgeRef.current?.(content);
         queryClient.setQueryData<DocumentContent>(documentContentKey(workspaceId, documentId), (previous) =>
           previous && previous.version > content.version ? previous : content);
         void queryClient.invalidateQueries({ queryKey: issueKeys.detail(workspaceId, documentId) });

@@ -338,7 +338,11 @@ func (h *Handler) GetDocumentVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "version not found")
 		return
 	}
-	writeJSON(w, 200, row)
+	writeJSON(w, 200, struct {
+		db.DocumentVersion
+		SourceHash string                                      `json:"source_hash"`
+		Sheets     map[string]documentcontent.SheetCalculation `json:"sheets"`
+	}{row, documentcontent.Hash(row.Body), documentcontent.SheetCalculations(row.Body)})
 }
 
 func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request) {

@@ -3996,7 +3996,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
           >
             {descriptionAnnotations.popup}
             <div data-comment-content={descriptionSourceId} data-document-body={isDocumentVariant ? "" : undefined}>
-              {documentReadOnly ? <DocumentContent content={issue.description ?? ""} attachments={issueAttachments}/> : issue.kind === "doc" ? <DocumentBodyEditor
+              {documentReadOnly ? <DocumentContent content={issue.description ?? ""} documentId={issue.id} workspaceId={issue.workspace_id} attachments={issueAttachments}/> : issue.kind === "doc" ? <DocumentBodyEditor
                 key={id} issue={issue}
                 attachmentIds={(markdown)=>descPendingAttachmentsRef.current.filter(a=>contentReferencesAttachment(markdown,a)).map(a=>a.id)}
                 onUploadFile={handleDescriptionUpload} debounceMs={1500} flushPendingOnUnmount

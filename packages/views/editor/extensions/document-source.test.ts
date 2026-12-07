@@ -4,6 +4,8 @@ import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { documentBlock, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
 import { createDocumentSourceExtensions, parseDocumentEditorSource } from "./document-source";
+import { insertDocumentSheet, documentSheetName } from "./document-sheet";
+import { editSheetCell, readSheet } from "@multica/core/documents/sheet";
 
 const a = "019abcde-1111-7111-8111-111111111111";
 const b = "019abcde-2222-7111-8111-111111111111";
@@ -18,6 +20,30 @@ function editorFor(source: string) {
   return editor;
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); });
+
+it("upgrades on explicit sheet insertion and preserves editable sheet identities on reopen", () => {
+  const editor=editorFor("# Existing\n\nBody");
+  expect(insertDocumentSheet(editor)).toBe(true);
+  const saved=editor.getMarkdown(), source=parseDocumentSource(saved);
+  expect(source.format).toBe(1);
+  expect(saved).toContain("# Existing");
+  const block=source.blocks.find(block=>block.kind==="multica-sheet")!;
+  const sheet=readSheet(block.payload!);
+  expect(sheet.id).toBe(block.id);
+  const last=editor.state.doc.lastChild!;
+  expect(last.firstChild?.type.name).toBe(documentSheetName);
+  const raw=editSheetCell(block.payload!,sheet.rows[0]!,sheet.columns[0]!,"=2+3");
+  editor.view.dispatch(editor.state.tr.setNodeMarkup(editor.state.doc.content.size-last.nodeSize+1,undefined,{raw}));
+  expect(editorFor(editor.getMarkdown()).getMarkdown()).toBe(editor.getMarkdown());
+  editor.commands.insertContentAt(editor.state.doc.content.size,editor.state.doc.lastChild!.toJSON());
+  const copies=parseDocumentSource(editor.getMarkdown()).blocks.filter(block=>block.kind==="multica-sheet");
+  expect(copies).toHaveLength(2);
+  expect(copies[1]!.id).not.toBe(copies[0]!.id);
+  const clone=readSheet(copies[1]!.payload!);
+  expect(clone.id).toBe(copies[1]!.id);
+  expect(clone.rows[0]).not.toBe(sheet.rows[0]);
+  expect(Object.values(clone.cells)[0]?.formula).toBe("=2+3");
+});
 
 it("preserves raw source and stable IDs while editing an adjacent block", () => {
   const untouched = documentBlock(b, "__bold__  \nsoft line\n\n> quote");

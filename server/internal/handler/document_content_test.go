@@ -52,6 +52,15 @@ func TestDocumentContentCalculatesSavedSheetAndReplay(t *testing.T) {
 	if next.Sheets[id].Cells["r:b"].Display != "7" || next.SourceHash == saved.SourceHash {
 		t.Fatal("calculation was not bound to the new source")
 	}
+	var historical struct {
+		Body       string                                      `json:"body"`
+		SourceHash string                                      `json:"source_hash"`
+		Sheets     map[string]documentcontent.SheetCalculation `json:"sheets"`
+	}
+	testutil.Call(t, testHandler.GetDocumentVersion, withURLParams(newRequest("GET", "/api/documents/"+doc.ID+"/versions/"+fmt.Sprint(saved.Version), nil), "id", doc.ID, "version", fmt.Sprint(saved.Version))).Want(200).JSON(&historical)
+	if historical.Body != body || historical.SourceHash != saved.SourceHash || historical.Sheets[id].Cells["r:b"].Display != "5" {
+		t.Fatal("history displayed current sheet values")
+	}
 	invalid := strings.Replace(changed, `"value":4`, `"value":null`, 1)
 	commitContent(t, doc.ID, contentInput(next, invalid), 422)
 	if current := readContent(t, doc.ID); current.Body != changed || current.Version != next.Version {

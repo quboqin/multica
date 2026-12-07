@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+const sheetCalculationsSchema = z.record(z.string(), z.object({
+  cells: z.record(z.string(), z.object({ display: z.string(), error: z.string().optional() })),
+  error: z.string().optional(),
+})).optional().catch(undefined);
+
 export const DocumentRoleSchema = z.enum(["view", "edit"]);
 export const DocumentAccessSchema = z.object({
   owner_id: z.string(),
@@ -29,6 +34,8 @@ export const DocumentVersionSchema = z.object({
 });
 export const DocumentSnapshotSchema = DocumentVersionSchema.extend({
   body: z.string(),
+  source_hash: z.string().regex(/^[0-9a-f]{64}$/).optional().catch(undefined),
+  sheets: sheetCalculationsSchema,
 });
 export const DocumentVersionsSchema = z.object({
   versions: z.array(DocumentVersionSchema),
@@ -40,10 +47,7 @@ export type DocumentSnapshot = z.infer<typeof DocumentSnapshotSchema>;
 export type DocumentVersions = z.infer<typeof DocumentVersionsSchema>;
 
 export const DocumentContentSchema = z.object({
-  sheets: z.record(z.string(), z.object({
-    cells: z.record(z.string(), z.object({ display: z.string(), error: z.string().optional() })),
-    error: z.string().optional(),
-  })).optional().catch(undefined),
+  sheets: sheetCalculationsSchema,
   title: z.string(),
   body: z.string(),
   document_revision: z.number().int().positive(),

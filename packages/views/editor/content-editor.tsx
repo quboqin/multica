@@ -60,6 +60,7 @@ import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command
 import { createEditorExtensions } from "./extensions";
 import { documentFormat } from "@multica/core/documents/source";
 import { parseDocumentEditorSource } from "./extensions/document-source";
+import { insertDocumentSheet } from "./extensions/document-sheet";
 import {
   uploadAndInsertFile,
   insertUploadPlaceholder,
@@ -268,6 +269,7 @@ type ContentEditorValueProps =
 type ContentEditorProps = ContentEditorBaseProps & ContentEditorValueProps;
 
 interface ContentEditorRef {
+  insertDocumentSheet: () => boolean;
   getMarkdown: () => string;
   clearContent: () => void;
   focus: () => void;
@@ -1027,6 +1029,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         });
         return true;
       },
+      insertDocumentSheet: () => !!editor && !editor.isDestroyed && insertDocumentSheet(editor),
       insertText: (text: string) => {
         if (!editor || editor.isDestroyed) return false;
         insertDictation(editor, text, caretPlacedRef.current);

@@ -1,19 +1,87 @@
 "use client";
 
 import { useMemo, type ComponentProps } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
 import { parseDocumentSource } from "@multica/core/documents/source";
+import { readSheet } from "@multica/core/documents/sheet";
+import { documentContentKey } from "@multica/core/documents/session";
 import { ReadonlyContent } from "../editor/readonly-content";
+import {
+  DocumentCalculationContext,
+  NativeSheet,
+  type DocumentCalculationSnapshot,
+} from "./native-sheet";
 
-export function DocumentContent({ content, ...props }: ComponentProps<typeof ReadonlyContent>) {
+export function DocumentContent({
+  content,
+  documentId,
+  workspaceId,
+  snapshot,
+  ...props
+}: ComponentProps<typeof ReadonlyContent> & {
+  documentId?: string;
+  workspaceId?: string;
+  snapshot?: DocumentCalculationSnapshot;
+}) {
+  const query = useQuery({
+    queryKey: documentContentKey(workspaceId ?? "", documentId ?? ""),
+    queryFn: ({ signal }) =>
+      api.getDocumentContent(documentId!, {
+        workspaceId: workspaceId!,
+        signal,
+      }),
+    enabled: !!documentId && !!workspaceId,
+  });
   const source = useMemo(() => {
-    try { return parseDocumentSource(content); }
-    catch { return null; }
+    try {
+      return parseDocumentSource(content);
+    } catch {
+      return null;
+    }
   }, [content]);
-  if (source?.format === 0) return <ReadonlyContent {...props} content={content} />;
-  if (!source || source.format !== 1) return <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{content}</pre>;
-  return <div>{source.blocks.map((block) => <div key={block.id} data-document-block-id={block.id}>
-    {block.kind.startsWith("multica-")
-      ? <pre className="overflow-auto whitespace-pre-wrap">{block.content}</pre>
-      : <ReadonlyContent {...props} content={block.content} />}
-  </div>)}</div>;
+  if (source?.format === 0)
+    return <ReadonlyContent {...props} content={content} />;
+  if (!source || source.format !== 1)
+    return (
+      <pre className="max-h-96 overflow-auto whitespace-pre-wrap">
+        {content}
+      </pre>
+    );
+  return (
+    <DocumentCalculationContext.Provider
+      value={{ snapshot: snapshot ?? query.data, currentBody: content }}
+    >
+      <div>
+        {source.blocks.map((block) => {
+          let sheet = false;
+          if (
+            block.kind === "multica-sheet" &&
+            block.payload &&
+            !block.readOnly
+          ) {
+            try {
+              readSheet(block.payload);
+              sheet = true;
+            } catch {
+              /* Preserve invalid historical source for inspection. */
+            }
+          }
+          return (
+            <div key={block.id} data-document-block-id={block.id}>
+              {sheet ? (
+                <NativeSheet raw={block.payload!} />
+              ) : block.kind.startsWith("multica-") ? (
+                <pre className="overflow-auto whitespace-pre-wrap">
+                  {block.content}
+                </pre>
+              ) : (
+                <ReadonlyContent {...props} content={block.content} />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </DocumentCalculationContext.Provider>
+  );
 }
