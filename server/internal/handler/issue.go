@@ -3530,39 +3530,41 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAssigneeCanAccessProject(w, r, wsUUID, assigneeType, assigneeID, workflowProjectID) {
 		return
 	}
-	createWorkflow, createWorkflowProject, err := issueworkflow.ForProject(r.Context(), h.Queries, wsUUID, workflowProjectID)
-	if err != nil {
-		slog.Error("create issue: resolve project workflow", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to resolve project workflow")
-		return
-	}
-	// Outside any project the issue takes the Default's statuses. (MUL-8250)
-	if !workflowProjectID.Valid {
-		outside, err := issueworkflow.OutsideProject(r.Context(), h.Queries, wsUUID)
+	if req.Kind != "doc" {
+		createWorkflow, createWorkflowProject, err := issueworkflow.ForProject(r.Context(), h.Queries, wsUUID, workflowProjectID)
 		if err != nil {
-			slog.Error("create issue: resolve default workflow", append(logger.RequestAttrs(r), "error", err)...)
+			slog.Error("create issue: resolve project workflow", append(logger.RequestAttrs(r), "error", err)...)
 			writeError(w, http.StatusInternalServerError, "failed to resolve project workflow")
 			return
 		}
-		if err := issueworkflow.CheckStatusOutsideProject(outside, status); err != nil {
-			writeIssueWorkflowError(w, err)
-			return
+		// Outside any project the issue takes the Default's statuses. (MUL-8250)
+		if !workflowProjectID.Valid {
+			outside, err := issueworkflow.OutsideProject(r.Context(), h.Queries, wsUUID)
+			if err != nil {
+				slog.Error("create issue: resolve default workflow", append(logger.RequestAttrs(r), "error", err)...)
+				writeError(w, http.StatusInternalServerError, "failed to resolve project workflow")
+				return
+			}
+			if err := issueworkflow.CheckStatusOutsideProject(outside, status); err != nil {
+				writeIssueWorkflowError(w, err)
+				return
+			}
 		}
-	}
-	if createWorkflow != nil {
-		if err := issueworkflow.CheckStatus(createWorkflow, status); err != nil {
-			writeIssueWorkflowError(w, err)
-			return
-		}
-		if req.AssigneeType == nil && req.AssigneeID == nil {
-			if step, ok := createWorkflow.Step(status); ok && step.HandsOff() {
-				handoffCreatorType, handoffCreatorID := h.resolveActor(r, creatorID, workspaceID)
-				if t, id, ok := issueworkflow.ResolveHandler(step, createWorkflowProject, handoffCreatorType, parseUUID(handoffCreatorID)); ok {
-					assigneeType = pgtype.Text{String: t, Valid: true}
-					assigneeID = id
-					if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, assigneeType, assigneeID); status != 0 {
-						writeError(w, status, msg)
-						return
+		if createWorkflow != nil {
+			if err := issueworkflow.CheckStatus(createWorkflow, status); err != nil {
+				writeIssueWorkflowError(w, err)
+				return
+			}
+			if req.AssigneeType == nil && req.AssigneeID == nil {
+				if step, ok := createWorkflow.Step(status); ok && step.HandsOff() {
+					handoffCreatorType, handoffCreatorID := h.resolveActor(r, creatorID, workspaceID)
+					if t, id, ok := issueworkflow.ResolveHandler(step, createWorkflowProject, handoffCreatorType, parseUUID(handoffCreatorID)); ok {
+						assigneeType = pgtype.Text{String: t, Valid: true}
+						assigneeID = id
+						if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, assigneeType, assigneeID); status != 0 {
+							writeError(w, status, msg)
+							return
+						}
 					}
 				}
 			}

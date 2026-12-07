@@ -965,6 +965,9 @@ func classifyOrigin(issue db.Issue, opts IssueCreateOpts) (source, taskID, autop
 // its own project's, its parent's project's when it names none, or the
 // stored Default when neither has a project.
 func (s *IssueService) createWorkflow(ctx context.Context, qtx *db.Queries, p IssueCreateParams) (*issueworkflow.Definition, error) {
+	if p.Kind == "doc" {
+		return nil, nil
+	}
 	projectID := p.ProjectID
 	if !projectID.Valid && p.ParentIssueID.Valid {
 		parent, err := qtx.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: p.ParentIssueID, WorkspaceID: p.WorkspaceID})
