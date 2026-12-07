@@ -1,4 +1,18 @@
 {
+  "document_anchor": {
+    "enable": "Enable content comments",
+    "add": "Comment on selection",
+    "select_again": "Save the document, then select an unambiguous target again.",
+    "text": "Text",
+    "image": "Image",
+    "diagram": "Diagram",
+    "cell": "Cell",
+    "remove": "Remove target",
+    "locate": "Locate source",
+    "ambiguous": "The original target is ambiguous.",
+    "invalid": "The original target changed or was deleted.",
+    "not_visible": "Open the document content to locate this target."
+  },
   "document_editing": {
     "discard_local": "Discard this local draft",
     "recover_drafts": "Recover local drafts",

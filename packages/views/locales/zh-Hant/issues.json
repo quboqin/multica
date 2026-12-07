@@ -1,4 +1,18 @@
 {
+  "document_anchor": {
+    "enable": "啟用內容留言",
+    "add": "留言所選內容",
+    "select_again": "儲存文件後，請重新選擇可唯一識別的內容。",
+    "text": "內文",
+    "image": "圖片",
+    "diagram": "圖形",
+    "cell": "儲存格",
+    "remove": "移除目標",
+    "locate": "定位原文",
+    "ambiguous": "原目標有多個符合項目，無法定位。",
+    "invalid": "原目標已變更或刪除。",
+    "not_visible": "請開啟文件內文後定位。"
+  },
   "document_editing": {
     "discard_local": "捨棄此本機草稿",
     "recover_drafts": "恢復本機草稿",

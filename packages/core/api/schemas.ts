@@ -1,3 +1,4 @@
+import { DocumentAnchorResponseSchema } from "../documents/anchors";
 import { z } from "zod";
 import { normalizeIssueStatusCategory } from "../issues/config/status";
 import type {
@@ -1261,6 +1262,7 @@ const CommentSupplementReceiptsSchema = z.array(z.unknown()).optional().catch(un
   }));
 
 const TimelineEntrySchema = z.object({
+  document_anchor: DocumentAnchorResponseSchema.optional().catch(undefined),
   type: z.string(),
   id: z.string(),
   actor_type: z.string(),
@@ -1484,6 +1486,7 @@ export const EMPTY_CREATE_FEEDBACK_RESPONSE: CreateFeedbackResponse = {
 };
 
 export const CommentSchema = z.object({
+  document_anchor: DocumentAnchorResponseSchema.optional().catch(undefined),
   id: z.string(),
   issue_id: z.string(),
   author_type: z.string(),

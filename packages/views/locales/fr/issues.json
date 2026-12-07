@@ -1,4 +1,18 @@
 {
+  "document_anchor": {
+    "enable": "Activer les commentaires de contenu",
+    "add": "Commenter la sélection",
+    "select_again": "Enregistrez le document, puis sélectionnez à nouveau une cible non ambiguë.",
+    "text": "Texte",
+    "image": "Image",
+    "diagram": "Diagramme",
+    "cell": "Cellule",
+    "remove": "Retirer la cible",
+    "locate": "Voir la source",
+    "ambiguous": "La cible d’origine est ambiguë.",
+    "invalid": "La cible d’origine a changé ou a été supprimée.",
+    "not_visible": "Ouvrez le contenu du document pour retrouver cette cible."
+  },
   "document_editing": {
     "discard_local": "Supprimer ce brouillon local",
     "recover_drafts": "Récupérer les brouillons locaux",

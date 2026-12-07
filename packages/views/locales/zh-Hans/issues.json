@@ -1,4 +1,18 @@
 {
+  "document_anchor": {
+    "enable": "启用内容评论",
+    "add": "评论所选内容",
+    "select_again": "保存文档后，请重新选择可唯一识别的内容。",
+    "text": "正文",
+    "image": "图片",
+    "diagram": "图形",
+    "cell": "单元格",
+    "remove": "移除目标",
+    "locate": "定位原文",
+    "ambiguous": "原目标有多个匹配，无法定位。",
+    "invalid": "原目标已更改或删除。",
+    "not_visible": "请打开文档正文后定位。"
+  },
   "document_editing": {
     "discard_local": "丢弃此本地草稿",
     "recover_drafts": "恢复本地草稿",

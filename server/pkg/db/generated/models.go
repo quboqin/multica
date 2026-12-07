@@ -932,6 +932,21 @@ type DocumentCollaborator struct {
 	Role        string      `json:"role"`
 }
 
+type DocumentCommentAnchor struct {
+	CommentID   pgtype.UUID        `json:"comment_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Kind        string             `json:"kind"`
+	BlockID     pgtype.UUID        `json:"block_id"`
+	BaseVersion int64              `json:"base_version"`
+	Target      []byte             `json:"target"`
+	Quote       string             `json:"quote"`
+	Revision    int64              `json:"revision"`
+	CreatedBy   pgtype.UUID        `json:"created_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
 type DocumentOperation struct {
 	ID                     pgtype.UUID        `json:"id"`
 	WorkspaceID            pgtype.UUID        `json:"workspace_id"`

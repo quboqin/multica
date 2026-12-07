@@ -214,6 +214,8 @@
     "./skills/stores": "./skills/stores/index.ts",
     "./autopilots/stores": "./autopilots/stores/index.ts",
     "./documents": "./documents/index.ts",
+    "./documents/anchor-draft": "./documents/anchor-draft.ts",
+    "./documents/anchors": "./documents/anchors.ts",
     "./documents/source": "./documents/source.ts",
     "./documents/sheet": "./documents/sheet.ts",
     "./documents/diagram": "./documents/diagram.ts",
@@ -234,6 +236,9 @@
     "micromark-util-sanitize-uri": "catalog:",
     "posthog-js": "catalog:",
     "react-i18next": "catalog:",
+    "remark-gfm": "catalog:",
+    "remark-parse": "catalog:",
+    "unified": "catalog:",
     "yaml": "catalog:",
     "zod": "catalog:",
     "zustand": "catalog:"

@@ -9,6 +9,8 @@ import { Button } from "@multica/ui/components/ui/button";
 import { ContentEditor, type ContentEditorRef } from "../editor";
 import { useT } from "../i18n";
 import { appendExcalidrawImage, documentSceneAttachmentIds } from "@multica/core/documents/excalidraw";
+import { DocumentAnchorPicker } from "./document-anchor-picker";
+import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
 import { DocumentCalculationContext } from "./native-sheet";
@@ -74,7 +76,12 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
   const pending = status === "saving";
   const recoveryChoices = recoveries.drafts.filter((item) => item.id !== draft?.id);
 
-  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body}}><div>
+  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body}}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} version={remote.version} save={async () => {
+      editorRef.current?.flushPendingUpdate();
+      await session.flush();
+      if (session.store.getState().draft) return null;
+      return adopted.current ?? baseline;
+    }}><div>
     {source.editable && <div className="mb-2 flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentSheet()}>{t(($)=>$.native_sheet.insert)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentDiagram("flowchart")}>{t(($)=>$.native_diagram.insert_flowchart)}</Button>
@@ -83,6 +90,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentExcalidraw()}>{t(($)=>$.native_diagram.insert_excalidraw)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentMermaid()}>{t(($)=>$.native_diagram.insert_mermaid)}</Button>
     </div>}
+    {source.format === 0 && <Button size="sm" variant="outline" onClick={() => { edit(documentSourceHeader + "\n\n" + documentBlock(crypto.randomUUID(), body)); void session.flush(); }}>{t(($) => $.document_anchor.enable)}</Button>}
     {source.format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
     {!draft && recoveryChoices.length > 0 && <section className="mb-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
       <p className="text-label">{t(($) => $.document_editing.recover_drafts)}</p>
@@ -134,5 +142,5 @@ export function DocumentBodyEditor({ issue, attachmentIds, ...editorProps }: {
         }}>{t(($) => $.cortex.merge_retry)}</Button>
       </>}
     </section>}
-  </div></DocumentCalculationContext.Provider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
+  </div></DocumentAnchorPicker></DocumentCalculationContext.Provider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
 }

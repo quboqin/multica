@@ -4881,6 +4881,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		if err := qtx.DeleteDocumentRunGrants(ctx, db.DeleteDocumentRunGrantsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
 			return issueDeleteResult{}, err
 		}
+		if err := qtx.DeleteDocumentAnchors(ctx, db.DeleteDocumentAnchorsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
+			return issueDeleteResult{}, err
+		}
 		if err := qtx.DeleteDocumentOperations(ctx, db.DeleteDocumentOperationsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
 			return issueDeleteResult{}, err
 		}

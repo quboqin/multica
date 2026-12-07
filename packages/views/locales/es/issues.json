@@ -1,4 +1,18 @@
 {
+  "document_anchor": {
+    "enable": "Activar comentarios de contenido",
+    "add": "Comentar selección",
+    "select_again": "Guarda el documento y selecciona de nuevo un destino inequívoco.",
+    "text": "Texto",
+    "image": "Imagen",
+    "diagram": "Diagrama",
+    "cell": "Celda",
+    "remove": "Quitar destino",
+    "locate": "Ver origen",
+    "ambiguous": "El destino original es ambiguo.",
+    "invalid": "El destino original cambió o se eliminó.",
+    "not_visible": "Abre el contenido del documento para localizarlo."
+  },
   "document_editing": {
     "discard_local": "Descartar este borrador local",
     "recover_drafts": "Recuperar borradores locales",

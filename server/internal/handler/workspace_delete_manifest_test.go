@@ -61,6 +61,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"comment_agent_grant":                workspaceDelete,
 	"document_run_grant":                 workspaceDelete,
 	"document_operation":                 workspaceDelete,
+	"document_comment_anchor":            workspaceDelete,
 	"collection":                         workspaceDelete,
 	"collection_reminder_delivery":       workspaceDelete,
 	"collection_field":                   workspaceDelete,

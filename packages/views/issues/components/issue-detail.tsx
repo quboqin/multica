@@ -1,5 +1,7 @@
 "use client";
 
+import { DocumentCommentInput } from "../../documents/document-comment-input";
+
 import { subIssueCreateDefaults } from "@multica/core/issues";
 import {
   issueBehavesAs,
@@ -1766,10 +1768,11 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
     issueId: id,
     draftKey: `new:${id}`,
     sources: [{ id: descriptionSourceId, name: "Description", revision: issue?.revision }],
-    enabled: !!user && !!issue,
+    enabled: !!user && !!issue && issue.kind !== "doc",
     editable: true,
   });
-  const canAnnotateDescription = !!user && !documentReadOnly;
+  const canAnnotateDescription = !!user && !documentReadOnly && issue?.kind !== "doc";
+  const CommentComposer = issue?.kind === "doc" ? DocumentCommentInput : CommentInput;
   const descriptionSelectionAction = useMemo(() => canAnnotateDescription ? {
     label: t(($) => $.reply.annotations.add_comment),
     onSelect: descriptionAnnotations.addSelection,
@@ -3995,7 +3998,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
             }}
           >
             {descriptionAnnotations.popup}
-            <div data-comment-content={descriptionSourceId} data-document-body={isDocumentVariant ? "" : undefined}>
+            <div data-document-owner={issue.kind === "doc" ? issue.id : undefined} data-comment-content={descriptionSourceId} data-document-body={isDocumentVariant ? "" : undefined}>
               {documentReadOnly ? <DocumentContent content={issue.description ?? ""} documentId={issue.id} workspaceId={issue.workspace_id} attachments={issueAttachments}/> : issue.kind === "doc" ? <DocumentBodyEditor
                 key={id} issue={issue}
                 attachmentIds={(markdown)=>descPendingAttachmentsRef.current.filter(a=>contentReferencesAttachment(markdown,a)).map(a=>a.id)}
@@ -4443,7 +4446,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
             {stickyComposer && jumpToLatest.visible && (
               <JumpToLatestButton onClick={onJumpToLatest} label={jumpToLatestLabel} hasNew={!!firstNewCommentId} />
             )}
-            {!documentReadOnly && <CommentInput
+            {!documentReadOnly && <CommentComposer
               key={id}
               issueId={id}
               onSubmit={submitComment}

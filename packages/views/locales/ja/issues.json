@@ -1,4 +1,18 @@
 {
+  "document_anchor": {
+    "enable": "内容へのコメントを有効化",
+    "add": "選択内容にコメント",
+    "select_again": "文書を保存してから、一意に識別できる内容を選び直してください。",
+    "text": "本文",
+    "image": "画像",
+    "diagram": "図",
+    "cell": "セル",
+    "remove": "対象を解除",
+    "locate": "元の内容へ",
+    "ambiguous": "元の対象を一意に特定できません。",
+    "invalid": "元の対象は変更または削除されました。",
+    "not_visible": "文書の本文を開いてください。"
+  },
   "document_editing": {
     "discard_local": "この端末の下書きを破棄",
     "recover_drafts": "ローカルの下書きを復元",

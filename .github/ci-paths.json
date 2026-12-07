@@ -34,6 +34,7 @@
     "packages/core/runtimes/cli-version.ts",
     "packages/core/types/inbox.ts",
     "packages/core/documents/testdata/source-contract.json",
+    "packages/core/documents/testdata/anchor-text.json",
     ".multica/environments.toml",
     "examples/plugins/**",
     ".env.example",

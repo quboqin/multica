@@ -132,6 +132,23 @@ export function NativeSheet({
     overscan: 2,
     initialRect: { width: 800, height: 300 },
   });
+  const anchorRoot = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const node = anchorRoot.current;
+    const locate = (event: Event) => {
+      const detail: unknown = (event as CustomEvent).detail;
+      if (!detail || typeof detail !== "object" || !("row_id" in detail) || !("column_id" in detail)) return;
+      const rowId = detail.row_id, colId = detail.column_id;
+      if (typeof rowId !== "string" || typeof colId !== "string") return;
+      const ri = sheet.rows.indexOf(rowId), ci = sheet.columns.indexOf(colId);
+      if (ri < 0 || ci < 0) return;
+      setSelection([rowId, colId]);
+      if (sheet.rows.length > 50) virtualRows.scrollToIndex(ri, { align: "center" });
+      if (sheet.columns.length > 20) virtualColumns.scrollToIndex(ci, { align: "center" });
+    };
+    node?.addEventListener("multica:locate-cell", locate);
+    return () => node?.removeEventListener("multica:locate-cell", locate);
+  }, [sheet.rows, sheet.columns, virtualRows, virtualColumns]);
   const dimensions = JSON.stringify([sheet.rowHeights, sheet.columnWidths]);
   useEffect(() => {
     virtualRows.measure();
@@ -194,6 +211,7 @@ export function NativeSheet({
       className="my-3 min-w-0 space-y-2 rounded-md border bg-background p-2"
       aria-label={t(($) => $.native_sheet.title)}
       data-native-sheet={sheet.id}
+      ref={anchorRoot}
     >
       <div role="status" className="text-caption text-muted-foreground">
         {pending
@@ -514,6 +532,8 @@ export function NativeSheet({
                     aria-label={name + ": " + display}
                     tabIndex={selected ? 0 : -1}
                     data-cell-address={name}
+                    data-document-row={rowId}
+                    data-document-column={colId}
                     className={
                       "absolute top-0 h-full overflow-hidden whitespace-nowrap border-b border-r px-2 text-label outline-none focus-visible:ring-2 focus-visible:ring-ring " +
                       (selected

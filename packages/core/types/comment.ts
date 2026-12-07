@@ -16,6 +16,7 @@ export interface Reaction {
 }
 
 export interface Comment {
+  document_anchor?: import("../documents/anchors").DocumentAnchorResponse;
   id: string;
   issue_id: string;
   author_type: CommentAuthorType;

@@ -1,0 +1,73 @@
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { anchorDraftKey, useDocumentAnchorDraft } from "@multica/core/documents/anchor-draft";
+import { textSelectionAnchor } from "@multica/core/documents/anchors";
+import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
+import { renderWithI18n } from "../test/i18n";
+import { DocumentCommentInput } from "./document-comment-input";
+import { DocumentAnchorPicker } from "./document-anchor-picker";
+import { DocumentAnchorBadge } from "./document-anchor-badge";
+
+const state = vi.hoisted(() => ({ user: { id: "alice" } }));
+const api = vi.hoisted(() => ({ getDocumentContent: vi.fn() }));
+vi.mock("@multica/core/auth", () => ({ useAuthStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => state }) }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+vi.mock("@multica/core/api", () => ({ api }));
+vi.mock("../issues/components/comment-input", () => ({ CommentInput: ({ onSubmit }: { onSubmit: (content: string) => Promise<unknown> }) => <button onClick={() => { void onSubmit("review"); }}>Send</button> }));
+const id = "11111111-1111-4111-8111-111111111111";
+const body = documentSourceHeader + "\n\n" + documentBlock(id, "unique words");
+const anchor = textSelectionAnchor(body, 2, id, "unique")!;
+const key = anchorDraftKey("alice", "ws", "doc");
+afterEach(cleanup);
+beforeEach(() => { state.user.id = "alice"; useDocumentAnchorDraft.setState({ drafts: {} }); vi.clearAllMocks(); });
+
+it("keeps a target after failed sends, then consumes only that target after an ACK even when unmounted", async () => {
+  useDocumentAnchorDraft.getState().set(key, anchor);
+  let accept!: (value: string) => void;
+  const submit = vi.fn().mockResolvedValueOnce(false).mockImplementationOnce(() => new Promise<string>((resolve) => { accept = resolve; }));
+  const view = renderWithI18n(<DocumentCommentInput issueId="doc" onSubmit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  expect(useDocumentAnchorDraft.getState().drafts[key]).toBe(anchor);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+  expect(submit.mock.calls[1]?.[5]).toBe(anchor);
+  view.unmount();
+  await act(async () => accept("comment-id"));
+  expect(useDocumentAnchorDraft.getState().drafts[key]).toBeUndefined();
+});
+
+it("does not send the old actor's pending target after account switch", () => {
+  useDocumentAnchorDraft.getState().set(key, anchor);
+  const submit = vi.fn();
+  renderWithI18n(<DocumentCommentInput issueId="doc" onSubmit={submit} />);
+  state.user.id = "bob";
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).not.toHaveBeenCalled();
+  expect(useDocumentAnchorDraft.getState().drafts[key]).toBe(anchor);
+});
+
+it("requires a saved uniquely resolvable text selection and preserves selection after offline save failure", async () => {
+  const save = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ body, version: 2 });
+  renderWithI18n(<DocumentAnchorPicker actorId="alice" workspaceId="ws" documentId="doc" body={body} version={2} save={save}><div data-document-block-id={id}><p>unique words</p></div></DocumentAnchorPicker>);
+  const text = screen.getByText("unique words");
+  const range = document.createRange(); range.setStart(text.firstChild!, 0); range.setEnd(text.firstChild!, 6);
+  window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range);
+  fireEvent.mouseUp(text);
+  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  await screen.findByRole("alert");
+  expect(useDocumentAnchorDraft.getState().drafts[key]).toBeUndefined();
+  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  await waitFor(() => expect(useDocumentAnchorDraft.getState().drafts[key]).toMatchObject(anchor));
+});
+
+it("disables locate when the target is gone and enables it when the same source identity returns", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.getDocumentContent.mockResolvedValue({ body: documentSourceHeader });
+  renderWithI18n(<QueryClientProvider client={client}><DocumentAnchorBadge documentId="doc" anchor={{ ...anchor, revision: 1, location: { valid: true } }} /></QueryClientProvider>);
+  await screen.findByText("The original target changed or was deleted.");
+  expect(screen.getByRole("button", { name: "Locate source" })).toBeDisabled();
+  act(() => client.setQueryData(["documents", "ws", "content", "doc"], { body }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Locate source" })).toBeEnabled());
+});

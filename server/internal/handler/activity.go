@@ -15,8 +15,9 @@ import (
 // TimelineEntry represents a single entry in the issue timeline, which can be
 // either an activity log record or a comment.
 type TimelineEntry struct {
-	Type string `json:"type"` // "activity" or "comment"
-	ID   string `json:"id"`
+	DocumentAnchor *documentAnchorResponse `json:"document_anchor,omitempty"`
+	Type           string                  `json:"type"` // "activity" or "comment"
+	ID             string                  `json:"id"`
 
 	ActorType string `json:"actor_type"`
 	ActorID   string `json:"actor_id"`
@@ -222,6 +223,23 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entries := h.mergeTimeline(r, comments, activities, !wantWrapped)
+	anchorComments := make([]CommentResponse, 0, len(comments))
+	for _, c := range comments {
+		anchorComments = append(anchorComments, commentToResponse(c, nil, nil))
+	}
+	if !h.addDocumentAnchors(w, r, issue.WorkspaceID, issue.ID, anchorComments) {
+		return
+	}
+	anchors := make(map[string]*documentAnchorResponse)
+	for _, c := range anchorComments {
+		if c.DocumentAnchor != nil {
+			anchors[c.ID] = c.DocumentAnchor
+		}
+	}
+	for i := range entries {
+		entries[i].DocumentAnchor = anchors[entries[i].ID]
+	}
+
 	// The current-member directory deliberately excludes departed members, but
 	// timeline attribution must remain readable after they leave. Hydrate only
 	// the member ids already present in this authorised issue response; lookup

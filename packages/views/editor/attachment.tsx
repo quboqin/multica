@@ -420,6 +420,7 @@ export function Attachment({
     return (
       <>
         <ImageAttachmentView
+          attachmentId={state.attachmentId}
           src={mediaUrl}
           linkUrl={shareUrl}
           alt={state.filename}
@@ -499,6 +500,7 @@ function useCopyAttachmentLink() {
 // without depending on the editor stylesheet being imported elsewhere.
 
 interface ImageAttachmentViewProps {
+  attachmentId?: string;
   src: string;
   /**
    * URL handed to the user by Copy Link. Splits from `src` only when `src` is
@@ -521,6 +523,7 @@ interface ImageAttachmentViewProps {
 }
 
 function ImageAttachmentView({
+  attachmentId,
   src,
   linkUrl,
   alt,
@@ -577,6 +580,7 @@ function ImageAttachmentView({
           selected && editable && "image-selected",
           className,
         )}
+        data-document-attachment={attachmentId}
         data-clickable={clickable || undefined}
         data-sized={sized || undefined}
         data-pending={pending || undefined}

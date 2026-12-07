@@ -893,6 +893,7 @@ export function useCreateComment(issueId: string) {
       suppressAgentIds,
       steerTaskIds,
       agentGrants,
+      documentAnchor,
     }: {
       content: string;
       type?: string;
@@ -900,9 +901,10 @@ export function useCreateComment(issueId: string) {
       attachmentIds?: string[];
       suppressAgentIds?: string[];
       agentGrants?: CommentAgentGrant[];
+      documentAnchor?: import("../documents/anchors").DocumentAnchor;
       /** Running turns this comment goes into instead of a follow-up run. */
       steerTaskIds?: string[];
-    }) => api.createComment(issueId, content, type, parentId, attachmentIds, suppressAgentIds, steerTaskIds, agentGrants),
+    }) => api.createComment(issueId, content, type, parentId, attachmentIds, suppressAgentIds, steerTaskIds, agentGrants, documentAnchor),
     onSuccess: (comment) => {
       if (comment.issue_revision) {
         onIssueAuxiliaryRevision(qc, wsId, issueId, comment.issue_revision);
@@ -915,6 +917,7 @@ export function useCreateComment(issueId: string) {
         id: comment.id,
         actor_type: comment.author_type,
         actor_id: comment.author_id,
+        document_anchor: comment.document_anchor,
         content: comment.content,
         parent_id: comment.parent_id,
         comment_type: comment.type,
