@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { createTestApi, loginAsDefault } from "./helpers";
+import { appRail, createTestApi, loginAsDefault } from "./helpers";
 import type { TestApiClient } from "./fixtures";
 
 test.use({ channel: "chromium" });
@@ -42,11 +42,14 @@ test.describe("Office previews and compact navigation", () => {
     await expect(page.getByRole("menu")).toBeHidden();
     await page.screenshot({ animations: "disabled", path: info.outputPath("navigation-expanded.png") });
     await page.getByRole("button", { name: "Collapse panel", exact: true }).click();
-    await page.getByRole("button", { name: "Collapse navigation", exact: true }).click();
-    const rail = page.locator('[data-collapsible="icon"]');
+    await page.getByRole("button", { name: "Toggle left sidebar", exact: true }).click();
+    const sidebar = page.locator('[data-mc="sidebar"]');
+    await expect(sidebar).toHaveAttribute("data-state", "collapsed");
+    await expect(sidebar).toHaveAttribute("inert", "");
+    await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(0);
+    const rail = appRail(page);
     await expect(rail).toBeVisible();
-    const docs = rail.getByRole("link", { name: "Documents", exact: true });
-    await expect(docs).toBeVisible();
+    await expect(rail.getByRole("link", { name: "Work", exact: true })).toBeVisible();
     await expect.poll(async () => (await rail.boundingBox())!.width).toBeLessThan(90);
     await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))));
     await page.screenshot({ animations: "disabled", path: info.outputPath("navigation-collapsed.png") });
