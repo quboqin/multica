@@ -21,6 +21,7 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
   try {
     const slug = (await api.getWorkspaces())[0]!.slug;
     await page.addInitScript((token) => {
+      if (window.top !== window) return;
       localStorage.setItem("multica_token", token!);
       localStorage.setItem("multica:chat:isOpen", "false");
     }, api.getToken());
