@@ -93,6 +93,14 @@ func TestDocumentPlantUMLAccessAndBounds(t *testing.T) {
 	denied := request("secret")
 	denied.Header.Set("X-User-ID", viewer)
 	testutil.Call(t, testHandler.RenderDocumentPlantUML, denied).Want(404)
+	shareDocument(t, doc.ID, "workspace", "view", nil, nil, 1, 200)
+	readable := request("Alice -> Bob")
+	readable.Header.Set("X-User-ID", viewer)
+	testutil.Call(t, testHandler.RenderDocumentPlantUML, readable).Want(200)
+	shareDocument(t, doc.ID, "private", "view", nil, nil, 2, 200)
+	revoked := request("Alice -> Bob")
+	revoked.Header.Set("X-User-ID", viewer)
+	testutil.Call(t, testHandler.RenderDocumentPlantUML, revoked).Want(404)
 	testutil.Call(t, testHandler.RenderDocumentPlantUML, request(strings.Repeat("x", documentcontent.MaxSourceBytes+1))).Want(413)
 	testutil.Call(t, testHandler.RenderDocumentPlantUML, request(" ")).Want(422)
 	plantUMLSlots <- struct{}{}
@@ -100,7 +108,7 @@ func TestDocumentPlantUMLAccessAndBounds(t *testing.T) {
 	<-plantUMLSlots
 	testHandler.cfg.PlantUMLURL = ""
 	testutil.Call(t, testHandler.RenderDocumentPlantUML, request("missing")).Want(503)
-	if calls != 1 {
+	if calls != 2 {
 		t.Fatalf("rejected inputs reached renderer: %d", calls)
 	}
 	if after := readContent(t, doc.ID); after.Body != before.Body || after.Version != before.Version {

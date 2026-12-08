@@ -24,7 +24,7 @@ var errPlantUMLSource = errors.New("invalid PlantUML source")
 var errPlantUMLRenderer = errors.New("PlantUML renderer failed")
 
 func (h *Handler) RenderDocumentPlantUML(w http.ResponseWriter, r *http.Request) {
-	doc, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
+	doc, ok := h.loadIssueForUserAccess(w, r, chi.URLParam(r, "id"), false)
 	if !ok {
 		return
 	}
