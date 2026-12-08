@@ -384,6 +384,10 @@ Run any command inside an environment's variables without repeating them:
 make env-exec ARGS="-- pnpm exec playwright test"
 ```
 
+When testing against `next dev`, start that frontend with `MULTICA_E2E=1`
+to hide the development badge that can cover bottom-left controls. Compile and
+runtime error reporting remains enabled. This flag is unnecessary for production previews.
+
 `make dev` (below) still runs backend and frontend in the foreground of your
 terminal, which is the right thing when you want Ctrl-C to stop everything.
 
