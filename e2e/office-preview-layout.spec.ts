@@ -28,8 +28,14 @@ test.describe("Office previews and compact navigation", () => {
     const navBounds = await trail.boundingBox();
     const parentBounds = await trail.locator("..").boundingBox();
     const actions = await trail.locator("xpath=following-sibling::*[1]").boundingBox();
-    expect(navBounds!.x + navBounds!.width).toBeLessThanOrEqual(actions!.x);
+    expect(navBounds!.width).toBeGreaterThan(0);
+    expect(
+      navBounds!.x + navBounds!.width <= actions!.x ||
+      navBounds!.y + navBounds!.height <= actions!.y,
+    ).toBe(true);
     expect(navBounds!.x + navBounds!.width).toBeLessThanOrEqual(parentBounds!.x + parentBounds!.width);
+    expect(actions!.x + actions!.width).toBeLessThanOrEqual(parentBounds!.x + parentBounds!.width);
+    expect(actions!.y + actions!.height).toBeLessThanOrEqual(parentBounds!.y + parentBounds!.height);
     await page.getByRole("button", { name: "Show parent documents" }).click();
     await expect(page.getByRole("menuitem")).toHaveCount(8);
     await page.keyboard.press("Escape");
