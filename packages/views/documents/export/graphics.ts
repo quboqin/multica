@@ -131,10 +131,7 @@ export function diagramRenderer(
   return async (kind, source, assets) => {
     signal.throwIfAborted();
     if (kind === "plantuml") {
-      const result = await api.renderDocumentPlantUML(documentId, source, {
-        workspaceId,
-        signal,
-      });
+      const result = await renderPlantUML(documentId, workspaceId, source, signal);
       return new Blob(
         [Uint8Array.from(atob(result.png), (char) => char.charCodeAt(0))],
         { type: "image/png" },
@@ -226,4 +223,29 @@ export function diagramRenderer(
       maxWidthOrHeight: 4096,
     });
   };
+}
+
+async function renderPlantUML(documentId: string, workspaceId: string, source: string, signal: AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await api.renderDocumentPlantUML(documentId, source, { workspaceId, signal });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (attempt >= 2 || !(error instanceof Error) || !("status" in error) || error.status !== 503) throw error;
+      // The private renderer advertises Retry-After: 2 while its shared slot
+      // is occupied, including by an on-page preview of this same document.
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => {
+          clearTimeout(timer);
+          reject(signal.reason);
+        };
+        const timer = setTimeout(() => {
+          signal.removeEventListener("abort", abort);
+          resolve();
+        }, 2000);
+        signal.addEventListener("abort", abort, { once: true });
+      });
+    }
+  }
 }
