@@ -1,11 +1,10 @@
 "use client";
 
-import { useContext } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
-import { useDebouncedValue } from "../common/use-debounced-value";
 import { useT } from "../i18n";
 import { DocumentRenderContext } from "./document-render-context";
 
@@ -21,7 +20,13 @@ function ScopedPreview({ source, documentId, workspaceId }: {
 }) {
   const { t } = useT("issues");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
-  const debounced = useDebouncedValue(source, 500);
+  const [debounced, setDebounced] = useState("");
+  // Include the initial mount: a canceled request still occupies the private
+  // renderer until its process exits, so effect replay must not start work.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(source), 500);
+    return () => clearTimeout(timer);
+  }, [source]);
   const query = useQuery({
     queryKey: ["document-plantuml", actorId, workspaceId, documentId, debounced],
     queryFn: ({ signal }) => api.renderDocumentPlantUML(documentId, debounced, { workspaceId, signal }),

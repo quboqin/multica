@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithI18n } from "../test/i18n";
 import { DocumentRenderContext } from "./document-render-context";
 import { PlantUMLPreview } from "./plantuml-preview";
+import { StrictMode } from "react";
 
 const api = vi.hoisted(() => ({ renderDocumentPlantUML: vi.fn() }));
 vi.mock("@multica/core/api", () => ({ api }));
@@ -13,6 +14,23 @@ vi.mock("@multica/core/auth", () => {
 });
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
+
+it("does not send abandoned mounts to the renderer and renders a settled remount once", async () => {
+  const client = new QueryClient();
+  const signals: AbortSignal[] = [];
+  api.renderDocumentPlantUML.mockImplementation((_doc, _source, { signal }) => {
+    signals.push(signal);
+    return Promise.resolve({ png: "b2s=", source_hash: "a".repeat(64) });
+  });
+  const view = <StrictMode><QueryClientProvider client={client}><DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws" }}><PlantUMLPreview source="Alice -> Bob" /></DocumentRenderContext.Provider></QueryClientProvider></StrictMode>;
+  const abandoned = renderWithI18n(view);
+  abandoned.unmount();
+  renderWithI18n(view);
+  expect(api.renderDocumentPlantUML).not.toHaveBeenCalled();
+  expect(await screen.findByRole("img", { name: "PlantUML" })).toBeVisible();
+  expect(signals).toHaveLength(1);
+  expect(signals[0]!.aborted).toBe(false);
+});
 
 it("does not send non-document code to a renderer", () => {
   renderWithI18n(<PlantUMLPreview source="secret" />);
