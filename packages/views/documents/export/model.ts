@@ -3,6 +3,7 @@ import { gfm } from "micromark-extension-gfm";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { fromHtml } from "hast-util-from-html";
 import { preprocessLinks } from "@multica/ui/markdown/linkify";
+import { isAllowedFileCardHref } from "@multica/ui/markdown/file-cards";
 import type { Nodes as MarkdownNode } from "mdast";
 type HtmlNode = ReturnType<typeof fromHtml>["children"][number];
 import {
@@ -159,8 +160,18 @@ export async function buildReading(
           return children();
         case "text":
           return escaped(node.value);
-        case "paragraph":
+        case "paragraph": {
+          const [prefix, link] = node.children;
+          if (
+            node.children.length === 2 &&
+            prefix?.type === "text" &&
+            prefix.value === "!file" &&
+            link?.type === "link" &&
+            isAllowedFileCardHref(link.url)
+          )
+            return "<p>" + (await nodeHTML(link)) + "</p>";
           return "<p>" + (await children()) + "</p>";
+        }
         case "heading":
           return (
             "<h" +
@@ -384,6 +395,35 @@ export async function buildReading(
       return;
     }
     if (node.type !== "element") return;
+    if (node.tagName === "div" && node.properties.dataType === "fileCard") {
+      const href = String(node.properties.dataHref ?? "");
+      if (!isAllowedFileCardHref(href)) {
+        problems.push(href || "fileCard");
+        return;
+      }
+      append(
+        {
+          type: "element",
+          tagName: "p",
+          properties: {},
+          children: [
+            {
+              type: "element",
+              tagName: "a",
+              properties: { href },
+              children: [
+                {
+                  type: "text",
+                  value: String(node.properties.dataFilename ?? ""),
+                },
+              ],
+            },
+          ],
+        },
+        parent,
+      );
+      return;
+    }
     if (!allowed.has(node.tagName)) {
       problems.push(node.tagName);
       return;

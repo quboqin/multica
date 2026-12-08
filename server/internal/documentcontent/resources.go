@@ -243,6 +243,19 @@ func htmlResourceSpans(data []byte, offset int) []resourceSpan {
 			attribute = "href"
 		case "img":
 			attribute = "src"
+		case "div":
+			for {
+				key, value, more := z.TagAttr()
+				if strings.EqualFold(string(key), "data-type") {
+					if string(value) == "fileCard" {
+						attribute = "data-href"
+					}
+					break
+				}
+				if !more {
+					break
+				}
+			}
 		}
 		if attribute == "" {
 			continue

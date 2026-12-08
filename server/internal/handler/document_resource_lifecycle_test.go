@@ -41,6 +41,30 @@ func TestDocumentResourceBackfillReadsSharedBytesOnce(t *testing.T) {
 	exportSnapshot(t, testUserID, doc.ID, current.Version, current.SourceHash, 200)
 }
 
+func TestDocumentResourceFileCardSnapshotAndCopy(t *testing.T) {
+	store := documentResourceStorage(t)
+	owner := createTestIssue(t, "File card owner", "todo", "none")
+	id := documentResourceUpload(t, store, owner, "file card attachment bytes")
+	doc := createTestDocument(t, "")
+	body := `<div data-type="fileCard" data-href="/api/attachments/` + id + `/download" data-filename="notes.txt"></div>`
+	saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
+	testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+owner, nil), "id", owner)).Want(204)
+	snapshot := exportSnapshot(t, testUserID, doc.ID, saved.Version, saved.SourceHash, 200)
+	if len(snapshot.Resources) != 1 || len(snapshot.MissingResources) != 0 {
+		t.Fatal("file card lost its fixed resource after owner deletion")
+	}
+	copy := copyDocument(t, testUserID, doc.ID, documentCopyInput{MutationID: uuidToString(dbid.NewV7()), SourceVersion: saved.Version, Title: "File card copy", Body: body}, 201)
+	if copy.Description == nil {
+		t.Fatal("copy has no body")
+	}
+	ids, err := documentcontent.DocumentResourceIDs(*copy.Description)
+	if err != nil || len(ids) != 1 || ids[0] == id || strings.Contains(*copy.Description, id) {
+		t.Fatalf("file card not independently cloned: %v %v", ids, err)
+	}
+	testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+doc.ID, nil), "id", doc.ID)).Want(204)
+	testutil.Call(t, testHandler.DownloadAttachment, withURLParam(newRequest("GET", "/api/attachments/"+ids[0]+"/download", nil), "id", ids[0])).Want(200)
+}
+
 func TestDocumentResourceConcurrentReferenceDeletion(t *testing.T) {
 	for _, deleted := range []int{2, 3} {
 		t.Run(fmt.Sprintf("delete-%d", deleted), func(t *testing.T) {

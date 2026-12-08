@@ -35,6 +35,55 @@ async function snapshot(body: string): Promise<DocumentExportSnapshot> {
 }
 const signal = () => new AbortController().signal;
 describe("fixed document exports", () => {
+  it("exports Markdown and HTML file cards with portable bytes without converting code examples", async () => {
+    const id = crypto.randomUUID();
+    const url = `/api/attachments/${id}/download`;
+    const body = `!file[report.txt](${url})\n\n<div data-type="fileCard" data-href="${url}" data-filename="report &amp; notes.txt"></div>\n\n\x60\x60\x60text\n!file[example](${url})\n\x60\x60\x60`;
+    const bytes = new TextEncoder().encode("portable attachment bytes");
+    const asset = {
+      path: `assets/${id}.txt`,
+      bytes,
+      mime: "text/plain",
+      sha256: await sha256(bytes),
+    };
+    const reading = await buildReading(
+      await snapshot(body),
+      new Map([[id, asset]]),
+      vi.fn(),
+      signal(),
+    );
+    const links = [...reading.root.querySelectorAll("a")];
+    expect(
+      links.map((link) => [link.getAttribute("href"), link.textContent]),
+    ).toEqual([
+      [asset.path, "report.txt"],
+      [asset.path, "report & notes.txt"],
+    ]);
+    expect(reading.root.querySelector("pre")?.textContent).toBe(
+      `!file[example](${url})`,
+    );
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    expect(Array.from(archive[asset.path]!)).toEqual(Array.from(bytes));
+    expect(strFromU8(archive["document.md"]!)).toContain(
+      `[report & notes.txt](<${asset.path}>)`,
+    );
+    expect(strFromU8(archive["document.source.md"]!)).toBe(body);
+    await expect(createDOCX(reading)).rejects.toThrow("Markdown ZIP");
+    await expect(
+      buildReading(
+        await snapshot(
+          '<div data-type="fileCard" data-href="javascript:alert(1)" data-filename="bad"></div>',
+        ),
+        new Map(),
+        vi.fn(),
+        signal(),
+      ),
+    ).rejects.toThrow("javascript:");
+  });
   it("preserves GFM deleted text, checklist state and table alignment in reading and Office files", async () => {
     const reading = await buildReading(
       await snapshot(

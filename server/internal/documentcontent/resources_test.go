@@ -61,6 +61,8 @@ func TestDocumentResourcesAutolinksAndHTML(t *testing.T) {
 		{"<img src=" + url + ">", "<img src=" + path + ">"},
 		{"<img data-src='" + url + "' src='" + url + "'>", "<img data-src='" + url + "' src='" + path + "'>"},
 		{"<img src='" + strings.Replace(url, "/api/", "&#47;api/", 1) + "'>", "<img src='" + path + "'>"},
+		{"<div data-href='" + url + "' data-type='fileCard' data-filename='notes.txt'></div>", "<div data-href='" + path + "' data-type='fileCard' data-filename='notes.txt'></div>"},
+		{"<DIV DATA-TYPE='fileCard' DATA-HREF='" + url + "' data-href='ignored'></DIV>", "<DIV DATA-TYPE='fileCard' DATA-HREF='" + path + "' data-href='ignored'></DIV>"},
 	} {
 		ids, err := DocumentResourceIDs(tc.body)
 		if err != nil || len(ids) != 1 || ids[0] != old {
@@ -71,7 +73,7 @@ func TestDocumentResourcesAutolinksAndHTML(t *testing.T) {
 			t.Fatalf("rewrite %q: got %q, want %q (%v)", tc.body, got, tc.want, err)
 		}
 	}
-	for _, body := range []string{"`" + url + "`", "```html\n<img src='" + url + "'>\n```", "<!-- <img src='" + url + "'> -->", "<script>const a = \"<img src='" + url + "'>\";</script>"} {
+	for _, body := range []string{"`" + url + "`", "```html\n<img src='" + url + "'>\n```", "<!-- <img src='" + url + "'> -->", "<script>const a = \"<img src='" + url + "'>\";</script>", "<div data-type='other' data-type='fileCard' data-href='" + url + "'></div>", "```html\n<div data-type='fileCard' data-href='" + url + "'></div>\n```"} {
 		ids, err := DocumentResourceIDs(body)
 		if err != nil || len(ids) != 0 {
 			t.Fatalf("inventoried code %q: %v %v", body, ids, err)
