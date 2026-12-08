@@ -2728,5 +2728,13 @@
     "cancelled": "Cancelada",
     "pending": "Traduciendo…",
     "permission": "Solo se envía la selección. Esta ejecución recibe acceso de solo lectura y no publica la traducción como comentario."
+  },
+  "document_export": {
+    "markdown_zip": "Markdown ZIP",
+    "title": "Exportar documento",
+    "saved_version": "Se exporta la última versión guardada. Los borradores sin guardar permanecen en este dispositivo.",
+    "pending": "Preparando archivo…",
+    "cancel": "Cancelar",
+    "failed": "No se pudo exportar el documento. No se descargó ningún archivo. Revisa los recursos de abajo y vuelve a intentarlo."
   }
 }
