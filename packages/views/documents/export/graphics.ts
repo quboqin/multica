@@ -52,10 +52,20 @@ export async function imagePNG(
 
 export function nativeDiagramSVG(raw: string) {
   const diagram = readDiagram(raw);
+  const loopNodes = new Set(
+    diagram.edges
+      .filter((edge) => edge.source === edge.target)
+      .map((edge) => edge.source),
+  );
   const minX = Math.min(0, ...diagram.nodes.map((n) => n.position.x)) - 24;
   const minY = Math.min(0, ...diagram.nodes.map((n) => n.position.y)) - 24;
   const width =
-    Math.max(32, ...diagram.nodes.map((n) => n.position.x + n.width)) -
+    Math.max(
+      32,
+      ...diagram.nodes.map(
+        (n) => n.position.x + n.width + (loopNodes.has(n.id) ? 160 : 0),
+      ),
+    ) -
     minX +
     24;
   const height =
@@ -84,25 +94,37 @@ export function nativeDiagramSVG(raw: string) {
   for (const edge of diagram.edges) {
     const a = nodes.get(edge.source)!,
       b = nodes.get(edge.target)!;
-    const x1 = a.position.x + a.width / 2,
-      y1 = a.position.y + a.height / 2;
-    const dx = x1 - b.position.x - b.width / 2,
-      dy = y1 - b.position.y - b.height / 2;
-    const scale = Math.min(
-      b.width / 2 / (Math.abs(dx) || 1),
-      b.height / 2 / (Math.abs(dy) || 1),
-    );
-    const x2 = b.position.x + b.width / 2 + dx * scale,
-      y2 = b.position.y + b.height / 2 + dy * scale;
+    const centerA = {
+      x: a.position.x + a.width / 2,
+      y: a.position.y + a.height / 2,
+    };
+    const centerB = {
+      x: b.position.x + b.width / 2,
+      y: b.position.y + b.height / 2,
+    };
+    const dx = centerB.x - centerA.x,
+      dy = centerB.y - centerA.y;
+    const boundaryScale = (node: typeof a) =>
+      node.type === "decision"
+        ? 1 /
+          (Math.abs(dx) / (node.width / 2) + Math.abs(dy) / (node.height / 2) ||
+            1)
+        : Math.min(
+            node.width / 2 / (Math.abs(dx) || 1),
+            node.height / 2 / (Math.abs(dy) || 1),
+          );
+    const x1 = centerA.x + dx * boundaryScale(a),
+      y1 = centerA.y + dy * boundaryScale(a);
+    const x2 = centerB.x - dx * boundaryScale(b),
+      y2 = centerB.y - dy * boundaryScale(b);
+    const loop = a.id === b.id;
+    const right = a.position.x + a.width;
+    const path = loop
+      ? `M${right},${a.position.y + a.height * 0.3} C${right + 70},${a.position.y + a.height * 0.3} ${right + 70},${a.position.y + a.height * 0.7} ${right},${a.position.y + a.height * 0.7}`
+      : `M${x1},${y1} L${x2},${y2}`;
     svg +=
-      '<path d="M' +
-      x1 +
-      "," +
-      y1 +
-      " L" +
-      x2 +
-      "," +
-      y2 +
+      '<path d="' +
+      path +
       '" fill="none" stroke="#334155" stroke-width="2"' +
       (edge.relation === "implementation" ? ' stroke-dasharray="6 4"' : "") +
       (edge.relation === "association"
@@ -111,10 +133,12 @@ export function nativeDiagramSVG(raw: string) {
           (edge.relation === "arrow" ? "arrow" : "triangle") +
           ')"') +
       '/><text x="' +
-      (x1 + x2) / 2 +
+      (loop ? right + 62 : (x1 + x2) / 2) +
       '" y="' +
-      ((y1 + y2) / 2 - 6) +
-      '" font-size="13" font-family="Arial, sans-serif" text-anchor="middle">' +
+      (loop ? centerA.y : (y1 + y2) / 2 - 6) +
+      '" font-size="13" font-family="Arial, sans-serif" text-anchor="' +
+      (loop ? "start" : "middle") +
+      '">' +
       escaped(edge.label) +
       "</text>";
   }

@@ -10,6 +10,8 @@ import {
   TableCell,
   HeadingLevel,
   WidthType,
+  HeightRule,
+  TableLayoutType,
   type ParagraphChild,
   type IRunOptions,
 } from "docx";
@@ -20,6 +22,7 @@ import {
   type ExportReading,
 } from "./model";
 import { imagePNG } from "./graphics";
+import { sheetBorder, sheetColumnPixels, sheetRowPoints } from "./sheet-format";
 
 export async function createDOCX(
   reading: ExportReading,
@@ -117,38 +120,95 @@ export async function createDOCX(
         const rows = [...node.querySelectorAll("tr")].filter(
           (r) => r.closest("table") === node,
         );
+        const sheet = reading.sheets.get(node);
+        const widths = sheet?.columns.map((column) =>
+          Math.round(sheetColumnPixels(sheet.columnWidths[column]) * 15),
+        );
+        // Keep relative column sizes on the printable page. Row heights are
+        // minimums so wrapped text is never clipped by a saved short row.
+        const total = widths?.reduce((sum, width) => sum + width, 0) ?? 0;
+        const columnWidths = widths?.map((width) =>
+          Math.round(width * Math.min(1, 9000 / total)),
+        );
         output.push(
           new Table({
-            width: { size: 100, type: WidthType.PERCENTAGE },
+            width: columnWidths
+              ? {
+                  size: columnWidths.reduce((sum, width) => sum + width, 0),
+                  type: WidthType.DXA,
+                }
+              : { size: 100, type: WidthType.PERCENTAGE },
+            ...(columnWidths
+              ? { columnWidths, layout: TableLayoutType.FIXED }
+              : {}),
             rows: await Promise.all(
               rows.map(
-                async (row) =>
+                async (row, rowIndex) =>
                   new TableRow({
+                    ...(sheet
+                      ? {
+                          height: {
+                            value:
+                              sheetRowPoints(
+                                sheet.rowHeights[sheet.rows[rowIndex]!],
+                              ) * 20,
+                            rule: HeightRule.ATLEAST,
+                          },
+                        }
+                      : {}),
                     children: await Promise.all(
-                      [...row.children].map(
-                        async (cell) =>
-                          new TableCell({
-                            children: [
-                              new Paragraph({
-                                children: await inline(cell),
-                                alignment:
-                                  (cell as HTMLElement).style.textAlign ===
-                                  "right"
-                                    ? "right"
-                                    : (cell as HTMLElement).style.textAlign ===
-                                        "center"
-                                      ? "center"
-                                      : "left",
-                              }),
-                            ],
-                            shading: {
-                              fill:
-                                rgbHex(
-                                  (cell as HTMLElement).style.backgroundColor,
-                                ) ?? "FFFFFF",
-                            },
-                          }),
-                      ),
+                      [...row.children].map(async (cell, colIndex) => {
+                        const sourceCell =
+                          sheet?.cells[
+                            sheet.rows[rowIndex]! +
+                              ":" +
+                              sheet.columns[colIndex]!
+                          ];
+                        const borders = sourceCell?.styleId
+                          ? sheet?.styles[sourceCell.styleId]?.borders
+                          : undefined;
+                        return new TableCell({
+                          columnSpan: Number(cell.getAttribute("colspan")) || 1,
+                          rowSpan: Number(cell.getAttribute("rowspan")) || 1,
+                          ...(columnWidths
+                            ? {
+                                width: {
+                                  size: columnWidths[colIndex]!,
+                                  type: WidthType.DXA,
+                                },
+                              }
+                            : {}),
+                          ...(borders
+                            ? {
+                                borders: Object.fromEntries(
+                                  borders.map((border) => [
+                                    border.type,
+                                    sheetBorder(border),
+                                  ]),
+                                ),
+                              }
+                            : {}),
+                          children: [
+                            new Paragraph({
+                              children: await inline(cell),
+                              alignment:
+                                (cell as HTMLElement).style.textAlign ===
+                                "right"
+                                  ? "right"
+                                  : (cell as HTMLElement).style.textAlign ===
+                                      "center"
+                                    ? "center"
+                                    : "left",
+                            }),
+                          ],
+                          shading: {
+                            fill:
+                              rgbHex(
+                                (cell as HTMLElement).style.backgroundColor,
+                              ) ?? "FFFFFF",
+                          },
+                        });
+                      }),
                     ),
                   }),
               ),

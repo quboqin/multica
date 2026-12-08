@@ -35,6 +35,191 @@ async function snapshot(body: string): Promise<DocumentExportSnapshot> {
 }
 const signal = () => new AbortController().signal;
 describe("fixed document exports", () => {
+  it("preserves GFM deleted text, checklist state and table alignment in reading and Office files", async () => {
+    const reading = await buildReading(
+      await snapshot(
+        "~~Removed~~\n\n- [x] Done\n- [ ] Waiting\n\n| Left | Right |\n| :--- | ---: |\n| one | two |",
+      ),
+      new Map(),
+      vi.fn(),
+      signal(),
+    );
+    expect(reading.root.querySelector("del")?.textContent).toBe("Removed");
+    expect(reading.root.querySelectorAll("li")[0]?.textContent).toContain(
+      "[x] Done",
+    );
+    expect(reading.root.querySelectorAll("li")[1]?.textContent).toContain(
+      "[ ] Waiting",
+    );
+    expect(reading.root.querySelectorAll("td")[1]?.style.textAlign).toBe(
+      "right",
+    );
+    const office = unzipSync(
+      new Uint8Array(await (await createDOCX(reading)).arrayBuffer()),
+    );
+    const xml = strFromU8(office["word/document.xml"]!);
+    expect(xml).toContain("<w:strike/>");
+    expect(xml).toContain("[x] Done");
+    expect(xml).toContain("[ ] Waiting");
+    expect(xml).toContain('w:val="right"');
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    expect(strFromU8(archive["document.md"]!)).toContain("<del>Removed</del>");
+  });
+  it("places native relation labels between visible endpoints and gives self relations a visible curve", () => {
+    const raw = {
+      schemaVersion: 1,
+      id: crypto.randomUUID(),
+      kind: "flowchart",
+      nodes: [
+        {
+          id: "a",
+          type: "rectangle",
+          label: "A",
+          position: { x: 0, y: 0 },
+          width: 180,
+          height: 100,
+        },
+        {
+          id: "b",
+          type: "rectangle",
+          label: "B",
+          position: { x: 260, y: 0 },
+          width: 180,
+          height: 100,
+        },
+      ],
+      edges: [
+        {
+          id: "line",
+          source: "a",
+          target: "b",
+          label: "next",
+          relation: "arrow",
+        },
+        {
+          id: "loop",
+          source: "b",
+          target: "b",
+          label: "retry",
+          relation: "arrow",
+        },
+      ],
+    };
+    const svg = nativeDiagramSVG(JSON.stringify(raw));
+    expect(svg.svg).toContain('d="M180,50 L260,50"');
+    expect(svg.svg).toContain('<text x="220" y="44"');
+    expect(svg.svg).toContain('d="M440,30 C510,30 510,70 440,70"');
+    expect(svg.width).toBeGreaterThan(600);
+  });
+  it("keeps confirmed sheet formats, border patterns and relative dimensions in actual Office and ZIP bytes", async () => {
+    const id = crypto.randomUUID();
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      id,
+      rows: ["r"],
+      columns: ["a", "b"],
+      rowHeights: { r: 42 },
+      columnWidths: { a: 10, b: 30 },
+      cells: {
+        "r:a": { formula: "=2/10", styleId: "percent" },
+        "r:b": { value: "中文长文字" },
+      },
+      styles: {
+        percent: {
+          numberFormat: "0.0%",
+          bold: true,
+          italic: true,
+          color: "112233",
+          background: "FFEEDD",
+          alignment: "right",
+          borders: [
+            { type: "top", style: 6, color: "FF0000" },
+            { type: "bottom", style: 10, color: "008800" },
+            { type: "left", style: 0 },
+          ],
+        },
+      },
+    });
+    const snap = await snapshot(
+      documentSourceHeader +
+        "\n\n" +
+        documentBlock(id, documentFence("multica-sheet", raw)),
+    );
+    snap.sheets = {
+      [id]: {
+        cells: {
+          "r:a": { display: "20.0%" },
+          "r:b": { display: "中文长文字" },
+        },
+      },
+    };
+    const reading = await buildReading(snap, new Map(), vi.fn(), signal());
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    const markdown = strFromU8(archive["document.md"]!);
+    expect(markdown).toContain("height: 42pt");
+    expect(markdown).toContain("width: 82px");
+    expect(markdown).toContain("width: 222px");
+    expect(markdown).toContain("double");
+    expect(markdown).toContain("20.0%");
+    const office = unzipSync(
+      new Uint8Array(await (await createDOCX(reading)).arrayBuffer()),
+    );
+    const xml = strFromU8(office["word/document.xml"]!);
+    expect(xml).toContain('w:hRule="atLeast"');
+    expect(xml).toContain('w:val="840"');
+    expect(xml).toContain('w:w="1230"');
+    expect(xml).toContain('w:w="3330"');
+    expect(xml).toContain('w:val="double"');
+    expect(xml).toContain('w:val="dotDash"');
+    expect(xml).toContain('w:val="nil"');
+    expect(xml).toContain('w:color="008800"');
+    expect(xml).toContain('w:fill="ffeedd"');
+    expect(xml).toContain('w:val="right"');
+    expect(xml).toContain("<w:i/>");
+    expect(xml).toContain("20.0%");
+    expect(xml).not.toContain("=2/10");
+  });
+  it("preserves HTML merged cells in reading markup and real DOCX vertical/horizontal merges", async () => {
+    const reading = await buildReading(
+      await snapshot(
+        '<table><tr><th rowspan="2" colspan="2">Merged</th><td>A</td></tr><tr><td>B</td></tr></table>',
+      ),
+      new Map(),
+      vi.fn(),
+      signal(),
+    );
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    expect(strFromU8(archive["document.md"]!)).toContain('rowspan="2"');
+    const office = unzipSync(
+      new Uint8Array(await (await createDOCX(reading)).arrayBuffer()),
+    );
+    const xml = strFromU8(office["word/document.xml"]!);
+    expect(xml).toContain('<w:gridSpan w:val="2"/>');
+    expect(xml).toContain('<w:vMerge w:val="restart"/>');
+    expect(xml).toContain('<w:vMerge w:val="continue"/>');
+    expect(xml.match(/Merged/g)).toHaveLength(1);
+    expect(xml).toContain(">B</w:t>");
+    await expect(
+      buildReading(
+        await snapshot('<table><tr><td colspan="10001">bad</td></tr></table>'),
+        new Map(),
+        vi.fn(),
+        signal(),
+      ),
+    ).rejects.toThrow("colspan");
+  });
   it("rewrites a bare attachment URL to packaged bytes without linkifying code", async () => {
     const id = crypto.randomUUID();
     const url = "https://workspace.example/api/attachments/" + id + "/download";

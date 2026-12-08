@@ -1,6 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmTable } from "micromark-extension-gfm-table";
-import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfm } from "micromark-extension-gfm";
+import { gfmFromMarkdown } from "mdast-util-gfm";
 import { fromHtml } from "hast-util-from-html";
 import { preprocessLinks } from "@multica/ui/markdown/linkify";
 import type { Nodes as MarkdownNode } from "mdast";
@@ -9,7 +9,8 @@ import {
   parseDocumentSource,
   type DocumentSource,
 } from "@multica/core/documents/source";
-import { readSheet } from "@multica/core/documents/sheet";
+import { readSheet, type NativeSheet } from "@multica/core/documents/sheet";
+import { sheetBorder, sheetColumnPixels, sheetRowPoints } from "./sheet-format";
 import type { DocumentExportSnapshot } from "@multica/core/documents/schema";
 
 export const maxExportBytes = 50 * 1024 * 1024;
@@ -24,6 +25,7 @@ export interface ExportReading {
   snapshot: DocumentExportSnapshot;
   root: HTMLElement;
   assets: Map<string, ExportAsset>;
+  sheets: Map<HTMLElement, NativeSheet>;
 }
 export type DiagramRenderer = (
   kind: string,
@@ -137,8 +139,8 @@ export async function buildReading(
   };
   const markdown = async (body: string) => {
     const tree = fromMarkdown(preprocessLinks(body), {
-      extensions: [gfmTable()],
-      mdastExtensions: [gfmTableFromMarkdown()],
+      extensions: [gfm()],
+      mdastExtensions: [gfmFromMarkdown()],
     });
     const definitions = new Map(
       tree.children
@@ -189,8 +191,16 @@ export async function buildReading(
             (await children()) +
             (node.ordered ? "</ol>" : "</ul>")
           );
-        case "listItem":
-          return "<li>" + (await children()) + "</li>";
+        case "listItem": {
+          let content = await children();
+          if (typeof node.checked === "boolean") {
+            const mark = node.checked ? "[x] " : "[ ] ";
+            content = content.startsWith("<p>")
+              ? "<p>" + mark + content.slice(3)
+              : mark + content;
+          }
+          return "<li>" + content + "</li>";
+        }
         case "image":
           return (
             '<img src="' +
@@ -227,8 +237,30 @@ export async function buildReading(
             '<a href="' + escaped(url) + '">' + (await children()) + "</a>"
           );
         }
-        case "table":
-          return "<table>" + (await children()) + "</table>";
+        case "table": {
+          const rows = await Promise.all(
+            node.children.map(async (row, index) => {
+              const cells = await Promise.all(
+                row.children.map(async (cell, column) => {
+                  const tag = index === 0 ? "th" : "td";
+                  return (
+                    "<" +
+                    tag +
+                    ' data-table-align="' +
+                    (node.align?.[column] ?? "left") +
+                    '">' +
+                    (await Promise.all(cell.children.map(nodeHTML))).join("") +
+                    "</" +
+                    tag +
+                    ">"
+                  );
+                }),
+              );
+              return "<tr>" + cells.join("") + "</tr>";
+            }),
+          );
+          return "<table>" + rows.join("") + "</table>";
+        }
         case "tableRow":
           return "<tr>" + (await children()) + "</tr>";
         case "tableCell":
@@ -251,6 +283,8 @@ export async function buildReading(
     string,
     ReturnType<typeof readSheet>["styles"][string]
   >();
+  const nativeSheets = new Map<string, NativeSheet>();
+  const sheets = new Map<HTMLElement, NativeSheet>();
   const sourceHTML = async (source: DocumentSource): Promise<string> => {
     if (source.format === 0) return markdown(source.preamble);
     if (source.format !== 1)
@@ -271,7 +305,8 @@ export async function buildReading(
           sheet.rows.length * sheet.columns.length > 10000
         )
           throw new DocumentExportError([block.id]);
-        let table = "<table>";
+        nativeSheets.set(block.id, sheet);
+        let table = '<table data-native-sheet="' + escaped(block.id) + '">';
         for (const row of sheet.rows) {
           table += "<tr>";
           for (const col of sheet.columns) {
@@ -354,6 +389,11 @@ export async function buildReading(
       return;
     }
     const element = inert.createElement(node.tagName);
+    const nativeSheet = nativeSheets.get(
+      String(node.properties.dataNativeSheet ?? ""),
+    );
+    if (node.tagName === "table" && nativeSheet)
+      sheets.set(element, nativeSheet);
     const url = String(
       node.properties[node.tagName === "img" ? "src" : "href"] ?? "",
     );
@@ -381,6 +421,20 @@ export async function buildReading(
     }
     if (node.tagName === "ol")
       element.setAttribute("start", String(Number(node.properties.start) || 1));
+    if (node.tagName === "td" || node.tagName === "th") {
+      const alignment = String(node.properties.dataTableAlign ?? "");
+      if (["left", "center", "right"].includes(alignment))
+        element.style.textAlign = alignment;
+      for (const [attribute, property] of [
+        ["colspan", "colSpan"],
+        ["rowspan", "rowSpan"],
+      ] as const) {
+        const span = Number(node.properties[property] ?? 1);
+        if (!Number.isInteger(span) || span < 1 || span > 10000)
+          throw new DocumentExportError([attribute]);
+        if (span > 1) element.setAttribute(attribute, String(span));
+      }
+    }
     const style = sheetStyles.get(String(node.properties.dataSheetStyle ?? ""));
     if (style) {
       element.style.fontWeight = style.bold ? "bold" : "";
@@ -390,11 +444,30 @@ export async function buildReading(
       if (/^[0-9a-f]{6}$/i.test(style.background ?? ""))
         element.style.backgroundColor = "#" + style.background;
       element.style.textAlign = style.alignment ?? "";
+      for (const border of style.borders ?? []) {
+        const formatted = sheetBorder(border);
+        element.style.setProperty("border-" + border.type, formatted.css);
+      }
     }
     for (const child of node.children) append(child, element);
     parent.append(element);
   };
   tree.children.forEach((node) => append(node, root));
+  for (const [table, sheet] of sheets) {
+    table.style.borderCollapse = "collapse";
+    table.style.tableLayout = "fixed";
+    const widths = sheet.columns.map((column) =>
+      sheetColumnPixels(sheet.columnWidths[column]),
+    );
+    table.style.width = widths.reduce((sum, width) => sum + width, 0) + "px";
+    [...table.querySelectorAll("tr")].forEach((row, index) => {
+      row.style.height =
+        sheetRowPoints(sheet.rowHeights[sheet.rows[index]!]) + "pt";
+      [...row.children].forEach((cell, column) => {
+        (cell as HTMLElement).style.width = widths[column] + "px";
+      });
+    });
+  }
   if (problems.length) throw new DocumentExportError([...new Set(problems)]);
   if (
     assets.size > maxExportResources ||
@@ -402,5 +475,5 @@ export async function buildReading(
       maxExportBytes
   )
     throw new DocumentExportError(["resource_limit"]);
-  return { snapshot, root, assets };
+  return { snapshot, root, assets, sheets };
 }
