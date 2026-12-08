@@ -94,6 +94,19 @@ test("desktop translates only selected sentences; cancellation and failure prese
       .getByRole("status")
       .filter({ hasText: "你好" })
       .scrollIntoViewIfNeeded();
+    const output = page.getByRole("status").filter({ hasText: "你好" });
+    await output.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await expect
+      .poll(() =>
+        output.evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          const x = rect.left + rect.width / 2;
+          const y = rect.top + rect.height / 2;
+          const hit = document.elementFromPoint(x, y);
+          return !!hit && (hit === node || node.contains(hit));
+        }),
+      )
+      .toBe(true);
     await page.screenshot({ path: info.outputPath("desktop-translation.png") });
     await select(text.indexOf("world"), text.indexOf("world") + 5);
     const second = page.waitForResponse(

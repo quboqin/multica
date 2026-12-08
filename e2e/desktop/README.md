@@ -20,4 +20,6 @@ Each test creates a unique profile under `.artifacts/desktop/`. The bootstrap is
 
 Navigation uses the product's `workspace:open-path` event and memory router. Reloads exercise persisted desktop tabs. `TestApiClient` creates and deletes isolated fixture resources. Translation tests insert a fixture runtime and simulate deterministic worker results in the test database; they do not prove real-provider execution.
 
+Authentication is seeded once before reloading the renderer. Account-switch scenarios replace that stored token once and wait for the authenticated shell before navigating; do not stack initialization scripts that rewrite different identities on every reload. Document navigation waits for the requested document's owner marker, not whichever document was previously visible.
+
 Test output includes a trace and failure screenshot in `.artifacts/desktop/results` (override with `DESKTOP_E2E_OUTPUT_DIR` to retain separate attempts); the attached profile path locates main-process and child-process logs. These tests cover the scenarios named in the specs, not installer, updater, OS integration, native mobile or complete cross-platform acceptance. Run production builds and platform acceptance separately.

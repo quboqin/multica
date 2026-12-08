@@ -57,8 +57,7 @@ export const test = base.extend<{ desktop: DesktopSession }>({
         BrowserWindow.getAllWindows()[0].setSize(1600, 1100),
       );
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.addInitScript((token) => {
-        if (window.top !== window) return;
+      await page.evaluate((token) => {
         localStorage.setItem("multica_token", token!);
         localStorage.setItem("multica:chat:isOpen", "false");
       }, api.getToken());
@@ -82,8 +81,8 @@ export const test = base.extend<{ desktop: DesktopSession }>({
             `/${slug}/documents/${id}`,
           );
           await expect(
-            page.locator("[data-document-body]").first(),
-          ).toBeVisible();
+            page.locator(`[data-document-owner="${id}"]`),
+          ).toBeVisible({ timeout: 20000 });
         },
       });
       expect(errors).toEqual([]);

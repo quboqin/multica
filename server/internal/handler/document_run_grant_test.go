@@ -457,12 +457,18 @@ func TestDocumentGrantMergeAndClaimSerialize(t *testing.T) {
 }
 
 func TestDocumentGrantRecordedIntentIsNotAReplayCapability(t *testing.T) {
-	for _, mode := range []string{"generic", "wrong-predecessor", "wrong-thread", "wrong-head"} {
+	for _, mode := range []string{"matching", "generic", "wrong-predecessor", "wrong-thread", "wrong-head", "other-agent", "other-document", "other-workspace", "other-target", "already-delivered"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			doc := createTestDocument(t, "")
 			runner := newWorkspaceMember(t, "runner")
 			agentID, caller := agentOnRuntimeOwnedBy(t, runner)
+			var otherAgent, otherRuntime string
+			if mode == "other-agent" || mode == "other-target" {
+				otherRuntime = dbfx.Runtime(t, t.Name()+" other runtime", testutil.Cols{"owner_id": runner, "visibility": "public"})
+				otherAgent = dbfx.Agent(t, t.Name()+" other agent", otherRuntime, testutil.Cols{"visibility": "workspace", "permission_mode": "public_to"})
+				dbfx.Exec(t, "INSERT INTO agent_invocation_target (agent_id,target_type,target_id) VALUES ($1,'workspace',$2)", otherAgent, testWorkspaceID)
+			}
 			root := dbfx.Comment(t, doc.ID, "original thread")
 			commentID := dbfx.Comment(t, doc.ID, "explicit grant", testutil.Cols{"parent_id": root})
 			issue, _ := testHandler.Queries.GetIssue(ctx, parseUUID(doc.ID))
@@ -475,7 +481,23 @@ func TestDocumentGrantRecordedIntentIsNotAReplayCapability(t *testing.T) {
 			}
 			if mode != "generic" {
 				agent, _ := testHandler.Queries.GetAgent(ctx, parseUUID(agentID))
-				predecessor := dbfx.Task(t, agentID, testutil.Cols{"issue_id": doc.ID, "runtime_id": uuidToString(agent.RuntimeID), "status": "completed", "trigger_comment_id": root})
+				predecessorAgent, predecessorDocument, predecessorRuntime := agentID, doc.ID, uuidToString(agent.RuntimeID)
+				if mode == "other-agent" {
+					predecessorAgent, predecessorRuntime = otherAgent, otherRuntime
+				}
+				if mode == "other-document" {
+					predecessorDocument = createTestDocument(t, "").ID
+				}
+				if mode == "other-workspace" {
+					workspace := dbfx.Workspace(t, "Foreign deferred task", "foreign-deferred-"+doc.ID)
+					predecessorDocument = dbfx.Issue(t, "Foreign document", testutil.Cols{"workspace_id": workspace, "kind": "doc"})
+					predecessorRuntime = dbfx.Runtime(t, "Foreign runtime", testutil.Cols{"workspace_id": workspace})
+					predecessorAgent = dbfx.Agent(t, "Foreign agent", predecessorRuntime, testutil.Cols{"workspace_id": workspace})
+				}
+				predecessor := dbfx.Task(t, predecessorAgent, testutil.Cols{"issue_id": predecessorDocument, "runtime_id": predecessorRuntime, "status": "completed", "trigger_comment_id": root, "comment_thread_id": root})
+				if mode == "already-delivered" {
+					dbfx.Exec(t, "UPDATE agent_task_queue SET delivered_comment_ids=ARRAY[$2::uuid] WHERE id=$1", predecessor, commentID)
+				}
 				thread, head := root, ""
 				if mode == "wrong-thread" {
 					thread = commentID
@@ -490,16 +512,34 @@ func TestDocumentGrantRecordedIntentIsNotAReplayCapability(t *testing.T) {
 				}
 				ctx = service.DeferredDocumentCommentDispatch(ctx, predecessorID, parseUUID(commentID))
 			}
-			task, err := testHandler.TaskService.EnqueueTaskForMention(ctx, issue, parseUUID(agentID), parseUUID(commentID), service.OriginNamed)
+			targetAgent := agentID
+			if mode == "other-target" {
+				targetAgent = otherAgent
+				caller = agentCaller{agentID: otherAgent}.onRuntimeOf(runner)
+			}
+			task, err := testHandler.TaskService.EnqueueTaskForMention(ctx, issue, parseUUID(targetAgent), parseUUID(commentID), service.OriginNamed)
 			if err != nil {
 				t.Fatal(err)
 			}
 			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE id=$1", uuidToString(task.ID))
 			caller.taskID = uuidToString(task.ID)
-			testutil.Call(t, testHandler.GetIssue, caller.as(withURLParam(newRequestAs(runner, "GET", "/api/issues/"+doc.ID, nil), "id", doc.ID))).Want(404)
+			want := 404
+			if mode == "matching" {
+				want = 200
+			}
+			testutil.Call(t, testHandler.GetIssue, caller.as(withURLParam(newRequestAs(runner, "GET", "/api/issues/"+doc.ID, nil), "id", doc.ID))).Want(want)
+			token := documentTaskToken(t, caller.taskID, runner)
+			documentTokenRequest(t, token, "GET", "/api/documents/"+doc.ID+"/content", nil).Want(want)
 			intent, err := testHandler.Queries.GetCommentAgentGrant(ctx, db.GetCommentAgentGrantParams{WorkspaceID: issue.WorkspaceID, CommentID: parseUUID(commentID), AgentID: parseUUID(agentID)})
-			if err != nil || intent.BoundTaskID.Valid {
-				t.Fatalf("unauthorized replay bound intent: %+v, %v", intent, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "matching" {
+				if intent.BoundTaskID != task.ID || intent.BindingState != "bound" {
+					t.Fatalf("matching continuation did not bind: %+v", intent)
+				}
+			} else if intent.BoundTaskID.Valid {
+				t.Fatalf("unauthorized replay bound intent: %+v", intent)
 			}
 		})
 	}

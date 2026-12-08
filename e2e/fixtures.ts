@@ -241,6 +241,9 @@ export class TestApiClient {
       method: "POST",
       body: JSON.stringify({ title, ...opts }),
     });
+    if (!res.ok) {
+      throw new Error(`create issue failed: ${res.status} ${await res.text()}`);
+    }
     const issue = await res.json();
     this.createdIssueIds.push(issue.id);
     return issue;
