@@ -1,89 +1,179 @@
-import { expect, test } from "@playwright/test";
-import { buildSurfaceDocument } from "../packages/views/plugins/surface-document";
+import { expect, test, type Page } from "@playwright/test";
+import { buildSurfaceFrameDocument } from "../packages/views/plugins/surface-document";
 
-/**
- * Real Chromium coverage for behavior jsdom does not implement: executing a
- * sandboxed srcdoc document, reporting errors from a dynamically inserted
- * script, and firing page lifecycle events when the host rewrites srcdoc.
- */
+const origin = "https://plugin-content.example.test";
+const proof = "fixture-one-use-proof";
+const connection = "multica:plugin-bridge-connect";
 
-test.describe("plugin surface document (real Chromium, sandboxed srcdoc)", () => {
-  test("a host-authored srcdoc reload is not reported as hostile navigation", async ({ page }) => {
-    const first = buildSurfaceDocument({
-      code: "parent.postMessage({ type: 'plugin-test-ran' }, '*');",
-      grantedScopes: [],
-      theme: {},
-    });
-    const themed = buildSurfaceDocument({
-      code: "parent.postMessage({ type: 'plugin-test-ran' }, '*');",
-      grantedScopes: [],
-      theme: { "--background": "white" },
-    });
-
-    await page.setContent("<!doctype html><body></body>");
-    await page.evaluate((srcdoc) => {
-      const state = { ran: 0, navigated: 0 };
-      (window as unknown as { __surfaceState: typeof state }).__surfaceState = state;
-      window.addEventListener("message", (event) => {
-        const type = (event.data as { type?: string } | null)?.type;
-        if (type === "plugin-test-ran") state.ran++;
-        if (type === "multica:plugin-surface-navigated") state.navigated++;
-      });
+// Exercise the current hosted-content wrapper in Chromium: jsdom does not
+// enforce iframe CSP, opaque origins or transferable MessagePorts.
+async function mount(page: Page) {
+  await page.route(`${origin}/**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><body>Hosted fixture<script>
+      const opaque = (() => { try { parent.document.body; return false; } catch { return true; } })();
+      function connect(challenge, version) {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => channel.port1.postMessage({ opaque });
+        parent.postMessage({ type: ${JSON.stringify(connection)}, version, challenge }, '*', [channel.port2]);
+      }
+      window.addEventListener('pagehide', () => parent.postMessage({ type: 'multica:plugin-surface-navigated' }, '*'));
+      connect('wrong-proof', 2);
+      connect(${JSON.stringify(proof)}, 1);
+      connect(${JSON.stringify(proof)}, 2);
+      connect(${JSON.stringify(proof)}, 2);
+    </script>`,
+    }),
+  );
+  await page.setContent("<!doctype html><body></body>");
+  await page.evaluate(
+    (srcdoc) => {
+      const state = { connected: 0, opaque: false, terminal: [] as string[] };
+      Object.assign(window, { surfaceState: state });
       const frame = document.createElement("iframe");
       frame.id = "surface";
-      frame.sandbox.add("allow-scripts");
+      window.addEventListener("message", (event) => {
+        if (event.source !== frame.contentWindow) return;
+        if (event.data.type === "multica:plugin-bridge-connect") {
+          state.connected++;
+          const port = event.ports[0];
+          port.onmessage = (message) => {
+            state.opaque = message.data.opaque;
+          };
+          port.postMessage("probe");
+        } else state.terminal.push(event.data.type);
+      });
       frame.srcdoc = srcdoc;
-      document.body.appendChild(frame);
-    }, first);
+      document.body.append(frame);
+    },
+    buildSurfaceFrameDocument({ url: `${origin}/launch`, bridgeToken: proof }),
+  );
+  await expect
+    .poll(() => state(page))
+    .toEqual({ connected: 1, opaque: true, terminal: [] });
+}
 
-    await expect.poll(() => page.evaluate(() =>
-      (window as unknown as { __surfaceState: { ran: number } }).__surfaceState.ran,
-    )).toBe(1);
+function state(page: Page) {
+  return page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          surfaceState: {
+            connected: number;
+            opaque: boolean;
+            terminal: string[];
+          };
+        }
+      ).surfaceState,
+  );
+}
 
-    await page.evaluate((srcdoc) => {
-      document.querySelector<HTMLIFrameElement>("#surface")!.srcdoc = srcdoc;
-    }, themed);
-    await expect.poll(() => page.evaluate(() =>
-      (window as unknown as { __surfaceState: { ran: number } }).__surfaceState.ran,
-    )).toBe(2);
+function guest(page: Page) {
+  const frame = page
+    .frames()
+    .find((frame) => frame.url() === `${origin}/launch`);
+  if (!frame) throw new Error("Hosted plugin frame did not load");
+  return frame;
+}
 
-    expect(await page.evaluate(() =>
-      (window as unknown as { __surfaceState: { navigated: number } }).__surfaceState.navigated,
-    )).toBe(0);
+test.describe("hosted plugin surface wrapper (Chromium)", () => {
+  test("relays one authenticated port from an opaque guest and permits a host reload", async ({
+    page,
+  }) => {
+    await mount(page);
+    await page.evaluate(
+      (srcdoc) => {
+        document.querySelector<HTMLIFrameElement>("#surface")!.srcdoc = srcdoc;
+      },
+      buildSurfaceFrameDocument({
+        url: `${origin}/launch`,
+        bridgeToken: proof,
+      }),
+    );
+    await expect
+      .poll(() => state(page))
+      .toEqual({ connected: 2, opaque: true, terminal: [] });
   });
 
-  test("reports a synchronous plugin error even when the host listener mounts late", async ({ page }) => {
-    const documentWithError = buildSurfaceDocument({
-      code: "throw new Error('plugin failed during bootstrap');",
-      grantedScopes: [],
-      theme: {},
+  test("forwards a guest failure only once and rejects subsequent connections", async ({
+    page,
+  }) => {
+    await mount(page);
+    await guest(page).evaluate(() => {
+      parent.postMessage({ type: "multica:plugin-surface-error" }, "*");
+      parent.postMessage({ type: "multica:plugin-surface-error" }, "*");
+      const channel = new MessageChannel();
+      parent.postMessage(
+        {
+          type: "multica:plugin-bridge-connect",
+          version: 2,
+          challenge: "fixture-one-use-proof",
+        },
+        "*",
+        [channel.port1],
+      );
     });
-
-    await page.setContent("<!doctype html><body></body>");
-    await page.evaluate((srcdoc) => {
-      const frame = document.createElement("iframe");
-      frame.id = "surface";
-      frame.sandbox.add("allow-scripts");
-      frame.srcdoc = srcdoc;
-      document.body.appendChild(frame);
-    }, documentWithError);
-
-    // The guest has already executed and failed before the host starts
-    // listening. A one-shot postMessage is lost in this ordering.
-    await page.waitForTimeout(300);
-    await page.evaluate(() => {
-      (window as unknown as { __surfaceErrors: number }).__surfaceErrors = 0;
-      window.addEventListener("message", (event) => {
-        if ((event.data as { type?: string } | null)?.type !== "multica:plugin-surface-error") return;
-        const frame = document.querySelector<HTMLIFrameElement>("#surface")!;
-        if (event.source !== frame.contentWindow) return;
-        (window as unknown as { __surfaceErrors: number }).__surfaceErrors++;
-        frame.contentWindow!.postMessage({ type: "multica:plugin-surface-error-ack" }, "*");
+    await expect
+      .poll(() => state(page))
+      .toEqual({
+        connected: 1,
+        opaque: true,
+        terminal: ["multica:plugin-surface-error"],
       });
-    });
+  });
 
-    await expect.poll(() => page.evaluate(() =>
-      (window as unknown as { __surfaceErrors: number }).__surfaceErrors,
-    )).toBe(1);
+  test("blocks navigation outside the dedicated content origin", async ({
+    page,
+  }) => {
+    await mount(page);
+    const wrapper = page
+      .frames()
+      .find((frame) => frame.parentFrame() === page.mainFrame())!;
+    await wrapper.evaluate(() => {
+      const violations: string[] = [];
+      Object.assign(window, { violations });
+      document.addEventListener("securitypolicyviolation", (event) =>
+        violations.push(event.effectiveDirective),
+      );
+    });
+    let hostileRequests = 0;
+    await page.route("https://hostile.example.test/**", (route) => {
+      hostileRequests++;
+      return route.fulfill({ body: "unexpected navigation" });
+    });
+    await guest(page).evaluate(() => {
+      location.href = "https://hostile.example.test/escape";
+    });
+    await expect
+      .poll(() =>
+        wrapper.evaluate(
+          () => (window as unknown as { violations: string[] }).violations,
+        ),
+      )
+      .toContain("frame-src");
+    // Chromium can deliver the blocked frame's load before its CSP report.
+    // Both paths must terminate the surface, with no request to the new origin.
+    await expect
+      .poll(async () => (await state(page)).terminal)
+      .toEqual([
+        expect.stringMatching(
+          /^multica:plugin-surface-(navigation-blocked|navigated)$/,
+        ),
+      ]);
+    expect(hostileRequests).toBe(0);
+  });
+
+  test("reports a second guest document load on the allowed origin", async ({
+    page,
+  }) => {
+    await mount(page);
+    await guest(page).evaluate(() => {
+      location.href = "/other-document";
+    });
+    await expect
+      .poll(async () => (await state(page)).terminal)
+      .toEqual(["multica:plugin-surface-navigated"]);
+    expect((await state(page)).connected).toBe(1);
   });
 });
