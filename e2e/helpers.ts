@@ -52,7 +52,7 @@ export async function loginAsDefault(page: Page): Promise<string> {
     localStorage.setItem("multica_token", t);
     localStorage.setItem("multica:chat:isOpen", "false");
   }, token);
-  await page.goto(`/${workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/${workspace.slug}/issues`);
   await waitForIssuesPage(page);
   return workspace.slug;
 }

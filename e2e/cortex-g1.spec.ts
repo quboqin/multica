@@ -349,7 +349,7 @@ test.describe("Cortex G1 P0", () => {
     // The first column is the record title: it can be renamed, nothing else.
     // Its menu opens from anywhere in the header cell, not only from the
     // short label at the left of a wide column.
-    const titleHeader = page.locator("thead th").first();
+    const titleHeader = page.locator('thead th[data-column-id="title"]');
     const titleBox = (await titleHeader.boundingBox())!;
     await titleHeader.click({
       position: { x: titleBox.width - 40, y: titleBox.height / 2 },
@@ -385,14 +385,12 @@ test.describe("Cortex G1 P0", () => {
     );
     await page.goto(`/${slug}/collections/${collection.id}`);
     await page.getByRole("radio", { name: "Board", exact: true }).click();
-    // A board has no column headers, so its empty state offers the field it
-    // is missing.
-    const main = page.locator("main main");
-    await main.getByRole("button", { name: "New field", exact: true }).click();
+    // A board can group by the name column before any catalog fields exist.
+    await page.getByRole("button", { name: /^Display/ }).click();
+    await page.getByRole("button", { name: "New field", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "New field", exact: true });
-    await expect(
-      panel.getByRole("combobox", { name: "Field type" }),
-    ).toContainText("Select");
+    await panel.getByRole("combobox", { name: "Field type" }).click();
+    await page.getByRole("option", { name: "Select", exact: true }).click();
     await panel.getByLabel("Name", { exact: true }).fill("Stage");
     await panel.getByLabel("Option 1", { exact: true }).fill("Todo");
     await panel.getByRole("button", { name: "Create field", exact: true }).click();
@@ -517,6 +515,8 @@ test.describe("Cortex G1 P0", () => {
       )
     ).body;
     const existing = await api.createIssue(`Build the embed block ${suffix}`);
+    await page.goto(`/${slug}/issues/${existing.id}`);
+    await expect(page.getByRole("button", { name: existing.title, exact: true })).toBeVisible();
     await page.goto(`/${slug}/collections/${collection.id}`);
 
     // A relation names what it links to when it is created.
@@ -591,7 +591,9 @@ test.describe("Cortex G1 P0", () => {
         .getByRole("link", { name: new RegExp(converted.identifier) })
         .click();
       await expect(page).toHaveURL(new RegExp(`/${slug}/issues/`));
-      const back = page.getByRole("link", { name: new RegExp(recordTitle) });
+      const back = page.getByRole("link", { name: new RegExp(recordTitle) }).and(
+        page.locator(`a[href="/${slug}/collections/${collection.id}?record=${record.id}"]`),
+      );
       await expect(back).toBeVisible();
       await back.click();
       await expect(page).toHaveURL(
@@ -690,11 +692,18 @@ test.describe("Cortex G1 P0", () => {
         response.request().method() === "PUT" &&
         response.url().endsWith(fieldPath),
     );
+    await expect(input).toHaveValue("Local draft");
     await input.press("Enter");
-    expect((await conflict).status()).toBe(409);
+    const conflicted = await conflict;
+    expect(conflicted.status()).toBe(409);
+    expect(conflicted.request().postDataJSON()).toMatchObject({
+      value: "Local draft", expected_value: "Before",
+    });
     await expect(
       page.getByText("Current value: Remote value", { exact: true }),
     ).toBeVisible();
+    await expect(page.getByText("Current value: Remote value", { exact: true })).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: "test-results/collection-live-conflict.png", fullPage: true, animations: "disabled" });
     const retry = page.waitForResponse(
       (response) =>
         response.request().method() === "PUT" &&
@@ -721,10 +730,9 @@ test.describe("Cortex G1 P0", () => {
       due_date: day,
     });
     await page.reload();
-    await page.getByRole("button", { name: "Board", exact: true }).click();
-    await page
-      .getByRole("menuitemradio", { name: "Calendar", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Display", exact: true }).click();
+    await page.getByRole("button", { name: "Calendar", exact: true }).click();
+    await page.keyboard.press("Escape");
     const pill = page.locator(`[data-row-id="${issue.id}"]`);
     await expect(
       page.getByRole("region", { name: day, exact: true }).locator(pill),
@@ -749,10 +757,9 @@ test.describe("Cortex G1 P0", () => {
     await expect(
       page.getByRole("region", { name: day, exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Calendar", exact: true }).click();
-    await page
-      .getByRole("menuitemradio", { name: "Gallery", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Display", exact: true }).click();
+    await page.getByRole("button", { name: "Gallery", exact: true }).click();
+    await page.keyboard.press("Escape");
     await page
       .getByRole("article")
       .getByRole("button", { name: issue.title, exact: true })
