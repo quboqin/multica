@@ -173,7 +173,11 @@ test("scrolling up a virtualized long thread keeps the reading position steady",
     expect.soft(fromInbox.filter((s) => Math.abs(s) > 2), `Inbox landing shifts: ${fromInbox}`).toEqual([]);
 
     // 2. Open the issue normally, go to the end of the discussion, read upward.
-    await page.goto(`/${slug}/issues/${mixed.issue.identifier}`);
+    await Promise.all([
+      page.waitForResponse((response) => response.ok()
+        && new URL(response.url()).pathname === `/api/issues/${mixed.issue.id}/timeline`),
+      page.goto(`/${slug}/issues/${mixed.issue.identifier}`),
+    ]);
     await expect(page.getByText("Long discussion root")).toBeVisible();
     const toEnd = () => page.evaluate(() => {
       const c = document.querySelector<HTMLElement>('[data-tab-scroll-root^="main:"]')!;
