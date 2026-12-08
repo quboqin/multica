@@ -1,7 +1,9 @@
 # Fixed-candidate Web build diagnostics
 
 Use the existing `ci.yml` manual entry with `target_sha` set to a full
-40-character commit from this repository. Leave it empty for normal full CI.
+40-character commit from this repository. The `diagnostic` input defaults to
+`web`; `go` selects the separate [Go diagnostic](GO-TEST-DIAGNOSTIC.md).
+Leave `target_sha` empty for normal full CI.
 PR, push and scheduled checkouts, path selection and required gates are unchanged.
 
 ```bash

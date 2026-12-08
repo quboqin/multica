@@ -10,12 +10,18 @@ on:
   workflow_dispatch:
     inputs:
       target_sha:
-        description: "Web build diagnostic only: same-repository full 40-character commit SHA; empty runs normal CI"
+        description: "Fixed-candidate diagnostic: same-repository full 40-character commit SHA; empty runs normal CI"
         required: false
         default: ""
         type: string
+      diagnostic:
+        description: "Diagnostic to run when target_sha is set"
+        required: false
+        default: web
+        type: choice
+        options: [web, go]
 
-run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && format('Web build diagnostic {0} (not CI gates)', inputs.target_sha) || format('CI {0}', github.ref_name) }}
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && format('{0} diagnostic {1} (not CI gates)', inputs.diagnostic || 'web', inputs.target_sha) || format('CI {0}', github.ref_name) }}
 
 # Only a PR's runs supersede each other. A push filters paths against the
 # commit just before it, so a cancelled main run's scope is never re-checked
@@ -28,7 +34,7 @@ concurrency:
 
 jobs:
   web-build-diagnostic:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic != 'go' }}
     name: Web build diagnostic (not CI gates)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -72,6 +78,54 @@ jobs:
         with:
           name: web-build-diagnostic-${{ inputs.target_sha }}-${{ github.run_id }}
           path: diagnostic-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+  go-test-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'go' }}
+    name: Go test diagnostic (not CI gates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_REF: ${{ github.workflow_ref }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_EVENT_SHA: ${{ github.sha }}
+    steps:
+      - name: Validate candidate
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo 'A full commit SHA is required'; exit 1; }
+      - name: Checkout diagnostic implementation
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Checkout candidate from this repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache: false
+      - name: Prepare isolated services and execute both complete commands
+        run: node diagnostic/scripts/go-test-diagnostic.mjs candidate go-diagnostic-report
+      - name: Preserve diagnostic evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-test-diagnostic-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: go-diagnostic-report/
           if-no-files-found: warn
           retention-days: 14
 
@@ -1074,9 +1128,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+
+      - name: Install script dependencies from the lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Test self-host env derivation
         run: bash scripts/selfhost-config.test.sh
@@ -1123,8 +1181,8 @@ jobs:
       - name: Test backend entrypoint signals
         run: bash scripts/entrypoint.test.sh
 
-      - name: Test release and deployment contracts
-        run: node --test scripts/check-release*.test.mjs scripts/verify-release-assets.test.mjs scripts/deploy-selfhost.test.mjs
+      - name: Test repository scripts
+        run: pnpm test:scripts
 
       - name: Test build output naming
         run: bash scripts/makefile-build.test.sh
