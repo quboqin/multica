@@ -2,6 +2,46 @@ import { test, expect } from "@playwright/test";
 import pg from "pg";
 import { TestApiClient } from "./fixtures";
 
+test.describe("touch notification actions", () => {
+  test.use({ hasTouch: true });
+  test("opens sidebar deletion without selecting the notification", async ({ page, context }, testInfo) => {
+    const api = new TestApiClient();
+    const run = `${Date.now()}-${process.pid}`;
+    const login = await api.login(`inbox-touch-${run}@localhost`, "Touch inbox test");
+    const workspace = await api.ensureWorkspace("Touch inbox", `inbox-touch-${run}`);
+    await api.markUserOnboarded();
+    const db = new pg.Client(process.env.DATABASE_URL);
+    await db.connect();
+    try {
+      await db.query(
+        `INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, type, title)
+         VALUES ($1, 'member', $2, 'system', 'Touch notification')`,
+        [workspace.id, login.user.id],
+      );
+      await context.addInitScript((token) => {
+        localStorage.setItem("multica_token", token!);
+        localStorage.setItem("multica:chat:isOpen", "false");
+      }, api.getToken());
+      await page.setViewportSize({ width: 1280, height: 850 });
+      await page.goto(`/${workspace.slug}/inbox`);
+      expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+      const row = page.locator("[data-inbox-row]").filter({ hasText: "Touch notification" });
+      await row.getByRole("button", { name: "Notification actions" }).tap();
+      expect(new URL(page.url()).searchParams.has("issue")).toBe(false);
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).tap();
+      const dialog = page.getByRole("alertdialog", { name: "Delete notification?" });
+      await expect(dialog).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("inbox-touch-delete.png") });
+      await dialog.getByRole("button", { name: "Cancel" }).tap();
+      await expect(dialog).not.toBeVisible();
+      await expect(row).toBeVisible();
+    } finally {
+      await db.end();
+      await api.deleteWorkspace();
+    }
+  });
+});
+
 test("delete a failed inbox entry with confirmation, retry, and cross-session refresh", async ({ page, context }, testInfo) => {
   test.setTimeout(120000);
   const consoleErrors: string[] = [];
@@ -28,11 +68,11 @@ test("delete a failed inbox entry with confirmation, retry, and cross-session re
     }, api.getToken());
     await page.setViewportSize({ width: 1280, height: 850 });
     await page.goto(`/${workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
-    const row = page.locator('[data-mc="inbox-item"]').filter({ hasText: "Failed test run" });
+    const row = page.locator('[data-inbox-row]').filter({ hasText: "Failed test run" });
     await expect(row).toBeVisible({ timeout: 60000 });
     const other = await context.newPage();
     await other.goto(`/${workspace.slug}/inbox`);
-    const otherRow = other.locator('[data-mc="inbox-item"]').filter({ hasText: "Failed test run" });
+    const otherRow = other.locator('[data-inbox-row]').filter({ hasText: "Failed test run" });
     await expect(otherRow).toBeVisible();
 
     await row.click();
@@ -66,7 +106,7 @@ test("delete a failed inbox entry with confirmation, retry, and cross-session re
     await expect(dialog).not.toBeVisible();
     await expect(row).toHaveCount(0);
     await expect(otherRow).toHaveCount(0);
-    await expect(page.locator('[data-mc="inbox-item"]').filter({ hasText: "Keep this notification" })).toBeVisible();
+    await expect(page.locator('[data-inbox-row]').filter({ hasText: "Keep this notification" })).toBeVisible();
     expect((await db.query("SELECT id FROM inbox_item WHERE id = $1", [id])).rowCount).toBe(0);
     await page.screenshot({ path: testInfo.outputPath("inbox-delete-after.png") });
     await page.reload();
@@ -106,7 +146,7 @@ test("deleting active issue notifications restores archived history with explici
     }, api.getToken());
     await page.setViewportSize({ width: 1280, height: 850 });
     await page.goto(`/${workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
-    const row = page.locator('[data-mc="inbox-item"]').filter({ hasText: "Issue with archived history" });
+    const row = page.locator('[data-inbox-row], [data-mc="inbox-item"]').filter({ hasText: "Issue with archived history" });
     await expect(row).toBeVisible({ timeout: 60000 });
     await row.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
@@ -121,8 +161,8 @@ test("deleting active issue notifications restores archived history with explici
     expect((await db.query("SELECT id FROM inbox_item WHERE id = $1", [active.rows[0].id])).rowCount).toBe(0);
     expect((await db.query("SELECT id FROM inbox_item WHERE id = $1", [history.rows[0].id])).rowCount).toBe(1);
 
-    await page.getByRole("button", { name: "Inbox", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Archived", exact: true }).click();
+    await page.getByRole("button", { name: "Inbox actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "View archived", exact: true }).click();
     await expect(row).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("inbox-delete-retained-archive.png") });
     await row.click({ button: "right" });
