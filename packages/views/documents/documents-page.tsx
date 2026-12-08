@@ -239,8 +239,8 @@ function DocumentView({ documentId }: { documentId: string }) {
         if (find) { event.preventDefault(); find.focus(); find.select(); }
       }
     }}>
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+      <main className="@container/document-pane flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           <DocumentBreadcrumb trail={trail} />
           {issue && (
             <span

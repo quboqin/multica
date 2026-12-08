@@ -15,7 +15,7 @@ export function DocumentBreadcrumb({ trail }: { trail: readonly Issue[] }) {
   const current = trail.at(-1);
   const title = (doc: Issue) => doc.title || t(($) => $.cortex_docs.untitled);
   return (
-    <nav aria-label={t(($) => $.cortex_docs.breadcrumb)} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-label text-muted-foreground">
+    <nav aria-label={t(($) => $.cortex_docs.breadcrumb)} className="flex min-w-0 flex-1 basis-full items-center @[40rem]/document-pane:basis-0 gap-1.5 overflow-hidden text-label text-muted-foreground">
       <AppLink href={paths.documents()} className="min-w-0 max-w-24 truncate hover:text-foreground" title={t(($) => $.cortex_docs.documents)}>
         {t(($) => $.cortex_docs.documents)}
       </AppLink>

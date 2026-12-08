@@ -90,20 +90,22 @@ test.describe("Cortex G1 P0", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await versions.getByRole("button", { name: /^v1 ·/ }).click();
     await expect(history.getByText("Original paragraph", { exact: true })).toBeVisible();
-    await versions.getByRole("switch", { name: "Compare with current" }).click();
+    await versions.getByRole("switch", { name: "Compare saved versions" }).click();
     await expect(history.getByText("Saved in the browser", { exact: true })).toBeVisible();
-    await expect(history.getByText("Current saved version", { exact: true })).toBeVisible();
+    await versions.getByLabel("Left version", { exact: true }).selectOption("1");
+    await versions.getByLabel("Right version", { exact: true }).selectOption("2");
+    await expect(history.getByRole("region", { name: "Version comparison" })).toBeVisible();
     await page.screenshot({ path: "test-results/document-history-inline.png", fullPage: true });
     await page.setViewportSize({ width: 1024, height: 900 });
-    await expect(versions.getByRole("switch", { name: "Compare with current" })).toBeVisible();
+    await expect(versions.getByRole("switch", { name: "Compare saved versions" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: "test-results/document-history-narrow.png", fullPage: true });
     await page.setViewportSize({ width: 1600, height: 1000 });
     await versions.getByRole("button", { name: /^v2 ·/ }).click();
     await expect(history.getByText("Original paragraph", { exact: true })).toHaveCount(0);
     await versions.getByRole("button", { name: /^v1 ·/ }).click();
-    await versions.getByRole("switch", { name: "Compare with current" }).click();
-    await expect(history.getByText("Current saved version", { exact: true })).toHaveCount(0);
+    await versions.getByRole("switch", { name: "Compare saved versions" }).click();
+    await expect(history.getByRole("region", { name: "Version comparison" })).toHaveCount(0);
     await history.getByRole("button", { name: "Restore this version" }).click();
     await history.getByRole("button", { name: "Confirm restore" }).click();
     await expect(versions.getByRole("button", { name: /^v3 ·/ })).toBeVisible();
@@ -114,6 +116,7 @@ test.describe("Cortex G1 P0", () => {
       description: "unversioned overwrite",
     });
     expect(legacy.status).toBe(409);
+    expect(legacy.body.code).toBe("document_version_required");
     await page.route(`**/api/documents/${doc.id}/content/commit`, async (route) => {
       if (route.request().method() === "POST") {
         await route.fulfill({
@@ -171,7 +174,7 @@ test.describe("Cortex G1 P0", () => {
     // The embed header names the saved view; the live table underneath
     // renders the collection through the shared data view.
     const embed = page.locator('[data-type="saved-view"]');
-    await expect(embed).toContainText("Embedded table", { timeout: 30000 });
+    await expect(embed).toContainText("Embedded table");
     await expect(embed.locator("[data-source-identity]").first()).toBeVisible({
       timeout: 30000,
     });
@@ -423,7 +426,10 @@ test.describe("Cortex G1 P0", () => {
     });
     const collection = await api.createCollection(`G1 delete ${suffix}`);
 
-    await page.goto(`/${slug}/documents/${parent.id}`);
+    await page.goto(`/${slug}/documents`);
+    await page.getByRole("complementary", { name: "Documents", exact: true })
+      .getByRole("link", { name: parent.title, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/documents/${parent.id}$`));
     const library = page.getByRole("complementary", {
       name: "Documents",
       exact: true,
@@ -460,7 +466,10 @@ test.describe("Cortex G1 P0", () => {
       (await api.cortexRequest(`/api/issues/${child.id}`)).body.parent_issue_id,
     ).toBeNull();
 
-    await page.goto(`/${slug}/collections/${collection.id}`);
+    await page.goto(`/${slug}/collections`);
+    await page.getByRole("complementary", { name: "Tables", exact: true })
+      .getByRole("link", { name: new RegExp(collection.name) }).click();
+    await expect(page).toHaveURL(new RegExp(`/collections/${collection.id}$`));
     const tables = page.getByRole("complementary", {
       name: "Tables",
       exact: true,
@@ -768,8 +777,18 @@ test.describe("Cortex G1 P0", () => {
     });
     await page.goto(`/${slug}/documents/${leaf.id}`);
     const path = page.getByRole("navigation", { name: "Document path" });
-    await expect(path).toContainText(a.title);
-    await expect(path).toContainText(child.title);
+    const expectParents = async (titles: string[]) => {
+      await path.getByRole("button", { name: "Show parent documents" }).click();
+      const menu = page.getByRole("menu");
+      await expect(menu.getByRole("menuitem")).toHaveText(titles);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+    };
+    await expectParents([a.title, child.title]);
+    await path.getByRole("button", { name: "Show parent documents" }).click();
+    await page.screenshot({ path: "test-results/document-parent-menu.png", fullPage: true });
+    await page.keyboard.press("Escape");
     const library = page.getByRole("complementary", {
       name: "Documents",
       exact: true,
@@ -789,10 +808,9 @@ test.describe("Cortex G1 P0", () => {
     );
     await from.dragTo(to);
     expect((await moved).status()).toBe(200);
-    await expect(path).toContainText(b.title);
-    await expect(path).not.toContainText(a.title);
+    await expectParents([b.title, child.title]);
     await page.reload();
-    await expect(path).toContainText(b.title);
+    await expectParents([b.title, child.title]);
     // Row actions take no room until their row is hovered.
     const leafRow = library.locator('[draggable="true"]').filter({
       has: page.getByRole("link", { name: leaf.title, exact: true }),
