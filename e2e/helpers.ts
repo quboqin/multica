@@ -23,8 +23,8 @@ export async function waitForPageText(page: Page, text: string, timeout = 30000)
 }
 
 export async function reloadAppPage(page: Page) {
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await waitForPageText(page, "Issues");
+  await page.reload();
+  await waitForIssuesPage(page);
 }
 
 /**
