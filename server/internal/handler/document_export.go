@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -274,6 +273,7 @@ func (h *Handler) ExportDocument(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	logger := documentRequestLogger(r, snapshot.workspaceID, snapshot.issueID).With("version", version, "format", "pdf")
 	if len(snapshot.MissingResources) > 0 {
 		writeJSON(w, 422, map[string]any{"code": "document_resource_unavailable", "error": "document has missing resources", "missing_resources": snapshot.MissingResources})
 		return
@@ -305,15 +305,24 @@ func (h *Handler) ExportDocument(w http.ResponseWriter, r *http.Request) {
 	case officePreviewSlots <- struct{}{}:
 		defer func() { <-officePreviewSlots }()
 	default:
+		logger.WarnContext(r.Context(), "document export conversion rejected", "error_category", "busy")
 		w.Header().Set("Retry-After", "5")
 		writeError(w, 503, "PDF converter is busy")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 65*time.Second)
 	defer cancel()
+	conversionStarted := time.Now()
 	pdf, err := convertOfficePreview(ctx, h.cfg.OfficePreviewURL, ".docx", docx)
+	conversionDuration := time.Since(conversionStarted)
 	if err != nil {
-		slog.Warn("document export conversion failed", "document_id", chi.URLParam(r, "id"), "version", version, "duration", time.Since(started))
+		category := "conversion_failed"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			category = "timeout"
+		} else if errors.Is(ctx.Err(), context.Canceled) {
+			category = "canceled"
+		}
+		logger.WarnContext(r.Context(), "document export conversion failed", "error_category", category, "duration", time.Since(started), "conversion_duration", conversionDuration)
 		writeError(w, 502, "PDF conversion failed")
 		return
 	}
@@ -332,7 +341,7 @@ func (h *Handler) ExportDocument(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", fmt.Sprint(len(pdf)))
 	_, _ = w.Write(pdf)
-	slog.Info("document exported", "document_id", chi.URLParam(r, "id"), "version", version, "format", "pdf", "duration", time.Since(started))
+	logger.InfoContext(r.Context(), "document exported", "duration", time.Since(started), "conversion_duration", conversionDuration)
 }
 
 func validDocumentDOCX(data []byte) bool {

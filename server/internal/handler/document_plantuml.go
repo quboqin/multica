@@ -8,7 +8,6 @@ import (
 	"errors"
 	"image/png"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -33,6 +32,7 @@ func (h *Handler) RenderDocumentPlantUML(w http.ResponseWriter, r *http.Request)
 		writeError(w, 400, "not a document")
 		return
 	}
+	logger := documentRequestLogger(r, doc.WorkspaceID, doc.ID).With("diagram_kind", "plantuml")
 	var input struct {
 		Source string `json:"source"`
 	}
@@ -56,32 +56,40 @@ func (h *Handler) RenderDocumentPlantUML(w http.ResponseWriter, r *http.Request)
 	case plantUMLSlots <- struct{}{}:
 		defer func() { <-plantUMLSlots }()
 	default:
+		logger.WarnContext(r.Context(), "document diagram render rejected", "error_category", "busy")
 		w.Header().Set("Retry-After", "2")
 		writeError(w, 503, "PlantUML is busy; try again")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	started := time.Now()
 	image, err := renderPlantUML(ctx, h.cfg.PlantUMLURL, input.Source)
 	if err != nil {
 		if errors.Is(r.Context().Err(), context.Canceled) {
+			logger.InfoContext(r.Context(), "document diagram render canceled", "error_category", "canceled", "duration", time.Since(started))
 			return
 		}
 		status := http.StatusBadGateway
+		category := "conversion_failed"
 		if errors.Is(err, errPlantUMLSource) {
 			status = http.StatusUnprocessableEntity
+			category = "invalid_source"
 		}
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			status = http.StatusGatewayTimeout
+			category = "timeout"
 		}
 		if errors.Is(err, errPlantUMLBusy) {
 			status = http.StatusServiceUnavailable
+			category = "busy"
 			w.Header().Set("Retry-After", "2")
 		}
-		slog.WarnContext(r.Context(), "document diagram render failed", "document_id", uuidToString(doc.ID), "workspace_id", uuidToString(doc.WorkspaceID), "status", status)
+		logger.WarnContext(r.Context(), "document diagram render failed", "status", status, "error_category", category, "duration", time.Since(started))
 		writeError(w, status, "PlantUML preview failed; source is unchanged")
 		return
 	}
+	logger.InfoContext(r.Context(), "document diagram rendered", "duration", time.Since(started))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, struct {
 		SourceHash string `json:"source_hash"`

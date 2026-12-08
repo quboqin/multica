@@ -3,9 +3,9 @@ package handler
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -64,6 +64,7 @@ type documentCommitInput struct {
 }
 
 func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	doc, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
@@ -72,6 +73,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 400, "not a document")
 		return
 	}
+	logger := documentRequestLogger(r, doc.WorkspaceID, doc.ID)
 	var input documentCommitInput
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, documentcontent.MaxSourceBytes*6+4096)).Decode(&input); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -86,6 +88,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	logger = logger.With("base_version", input.BaseVersion)
 	if input.BaseVersion < 1 || input.ExpectedDocumentRevision < 1 {
 		writeError(w, 400, "a saved base version and document revision are required")
 		return
@@ -99,6 +102,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if documentcontent.Format(input.Body) != input.DocumentFormat {
+		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
 		writeErrorCode(w, 422, "invalid_document_source", "document format does not match the source")
 		return
 	}
@@ -110,6 +114,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		err = documentcontent.ValidateDiagrams(source)
 	}
 	if err != nil {
+		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
 	}
@@ -159,6 +164,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if permission != "owner" && permission != "edit" {
+		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "permission_denied")
 		writeError(w, 403, "document is read-only")
 		return
 	}
@@ -167,6 +173,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	})
 	if err == nil {
 		if receipt.Operation != "commit" || receipt.RequestSha256 != requestHash {
+			logger.InfoContext(r.Context(), "document commit conflict", "conflict_kind", "mutation_reused")
 			writeErrorCode(w, 409, "idempotency_mismatch", "mutation_id already identifies a different operation")
 			return
 		}
@@ -175,6 +182,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 			writeError(w, 500, "saved commit result is unavailable")
 			return
 		}
+		logger.InfoContext(r.Context(), "document commit replayed", "result_version", receipt.ResultVersion, "duration", time.Since(started))
 		writeJSON(w, 200, contentResponse(snapshot.Title, snapshot.Body, receipt.ResultDocumentRevision, snapshot.Version, receipt.ResultMerged))
 		return
 	}
@@ -193,7 +201,9 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	base, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: input.BaseVersion})
+	logger = logger.With("current_version", current.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
+		logger.InfoContext(r.Context(), "document commit conflict", "conflict_kind", "base_unavailable")
 		writeErrorCode(w, 409, "document_conflict", "the saved base version is unavailable")
 		return
 	}
@@ -204,16 +214,18 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	// Explicit replacement is bound to the version the user confirmed. Even
 	// disjoint edits or title-only versions must return to confirmation.
 	if input.RequireCurrentVersion && (current.Version != input.BaseVersion || doc.DocumentRevision != input.ExpectedDocumentRevision) {
+		logger.InfoContext(r.Context(), "document commit conflict", "conflict_kind", "confirmation_changed")
 		writeJSON(w, 409, map[string]any{"error": "document changed after confirmation", "code": "document_conflict", "base_version": base.Version, "current_version": current.Version, "document_revision": doc.DocumentRevision})
 		return
 	}
 	body, conflicts, err := documentcontent.Merge(base.Body, input.Body, current.Body)
 	if err != nil {
+		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
 	}
 	if len(conflicts) > 0 {
-		slog.Info("document commit conflict", "document_id", uuidToString(doc.ID), "base_version", base.Version, "current_version", current.Version, "conflicts", len(conflicts))
+		logger.InfoContext(r.Context(), "document commit conflict", "conflict_kind", "overlap", "conflicts", len(conflicts))
 		writeJSON(w, 409, map[string]any{"error": "document content conflicts", "code": "document_conflict", "base_version": base.Version, "current_version": current.Version, "document_revision": doc.DocumentRevision, "source_hash": documentcontent.Hash(current.Body), "conflicts": conflicts})
 		return
 	}
@@ -226,16 +238,19 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		err = documentcontent.ValidateDiagrams(mergedSource)
 	}
 	if err != nil {
+		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
 	}
 	if err := documentcontent.ValidateReplacement(current.Body, body); err != nil {
+		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
 	}
 	changed := body != current.Body
 	resourceIDs, err = documentcontent.DocumentResourceIDs(body)
 	if err != nil {
+		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
 		writeErrorCode(w, 422, "invalid_document_source", err.Error())
 		return
 	}
@@ -299,6 +314,6 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	if changed || attachmentsChanged {
 		h.publish(protocol.EventIssueUpdated, uuidToString(doc.WorkspaceID), actorType, actorID, map[string]any{"issue": issueToResponse(doc, h.getIssuePrefix(r.Context(), doc.WorkspaceID))})
 	}
-	slog.Info("document content committed", "document_id", uuidToString(doc.ID), "base_version", base.Version, "result_version", current.Version, "merged", merged)
+	logger.InfoContext(r.Context(), "document content committed", "result_version", current.Version, "merged", merged, "duration", time.Since(started))
 	writeJSON(w, 200, contentResponse(current.Title, current.Body, doc.DocumentRevision, current.Version, merged))
 }
