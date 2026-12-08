@@ -38,8 +38,21 @@ for (const target of ["text", "image", "mermaid", "plantuml"] as const) {
         await expect(preview).toBeVisible();
         await preview.click();
       } else {
-        await expect(source.locator("iframe")).toBeVisible();
-        await source.locator("pre code").click();
+        const preview = source.locator("iframe");
+        await expect(preview).toBeVisible();
+        await preview.scrollIntoViewIfNeeded();
+        const bounds = await preview.boundingBox();
+        expect(bounds).not.toBeNull();
+        // The sandbox is pointer-transparent; the host owns tap and drag.
+        const point = { x: bounds!.x + bounds!.width * 0.25, y: bounds!.y + bounds!.height * 0.85 };
+        expect(await page.evaluate(({ x, y }) => {
+          const hit = document.elementFromPoint(x, y);
+          return !!hit?.closest(".mermaid-diagram-scroll") && !hit.closest("button");
+        }, point)).toBe(true);
+        await page.mouse.click(point.x, point.y);
+        await expect(page.getByRole("application")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("application")).toHaveCount(0);
       }
     }
     const kind = target === "text" || target === "image" ? target : "diagram";
