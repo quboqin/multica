@@ -38,6 +38,18 @@ func CaptureDocumentResources(ctx context.Context, q *db.Queries, store storage.
 // Missing resources are tolerated only during historical backfill. They never
 // receive invented checksums or substitute bytes from another attachment.
 func CaptureDocumentVersionResources(ctx context.Context, q *db.Queries, store storage.Storage, version db.DocumentVersion, allowMissing bool) ([]string, error) {
+	return captureDocumentVersionResources(ctx, q, store, version, allowMissing, nil)
+}
+
+type resourceValidation struct {
+	attachmentID string
+	storageKey   string
+	contentType  string
+	contentHash  string
+	sizeBytes    int64
+}
+
+func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store storage.Storage, version db.DocumentVersion, allowMissing bool, validated map[resourceValidation]bool) ([]string, error) {
 	ids, err := documentcontent.DocumentResourceIDs(version.Body)
 	if err != nil {
 		return nil, err
@@ -98,42 +110,50 @@ func CaptureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: %w", ErrPersistence, err)
 		}
-		if hash == "" || sceneIDs[id] || allowMissing {
-			reader, err := store.GetReader(ctx, key)
-			if err != nil {
-				if allowMissing {
-					missing = append(missing, id)
-					continue
+		validation := resourceValidation{id, key, att.ContentType, hash, att.SizeBytes}
+		imageValidated, alreadyValidated := validated[validation]
+		if !alreadyValidated || (sceneIDs[id] && !imageValidated) {
+			if hash == "" || sceneIDs[id] || allowMissing {
+				reader, err := store.GetReader(ctx, key)
+				if err != nil {
+					if allowMissing {
+						missing = append(missing, id)
+						continue
+					}
+					return nil, fmt.Errorf("document resource bytes unavailable: %w", err)
 				}
-				return nil, fmt.Errorf("document resource bytes unavailable: %w", err)
+				digest := sha256.New()
+				limited := &io.LimitedReader{R: reader, N: att.SizeBytes + 1}
+				if sceneIDs[id] && !documentImageBytesMatch(io.TeeReader(limited, digest), att.ContentType) {
+					reader.Close()
+					return nil, errors.New("whiteboard image bytes do not match MIME type")
+				}
+				_, readErr := io.Copy(digest, limited)
+				n := att.SizeBytes + 1 - limited.N
+				closeErr := reader.Close()
+				if err := errors.Join(readErr, closeErr); err != nil {
+					return nil, err
+				}
+				if n != att.SizeBytes {
+					return nil, errors.New("document resource size does not match stored bytes")
+				}
+				actualHash := hex.EncodeToString(digest.Sum(nil))
+				if hash != "" && hash != actualHash {
+					return nil, errors.New("immutable document resource bytes changed")
+				}
+				hash = actualHash
+			} else {
+				reader, err := store.GetReader(ctx, key)
+				if err != nil {
+					return nil, fmt.Errorf("document resource bytes unavailable: %w", err)
+				}
+				if err := reader.Close(); err != nil {
+					return nil, err
+				}
 			}
-			digest := sha256.New()
-			limited := &io.LimitedReader{R: reader, N: att.SizeBytes + 1}
-			if sceneIDs[id] && !documentImageBytesMatch(io.TeeReader(limited, digest), att.ContentType) {
-				reader.Close()
-				return nil, errors.New("whiteboard image bytes do not match MIME type")
-			}
-			_, readErr := io.Copy(digest, limited)
-			n := att.SizeBytes + 1 - limited.N
-			closeErr := reader.Close()
-			if err := errors.Join(readErr, closeErr); err != nil {
-				return nil, err
-			}
-			if n != att.SizeBytes {
-				return nil, errors.New("document resource size does not match stored bytes")
-			}
-			actualHash := hex.EncodeToString(digest.Sum(nil))
-			if hash != "" && hash != actualHash {
-				return nil, errors.New("immutable document resource bytes changed")
-			}
-			hash = actualHash
-		} else {
-			reader, err := store.GetReader(ctx, key)
-			if err != nil {
-				return nil, fmt.Errorf("document resource bytes unavailable: %w", err)
-			}
-			if err := reader.Close(); err != nil {
-				return nil, err
+			if validated != nil {
+				validation.contentHash = hash
+				validated[validation] = imageValidated || sceneIDs[id]
 			}
 		}
 		if err := q.CreateDocumentVersionResource(ctx, db.CreateDocumentVersionResourceParams{
@@ -174,8 +194,11 @@ func BackfillBeforeAttachmentDeletion(ctx context.Context, q *db.Queries, store 
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	// Attachment objects are immutable. Reuse successful byte validation only
+	// within this deletion transaction; scene validation can strengthen it later.
+	validated := map[resourceValidation]bool{}
 	for _, key := range keys {
-		if _, err := CaptureDocumentVersionResources(ctx, q, store, versions[key], true); err != nil {
+		if _, err := captureDocumentVersionResources(ctx, q, store, versions[key], true, validated); err != nil {
 			return err
 		}
 	}

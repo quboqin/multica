@@ -3,6 +3,9 @@ package handler
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,6 +13,115 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
+
+func TestDocumentResourceBackfillReadsSharedBytesOnce(t *testing.T) {
+	store := documentResourceStorage(t)
+	owner := createTestIssue(t, "Legacy resource owner", "todo", "none")
+	id := documentResourceUpload(t, store, owner, strings.Repeat("x", 1024*1024))
+	doc := createTestDocument(t, "")
+	current := readContent(t, doc.ID)
+	for index := range 12 {
+		body := fmt.Sprintf("Revision %d [file](/api/attachments/%s/download)", index, id)
+		current = commitContent(t, doc.ID, contentInput(current, body), 200)
+	}
+	dbfx.Exec(t, "DELETE FROM document_version_resource WHERE issue_id=$1", doc.ID)
+	counting := &documentExportCountingStorage{Storage: store, reads: map[string]int{}}
+	testHandler.Storage, testHandler.IssueService.DocumentStorage = counting, counting
+	started := time.Now()
+	testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+owner, nil), "id", owner)).Want(204)
+	t.Logf("12 legacy versions / 1 MiB immutable resource backfilled in %s", time.Since(started))
+	if got := counting.reads["document-resource/"+id]; got != 1 {
+		t.Fatalf("backfill opened the same immutable resource %d times; want one validation per deletion transaction", got)
+	}
+	var count int
+	dbfx.QueryRow(t, "SELECT count(*) FROM document_version_resource WHERE issue_id=$1 AND attachment_id=$2", doc.ID, id).Scan(&count)
+	if count != 12 {
+		t.Fatalf("indexed %d versions, want all 12", count)
+	}
+	exportSnapshot(t, testUserID, doc.ID, current.Version, current.SourceHash, 200)
+}
+
+func TestDocumentResourceConcurrentReferenceDeletion(t *testing.T) {
+	for _, deleted := range []int{2, 3} {
+		t.Run(fmt.Sprintf("delete-%d", deleted), func(t *testing.T) {
+			store := documentResourceStorage(t)
+			owner := createTestIssue(t, "Shared resource owner", "todo", "none")
+			id := documentResourceUpload(t, store, owner, "shared immutable bytes")
+			documents := []string{}
+			for range 3 {
+				doc := createTestDocument(t, "")
+				commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), "[file](/api/attachments/"+id+"/download)"), 200)
+				documents = append(documents, doc.ID)
+			}
+			testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+owner, nil), "id", owner)).Want(204)
+			start := make(chan struct{})
+			responses := make([]*httptest.ResponseRecorder, deleted)
+			for index := range responses {
+				responses[index] = httptest.NewRecorder()
+			}
+			var group sync.WaitGroup
+			for index := range deleted {
+				request := withURLParam(newRequest("DELETE", "/api/issues/"+documents[index], nil), "id", documents[index])
+				group.Add(1)
+				go func() {
+					defer group.Done()
+					<-start
+					testHandler.DeleteIssue(responses[index], request)
+				}()
+			}
+			close(start)
+			group.Wait()
+			for _, response := range responses {
+				if response.Code != 204 {
+					t.Fatalf("concurrent delete: status %d: %s", response.Code, response.Body.String())
+				}
+			}
+			if deleted == len(documents) {
+				if reader, err := store.GetReader(t.Context(), "document-resource/"+id); err == nil {
+					reader.Close()
+					t.Fatal("concurrent final reference deletion leaked bytes")
+				}
+				return
+			}
+			reader, err := store.GetReader(t.Context(), "document-resource/"+id)
+			if err != nil {
+				t.Fatal("remaining document lost bytes", err)
+			}
+			reader.Close()
+			current := readContent(t, documents[2])
+			exportSnapshot(t, testUserID, documents[2], current.Version, current.SourceHash, 200)
+			testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+documents[2], nil), "id", documents[2])).Want(204)
+			if reader, err := store.GetReader(t.Context(), "document-resource/"+id); err == nil {
+				reader.Close()
+				t.Fatal("last document deletion leaked shared bytes")
+			}
+		})
+	}
+}
+
+func TestDocumentResourceBackfillCacheStillValidatesLaterScene(t *testing.T) {
+	store := documentResourceStorage(t)
+	owner := createTestIssue(t, "Legacy scene owner", "todo", "none")
+	bytes := documentResourcePNG(t)
+	id := documentResourceUpload(t, store, owner, bytes)
+	doc := createTestDocument(t, "")
+	current := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), "[file](/api/attachments/"+id+"/download)"), 200)
+	scene := uuidToString(dbid.NewV7())
+	body := documentcontent.Header + "\n\n<!-- multica:block " + scene + " -->\n" + documentcontent.Fence("multica-diagram",
+		`{"schemaVersion":1,"id":"`+scene+`","kind":"excalidraw","elements":[{"id":"image","type":"image","x":0,"y":0,"width":100,"height":100,"fileId":"file"}],"appState":{},"files":{"file":{"attachmentId":"`+id+`"}}}`)
+	commitContent(t, doc.ID, contentInput(current, body), 200)
+	dbfx.Exec(t, "DELETE FROM document_version_resource WHERE issue_id=$1", doc.ID)
+	if _, err := store.Upload(t.Context(), "document-resource/"+id, []byte(strings.Repeat("x", len(bytes))), "image/png", "sample.png"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+owner, nil), "id", owner)).Want(500)
+	var references, owners int
+	dbfx.QueryRow(t, "SELECT count(*) FROM document_version_resource WHERE issue_id=$1", doc.ID).Scan(&references)
+	dbfx.QueryRow(t, "SELECT count(*) FROM issue WHERE id=$1", owner).Scan(&owners)
+	if references != 0 || owners != 1 {
+		t.Fatalf("invalid later scene did not roll back deletion: references=%d owners=%d", references, owners)
+	}
+}
 
 func TestDocumentResourceLegacySourceContextDeletion(t *testing.T) {
 	store := documentResourceStorage(t)
