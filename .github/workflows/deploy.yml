@@ -65,6 +65,6 @@ jobs:
           remote_dir=$(ssh "${opts[@]}" "$target" 'mktemp -d /tmp/multica-release.XXXXXXXX')
           [[ "$remote_dir" =~ ^/tmp/multica-release\.[a-zA-Z0-9]+$ ]]
           trap 'ssh "${opts[@]}" "$target" "rm -rf -- $remote_dir" || true; rm -f "$RUNNER_TEMP/deploy-ssh/key" "$RUNNER_TEMP/deploy-ssh/integrations.json"' EXIT
-          scp "${opts[@]}" scripts/deploy-selfhost.sh scripts/check-collection-db-compat.sql scripts/deploy-selfhost-env.py docker-compose.selfhost.yml "$RUNNER_TEMP/deploy-ssh/integrations.json" "$target:$remote_dir/"
+          scp "${opts[@]}" scripts/deploy-selfhost.sh scripts/check-collection-db-compat.sql scripts/deploy-selfhost-env.py docker/PlantUMLRenderer.java docker-compose.selfhost.yml "$RUNNER_TEMP/deploy-ssh/integrations.json" "$target:$remote_dir/"
           printf -v command 'bash %q %q %q %q %q' "$remote_dir/deploy-selfhost.sh" "$RELEASE_TAG" "$(git rev-parse HEAD)" "$DEPLOY_PATH" "$remote_dir/integrations.json"
           ssh "${opts[@]}" "$target" "$command"

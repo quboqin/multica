@@ -20,6 +20,9 @@ source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 compose_source="$source_dir/docker-compose.selfhost.yml"
 [[ -f "$compose_source" ]] || compose_source="$source_dir/../docker-compose.selfhost.yml"
 [[ -f "$compose_source" ]] || exit 1
+renderer_source="$source_dir/PlantUMLRenderer.java"
+[[ -f "$renderer_source" ]] || renderer_source="$source_dir/../docker/PlantUMLRenderer.java"
+[[ -f "$renderer_source" ]] || exit 1
 compatibility_sql="$source_dir/check-collection-db-compat.sql"
 [[ -f "$compatibility_sql" ]] || exit 1
 mkdir "$deploy_dir/.deploy-lock" || {
@@ -33,6 +36,8 @@ release_dir="$deploy_dir/.releases/$tag-$commit"
 mkdir -p "$release_dir" "$deploy_dir/backups"
 backup_dir="$(mktemp -d "$deploy_dir/backups/$(date -u +%Y%m%dT%H%M%SZ)-$tag.XXXXXXXX")"
 cp "$compose_source" "$release_dir/compose.yml"
+cp "$renderer_source" "$release_dir/PlantUMLRenderer.java"
+chmod 644 "$release_dir/PlantUMLRenderer.java"
 cp "$compatibility_sql" "$release_dir/check-collection-db-compat.sql"
 cp "$deploy_dir/.env" "$backup_dir/env"
 if [[ -f "$deploy_dir/.current-release" ]]; then
@@ -51,6 +56,7 @@ fi
 export MULTICA_BACKEND_IMAGE=ghcr.io/quboqin/multica-backend
 export MULTICA_WEB_IMAGE=ghcr.io/quboqin/multica-web
 export MULTICA_IMAGE_TAG="$tag"
+export MULTICA_PLANTUML_SOURCE="$release_dir/PlantUMLRenderer.java"
 dc() {
   docker compose --project-directory "$deploy_dir" --env-file "$env_file" -f "$release_dir/compose.yml" "$@"
 }
@@ -107,12 +113,13 @@ fi
 printf '%s\n' "$compatibility" > "$backup_dir/collection-compatibility.after.json"
 # Persist the successful image selection so an operator's later Compose command
 # cannot silently return to latest or an upstream image. Preserve secret bytes.
-awk -v tag="$tag" '
-  !/^(MULTICA_BACKEND_IMAGE|MULTICA_WEB_IMAGE|MULTICA_IMAGE_TAG)=/ { print }
+awk -v tag="$tag" -v renderer="$MULTICA_PLANTUML_SOURCE" '
+  !/^(MULTICA_BACKEND_IMAGE|MULTICA_WEB_IMAGE|MULTICA_IMAGE_TAG|MULTICA_PLANTUML_SOURCE)=/ { print }
   END {
     print "MULTICA_BACKEND_IMAGE=ghcr.io/quboqin/multica-backend"
     print "MULTICA_WEB_IMAGE=ghcr.io/quboqin/multica-web"
     print "MULTICA_IMAGE_TAG=" tag
+    print "MULTICA_PLANTUML_SOURCE=" renderer
   }
 ' "$env_file" > "$deploy_dir/.env.next"
 mv "$deploy_dir/.env.next" "$deploy_dir/.env"

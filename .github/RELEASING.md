@@ -352,6 +352,19 @@ also discards writes made after that backup; plan recovery explicitly.
 
 ## Office preview service
 
+PlantUML uses its separate pinned private container and the read-only
+`docker/PlantUMLRenderer.java` Compose config. Keep both from the same candidate.
+The upgrade script stages an immutable copy under `.releases`, makes that source
+file readable to the container user, and records `MULTICA_PLANTUML_SOURCE` only
+after successful health checks. Preserve that file when restoring a prior
+release. It contains code, not application data or credentials. The wrapper
+extracts the pinned library into tmpfs and runs one Java/Graphviz process group
+at a time across all API instances. A 9-second hard process deadline precedes
+the API's 10-second deadline; 503 means busy and 504 means deadline exceeded.
+Reserve the configured 512 MiB in addition to Gotenberg. Verify timeout cleanup,
+recovery and two-API behavior using `e2e/renderers/README.md` before release.
+This is not satisfied by checking only a successful small preview.
+
 Self-host Compose includes a private `office-preview` Gotenberg container for
 `.doc`, `.docx`, `.ppt`, and `.pptx` attachments. Deployment pulls it before
 stopping application writers and starts it with the backend. It has no published

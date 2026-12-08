@@ -77,6 +77,11 @@ services:
     # GPL-3.0-or-later; retain matching source and license when redistributing.
     # https://github.com/plantuml/plantuml-server/tree/v1.2026.10
     image: plantuml/plantuml-server:jetty-v1.2026.10@sha256:3719f4a9b0b061f1aa42d14d130388f831954ca65685d521b6c5b72301e993e6
+    entrypoint: ["java", "-Xmx96m", "/renderer/PlantUMLRenderer.java"]
+    init: true
+    configs:
+      - source: plantuml-renderer
+        target: /renderer/PlantUMLRenderer.java
     environment:
       PLANTUML_SECURITY_PROFILE: SANDBOX
       JAVA_TOOL_OPTIONS: "-Xmx256m -Djava.awt.headless=true"
@@ -312,6 +317,10 @@ services:
 volumes:
   pgdata:
   backend_uploads:
+
+configs:
+  plantuml-renderer:
+    file: ${MULTICA_PLANTUML_SOURCE:-./docker/PlantUMLRenderer.java}
 
 networks:
   plantuml:

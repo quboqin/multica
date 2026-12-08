@@ -16,6 +16,7 @@ function filterFiles(files) {
 }
 
 for (const [name, files, selected] of [
+  ["private renderer", ["docker/PlantUMLRenderer.java"], ["quality", "scripts"]],
   ["readme only", ["README.md"], []],
   ["stable release promotion", [".github/workflows/promote-release.yml"], ["scripts"]],
   ["release orchestration", [".github/workflows/release.yml"], ["scripts"]],

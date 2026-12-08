@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -65,6 +66,34 @@ func TestDocumentPlantUMLTransport(t *testing.T) {
 			t.Fatal("ignored cancellation")
 		}
 	})
+}
+
+func TestDocumentPlantUMLSharedRendererCapacity(t *testing.T) {
+	doc := createTestDocument(t, "")
+	before := readContent(t, doc.ID)
+	previous := testHandler.cfg.PlantUMLURL
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	for _, status := range []int{503, 504} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+			defer renderer.Close()
+			testHandler.cfg.PlantUMLURL = renderer.URL
+			req := withURLParam(newRequest("POST", "/api/documents/"+doc.ID+"/render/plantuml", map[string]string{"source": "Alice -> Bob"}), "id", doc.ID)
+			testutil.Call(t, testHandler.RenderDocumentPlantUML, req).Want(status)
+			_, err := renderPlantUML(context.Background(), renderer.URL, "Alice -> Bob")
+			want := errPlantUMLBusy
+			if status == 504 {
+				want = context.DeadlineExceeded
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("status %d became %v", status, err)
+			}
+		})
+	}
+	after := readContent(t, doc.ID)
+	if after.Body != before.Body || after.Version != before.Version {
+		t.Fatal("failed render changed source")
+	}
 }
 
 func TestDocumentPlantUMLAccessAndBounds(t *testing.T) {

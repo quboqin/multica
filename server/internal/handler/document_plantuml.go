@@ -22,6 +22,7 @@ const maxPlantUMLImageBytes = 8 << 20
 var plantUMLSlots = make(chan struct{}, 1)
 var errPlantUMLSource = errors.New("invalid PlantUML source")
 var errPlantUMLRenderer = errors.New("PlantUML renderer failed")
+var errPlantUMLBusy = errors.New("PlantUML renderer busy")
 
 func (h *Handler) RenderDocumentPlantUML(w http.ResponseWriter, r *http.Request) {
 	doc, ok := h.loadIssueForUserAccess(w, r, chi.URLParam(r, "id"), false)
@@ -70,8 +71,12 @@ func (h *Handler) RenderDocumentPlantUML(w http.ResponseWriter, r *http.Request)
 		if errors.Is(err, errPlantUMLSource) {
 			status = http.StatusUnprocessableEntity
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			status = http.StatusGatewayTimeout
+		}
+		if errors.Is(err, errPlantUMLBusy) {
+			status = http.StatusServiceUnavailable
+			w.Header().Set("Retry-After", "2")
 		}
 		slog.WarnContext(r.Context(), "document diagram render failed", "document_id", uuidToString(doc.ID), "workspace_id", uuidToString(doc.WorkspaceID), "status", status)
 		writeError(w, status, "PlantUML preview failed; source is unchanged")
@@ -100,6 +105,12 @@ func renderPlantUML(ctx context.Context, serviceURL, source string) ([]byte, err
 	defer res.Body.Close()
 	if res.StatusCode == 400 {
 		return nil, errPlantUMLSource
+	}
+	if res.StatusCode == http.StatusGatewayTimeout {
+		return nil, context.DeadlineExceeded
+	}
+	if res.StatusCode == http.StatusServiceUnavailable {
+		return nil, errPlantUMLBusy
 	}
 	if res.StatusCode != 200 {
 		return nil, errPlantUMLRenderer

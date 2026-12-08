@@ -239,7 +239,7 @@ for (const failure of ["FAIL_DB_QUERY", "DB_BAD_SCHEMA", "DB_COUNTS_REDUCED"]) {
 
 test("upgrades fetch configured private renderers before quiescing writers", (t) => {
   const compose = parse(readFileSync(new URL("../docker-compose.selfhost.yml", import.meta.url), "utf8"));
-  const { log, run } = setup(t);
+  const { log, run, deploy } = setup(t);
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   const calls = readFileSync(log, "utf8").split("\n");
@@ -250,6 +250,10 @@ test("upgrades fetch configured private renderers before quiescing writers", (t)
     assert.ok(compose.services.backend.depends_on[service], `${service} starts when the backend starts`);
   }
   assert.ok(calls.findIndex((call) => call.includes(" pull ")) < calls.findIndex((call) => call.includes(" stop ")));
+  const env = readFileSync(join(deploy, ".env"), "utf8");
+  const source = env.match(/^MULTICA_PLANTUML_SOURCE=(.+)$/m)?.[1];
+  assert.ok(source?.startsWith(join(deploy, ".releases")));
+  assert.equal(readFileSync(source, "utf8"), readFileSync(new URL("../docker/PlantUMLRenderer.java", import.meta.url), "utf8"));
 });
 
 test("the PlantUML source renderer is pinned and isolated from public networks and host data", () => {
