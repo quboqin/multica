@@ -32,7 +32,7 @@ function ScopedPreview({ source, documentId, workspaceId }: {
     refetchOnWindowFocus: false,
   });
   const pending = source !== debounced || query.isPending || query.isPaused;
-  return <div className="my-2 max-h-[32rem] overflow-auto rounded-md border p-2" aria-label={t(($) => $.native_diagram.plantuml)}>
+  return <div data-document-plantuml="" className="my-2 max-h-[32rem] overflow-auto rounded-md border p-2" aria-label={t(($) => $.native_diagram.plantuml)}>
     {pending ? <p role="status">{t(($) => $.native_diagram.render_pending)}</p> : query.isError ? <div role="alert">
       <p>{t(($) => $.native_diagram.render_failed)}</p>
       <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>{t(($) => $.native_diagram.render_retry)}</Button>

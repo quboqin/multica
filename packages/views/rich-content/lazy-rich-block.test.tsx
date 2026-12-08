@@ -63,6 +63,15 @@ function enterViewport() {
 const Expensive = () => <div data-testid="expensive">diagram</div>;
 
 describe("LazyRichBlock", () => {
+  it("prepares document diagrams outside the viewport without changing the default lazy gate", () => {
+    const view = render(<LazyRichBlock reservedHeightPx={280} eager><Expensive /></LazyRichBlock>);
+    expect(screen.getByTestId("expensive")).toBeInTheDocument();
+    expect(observers).toHaveLength(0);
+    view.unmount();
+    render(<LazyRichBlock reservedHeightPx={280}><Expensive /></LazyRichBlock>);
+    expect(screen.queryByTestId("expensive")).toBeNull();
+    expect(observers).toHaveLength(1);
+  });
   it("does not mount its child until the block is near the viewport", () => {
     render(
       <LazyRichBlock reservedHeightPx={280}>

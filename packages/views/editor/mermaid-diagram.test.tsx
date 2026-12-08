@@ -26,6 +26,7 @@ vi.mock("mermaid", () => ({
 const MOCK_SVG = '<svg viewBox="0 0 1000 500"><g><text>mock diagram</text></g></svg>';
 
 import { MermaidDiagram } from "./mermaid-diagram";
+import { DocumentRenderContext } from "../documents/document-render-context";
 
 const CHART = "graph LR\n  A[Start] --> B[Done]";
 const VIEWPORT = { width: 800, height: 400 };
@@ -141,6 +142,22 @@ async function expectViewerStaysClosed() {
 }
 
 describe("MermaidDiagram theme changes", () => {
+  it("prepares document print SVG in the same render and removes it when source changes", async () => {
+    mermaidRenderMock.mockImplementationOnce(async (_id: string, _source: string, container: HTMLElement) => {
+      expect(container.isConnected).toBe(true);
+      expect(container).toHaveAttribute("data-document-render-measure");
+      return { svg: MOCK_SVG };
+    });
+    const wrap = (chart: string) => <DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws" }}><MermaidDiagram chart={chart} /></DocumentRenderContext.Provider>;
+    const view = render(wrap(CHART));
+    await findFrame();
+    expect(document.querySelector("[data-document-render-measure]")).toBeNull();
+    const image = () => document.querySelector<HTMLImageElement>("[data-document-print-graphic] img");
+    expect(decodeURIComponent(image()!.src)).toContain("mock diagram");
+    mermaidRenderMock.mockImplementationOnce(() => new Promise(() => {}));
+    view.rerender(wrap("graph LR\nC --> D"));
+    expect(image()).toBeNull();
+  });
   it(
     "keeps the viewer open and preserves zoom when the theme flips",
     async () => {

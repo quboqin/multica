@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   documentBlock,
   documentFence,
@@ -60,6 +60,39 @@ function Harness({
   );
 }
 afterEach(cleanup);
+it("prints all cells beyond the virtual viewport and releases the projection without changing the source", () => {
+  const rows = Array.from({ length: 100 }, (_, i) => "r" + i);
+  const columns = Array.from({ length: 100 }, (_, i) => "c" + i);
+  const cells = Object.fromEntries(
+    rows.flatMap((r, ri) =>
+      columns.map((c, ci) => [r + ":" + c, { value: `cell-${ri}-${ci}` }]),
+    ),
+  );
+  const raw = JSON.stringify({ schemaVersion: 1, id, rows, columns, cells });
+  const changed = vi.fn();
+  const view = renderWithI18n(
+    <DocumentCalculationContext.Provider value={{ currentBody: body(raw) }}>
+      <NativeSheet raw={raw} onChange={changed} />
+    </DocumentCalculationContext.Provider>,
+  );
+  expect(
+    view.container.querySelectorAll("[data-cell-address]").length,
+  ).toBeLessThan(10000);
+  fireEvent(window, new Event("beforeprint"));
+  const printed = view.container.querySelector("[data-document-print-sheet]");
+  expect(printed?.querySelectorAll("td")).toHaveLength(10000);
+  expect(printed).toHaveTextContent("cell-99-99");
+  expect(printed?.querySelectorAll("thead")).toHaveLength(25);
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent(window, new Event("afterprint"));
+  expect(
+    view.container.querySelector("[data-document-print-sheet]"),
+  ).toBeNull();
+  expect(
+    view.container.querySelectorAll("[data-cell-address]").length,
+  ).toBeLessThan(10000);
+  expect(changed).not.toHaveBeenCalled();
+});
 it("keeps last confirmed values visibly pending until the exact edited source is acknowledged", () => {
   const view = renderWithI18n(<Harness />);
   expect(screen.getByRole("status")).toHaveTextContent(

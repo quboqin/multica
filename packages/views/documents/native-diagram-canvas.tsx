@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -36,6 +37,8 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useT } from "../i18n";
+import { DocumentPrintImage } from "./document-print-image";
+import { nativeDiagramSVG } from "./export/graphics";
 
 type CanvasNode = Node<{ model: DiagramNode; editable: boolean }, "diagram">;
 const ResizeContext = createContext<
@@ -135,6 +138,7 @@ function Canvas({
   const { t } = useT("issues");
   const triangleId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const diagram = useMemo(() => readDiagram(raw), [raw]);
+  const printImage = useCallback(async () => new Blob([nativeDiagramSVG(raw).svg], { type: "image/svg+xml" }), [raw]);
   const editable = !!onChange;
   const [selected, setSelected] = useState<{
     kind: "node" | "edge";
@@ -237,6 +241,7 @@ function Canvas({
       className="my-3 overflow-hidden rounded-md border bg-background"
       contentEditable={false}
     >
+      <DocumentPrintImage create={printImage} label={t(($) => $.native_diagram[diagram.kind])} />
       <div className="flex flex-wrap gap-2 p-2">
         {editable &&
           kinds.map((kind) => (

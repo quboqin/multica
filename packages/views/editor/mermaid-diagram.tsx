@@ -31,6 +31,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -50,6 +51,8 @@ import { useThemeVersion } from "./hooks/use-theme-version";
 import { MermaidViewer } from "./mermaid-viewer";
 import { hashSource } from "./utils/source-hash";
 import type { Size } from "./utils/zoom-transform";
+import { buildExportSvg } from "./utils/mermaid-export";
+import { DocumentRenderContext } from "../documents/document-render-context";
 
 type MermaidAPI = typeof import("mermaid").default;
 
@@ -357,6 +360,7 @@ function useHorizontalOverflow(ref: React.RefObject<HTMLElement | null>, deps: u
 const FALLBACK_LAYOUT: Size = { width: 800, height: MERMAID_SKELETON_HEIGHT_PX };
 
 interface RenderedDiagram {
+  chart: string;
   svg: string;
   inlineDocument: string;
   viewerDocument: string;
@@ -398,6 +402,12 @@ export function MermaidDiagram({
   // One object rather than parallel states: a half-applied re-render (new SVG,
   // old layout) would size the viewer's iframe against the wrong diagram.
   const [rendered, setRendered] = useState<RenderedDiagram | null>(null);
+  const documentScope = useContext(DocumentRenderContext);
+  const printImage = useMemo(() => {
+    if (!rendered || rendered.chart !== chart) return undefined;
+    const svg = buildExportSvg(rendered.svg, { ...rendered.layout, background: rendered.exportBackground, fontFamily: rendered.exportFontFamily });
+    return svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : undefined;
+  }, [chart, rendered]);
   // Lazy initial value: if we've rendered this exact chart already in the
   // current session, the cached layout lets us reserve correct space on the
   // very first paint — eliminating the 0px → real-height shift that breaks
@@ -414,6 +424,7 @@ export function MermaidDiagram({
 
   useEffect(() => {
     let cancelled = false;
+    let measure: HTMLDivElement | undefined;
 
     async function renderDiagram() {
       try {
@@ -425,6 +436,7 @@ export function MermaidDiagram({
         // a flash of the loading skeleton on every theme toggle.
         setSkeletonLayout(readCachedLayout(chart));
         const mermaid = await getMermaid();
+        if (cancelled) return;
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: "strict",
@@ -442,7 +454,19 @@ export function MermaidDiagram({
           // pass over valid charts.
           suppressErrorRendering: true,
         });
-        const { svg: renderedSvg } = await mermaid.render(diagramId, chart);
+        // Printing hides page chrome. Keep Mermaid's temporary layout tree
+        // measurable even when a theme change overlaps the print dialog.
+        measure = document.createElement("div");
+        measure.setAttribute("data-document-render-measure", "");
+        measure.setAttribute("aria-hidden", "true");
+        Object.assign(measure.style, { position: "fixed", left: "0", top: "0", width: "800px", visibility: "hidden", pointerEvents: "none" });
+        document.body.append(measure);
+        let renderedSvg: string;
+        try {
+          ({ svg: renderedSvg } = await mermaid.render(diagramId, chart, measure));
+        } finally {
+          measure.remove();
+        }
         if (cancelled) return;
 
         const measured = getMermaidLayout(renderedSvg);
@@ -451,6 +475,7 @@ export function MermaidDiagram({
         writeCachedLayout(chart, measured);
         setSkeletonLayout(measured);
         setRendered({
+          chart,
           svg: renderedSvg,
           inlineDocument: buildSandboxedMermaidDocument(renderedSvg, containerRef.current),
           // Same size the viewer lays out against, so the drawn SVG and the
@@ -476,6 +501,7 @@ export function MermaidDiagram({
 
     return () => {
       cancelled = true;
+      measure?.remove();
     };
   }, [chart, diagramId, themeVersion]);
 
@@ -565,6 +591,9 @@ export function MermaidDiagram({
       data-overflow-start={overflow.start ? "" : undefined}
       data-overflow-end={overflow.end ? "" : undefined}
     >
+      {documentScope && <div data-document-print-only="" data-document-print-graphic="">
+        {printImage ? <img src={printImage} alt={t(($) => $.mermaid.diagram_label)} /> : <p>{t(($) => $.mermaid.rendering)}</p>}
+      </div>}
       {rendered ? (
         <>
           {/* The scroll container is a sibling of the toolbar, not its parent:

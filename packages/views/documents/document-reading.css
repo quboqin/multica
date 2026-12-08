@@ -1,4 +1,7 @@
 @media screen {
+  [data-document-print-only] {
+    display: none !important;
+  }
   [data-document-reading-content] [data-document-section-hidden] {
     display: none !important;
   }
@@ -9,12 +12,88 @@
 }
 
 @media print {
+  [data-document-reading-content] .print\:hidden {
+    display: none !important;
+  }
+  [data-native-sheet] > :not([data-document-print-only]),
+  [data-native-diagram] > :not([data-document-print-only]),
+  [data-native-excalidraw] > :not([data-document-print-only]) {
+    display: none !important;
+  }
+  .mermaid-diagram:has(> [data-document-print-only])
+    > :not([data-document-print-only]) {
+    display: none !important;
+  }
+  [data-document-reading-content] .mermaid-diagram,
+  [data-document-plantuml],
+  [data-document-reading-content] [data-rich-block-shell] {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  [data-document-reading-content] [data-dynamic-block] [data-collapsed] {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  [data-document-reading-content] [data-dynamic-block-actions],
+  [data-document-reading-content] .mermaid-diagram-toolbar,
+  [data-document-reading-content] .code-block-wrapper > .absolute {
+    display: none !important;
+  }
+  [data-document-print-only] {
+    display: block !important;
+  }
+  [data-document-print-only] img {
+    max-width: 100%;
+    height: auto;
+    max-height: 240mm;
+    object-fit: contain;
+  }
+  [data-document-print-sheet] table {
+    border-collapse: collapse;
+    max-width: 100%;
+  }
+  [data-document-print-sheet] thead {
+    display: table-header-group;
+  }
+  [data-document-print-sheet] tr {
+    break-inside: avoid;
+  }
+  [data-document-print-sheet] th,
+  [data-document-print-sheet] td {
+    border: 0.5pt solid #888;
+    padding: 3pt;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    font-size: 10pt;
+    vertical-align: top;
+  }
+  [data-document-columns],
+  [data-document-columns] > * {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+  [data-native-sheet],
+  [data-native-diagram],
+  [data-native-excalidraw],
+  [data-document-columns],
+  [data-document-columns] > * {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
   /* Keep the document and its ancestors in flow; remove navigation and activity. */
-  body:has([data-document-reading-surface]) *:not(:has([data-document-reading-surface])):not([data-document-reading-surface]):not([data-document-reading-surface] *) {
+  body:has([data-document-reading-surface])
+    *:not(:has([data-document-reading-surface])):not(
+      [data-document-reading-surface]
+    ):not([data-document-reading-surface] *):not([data-document-render-measure]):not([data-document-render-measure] *) {
     display: none !important;
   }
   body:has([data-document-reading-surface]),
-  body:has([data-document-reading-surface]) :has([data-document-reading-surface]),
+  body:has([data-document-reading-surface])
+    :has([data-document-reading-surface]),
   [data-document-reading-surface],
   [data-document-reading-content] {
     position: static !important;

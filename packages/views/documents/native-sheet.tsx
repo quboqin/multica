@@ -21,7 +21,10 @@ import {
   type SheetCell,
   type SheetStyle,
 } from "@multica/core/documents/sheet";
-import { documentBlocks, parseDocumentSource } from "@multica/core/documents/source";
+import {
+  documentBlocks,
+  parseDocumentSource,
+} from "@multica/core/documents/source";
 import type { DocumentContent } from "@multica/core/documents/schema";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -32,6 +35,9 @@ import {
   PopoverTitle,
 } from "@multica/ui/components/ui/popover";
 import { useT } from "../i18n";
+import { useDocumentPrinting } from "./use-document-printing";
+import { sheetPrintBands } from "./export/sheet-format";
+import "./document-reading.css";
 
 export type DocumentCalculationSnapshot = Pick<
   DocumentContent,
@@ -74,6 +80,7 @@ export function NativeSheet({
 }) {
   const { t } = useT("issues");
   const sheet = useMemo(() => readSheet(raw), [raw]);
+  const printing = useDocumentPrinting();
   const { snapshot, currentBody } = useContext(DocumentCalculationContext);
   const savedRaw = useMemo(() => {
     try {
@@ -137,14 +144,24 @@ export function NativeSheet({
     const node = anchorRoot.current;
     const locate = (event: Event) => {
       const detail: unknown = (event as CustomEvent).detail;
-      if (!detail || typeof detail !== "object" || !("row_id" in detail) || !("column_id" in detail)) return;
-      const rowId = detail.row_id, colId = detail.column_id;
+      if (
+        !detail ||
+        typeof detail !== "object" ||
+        !("row_id" in detail) ||
+        !("column_id" in detail)
+      )
+        return;
+      const rowId = detail.row_id,
+        colId = detail.column_id;
       if (typeof rowId !== "string" || typeof colId !== "string") return;
-      const ri = sheet.rows.indexOf(rowId), ci = sheet.columns.indexOf(colId);
+      const ri = sheet.rows.indexOf(rowId),
+        ci = sheet.columns.indexOf(colId);
       if (ri < 0 || ci < 0) return;
       setSelection([rowId, colId]);
-      if (sheet.rows.length > 50) virtualRows.scrollToIndex(ri, { align: "center" });
-      if (sheet.columns.length > 20) virtualColumns.scrollToIndex(ci, { align: "center" });
+      if (sheet.rows.length > 50)
+        virtualRows.scrollToIndex(ri, { align: "center" });
+      if (sheet.columns.length > 20)
+        virtualColumns.scrollToIndex(ci, { align: "center" });
     };
     node?.addEventListener("multica:locate-cell", locate);
     return () => node?.removeEventListener("multica:locate-cell", locate);
@@ -213,6 +230,77 @@ export function NativeSheet({
       data-native-sheet={sheet.id}
       ref={anchorRoot}
     >
+      {printing && (
+        <div data-document-print-only="" data-document-print-sheet="">
+          {sheetPrintBands(
+            sheet.columns.map((_, index) => columnSize(index) * 15),
+          ).map((band) => (
+            <section
+              key={band.start}
+              style={{ breakBefore: band.start ? "page" : "auto" }}
+            >
+              <table
+                style={{
+                  tableLayout: "fixed",
+                  width:
+                    (480 + band.widths.reduce((a, b) => a + b, 0)) / 20 + "pt",
+                }}
+              >
+                <colgroup>
+                  <col style={{ width: "24pt" }} />
+                  {band.widths.map((width, index) => (
+                    <col key={index} style={{ width: width / 20 + "pt" }} />
+                  ))}
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    {sheet.columns
+                      .slice(band.start, band.end)
+                      .map((col, index) => (
+                        <th key={col}>{columnName(band.start + index)}</th>
+                      ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sheet.rows.map((rowId, index) => (
+                    <tr
+                      key={rowId}
+                      style={{ height: (sheet.rowHeights[rowId] ?? 21) + "pt" }}
+                    >
+                      <th scope="row">{index + 1}</th>
+                      {sheet.columns
+                        .slice(band.start, band.end)
+                        .map((columnId) => {
+                          const key = rowId + ":" + columnId,
+                            cell = sheet.cells[key];
+                          return (
+                            <td
+                              key={columnId}
+                              style={cellStyle(
+                                cell?.styleId
+                                  ? sheet.styles[cell.styleId]
+                                  : undefined,
+                              )}
+                            >
+                              {calculation?.cells[key]?.display ??
+                                (cell?.formula || cellInput(cell))}
+                            </td>
+                          );
+                        })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          ))}
+          <p>
+            {pending
+              ? t(($) => $.native_sheet.pending)
+              : t(($) => $.native_sheet.calculated)}
+          </p>
+        </div>
+      )}
       <div role="status" className="text-caption text-muted-foreground">
         {pending
           ? t(($) => $.native_sheet.pending)

@@ -1,8 +1,8 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Excalidraw, MainMenu, CaptureUpdateAction, restoreElements, convertToExcalidrawElements, getDataURL, hashElementsVersion } from "@excalidraw/excalidraw";
+import { Excalidraw, MainMenu, CaptureUpdateAction, restoreElements, convertToExcalidrawElements, getDataURL, hashElementsVersion, exportToBlob } from "@excalidraw/excalidraw";
 import type { AppState, BinaryFileData, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/types";
 import "@excalidraw/excalidraw/index.css";
@@ -14,6 +14,7 @@ import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
 import { useT } from "../i18n";
 import { openExternal } from "../platform";
+import { DocumentPrintImage } from "./document-print-image";
 
 // Both applications package these assets. Excalidraw resolves fonts lazily.
 if (typeof window !== "undefined") Reflect.set(window, "EXCALIDRAW_ASSET_PATH", new URL(window.location.protocol === "file:" ? "./excalidraw/" : "/excalidraw/", document.baseURI).href);
@@ -55,6 +56,15 @@ export default function NativeExcalidrawCanvas({ raw, onChange }: { raw: string;
   useEffect(() => {
     if (canvas && images.data) canvas.addFiles(images.data);
   }, [canvas, images.data]);
+  const printImage = useCallback(async () => {
+    if (Object.keys(scene.files).length && !images.data) throw new Error("Image unavailable");
+    return exportToBlob({
+      elements: restored,
+      appState: { ...persistentState(scene.appState), exportBackground: true, exportWithDarkMode: false },
+      files: Object.fromEntries((images.data ?? []).map(file => [file.id, file])),
+      mimeType: "image/png", maxWidthOrHeight: 4096,
+    });
+  }, [scene.files, scene.appState, restored, images.data]);
   useEffect(() => {
     const node = root.current;
     if (!node || !canvas) return;
@@ -94,6 +104,7 @@ export default function NativeExcalidrawCanvas({ raw, onChange }: { raw: string;
   };
 
   return <section ref={root} data-native-excalidraw aria-label={t(($) => $.native_diagram.excalidraw)} className="my-3 rounded-md border p-2">
+    <DocumentPrintImage create={printImage} label={t(($) => $.native_diagram.excalidraw)} />
     {onChange && uploadImage && <><input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void addImage(file); }} />
       <Button variant="outline" size="sm" disabled={uploading} aria-busy={uploading} onClick={() => fileInput.current?.click()}>{t(($) => $.native_diagram.add_image)}</Button></>}
     {(error || images.error) && <p role="alert">{t(($) => $.native_diagram.image_failed)} <Button variant="ghost" size="sm" onClick={() => { setError(false); void images.refetch(); }}>{t(($) => $.native_diagram.render_retry)}</Button></p>}
