@@ -154,6 +154,7 @@ function Canvas({
       diagram.nodes.map((model) => ({
         id: model.id,
         type: "diagram",
+        ariaLabel: model.label || undefined,
         position: model.position,
         style: { width: model.width, height: model.height },
         data: { model, editable },
@@ -170,6 +171,7 @@ function Canvas({
         source: edge.source,
         target: edge.target,
         label: edge.label,
+        ariaLabel: edge.label || undefined,
         selected: selected?.kind === "edge" && selected.id === edge.id,
         markerEnd:
           edge.relation === "association"
@@ -204,6 +206,8 @@ function Canvas({
     selected?.kind === "edge"
       ? diagram.edges.find((e) => e.id === selected.id)
       : undefined;
+  const LabelField = editable ? Input : Textarea;
+  const edgeRelation = edge?.relation;
   const kinds: DiagramNode["type"][] =
     diagram.kind === "uml"
       ? ["class"]
@@ -313,7 +317,9 @@ function Canvas({
             maxZoom={3}
             nodesDraggable={editable}
             nodesConnectable={editable}
-            elementsSelectable={editable}
+            elementsSelectable
+            nodesFocusable
+            edgesFocusable
             deleteKeyCode={null}
             onNodesChange={(changes: NodeChange<CanvasNode>[]) => {
               setNodes((current) => applyNodeChanges(changes, current));
@@ -342,6 +348,11 @@ function Canvas({
             onNodeClick={(_, node) =>
               setSelected({ kind: "node", id: node.id })
             }
+            onEdgesChange={(changes) => {
+              for (const item of changes)
+                if (item.type === "select" && item.selected)
+                  setSelected({ kind: "edge", id: item.id });
+            }}
             onEdgeClick={(_, edge) =>
               setSelected({ kind: "edge", id: edge.id })
             }
@@ -375,11 +386,12 @@ function Canvas({
           </ReactFlow>
         </ResizeContext.Provider>
       </div>
-      {editable && node && (
+      {node && (
         <div className="grid gap-2 border-t p-2">
           <label className="text-label">
             {t(($) => $.native_diagram.label)}
-            <Input
+            <LabelField
+              readOnly={!editable}
               value={node.label}
               onChange={(event) =>
                 change((source) =>
@@ -395,6 +407,7 @@ function Canvas({
               <label className="text-label">
                 {t(($) => $.native_diagram.fields)}
                 <Textarea
+                  readOnly={!editable}
                   value={node.fields?.join("\n") ?? ""}
                   onChange={(event) =>
                     change((source) =>
@@ -408,6 +421,7 @@ function Canvas({
               <label className="text-label">
                 {t(($) => $.native_diagram.methods)}
                 <Textarea
+                  readOnly={!editable}
                   value={node.methods?.join("\n") ?? ""}
                   onChange={(event) =>
                     change((source) =>
@@ -422,11 +436,12 @@ function Canvas({
           )}
         </div>
       )}
-      {editable && edge && (
+      {edge && (
         <div className="grid gap-2 border-t p-2">
           <label className="text-label">
             {t(($) => $.native_diagram.label)}
-            <Input
+            <LabelField
+              readOnly={!editable}
               value={edge.label}
               onChange={(event) =>
                 change((source) =>
@@ -437,7 +452,12 @@ function Canvas({
               }
             />
           </label>
-          {diagram.kind === "uml" &&
+          {!editable && diagram.kind === "uml" && edgeRelation && edgeRelation !== "arrow" && (
+            <p className="text-label">
+              {t(($) => $.native_diagram.relation)}: {t(($) => $.native_diagram[edgeRelation])}
+            </p>
+          )}
+          {editable && diagram.kind === "uml" &&
             relationSelect(edge.relation, (value) =>
               change((source) =>
                 updateDiagramEdge(source, edge.id, { relation: value }),

@@ -1,0 +1,79 @@
+import type { ReactNode } from "react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  addDiagramEdge, addDiagramNode, createDiagram, readDiagram,
+  updateDiagramEdge, updateDiagramNode,
+} from "@multica/core/documents/diagram";
+import { renderWithI18n } from "../test/i18n";
+import NativeDiagramCanvas from "./native-diagram-canvas";
+
+interface FlowProps {
+  nodes: { id: string }[];
+  edges: { id: string }[];
+  elementsSelectable: boolean;
+  nodesFocusable: boolean;
+  edgesFocusable: boolean;
+  nodesDraggable: boolean;
+  nodesConnectable: boolean;
+  onNodeClick: (event: unknown, node: { id: string }) => void;
+  onEdgesChange?: (changes: { type: "select"; id: string; selected: boolean }[]) => void;
+}
+const flow = vi.hoisted(() => ({ current: null as FlowProps | null }));
+vi.mock("@xyflow/react", () => ({
+  ReactFlowProvider: ({ children }: { children: ReactNode }) => children,
+  ReactFlow: (props: FlowProps) => {
+    flow.current = props;
+    return <>
+      <button onClick={() => props.onNodeClick({}, props.nodes[0]!)}>Inspect node</button>
+      <button onClick={() => props.onEdgesChange?.([{ type: "select", id: props.edges[0]!.id, selected: true }])}>Select edge with keyboard</button>
+    </>;
+  },
+  useReactFlow: () => ({ fitView: vi.fn(), zoomIn: vi.fn(), zoomOut: vi.fn() }),
+  MarkerType: { ArrowClosed: "arrowclosed" },
+  Position: { Left: "left", Right: "right" },
+  applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
+  Handle: () => null,
+  NodeResizer: () => null,
+}));
+vi.mock("./document-print-image", () => ({ DocumentPrintImage: () => null }));
+afterEach(cleanup);
+function fixture() {
+  let raw = addDiagramNode(createDiagram("uml"), "class", "完整标签 Full multiline class label\nsecond line");
+  const id = readDiagram(raw).nodes[0]!.id;
+  raw = updateDiagramNode(raw, id, { width: 100, height: 70, fields: ["+ veryLongField: string", "+ 第二属性: number"], methods: ["+ completeMethod(argument: string): void"] });
+  raw = addDiagramEdge(raw, id, id, "inheritance");
+  raw = updateDiagramEdge(raw, readDiagram(raw).edges[0]!.id, { label: "Full edge label\n第二行" });
+  return raw;
+}
+it("lets readers inspect all narrow-node content while preserving read-only controls", () => {
+  const raw = fixture();
+  renderWithI18n(<NativeDiagramCanvas raw={raw} />);
+  expect(flow.current).toMatchObject({ elementsSelectable: true, nodesFocusable: true, edgesFocusable: true, nodesDraggable: false, nodesConnectable: false });
+  fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
+  const node = readDiagram(raw).nodes[0]!;
+  for (const [name, value] of [["Label", node.label], ["Fields", node.fields!.join("\n")], ["Methods", node.methods!.join("\n")]]) {
+    const field = screen.getByRole("textbox", { name });
+    expect(field).toHaveValue(value);
+    expect(field).toHaveAttribute("readonly");
+    expect(field).not.toBeDisabled();
+  }
+  expect(screen.queryByRole("button", { name: "Delete selected" })).not.toBeInTheDocument();
+});
+it("shows a selected read-only edge's complete label and relation", () => {
+  renderWithI18n(<NativeDiagramCanvas raw={fixture()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Select edge with keyboard" }));
+  expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Full edge label\n第二行");
+  expect(screen.getByRole("textbox", { name: "Label" })).toHaveAttribute("readonly");
+  expect(screen.getByText(/Inheritance/)).toBeVisible();
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+});
+it("keeps the existing author edit path writable", () => {
+  const onChange = vi.fn();
+  renderWithI18n(<NativeDiagramCanvas raw={fixture()} onChange={onChange} />);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
+  const label = screen.getByRole("textbox", { name: "Label" });
+  expect(label).not.toHaveAttribute("readonly");
+  fireEvent.change(label, { target: { value: "Updated" } });
+  expect(readDiagram(onChange.mock.calls[0]![0]).nodes[0]!.label).toBe("Updated");
+});

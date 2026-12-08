@@ -593,6 +593,8 @@ Choose **Insert calculation sheet** to add an editable sheet to a document. This
 
 Choose **Insert flowchart** or **Insert UML diagram** to add an editable diagram. Add shapes or classes, drag the right connection handle to a target’s left handle, and select an element to edit its label, class fields/methods or relationship. Drag nodes and their selected resize handles to adjust the layout. Zoom and selection stay local; saved versions preserve diagram identities and layout. Plain Markdown upgrades to structured source on insertion. **Insert Mermaid** adds an editable source block with a preview. Syntax errors remain visible and the original source stays saved.
 
+In read-only mode, select a node or edge to read its full label. Class fields and methods remain selectable for copying; inspecting them does not change the source or authored layout.
+
 ## Driving Multica from another coding agent
 
 If most of your work already happens inside Codex, Claude Code, or Cursor, you can operate Multica from there instead of switching to a terminal. The [Multica CLI skill](https://github.com/multica-ai/multica-cli) teaches those agents to drive the commands on this page safely: reading issues and comment threads without burning tokens, writing comments through a file, and handling the side effects that mentions, status changes, and assignments carry.
