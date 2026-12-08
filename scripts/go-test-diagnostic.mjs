@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resources, validateTarget } from "./web-build-diagnostic.mjs";
+import { connectConverter } from "./go-diagnostic-converter.mjs";
 
 const implementation = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const testEnvironment = { GOFLAGS: "-p=1", GOMAXPROCS: "2", GOMEMLIMIT: "2GiB" };
@@ -52,7 +53,7 @@ export function converterEvidence(file) {
   return { executed: bytes.length >= 1000 && bytes.subarray(0, 5).toString() === "%PDF-", bytes: bytes.length, sha256: sha256(file) };
 }
 
-export async function diagnoseGo(candidate, reportDir, { env = process.env, run = runDiagnosticStage } = {}) {
+export async function diagnoseGo(candidate, reportDir, { env = process.env, run = runDiagnosticStage, connect = connectConverter } = {}) {
   candidate = resolve(candidate); reportDir = resolve(reportDir);
   mkdirSync(reportDir, { recursive: true });
   const report = { target: env.DIAGNOSTIC_TARGET_SHA, workflowRef: env.DIAGNOSTIC_WORKFLOW_REF,
@@ -62,11 +63,12 @@ export async function diagnoseGo(candidate, reportDir, { env = process.env, run 
   const executionEnv = { ...env, ...testEnvironment, CI: "true", MULTICA_RUN_REAL_AGENT_SMOKE: "0",
     OFFICE_PREVIEW_URL: "http://127.0.0.1:13080", REDIS_URL: "redis://127.0.0.1:16379/1",
     REDIS_TEST_URL: "redis://127.0.0.1:16379/1", DOCUMENT_EXPORT_TEST_PDF: join(reportDir, "complete-converter.pdf") };
-  const compose = ["compose", "-p", `go-diagnostic-${env.GITHUB_RUN_ID ?? "local"}`,
+  const project = `go-diagnostic-${env.GITHUB_RUN_ID ?? "local"}`;
+  const compose = ["compose", "-p", project,
     "--env-file", join(candidate, ".env.worktree"), "-f", join(candidate, "docker-compose.selfhost.yml"),
     "-f", join(implementation, ".github/go-diagnostic.override.yml")];
   const sample = (phase) => appendFileSync(join(reportDir, "resources.jsonl"), JSON.stringify({ phase, ...resources(candidate) }) + "\n");
-  let servicesAttempted = false, environmentAttempted = false, monitor;
+  let servicesAttempted = false, environmentAttempted = false, monitor, converter;
   const stage = async (name, command, args) => {
     sample(`${name}:before`);
     const result = await run("timeout", ["--kill-after=10s", "1200s", command, ...args], { cwd: candidate, env: executionEnv, reportDir, name });
@@ -96,6 +98,8 @@ export async function diagnoseGo(candidate, reportDir, { env = process.env, run 
     report.services = { postgres: { host: "localhost", port: 5432, database, source: "candidate ensure-postgres.sh / docker-compose.yml" }, redis: { host: "127.0.0.1", port: 16379, db: 1 }, office: executionEnv.OFFICE_PREVIEW_URL };
     servicesAttempted = true;
     await requireStage("services", "docker", [...compose, "up", "-d", "--no-deps", "office-preview", "diagnostic-redis"]);
+    converter = await connect(compose, project, candidate);
+    report.services.converterConnection = converter.evidence;
     await requireStage("converter-health", "curl", ["--fail", "--silent", "--show-error", "--retry", "30", "--retry-connrefused", "--retry-delay", "1", "--max-time", "5", `${executionEnv.OFFICE_PREVIEW_URL}/health`]);
     await requireStage("redis-health", "docker", [...compose, "exec", "-T", "diagnostic-redis", "redis-cli", "-n", "1", "ping"]);
     environmentAttempted = true;
@@ -113,6 +117,12 @@ export async function diagnoseGo(candidate, reportDir, { env = process.env, run 
     report.error = redact(error.message); report.exitCode = 1;
   } finally {
     if (monitor) clearInterval(monitor);
+    if (servicesAttempted) {
+      await stage("converter-state", "docker", ["inspect", "--format", '{"state":{{json .State}},"ports":{{json .NetworkSettings.Ports}},"requestedPorts":{{json .HostConfig.PortBindings}},"networks":{{json .NetworkSettings.Networks}}}', `${project}-office-preview-1`]);
+      await stage("private-services-status", "docker", [...compose, "ps", "--all", "--format", "json"]);
+      await stage("converter-logs", "docker", [...compose, "logs", "--no-color", "--timestamps", "--tail", "200", "office-preview"]);
+    }
+    if (converter) await converter.close();
     if (environmentAttempted) await stage("cleanup-api", "make", ["down", "C=api"]);
     if (servicesAttempted) await stage("cleanup-private-services", "docker", [...compose, "down", "--volumes"]);
     // Only runs on a disposable job VM, never the developer's shared checkout.

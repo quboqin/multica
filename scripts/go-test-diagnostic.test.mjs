@@ -17,7 +17,7 @@ test("diagnostic report preserves candidate provenance, a failed first command a
   git("init"); git("add", "."); git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "fixture");
   const target = git("rev-parse", "HEAD"), workflow = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const calls = [];
-  const code = await diagnoseGo(candidate, reportDir, { env: { ...process.env, DIAGNOSTIC_TARGET_SHA: target, DIAGNOSTIC_WORKFLOW_SHA: workflow }, run: async (_command, _args, options) => {
+  const code = await diagnoseGo(candidate, reportDir, { env: { ...process.env, DIAGNOSTIC_TARGET_SHA: target, DIAGNOSTIC_WORKFLOW_SHA: workflow }, connect: async () => ({ evidence: { fixture: true }, close: async () => calls.push("relay-close") }), run: async (_command, _args, options) => {
     calls.push(options.name);
     if (options.name === "environment-file") writeFileSync(join(candidate, ".env.worktree"), "POSTGRES_DB=fixture\n");
     if (options.name === "complete") writeFileSync(options.env.DOCUMENT_EXPORT_TEST_PDF, "%PDF-" + "x".repeat(1000));
@@ -30,8 +30,28 @@ test("diagnostic report preserves candidate provenance, a failed first command a
   assert.ok(calls.indexOf("agent") < calls.indexOf("complete"));
   assert.equal(report.stages.find((s) => s.name === "complete").code, 0);
   assert.equal(report.converter.executed, true);
-  assert.ok(calls.includes("cleanup-private-services"));
+  assert.ok(calls.indexOf("converter-state") < calls.indexOf("cleanup-private-services"));
+  assert.ok(calls.indexOf("converter-logs") < calls.indexOf("relay-close"));
   assert.doesNotMatch(JSON.stringify(report), /DATABASE_URL|POSTGRES_PASSWORD/);
+  rmSync(join(candidate, ".env.worktree"));
+  const failureCalls = [];
+  const failureDir = join(root, "health-failure");
+  const failureCode = await diagnoseGo(candidate, failureDir, {
+    env: { ...process.env, DIAGNOSTIC_TARGET_SHA: target, DIAGNOSTIC_WORKFLOW_SHA: workflow },
+    connect: async () => ({ evidence: { fixture: true }, close: async () => failureCalls.push("relay-close") }),
+    run: async (_command, _args, options) => {
+      failureCalls.push(options.name);
+      if (options.name === "environment-file") writeFileSync(join(candidate, ".env.worktree"), "POSTGRES_DB=fixture\n");
+      return { code: options.name === "converter-health" ? 7 : options.name === "converter-state" ? 1 : 0 };
+    },
+  });
+  assert.equal(failureCode, 1);
+  const failure = JSON.parse(readFileSync(join(failureDir, "result.json")));
+  assert.equal(failure.error, "converter-health failed (7)");
+  assert.ok(!failureCalls.includes("agent") && !failureCalls.includes("complete") && !failureCalls.includes("environment-register"));
+  assert.ok(failureCalls.indexOf("converter-logs") < failureCalls.indexOf("cleanup-private-services"));
+  assert.ok(failureCalls.indexOf("relay-close") < failureCalls.indexOf("cleanup-private-services"));
+
 });
 
 test("both literal commands run in order even after agent failure; neither borrows cached results", async () => {
@@ -104,8 +124,8 @@ test("manual Go mode isolates source and candidate without changing normal gates
   for (const step of go.steps) assert.equal(step["continue-on-error"], undefined);
   assert.equal(go.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@")).if, "${{ always() }}");
   const override = parse(readFileSync(".github/go-diagnostic.override.yml", "utf8"));
-  for (const service of Object.values(override.services)) for (const port of service.ports) assert.match(port, /^127\.0\.0\.1:/);
-  assert.deepEqual(Object.keys(override.services["office-preview"]).sort(), ["ports", "restart"]);
+  for (const service of Object.values(override.services)) for (const port of service.ports ?? []) assert.match(port, /^127\.0\.0\.1:/);
+  assert.deepEqual(Object.keys(override.services["office-preview"]).sort(), ["restart"]);
   const scripts = workflow.jobs["script-checks"].steps;
   const install = scripts.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
   assert.ok(install >= 0 && install < scripts.findIndex((s) => s.run === "pnpm test:scripts"));

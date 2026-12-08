@@ -27,10 +27,16 @@ The candidate creates `.env.worktree` using `make worktree-env`, then registers
 it through `make up C=api` and stops that API before DB tests. This invokes the
 existing managed environment without starting an agent daemon. PostgreSQL comes
 only from the candidate's default Compose/`ensure-postgres.sh` path on 5432,
-not an Actions Postgres service. The additional CI Compose override publishes
-private Gotenberg only on loopback 13080 and Redis only on loopback 16379/DB 1.
-It inherits the candidate's Gotenberg image, network, capability, resource and
-external-download restrictions unchanged. Health checks precede the tests.
+not an Actions Postgres service. The CI Compose override publishes Redis only on loopback 16379/DB 1.
+Gotenberg stays on the candidate's single internal bridge, without published
+ports. The Node diagnostic owns a fixed-destination TCP relay on 127.0.0.1:13080
+to that container's inspected IP:3000; it verifies the Compose project/service
+and internal bridge before listening. Docker's host can reach an internal
+bridge IP, while a configured published port on that network may have no actual
+listener. See [Docker internal networking](https://docs.docker.com/reference/cli/docker/network/create/#network-internal-mode---internal).
+No external network, host-network mode, extra capability, daemon setting or
+conversion restriction is changed. Health checks precede the tests. The relay
+and its open sockets are closed before job-owned containers are removed.
 
 The following two commands run serially, each with its own fresh test cache:
 
@@ -50,7 +56,12 @@ count as coverage. This PDF is synthetic test data, not a user document.
 
 Download `go-test-diagnostic-<target>-<run-id>` even after failure. It contains
 `result.json`, per-command logs, `resources.jsonl`, `capability.json`, converter
-evidence and the PDF. Environment files, database credentials and auth profiles
+evidence and the PDF. Before cleanup, including readiness failure, it captures
+container state/exit/OOM, requested and actual ports, network endpoints, Compose
+status and bounded converter logs. Inspection excludes container environment
+variables. Failed evidence collection remains visible and does not suppress
+container cleanup or replace the original health failure. Environment files,
+database credentials and auth profiles
 are not uploaded; PostgreSQL URL credentials and task tokens are redacted from
 logs. Cleanup stops the managed API and job-owned containers; the disposable VM
 is also reclaimed by Actions. The runner entry refuses local/shared hosts.
