@@ -37,6 +37,7 @@
     overflow: visible !important;
   }
   [data-document-reading-content] [data-dynamic-block-actions],
+  [data-document-reading-content] .rich-table-toolbar,
   [data-document-reading-content] .mermaid-diagram-toolbar,
   [data-document-reading-content] .code-block-wrapper > .absolute {
     display: none !important;

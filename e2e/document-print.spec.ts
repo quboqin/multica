@@ -240,6 +240,9 @@ for (const readOnly of [false, true])
       );
       const beforeTheme = await mermaidImage.getAttribute("src");
       await page.emulateMedia({ media: "print" });
+      const tableTools = page.locator("[data-document-reading-content] .rich-table-toolbar");
+      if (readOnly) expect(await tableTools.count()).toBeGreaterThan(0);
+      for (const toolbar of await tableTools.all()) await expect(toolbar).toHaveCSS("display", "none");
       await page.evaluate(() =>
         document.documentElement.style.setProperty(
           "--muted",
