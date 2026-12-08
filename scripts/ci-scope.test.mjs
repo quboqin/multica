@@ -121,7 +121,7 @@ function productionNeeds(gate, outputs) {
 for (const gate of ["frontend", "backend", "ci-gate"]) {
   test(`production ${gate} gate matches every dependency, condition and scope output`, () => {
     const mapping = productionMapping(gate);
-    assert.match(jobs[gate], /^    if: \$\{\{ !cancelled\(\) \}\}$/m);
+    assert.match(jobs[gate], /^    if: \$\{\{ !cancelled\(\) && \(github.event_name != 'workflow_dispatch' \|\| inputs.target_sha == ''\) \}\}$/m);
     assert.match(jobs[gate], /^          NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
     assert.match(jobs[gate], /^        run: node scripts\/ci-scope\.mjs gate$/m);
     for (const scope of Object.values(mapping)) {

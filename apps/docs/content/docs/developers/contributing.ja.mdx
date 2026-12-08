@@ -5,6 +5,10 @@ description: Multica のローカル開発環境を構築し、テストを実�
 
 import { Callout } from "fumadocs-ui/components/callout";
 
+## 固定コミットの Web ビルド診断
+
+既存の `ci.yml` 手動実行では、同じリポジトリの完全な40桁のコミット SHA を任意の `target_sha` に指定できます。空欄なら通常の全 CI、指定時は独立した `web-build-diagnostic` のみを実行します。標準 Ubuntu、Node 22、候補の固定 pnpm とロックファイルを使い、型チェックを含む Web ビルドを直列に実行し、タスクやビルドのキャッシュは復元しません。候補と workflow の SHA、ツールのバージョン、資源、ログ、終了コードを失敗時も保存します。通常の必須 CI や最終リリース検証の代わりにはなりません。実行コマンドと環境差分はリポジトリの `.github/WEB-BUILD-DIAGNOSTIC.md` を参照してください。
+
 Multica は Go バックエンドと pnpm monorepo で構成されています。ローカルで起動する最も簡単な方法は `make dev` です。現在の checkout 用に環境、データベース、migration を準備し、Web と API を起動します。
 
 ## 必要な環境

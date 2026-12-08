@@ -5,6 +5,10 @@ description: Set up a local Multica development environment, run tests, and subm
 
 import { Callout } from "fumadocs-ui/components/callout";
 
+## Fixed-candidate Web build diagnostics
+
+The existing `ci.yml` manual entry accepts an optional `target_sha`: a full 40-character commit from this repository. Empty input keeps normal full CI; a value runs only the separate `web-build-diagnostic` job on standard Ubuntu, using Node 22 and the candidate’s pinned pnpm/lockfile. It executes the full serial Web build with type checking and no restored task/build cache. The artifact records candidate and workflow SHAs, tool versions, resources, logs and exit codes, including failures. This is not the normal required CI gates or final release validation. See `.github/WEB-BUILD-DIAGNOSTIC.md` in the repository for the command and environment differences.
+
 Multica is a Go backend and pnpm monorepo. The simplest way to start locally is `make dev`; it prepares the environment, database, and migrations for the current checkout, then starts Web and API.
 
 ## Requirements

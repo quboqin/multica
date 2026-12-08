@@ -5,6 +5,10 @@ description: Multica 로컬 개발 환경을 설정하고 테스트를 실행하
 
 import { Callout } from "fumadocs-ui/components/callout";
 
+## 고정 커밋 Web 빌드 진단
+
+기존 `ci.yml` 수동 실행의 선택 입력 `target_sha`에는 같은 저장소의 전체 40자리 커밋 SHA를 지정합니다. 비우면 기존 전체 CI를 실행하고, 지정하면 별도 `web-build-diagnostic`만 실행합니다. 표준 Ubuntu와 Node 22, 후보의 고정 pnpm 및 잠금 파일을 사용하며, 작업/빌드 캐시를 복원하지 않고 타입 검사를 포함한 전체 Web 빌드를 순차 실행합니다. 실패 시에도 후보와 workflow SHA, 도구 버전, 자원, 로그, 종료 코드를 보관합니다. 일반 필수 CI나 최종 릴리스 검증을 대체하지 않습니다. 명령과 환경 차이는 저장소의 `.github/WEB-BUILD-DIAGNOSTIC.md`를 참고하세요.
+
 Multica는 Go backend와 pnpm monorepo로 구성됩니다. 로컬에서 시작하는 가장 간단한 방법은 `make dev`입니다. 현재 checkout의 환경, 데이터베이스, migration을 준비한 뒤 Web과 API를 시작합니다.
 
 ## 환경 요구 사항

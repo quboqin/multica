@@ -8,6 +8,14 @@ on:
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Web build diagnostic only: same-repository full 40-character commit SHA; empty runs normal CI"
+        required: false
+        default: ""
+        type: string
+
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && format('Web build diagnostic {0} (not CI gates)', inputs.target_sha) || format('CI {0}', github.ref_name) }}
 
 # Only a PR's runs supersede each other. A push filters paths against the
 # commit just before it, so a cancelled main run's scope is never re-checked
@@ -19,9 +27,58 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  web-build-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' }}
+    name: Web build diagnostic (not CI gates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_REF: ${{ github.workflow_ref }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - name: Validate candidate
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo 'A full commit SHA is required'; exit 1; }
+      - name: Checkout diagnostic implementation
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Checkout candidate from this repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Setup candidate pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Install and build candidate without task caches
+        run: node diagnostic/scripts/web-build-diagnostic.mjs candidate diagnostic-report
+      - name: Preserve diagnostic evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-build-diagnostic-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: diagnostic-report/
+          if-no-files-found: warn
+          retention-days: 14
+
   # PRs and main pushes use the same paths. Scheduled/manual runs validate all
   # scopes, including platform stress tests, without charging every merge for them.
   changes:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_sha == '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -295,7 +352,7 @@ jobs:
   # Preserve the aggregate check names while validating intentional skips.
   frontend:
     needs: [changes, frontend-build, frontend-test, frontend-views-test, frontend-quality, docs-test]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target_sha == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -583,7 +640,7 @@ jobs:
   # SQL verification, and the vulnerability scan to run independently.
   backend:
     needs: [changes, backend-tests, backend-agent-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, macos-processtree, windows-execenv, script-checks, installer]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target_sha == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -1091,7 +1148,7 @@ jobs:
 
   ci-gate:
     needs: [changes, frontend-build, frontend-test, frontend-views-test, frontend-quality, backend-tests, backend-agent-tests, sqlc-check, go-vulnerability-scan, macos-runtime, windows-execenv, script-checks, installer, image-budget]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target_sha == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

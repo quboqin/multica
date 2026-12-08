@@ -1,5 +1,9 @@
 # Contributing Guide
 
+For a fixed-commit Web build investigation, see [Web build diagnostics](.github/WEB-BUILD-DIAGNOSTIC.md).
+The optional `ci.yml` manual `target_sha` path records the candidate and workflow
+source separately; it does not replace normal CI gates or full-head verification.
+
 This guide documents issue and pull request requirements and the local development workflow for contributors working on the Multica codebase.
 
 It covers:
