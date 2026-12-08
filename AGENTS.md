@@ -47,6 +47,7 @@ Run these from the repository root:
 | `.github/` or `scripts/` | `pnpm test:scripts` (every `scripts/**/*.test.mjs`, including CI path selection and gates), plus `bash scripts/<name>.test.sh` for a shell script you changed |
 | Go backend | `make test` |
 | End-to-end | `pnpm exec playwright test` |
+| Isolated Linux desktop E2E | `pnpm exec playwright test --config playwright.desktop.config.ts`; build and isolation setup in [e2e/desktop/README.md](e2e/desktop/README.md) |
 | Combined web/backend verification | `make check` |
 | Mobile | Commands in [apps/mobile/AGENTS.md](apps/mobile/AGENTS.md#verification) |
 

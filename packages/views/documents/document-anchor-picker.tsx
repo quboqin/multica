@@ -18,11 +18,13 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
   const { t } = useT("issues");
   const root = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
+  const captureFrame = useRef<number | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const capture = useCallback((target: EventTarget | null) => {
     if (!(target instanceof Element)) return;
+    if (target.closest("button,input,select,textarea")) return;
     const block = target.closest<HTMLElement>("[data-document-block-id]");
     const blockId = block?.dataset.documentBlockId;
     if (!block || !blockId) return;
@@ -49,6 +51,16 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
       setSelection(anchor ? { anchor } : null); setFailed(false);
     } catch { setSelection(null); }
   }, [body, version]);
+  const captureAfterGesture = (target: EventTarget | null) => {
+    if (captureFrame.current !== null) cancelAnimationFrame(captureFrame.current);
+    captureFrame.current = requestAnimationFrame(() => {
+      captureFrame.current = null;
+      if (mounted.current) capture(target);
+    });
+  };
+  useEffect(() => () => {
+    if (captureFrame.current !== null) cancelAnimationFrame(captureFrame.current);
+  }, []);
   useEffect(() => {
     const node = root.current;
     const selected = (event: Event) => capture(event.target);
@@ -70,7 +82,9 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
     } catch { setFailed(true); }
     finally { if (mounted.current) setBusy(false); }
   };
-  return <div ref={(node) => { root.current = node; mounted.current = !!node; }} onPointerDownCapture={(event) => { if (event.target instanceof Element && event.target.closest("[data-native-diagram],[data-native-sheet],[data-document-attachment],canvas")) capture(event.target); }} onMouseUpCapture={(event) => capture(event.target)} onKeyUpCapture={(event) => capture(event.target)}>
+  // Inserting the toolbar before pointer-up moves the target under the cursor
+  // and can swallow its click or interrupt a canvas drag.
+  return <div ref={(node) => { root.current = node; mounted.current = !!node; }} onPointerUpCapture={(event) => captureAfterGesture(event.target)} onMouseUpCapture={(event) => captureAfterGesture(event.target)} onKeyUpCapture={(event) => capture(event.target)}>
     {selection && <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 bg-background py-2">
       <Button size="sm" variant="outline" disabled={busy} aria-busy={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => { void add(); }}>{t(($) => $.document_anchor.add)}</Button>
       {failed && <p role="alert" className="text-caption text-destructive">{t(($) => $.document_anchor.select_again)}</p>}

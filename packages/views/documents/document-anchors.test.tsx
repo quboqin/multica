@@ -26,6 +26,29 @@ const key = anchorDraftKey("alice", "ws", "doc");
 afterEach(cleanup);
 beforeEach(() => { state.user.id = "alice"; state.draftBody = undefined; useDocumentAnchorDraft.setState({ drafts: {} }); vi.clearAllMocks(); });
 
+it("does not insert the anchor toolbar during a diagram gesture or when using its controls", async () => {
+  window.getSelection()?.removeAllRanges();
+  const source = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", JSON.stringify({
+    schemaVersion: 1, id, kind: "flowchart", nodes: [{ id: "node" }], edges: [],
+  })));
+  renderWithI18n(<DocumentAnchorPicker actorId="alice" workspaceId="ws" documentId="doc" body={source} version={2} save={vi.fn()}>
+    <div data-document-block-id={id}><div data-native-diagram="flowchart">
+      <button>Add node</button><div className="react-flow__node" data-id="node">Review node</div>
+    </div></div>
+  </DocumentAnchorPicker>);
+  const control = screen.getByRole("button", { name: "Add node" });
+  fireEvent.pointerDown(control);
+  expect(screen.queryByRole("button", { name: "Comment on selection" })).not.toBeInTheDocument();
+  fireEvent.mouseUp(control);
+  expect(screen.queryByRole("button", { name: "Comment on selection" })).not.toBeInTheDocument();
+  const node = screen.getByText("Review node");
+  fireEvent.pointerDown(node);
+  expect(screen.queryByRole("button", { name: "Comment on selection" })).not.toBeInTheDocument();
+  fireEvent.pointerUp(node);
+  expect(screen.queryByRole("button", { name: "Comment on selection" })).not.toBeInTheDocument();
+  await screen.findByRole("button", { name: "Comment on selection" });
+});
+
 it("locates the saved readonly source even when a recovered draft has deleted the target", async () => {
   state.draftBody = documentSourceHeader;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -69,7 +92,7 @@ it("requires a saved uniquely resolvable text selection and preserves selection 
   const range = document.createRange(); range.setStart(text.firstChild!, 0); range.setEnd(text.firstChild!, 6);
   window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range);
   fireEvent.mouseUp(text);
-  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Comment on selection" }));
   await screen.findByRole("alert");
   expect(useDocumentAnchorDraft.getState().drafts[key]).toBeUndefined();
   fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
