@@ -24,7 +24,8 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
   const [failed, setFailed] = useState(false);
   const capture = useCallback((target: EventTarget | null) => {
     if (!(target instanceof Element)) return;
-    if (target.closest("button,input,select,textarea")) return;
+    const control = target.closest("button,input,select,textarea");
+    if (control && !control.matches('[role="gridcell"][data-document-row][data-document-column]')) return;
     const block = target.closest<HTMLElement>("[data-document-block-id]");
     const blockId = block?.dataset.documentBlockId;
     if (!block || !blockId) return;

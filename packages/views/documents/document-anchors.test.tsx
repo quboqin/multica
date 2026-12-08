@@ -49,6 +49,40 @@ it("does not insert the anchor toolbar during a diagram gesture or when using it
   await screen.findByRole("button", { name: "Comment on selection" });
 });
 
+it.each(["pointer", "keyboard"])("replaces an image anchor with a native cell button using %s, but ignores sheet controls", async (gesture) => {
+  window.getSelection()?.removeAllRanges();
+  const imageId = "22222222-2222-4222-8222-222222222222";
+  const attachmentId = "33333333-3333-4333-8333-333333333333";
+  const source = documentSourceHeader + "\n\n"
+    + documentBlock(imageId, `![Review image](/api/attachments/${attachmentId}/download)`)
+    + documentBlock(id, documentFence("multica-sheet", JSON.stringify({ schemaVersion: 1, id,
+      rows: ["row"], columns: ["column"], cells: { "row:column": { type: "text", value: "Review cell" } },
+    })));
+  renderWithI18n(<DocumentAnchorPicker actorId="alice" workspaceId="ws" documentId="doc" body={source} version={2} save={vi.fn().mockResolvedValue({ body: source, version: 2 })}>
+    <div data-document-block-id={imageId}><div data-document-attachment={attachmentId}><img alt="Review image" /></div></div>
+    <div data-document-block-id={id}>
+      <button role="gridcell" data-document-row="row" data-document-column="column" aria-label="A1: Review cell"><span>Review cell</span></button>
+      <button>Format</button>
+    </div>
+  </DocumentAnchorPicker>);
+  fireEvent.mouseUp(screen.getByAltText("Review image"));
+  fireEvent.click(await screen.findByRole("button", { name: "Comment on selection" }));
+  await waitFor(() => expect(useDocumentAnchorDraft.getState().drafts[key]?.kind).toBe("image"));
+  if (gesture === "pointer") {
+    fireEvent.pointerUp(screen.getByText("Review cell"));
+    fireEvent.mouseUp(screen.getByText("Review cell"));
+  } else fireEvent.keyUp(screen.getByRole("gridcell"), { key: "Enter" });
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  await waitFor(() => expect(useDocumentAnchorDraft.getState().drafts[key]).toMatchObject({
+    kind: "cell", block_id: id, target: { sheet_id: id, row_id: "row", column_id: "column" },
+  }));
+  fireEvent.mouseUp(screen.getByRole("button", { name: "Format" }));
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  await waitFor(() => expect(useDocumentAnchorDraft.getState().drafts[key]?.kind).toBe("cell"));
+});
+
 it("locates the saved readonly source even when a recovered draft has deleted the target", async () => {
   state.draftBody = documentSourceHeader;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
