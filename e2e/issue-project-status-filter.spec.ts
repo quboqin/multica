@@ -15,7 +15,7 @@ async function openProjectStatusMenu(page: Page) {
 async function visibleIssueTitles(page: Page, titles: string[]) {
   const present: string[] = [];
   for (const title of titles) {
-    if (await page.getByText(title, { exact: true }).first().isVisible()) {
+    if (await page.locator("[data-board-card]").getByText(title, { exact: true }).first().isVisible()) {
       present.push(title);
     }
   }
@@ -71,10 +71,15 @@ test.describe("Issue filter: project status", () => {
     // issue is out too: with no project there is no status to match.
     await expect.poll(() => visibleIssueTitles(page, all)).toEqual([activeIssue]);
 
-    // The chip reports the dimension, and removing it restores the list.
-    const chipsBar = page.getByRole("main");
-    await expect(chipsBar.getByText("Project status")).toBeVisible();
-    await chipsBar.getByRole("button", { name: /Remove .*filter/ }).first().click();
+    // The active condition reports the dimension; clearing its selected value restores the list.
+    await page.getByRole("button", { name: "1 filter", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Project status\s+is\s+In Progress$/ }).click();
+    await expect(inProgress).toHaveAttribute("aria-checked", "true");
+    await inProgress.click();
+    await expect(inProgress).toHaveAttribute("aria-checked", "false");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Filter", exact: true })).toBeVisible();
     await expect
       .poll(() => visibleIssueTitles(page, all))
       .toEqual([...all].sort());
