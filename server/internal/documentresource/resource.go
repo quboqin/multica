@@ -49,7 +49,17 @@ type resourceValidation struct {
 	sizeBytes    int64
 }
 
-func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store storage.Storage, version db.DocumentVersion, allowMissing bool, validated map[resourceValidation]bool) ([]string, error) {
+type lockedResource struct {
+	attachment db.Attachment
+	hash       string
+}
+
+type backfillCache struct {
+	validated map[resourceValidation]bool
+	locked    map[string]lockedResource
+}
+
+func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store storage.Storage, version db.DocumentVersion, allowMissing bool, cache *backfillCache) ([]string, error) {
 	ids, err := documentcontent.DocumentResourceIDs(version.Body)
 	if err != nil {
 		return nil, err
@@ -71,7 +81,17 @@ func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 		if err != nil {
 			return nil, err
 		}
-		att, err := q.GetAttachmentForDocumentResource(ctx, db.GetAttachmentForDocumentResourceParams{WorkspaceID: version.WorkspaceID, ID: attachmentID})
+		cacheKey := util.UUIDToString(version.WorkspaceID) + "/" + id
+		var cached lockedResource
+		var cachedLive bool
+		if cache != nil {
+			cached, cachedLive = cache.locked[cacheKey]
+		}
+		att := cached.attachment
+		if !cachedLive {
+			att, err = q.GetAttachmentForDocumentResource(ctx, db.GetAttachmentForDocumentResourceParams{WorkspaceID: version.WorkspaceID, ID: attachmentID})
+		}
+		live := err == nil
 		if errors.Is(err, pgx.ErrNoRows) && store != nil {
 			retained, retainedErr := q.FindDocumentResourceInIssue(ctx, db.FindDocumentResourceInIssueParams{WorkspaceID: version.WorkspaceID, IssueID: version.IssueID, AttachmentID: attachmentID})
 			if retainedErr == nil {
@@ -100,18 +120,23 @@ func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 		if key == "" {
 			return nil, errors.New("document resource has no storage key")
 		}
-		metadata, err := q.FindDocumentResourceMetadata(ctx, db.FindDocumentResourceMetadataParams{WorkspaceID: version.WorkspaceID, AttachmentID: attachmentID})
-		hash := ""
-		if err == nil {
-			if metadata.StorageKey != key || metadata.SizeBytes != att.SizeBytes || metadata.ContentType != att.ContentType || metadata.Filename != att.Filename {
-				return nil, errors.New("immutable document resource metadata changed")
+		hash := cached.hash
+		if !cachedLive {
+			metadata, err := q.FindDocumentResourceMetadata(ctx, db.FindDocumentResourceMetadataParams{WorkspaceID: version.WorkspaceID, AttachmentID: attachmentID})
+			if err == nil {
+				if metadata.StorageKey != key || metadata.SizeBytes != att.SizeBytes || metadata.ContentType != att.ContentType || metadata.Filename != att.Filename {
+					return nil, errors.New("immutable document resource metadata changed")
+				}
+				hash = metadata.ContentSha256
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return nil, fmt.Errorf("%w: %w", ErrPersistence, err)
 			}
-			hash = metadata.ContentSha256
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("%w: %w", ErrPersistence, err)
 		}
 		validation := resourceValidation{id, key, att.ContentType, hash, att.SizeBytes}
-		imageValidated, alreadyValidated := validated[validation]
+		var imageValidated, alreadyValidated bool
+		if cache != nil {
+			imageValidated, alreadyValidated = cache.validated[validation]
+		}
 		if !alreadyValidated || (sceneIDs[id] && !imageValidated) {
 			if hash == "" || sceneIDs[id] || allowMissing {
 				reader, err := store.GetReader(ctx, key)
@@ -151,9 +176,9 @@ func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 					return nil, err
 				}
 			}
-			if validated != nil {
+			if cache != nil {
 				validation.contentHash = hash
-				validated[validation] = imageValidated || sceneIDs[id]
+				cache.validated[validation] = imageValidated || sceneIDs[id]
 			}
 		}
 		if err := q.CreateDocumentVersionResource(ctx, db.CreateDocumentVersionResourceParams{
@@ -161,6 +186,11 @@ func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 			AttachmentID: attachmentID, StorageKey: key, ContentSha256: hash, Filename: att.Filename, ContentType: att.ContentType, SizeBytes: att.SizeBytes,
 		}); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrPersistence, err)
+		}
+		// Only live rows are protected by our transaction's SHARE lock. A
+		// retained snapshot must still be resolved within each referring issue.
+		if cache != nil && live {
+			cache.locked[cacheKey] = lockedResource{att, hash}
 		}
 	}
 	return missing, nil
@@ -196,9 +226,9 @@ func BackfillBeforeAttachmentDeletion(ctx context.Context, q *db.Queries, store 
 	sort.Strings(keys)
 	// Attachment objects are immutable. Reuse successful byte validation only
 	// within this deletion transaction; scene validation can strengthen it later.
-	validated := map[resourceValidation]bool{}
+	cache := &backfillCache{validated: map[resourceValidation]bool{}, locked: map[string]lockedResource{}}
 	for _, key := range keys {
-		if _, err := captureDocumentVersionResources(ctx, q, store, versions[key], true, validated); err != nil {
+		if _, err := captureDocumentVersionResources(ctx, q, store, versions[key], true, cache); err != nil {
 			return err
 		}
 	}

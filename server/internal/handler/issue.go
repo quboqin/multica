@@ -4824,7 +4824,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 
 	lockedTrees := map[pgtype.UUID]bool{}
 	for _, issue := range issues {
-		if issue.Kind == "doc" && !lockedTrees[issue.WorkspaceID] {
+		// Non-document owners can also backfill document resources. Serialize
+		// their teardown with document deletion before taking any owner rows.
+		if !lockedTrees[issue.WorkspaceID] {
 			if err := qtx.LockDocumentTree(ctx, uuidToString(issue.WorkspaceID)); err != nil {
 				return issueDeleteResult{}, err
 			}

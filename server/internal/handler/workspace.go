@@ -1210,6 +1210,12 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Match document/attachment-owner deletion ordering so legacy resource
+	// backfill cannot insert rows after this workspace's inventory is swept.
+	if err := qtx.LockDocumentTree(r.Context(), uuidToString(requester.WorkspaceID)); err != nil {
+		failWorkspaceDelete(w, r, workspaceID, "lock document tree", err)
+		return
+	}
 	if _, err := qtx.LockWorkspaceForDelete(r.Context(), requester.WorkspaceID); err != nil {
 		failWorkspaceDelete(w, r, workspaceID, "lock workspace", err)
 		return

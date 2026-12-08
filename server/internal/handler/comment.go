@@ -3971,6 +3971,11 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	// Legacy resource backfill must not recreate references after a document
+	// teardown. Take the shared deletion boundary before comment row locks.
+	if err := qtx.LockDocumentTree(ctx, uuidToString(workspaceID)); err != nil {
+		return out, err
+	}
 
 	target, err := qtx.LockCommentForDelete(ctx, db.LockCommentForDeleteParams{
 		ID:          commentID,
