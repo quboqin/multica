@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
-import { converterEvidence, diagnoseGo, redact, runDiagnosticStage, runTestCommands, testEnvironment } from "./go-test-diagnostic.mjs";
+import { converterEvidence, diagnoseGo, redact, runDiagnosticStage, runTestCommands, testEnvironment, stageBudgetSeconds } from "./go-test-diagnostic.mjs";
 
 test("diagnostic report preserves candidate provenance, a failed first command and actual second result", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "go-diagnostic-")), candidate = join(root, "candidate"), reportDir = join(root, "report");
@@ -19,6 +19,9 @@ test("diagnostic report preserves candidate provenance, a failed first command a
   const calls = [];
   const code = await diagnoseGo(candidate, reportDir, { env: { ...process.env, DIAGNOSTIC_TARGET_SHA: target, DIAGNOSTIC_WORKFLOW_SHA: workflow }, connect: async () => ({ evidence: { fixture: true }, close: async () => calls.push("relay-close") }), run: async (_command, _args, options) => {
     calls.push(options.name);
+    assert.equal(_command, "timeout");
+    assert.equal(_args[1], options.name === "complete" ? "1800s" : "1200s");
+    assert.equal(options.budgetSeconds, stageBudgetSeconds(options.name));
     if (options.name === "environment-file") writeFileSync(join(candidate, ".env.worktree"), "POSTGRES_DB=fixture\n");
     if (options.name === "complete") writeFileSync(options.env.DOCUMENT_EXPORT_TEST_PDF, "%PDF-" + "x".repeat(1000));
     return { code: options.name === "agent" ? 19 : 0, elapsedMs: 1 };
@@ -114,6 +117,7 @@ test("manual Go mode isolates source and candidate without changing normal gates
     for (const name of ["changes", "frontend", "backend", "ci-gate"]) assert.equal(evaluate(workflow.jobs[name].if, event, sha, mode), !selected);
   }
   assert.equal(go["runs-on"], "ubuntu-latest");
+  assert.equal(go["timeout-minutes"], 60);
   assert.equal(go.services, undefined); // PG is owned by the candidate's default preflight.
   assert.deepEqual(go.permissions, { contents: "read" });
   assert.equal(go.needs, undefined);
@@ -129,4 +133,39 @@ test("manual Go mode isolates source and candidate without changing normal gates
   const scripts = workflow.jobs["script-checks"].steps;
   const install = scripts.findIndex((s) => s.run === "pnpm install --frozen-lockfile");
   assert.ok(install >= 0 && install < scripts.findIndex((s) => s.run === "pnpm test:scripts"));
+});
+
+
+test("only complete receives the bounded extended budget", () => {
+  assert.equal(stageBudgetSeconds("complete"), 1800);
+  for (const name of ["agent", "complete-test-cache", "environment-file", "converter-health", "cleanup-postgres"]) assert.equal(stageBudgetSeconds(name), 1200);
+});
+
+test("timeout saves an owned process snapshot before termination and stops all samplers", async (t) => {
+  if (process.platform !== "linux") return;
+  const dir = mkdtempSync(join(tmpdir(), "go-timeout-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const result = await runDiagnosticStage("timeout", ["--kill-after=1s", "1s", process.execPath, "-e", 'require("node:child_process").spawn("sleep", ["30"]);console.log("stage alive");console.error("error stream");setInterval(()=>{},100)'], {
+    cwd: dir, reportDir: dir, name: "timed", env: process.env, budgetSeconds: 1, sampleIntervalMs: 50,
+  });
+  assert.equal(result.code, 124);
+  const file = join(dir, "timed-processes.jsonl"), contents = readFileSync(file, "utf8");
+  const samples = contents.trim().split("\n").map(JSON.parse);
+  const before = samples.find(s => s.phase === "before-timeout");
+  assert.ok(before && before.processes.length >= 2);
+  assert.ok(Date.parse(before.at) < Date.parse(result.endedAt));
+  assert.equal(samples.at(-1).phase, "finished");
+  assert.ok(samples.some(s => s.processes.some(p => p.cpuDeltaSeconds !== null)));
+  const log = readFileSync(join(dir, "timed.log"), "utf8");
+  assert.match(log, /\d{4}-.*Z \[stdout\] stage alive/);
+  assert.match(log, /\d{4}-.*Z \[stderr\] error stream/);
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(readFileSync(file, "utf8"), contents);
+  for (const p of before.processes) {
+    try {
+      const raw = readFileSync(`/proc/${p.pid}/stat`, "utf8");
+      const fields = raw.slice(raw.lastIndexOf(")") + 2).split(" ");
+      assert.ok(fields[0] === "Z" || Number(fields[19]) !== p.startTicks, `stage descendant ${p.pid} survived timeout`);
+    } catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
 });

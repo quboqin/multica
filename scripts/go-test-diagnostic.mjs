@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resources, validateTarget } from "./web-build-diagnostic.mjs";
 import { connectConverter } from "./go-diagnostic-converter.mjs";
+import { createProgressSampler } from "./go-diagnostic-progress.mjs";
 
 const implementation = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const testEnvironment = { GOFLAGS: "-p=1", GOMAXPROCS: "2", GOMEMLIMIT: "2GiB" };
@@ -19,20 +20,39 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 export const redact = (text) => text.replace(/(postgres(?:ql)?:\/\/)[^@\s]+@/g, "$1[redacted]@")
   .replace(/\b(?:mat_|mpat_|mpt_)[A-Za-z0-9_-]+/g, "[redacted-token]");
 
-export async function runDiagnosticStage(command, args, { cwd, env, reportDir, name }) {
+export const stageBudgetSeconds = (name) => name === "complete" ? 1800 : 1200;
+
+export async function runDiagnosticStage(command, args, { cwd, env, reportDir, name, budgetSeconds = 1200, sampleIntervalMs = 5000 }) {
   const startedAt = new Date().toISOString(), started = Date.now();
   const log = join(reportDir, `${name}.log`);
   writeFileSync(log, "");
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-  for (const stream of [child.stdout, child.stderr]) {
+  let modulePath;
+  try { modulePath = readFileSync(join(cwd, "server/go.mod"), "utf8").match(/^module\s+(\S+)/m)?.[1]; } catch { /* Setup stages may not have Go input. */ }
+  const progress = join(reportDir, `${name}-processes.jsonl`);
+  writeFileSync(progress, "");
+  const sampler = createProgressSampler(child.pid, { modulePath });
+  const sample = (phase) => appendFileSync(progress, JSON.stringify(sampler(phase)) + "\n");
+  sample("started");
+  const monitor = setInterval(() => sample("during"), sampleIntervalMs);
+  const deadline = setTimeout(() => sample("before-timeout"), Math.max(0, budgetSeconds * 1000 - Math.min(1000, budgetSeconds * 200)));
+  for (const [source, stream] of [["stdout", child.stdout], ["stderr", child.stderr]]) {
     createInterface({ input: stream }).on("line", (line) => {
-      const safe = redact(line) + "\n";
+      const safe = `${new Date().toISOString()} [${source}] ${redact(line)}\n`;
       appendFileSync(log, safe); process.stdout.write(safe);
     });
   }
   return await new Promise((done) => {
-    child.once("error", (error) => done({ code: 1, error: error.message, startedAt, endedAt: new Date().toISOString(), elapsedMs: Date.now() - started }));
-    child.once("close", (code, signal) => done({ code: code ?? 1, signal, startedAt, endedAt: new Date().toISOString(), elapsedMs: Date.now() - started }));
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(monitor); clearTimeout(deadline);
+      sample("finished");
+      done({ ...result, startedAt, endedAt: new Date().toISOString(), elapsedMs: Date.now() - started });
+    };
+    child.once("error", (error) => finish({ code: 1, error: redact(error.message) }));
+    child.once("close", (code, signal) => finish({ code: code ?? 1, signal }));
   });
 }
 
@@ -71,8 +91,9 @@ export async function diagnoseGo(candidate, reportDir, { env = process.env, run 
   let servicesAttempted = false, environmentAttempted = false, monitor, converter;
   const stage = async (name, command, args) => {
     sample(`${name}:before`);
-    const result = await run("timeout", ["--kill-after=10s", "1200s", command, ...args], { cwd: candidate, env: executionEnv, reportDir, name });
-    report.stages.push({ name, command, args, ...result });
+    const budgetSeconds = stageBudgetSeconds(name);
+    const result = await run("timeout", ["--kill-after=10s", `${budgetSeconds}s`, command, ...args], { cwd: candidate, env: executionEnv, reportDir, name, budgetSeconds });
+    report.stages.push({ name, command, args, budgetSeconds, ...result });
     sample(`${name}:after`);
     writeFileSync(join(reportDir, "result.json"), JSON.stringify(report, null, 2));
     return result;

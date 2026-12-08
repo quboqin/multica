@@ -45,9 +45,12 @@ GOFLAGS=-p=1 GOMAXPROCS=2 GOMEMLIMIT=2GiB make env-exec ARGS='-- bash scripts/te
 GOFLAGS=-p=1 GOMAXPROCS=2 GOMEMLIMIT=2GiB make test
 ```
 
-The first failure does not suppress the second command. Each has an outer
-20-minute process-group deadline, start/end time, duration, exit code, signal
-and separate log. Business test timeouts, default package selection, CLI guard,
+The first failure does not suppress the second command. The agent and setup/
+cleanup stages retain their 20-minute outer process-group deadline; only the
+complete `make test` stage has a bounded 30-minute budget. The workflow job
+limit stays 60 minutes. A further timeout requires evidence review, not automatic
+budget growth. Each stage records its budget, start/end time, duration, original
+exit code, signal and separate timestamped stdout/stderr log. Business test timeouts, default package selection, CLI guard,
 Makefile preflight and migrations are unchanged. No `agentintegration` or real
 agent smoke is enabled. The full command must produce a fresh PDF through the
 existing `TestDocumentExportPrivateConverter` evidence output; missing/invalid
@@ -55,11 +58,22 @@ bytes fail the diagnostic, so an empty converter URL or skipped test cannot
 count as coverage. This PDF is synthetic test data, not a user document.
 
 Download `go-test-diagnostic-<target>-<run-id>` even after failure. It contains
-`result.json`, per-command logs, `resources.jsonl`, `capability.json`, converter
+`result.json`, per-command logs and `*-processes.jsonl`, `resources.jsonl`,
+`capability.json`, converter
 evidence and the PDF. Before cleanup, including readiness failure, it captures
 container state/exit/OOM, requested and actual ports, network endpoints, Compose
 status and bounded converter logs. Inspection excludes container environment
-variables. Failed evidence collection remains visible and does not suppress
+variables. Process snapshots traverse only the current stage's descendants,
+including children started by worker threads, every five seconds and before the
+outer deadline. They include PID/start identity, elapsed time, CPU ticks/delta,
+and compiler/Go-driver/test-binary categories. Compiler `-p` values are reported
+only within the candidate module; a test executable's name is read from its
+`/proc` executable link, and its full package remains `unknown` when unverified.
+Arguments, environment, process titles and unrelated job processes are not
+emitted. PID start times guard against reuse. A short-lived process can fall
+between samples; lack of an observed binary does not prove it never ran.
+Timers stop on normal exit, spawn failure or timeout; the final snapshot and
+original exit result remain in the artifact. Failed evidence collection remains visible and does not suppress
 container cleanup or replace the original health failure. Environment files,
 database credentials and auth profiles
 are not uploaded; PostgreSQL URL credentials and task tokens are redacted from
