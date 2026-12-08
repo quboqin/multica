@@ -1,0 +1,342 @@
+// @vitest-environment node
+import { isValidElement, type ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import EditDocument from "../app/(app)/[workspace]/document/[id]/edit";
+import DocumentDetail from "../app/(app)/[workspace]/document/[id]";
+import EditIssue from "../app/(app)/[workspace]/issue/[id]/edit";
+
+const state = vi.hoisted(() => ({
+  slots: [] as unknown[],
+  cursor: 0,
+  document: {
+    id: "doc",
+    kind: "doc",
+    title: "Before",
+    description: "Old",
+    document_revision: 4,
+    document_format: 0,
+  },
+  canEdit: true,
+  refetch: vi.fn(),
+  permission: vi.fn(),
+  update: vi.fn(),
+  mutate: vi.fn(),
+  back: vi.fn(),
+  alert: vi.fn(),
+}));
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  useState: (initial: unknown) => {
+    const index = state.cursor++;
+    if (!(index in state.slots)) state.slots[index] = initial;
+    return [
+      state.slots[index],
+      (value: unknown) => {
+        state.slots[index] = value;
+      },
+    ];
+  },
+  useMemo: (fn: () => unknown) => fn(),
+  useCallback: (fn: unknown) => fn,
+}));
+vi.mock("react-native", () => ({
+  Alert: { alert: state.alert },
+  Platform: { OS: "ios" },
+  KeyboardAvoidingView: "KeyboardAvoidingView",
+  ScrollView: "ScrollView",
+  TextInput: "TextInput",
+  View: "View",
+  Pressable: "Pressable",
+  RefreshControl: "RefreshControl",
+}));
+vi.mock("expo-router", () => ({
+  Stack: { Screen: "Screen" },
+  router: { back: state.back, push: vi.fn() },
+  useLocalSearchParams: () => ({ id: "doc" }),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@/components/ui/button", () => ({ Button: "Button" }));
+vi.mock("@/components/ui/text", () => ({ Text: "Text" }));
+vi.mock("@/components/ui/autosize-textarea", () => ({
+  AutosizeTextArea: "AutosizeTextArea",
+}));
+vi.mock("@/components/resource/resource-state", () => ({
+  ResourceState: "ResourceState",
+}));
+vi.mock("@/components/issue/description-field", () => ({
+  DescriptionField: "DescriptionField",
+}));
+vi.mock("@/components/issue/mention-suggestion-bar", () => ({
+  MentionSuggestionBar: "MentionSuggestionBar",
+}));
+vi.mock("@/lib/markdown/markdown", () => ({ Markdown: "Markdown" }));
+vi.mock("@/lib/i18n", () => ({ useT: () => ({ t: (key: string) => key }) }));
+vi.mock("@/lib/use-mention-input", () => ({
+  useMentionInput: () => ({
+    setText: vi.fn(),
+    serialize: () => "Local",
+    suggestionBar: {},
+  }),
+}));
+vi.mock("@/data/realtime/use-issue-realtime", () => ({
+  useIssueRealtime: vi.fn(),
+}));
+vi.mock("@/data/workspace-store", () => ({
+  useWorkspaceStore: (selector: (s: object) => unknown) =>
+    selector({ currentWorkspaceId: "ws", currentWorkspaceSlug: "workspace" }),
+}));
+vi.mock("@/data/queries/issues", () => ({
+  issueDetailOptions: () => "doc",
+  issueAttachmentsOptions: () => "attachments",
+}));
+vi.mock("@/data/queries/resources", () => ({
+  documentAccessOptions: () => "access",
+  documentKeys: { list: () => ["documents"] },
+}));
+vi.mock("@/data/mutations/issues", () => ({
+  useUpdateIssue: () => ({ isPending: false, mutate: state.mutate }),
+}));
+vi.mock("@/data/api", () => ({
+  api: { updateIssue: state.update },
+  ApiError: class extends Error {
+    constructor(
+      message: string,
+      readonly status: number,
+    ) {
+      super(message);
+    }
+  },
+}));
+vi.mock("@tanstack/react-query", () => ({
+  useQuery: (key: string) =>
+    key === "doc"
+      ? { data: state.document, refetch: state.refetch }
+      : key === "access"
+        ? { data: { can_edit: state.canEdit }, refetch: state.permission }
+        : { data: [] },
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+
+// Native modules are replaced with prop probes; this verifies callbacks, not device rendering.
+type Element = ReactElement<Record<string, any>>;
+function elements(tree: unknown): Element[] {
+  if (Array.isArray(tree)) return tree.flatMap(elements);
+  if (!isValidElement(tree)) return [];
+  const node = tree as Element;
+  return [node, ...elements(node.props.children)];
+}
+function render(page = EditDocument) {
+  state.cursor = 0;
+  return elements(page());
+}
+function find(nodes: Element[], name: string) {
+  return nodes.find((node) => node.type === name)!;
+}
+function saveButton(nodes: Element[]) {
+  return find(nodes, "Screen").props.options.headerRight();
+}
+function seed() {
+  render();
+  return render();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.slots = [];
+  state.cursor = 0;
+  state.canEdit = true;
+  state.document = {
+    id: "doc",
+    kind: "doc",
+    title: "Before",
+    description: "Old",
+    document_revision: 4,
+    document_format: 0,
+  };
+  state.refetch.mockImplementation(async () => ({ data: state.document }));
+  state.permission.mockImplementation(async () => ({
+    data: { can_edit: state.canEdit },
+  }));
+  state.update.mockResolvedValue({});
+});
+
+describe("mobile document protection wiring", () => {
+  it("keeps ordinary editing and revision baselines", async () => {
+    const nodes = seed();
+    find(nodes, "AutosizeTextArea").props.onChangeText("Local");
+    const button = saveButton(render());
+    expect(button.props.disabled).toBe(false);
+    await button.props.onPress();
+    await vi.waitFor(() =>
+      expect(state.update).toHaveBeenCalledExactlyOnceWith("doc", {
+        title: "Before",
+        title_base: "Before",
+        description: "Local",
+        description_base: "Old",
+        expected_document_revision: 4,
+      }),
+    );
+    expect(state.back).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a format upgrade discovered by the final read and retains local input", async () => {
+    const nodes = seed();
+    find(nodes, "AutosizeTextArea").props.onChangeText("Local unsaved");
+    const button = saveButton(render());
+    state.document = {
+      ...state.document,
+      description: "<!-- multica-document:1 -->\nremote source",
+      document_format: 1,
+    };
+    await button.props.onPress();
+    await vi.waitFor(() =>
+      expect(state.alert).toHaveBeenCalledWith("unsupported_document"),
+    );
+    const next = render();
+    expect(find(next, "AutosizeTextArea").props).toMatchObject({
+      value: "Local unsaved",
+      editable: false,
+    });
+    expect(saveButton(next).props.disabled).toBe(true);
+    expect(state.update).not.toHaveBeenCalled();
+    expect(state.back).not.toHaveBeenCalled();
+  });
+
+  it("rejects a fresh permission downgrade without deleting input", async () => {
+    const nodes = seed();
+    find(nodes, "AutosizeTextArea").props.onChangeText("Local");
+    const button = saveButton(render());
+    state.canEdit = false;
+    button.props.onPress();
+    await vi.waitFor(() =>
+      expect(state.alert).toHaveBeenCalledWith("read_only"),
+    );
+    expect(state.update).not.toHaveBeenCalled();
+    expect(find(render(), "AutosizeTextArea").props).toMatchObject({
+      value: "Local",
+      editable: false,
+    });
+  });
+
+  it("disables an unsupported direct edit link even with edit permission", () => {
+    state.document.description = "<!-- multica-document:99 -->\nunknown bytes";
+    const nodes = seed();
+    expect(saveButton(nodes).props.disabled).toBe(true);
+    expect(find(nodes, "AutosizeTextArea").props).toMatchObject({
+      value: state.document.description,
+      editable: false,
+    });
+    saveButton(nodes).props.onPress();
+    expect(state.refetch).not.toHaveBeenCalled();
+  });
+
+  it("allows correcting a pasted unsupported draft but never saves it", () => {
+    const nodes = seed();
+    find(nodes, "AutosizeTextArea").props.onChangeText(
+      "<!-- multica-document:1 -->",
+    );
+    const next = render();
+    expect(saveButton(next).props.disabled).toBe(true);
+    expect(find(next, "AutosizeTextArea").props.editable).toBe(true);
+    saveButton(next).props.onPress();
+    expect(state.update).not.toHaveBeenCalled();
+  });
+
+  it("shows unknown source verbatim and hides the detail edit action", () => {
+    state.document.description =
+      "<!-- multica-document:42 -->\n90071992547409931234";
+    const nodes = render(DocumentDetail);
+    expect(find(nodes, "Screen").props.options.headerRight).toBeUndefined();
+    expect(nodes.find((node) => node.props.selectable)?.props.children).toBe(
+      state.document.description,
+    );
+    expect(nodes.some((node) => node.type === "Markdown")).toBe(false);
+  });
+
+  it("blocks document writes through generic issue edit deep links", () => {
+    render(EditIssue);
+    const nodes = render(EditIssue);
+    expect(saveButton(nodes).props.disabled).toBe(true);
+    expect(find(nodes, "TextInput").props.editable).toBe(false);
+    expect(find(nodes, "DescriptionField").props.disabled).toBe(true);
+    saveButton(nodes).props.onPress();
+    expect(state.mutate).not.toHaveBeenCalled();
+  });
+
+  it("keeps ordinary issue editing available", () => {
+    state.document.kind = "task";
+    render(EditIssue);
+    const nodes = render(EditIssue);
+    expect(saveButton(nodes).props.disabled).toBe(false);
+    saveButton(nodes).props.onPress();
+    expect(state.mutate).toHaveBeenCalledWith(
+      { title: "Before", description: "Local" },
+      expect.any(Object),
+    );
+  });
+
+  it("keeps the local draft after a server-side format guard rejects a racing write", async () => {
+    const { ApiError } = await import("@/data/api");
+    state.update.mockRejectedValueOnce(new ApiError("format required", 412));
+    const nodes = seed();
+    find(nodes, "AutosizeTextArea").props.onChangeText("Local");
+    saveButton(render()).props.onPress();
+    await vi.waitFor(() =>
+      expect(state.alert).toHaveBeenCalledWith("unsupported_document"),
+    );
+    expect(find(render(), "AutosizeTextArea").props.value).toBe("Local");
+    expect(state.back).not.toHaveBeenCalled();
+  });
+
+  it("keeps local input when conflict retry fetches a structured remote version", async () => {
+    const { ApiError } = await import("@/data/api");
+    state.update.mockRejectedValueOnce(new ApiError("conflict", 409));
+    const nodes = seed();
+    find(nodes, "AutosizeTextArea").props.onChangeText("Local");
+    saveButton(render()).props.onPress();
+    await vi.waitFor(() => expect(state.alert).toHaveBeenCalled());
+    state.document = {
+      ...state.document,
+      description: "<!-- multica-document:1 -->",
+      document_format: 1,
+    };
+    state.alert.mock.lastCall?.[2][1].onPress();
+    await vi.waitFor(() =>
+      expect(state.alert).toHaveBeenCalledWith("unsupported_document"),
+    );
+    const next = render();
+    expect(find(next, "AutosizeTextArea").props.value).toBe("Local");
+    expect(saveButton(next).props.disabled).toBe(true);
+    expect(state.back).not.toHaveBeenCalled();
+  });
+
+  it("reloads ordinary content only through the explicitly destructive conflict action", async () => {
+    const { ApiError } = await import("@/data/api");
+    state.update.mockRejectedValueOnce(new ApiError("conflict", 409));
+    const nodes = seed();
+    find(nodes, "AutosizeTextArea").props.onChangeText("Local");
+    saveButton(render()).props.onPress();
+    await vi.waitFor(() => expect(state.alert).toHaveBeenCalled());
+    const replace = state.alert.mock.lastCall?.[2][1];
+    expect(replace).toMatchObject({
+      text: "replace_input_with_latest",
+      style: "destructive",
+    });
+    expect(find(render(), "AutosizeTextArea").props.value).toBe("Local");
+    state.document = {
+      ...state.document,
+      title: "Remote",
+      description: "Remote body",
+      document_revision: 5,
+    };
+    replace.onPress();
+    await vi.waitFor(() =>
+      expect(find(render(), "AutosizeTextArea").props.value).toBe(
+        "Remote body",
+      ),
+    );
+    expect(find(render(), "TextInput").props.value).toBe("Remote");
+  });
+});

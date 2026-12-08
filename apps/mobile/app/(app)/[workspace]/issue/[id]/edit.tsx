@@ -41,13 +41,17 @@ import { buildIssueTextUpdate } from "@/data/issue-edit";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useT } from "@/lib/i18n";
 import { useMentionInput } from "@/lib/use-mention-input";
+import { useIssueRealtime } from "@/data/realtime/use-issue-realtime";
 
 export default function EditIssue() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const slug = useWorkspaceStore((s) => s.currentWorkspaceSlug);
   const { t } = useT("issues");
   const detail = useQuery(issueDetailOptions(wsId, id));
   const update = useUpdateIssue(id);
+  useIssueRealtime(id);
+  const isDocument = detail.data?.kind === "doc";
 
   const [title, setTitle] = useState("");
   const [initialTitle, setInitialTitle] = useState("");
@@ -76,28 +80,37 @@ export default function EditIssue() {
       currentDescription.trim() !==
         stripChannelMediaMarkers(initialDescription).trim()
     );
-  }, [detail.data, seeded, title, initialTitle, currentDescription, initialDescription]);
+  }, [
+    detail.data,
+    seeded,
+    title,
+    initialTitle,
+    currentDescription,
+    initialDescription,
+  ]);
 
   const canSave =
-    seeded && title.trim().length > 0 && dirty && !update.isPending;
+    seeded &&
+    detail.data?.id === id &&
+    !isDocument &&
+    !detail.isError &&
+    title.trim().length > 0 &&
+    dirty &&
+    !update.isPending;
 
   const onCancel = useCallback(() => {
     if (!dirty) {
       router.back();
       return;
     }
-    Alert.alert(
-      t("form.discard_title"),
-      t("form.discard_message_issue"),
-      [
-        { text: t("form.keep_editing"), style: "cancel" },
-        {
-          text: t("common:actions.discard"),
-          style: "destructive",
-          onPress: () => router.back(),
-        },
-      ],
-    );
+    Alert.alert(t("form.discard_title"), t("form.discard_message_issue"), [
+      { text: t("form.keep_editing"), style: "cancel" },
+      {
+        text: t("common:actions.discard"),
+        style: "destructive",
+        onPress: () => router.back(),
+      },
+    ]);
   }, [dirty, t]);
 
   const onSave = useCallback(() => {
@@ -123,7 +136,9 @@ export default function EditIssue() {
   const headerLeft = useCallback(
     () => (
       <Pressable onPress={onCancel} className="px-1 py-1">
-      <Text className="text-base text-brand">{t("common:actions.cancel")}</Text>
+        <Text className="text-base text-brand">
+          {t("common:actions.cancel")}
+        </Text>
       </Pressable>
     ),
     [onCancel, t],
@@ -162,6 +177,25 @@ export default function EditIssue() {
             </Text>
           ) : (
             <>
+              {isDocument && (
+                <View className="gap-2">
+                  <Text
+                    accessibilityRole="alert"
+                    className="text-sm text-muted-foreground"
+                  >
+                    {t("resources:document_editor_required")}
+                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      slug && router.push(`/${slug}/document/${id}`)
+                    }
+                  >
+                    <Text className="text-brand">
+                      {t("resources:open_document")}
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
               <Field label={t("common:fields.title")}>
                 <TextInput
                   value={title}
@@ -170,14 +204,14 @@ export default function EditIssue() {
                   placeholderTextColor={MOBILE_PLACEHOLDER_COLOR}
                   className="text-base text-foreground bg-secondary/50 rounded-md px-3 py-2"
                   returnKeyType="next"
-                  editable={!update.isPending}
+                  editable={!update.isPending && !isDocument}
                 />
               </Field>
 
               <Field label={t("common:fields.description")}>
                 <DescriptionField
                   description={description}
-                  disabled={update.isPending}
+                  disabled={update.isPending || isDocument}
                 />
               </Field>
             </>
@@ -186,7 +220,7 @@ export default function EditIssue() {
         {/* Mention suggestion bar floats above the keyboard while the user
             is mid-@. Outside the ScrollView so it doesn't scroll with the
             form body. */}
-        <MentionSuggestionBar {...description.suggestionBar} />
+        {!isDocument && <MentionSuggestionBar {...description.suggestionBar} />}
       </KeyboardAvoidingView>
     </>
   );

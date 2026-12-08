@@ -25,5 +25,10 @@
   "untitled": "Untitled",
   "fields": "Fields",
   "true": "True",
-  "false": "False"
+  "false": "False",
+  "unsupported_document": "This document uses a newer format. Source is read-only here; open it on web or desktop to view and edit all content.",
+  "unsupported_document_draft": "This format cannot be saved on mobile. Your input remains on this screen; copy it before leaving and continue on web or desktop.",
+  "document_editor_required": "Edit documents from the document page. Your input remains on this screen; copy it before leaving.",
+  "open_document": "Open document",
+  "replace_input_with_latest": "Replace input with latest version"
 }
