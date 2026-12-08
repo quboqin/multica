@@ -19,6 +19,7 @@ import enCommon from "../../locales/en/common.json";
 import enIssues from "../../locales/en/issues.json";
 import { useIssueSidebarSectionsStore } from "@multica/core/issues/stores/issue-sidebar-sections-store";
 import { useSubIssuesCollapseStore } from "@multica/core/issues/stores/sub-issues-collapse-store";
+import { ScrollRestorationProvider } from "../../platform";
 
 vi.mock("./issue-wakeup-header-chip", () => ({
   IssueWakeupHeaderChip: ({ onOpen }: { onOpen: () => void }) => (
@@ -2858,6 +2859,34 @@ describe("IssueDetail (shared)", () => {
   });
 
   describe("highlightCommentId scroll-to-comment", () => {
+    it("replays a new notification intent despite the destination's consumed landing", async () => {
+      const target = mockTimeline[0]!;
+      const memento = new Map([
+        ["highlight:issue-1", target.id],
+        ["highlight:issue-1:request", "1"],
+      ]);
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={{
+              get: () => undefined,
+              getViewState: (key) => memento.get(key),
+              setViewState: (key, value) => {
+                if (value === undefined) memento.delete(key);
+                else memento.set(key, value);
+              },
+            }}>
+              <IssueDetail issueId="issue-1" highlightCommentId={target.id} highlightRequestToken={2} />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(hasHighlightedCommentBackground(
+        document.getElementById(`comment-${target.id}`),
+      )).toBe(true));
+      expect(memento.get("highlight:issue-1:request")).toBe("2");
+    });
+
     it.each([
       { kind: "root", delayedViewport: false, lateScrollReset: false },
       { kind: "reply", delayedViewport: false, lateScrollReset: false },

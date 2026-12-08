@@ -1243,11 +1243,9 @@ interface IssueDetailProps {
   /** When set, the issue detail will auto-scroll to this comment and briefly highlight it. */
   highlightCommentId?: string;
   /**
-   * Bump to replay the `highlightCommentId` landing on an already-mounted
-   * detail. A remount replays it by itself (fresh mount, cleared memento
-   * entry); this token is for a host that asks again with neither remount
-   * nor guaranteed re-render. The bump both re-arms the landing guard and
-   * forces the render that re-reads the cleared memento entry.
+   * Bump for an explicit notification selection, including one made on
+   * another route. The destination records the consumed token so a history
+   * return restores reading position while a new click replays the landing.
    */
   highlightRequestToken?: number;
   /** The app confirmation an Inbox notification points at; its card scrolls
@@ -1638,7 +1636,15 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
   // landing already re-runs the effect through another dependency (mount,
   // items arriving, token bump), and the render that precedes it refreshes
   // this ref.
-  const consumedHighlightId = useRestoredViewState(issueHighlightMementoKey(id));
+  const savedHighlightId = useRestoredViewState(issueHighlightMementoKey(id));
+  const requestMementoKey = `${issueHighlightMementoKey(id)}:request`;
+  const savedHighlightRequest = useRestoredViewState(requestMementoKey);
+  // A notification clicked on another route cannot clear this route's
+  // memento. Its new token owns the landing; returning through history keeps
+  // the consumed token and restores the reader's position instead.
+  const newHighlightRequest = !!highlightRequestToken
+    && savedHighlightRequest !== String(highlightRequestToken);
+  const consumedHighlightId = newHighlightRequest ? undefined : savedHighlightId;
   const consumedHighlightRef = useRef(consumedHighlightId);
   consumedHighlightRef.current = consumedHighlightId;
   const writeViewState = useViewStateWriter();
@@ -2677,6 +2683,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       onMounted: () => {
         didHighlightRef.current = highlightCommentId;
         writeViewState(issueHighlightMementoKey(id), highlightCommentId);
+        writeViewState(requestMementoKey, String(highlightRequestToken ?? 0));
         // Timer owned outside this effect, so a re-run cannot leave the
         // highlight on.
         flashJumpTarget(landingId, 2500);
@@ -2695,7 +2702,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightRequestToken, activeDeliverableJump, id, writeViewState, items, targetIdx, scrollContainerEl, highlightRootId, expandedResolved, timelineView, toggleResolvedExpand, isFlatTimeline, measuredTimelineId, timelineLoading, commentTasksLoading, flashJumpTarget]);
+  }, [highlightCommentId, highlightTargetId, highlightRequestToken, activeDeliverableJump, id, requestMementoKey, writeViewState, items, targetIdx, scrollContainerEl, highlightRootId, expandedResolved, timelineView, toggleResolvedExpand, isFlatTimeline, measuredTimelineId, timelineLoading, commentTasksLoading, flashJumpTarget]);
 
   const descEditorRef = useRef<ContentEditorRef>(null);
   const descriptionEditingRef = useRef(false);
