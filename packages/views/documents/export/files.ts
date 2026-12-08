@@ -22,7 +22,13 @@ import {
   type ExportReading,
 } from "./model";
 import { imagePNG } from "./graphics";
-import { sheetBorder, sheetColumnPixels, sheetRowPoints } from "./sheet-format";
+import {
+  sheetBorder,
+  sheetColumnPixels,
+  sheetRowPoints,
+  sheetPrintBands,
+} from "./sheet-format";
+import { columnName } from "@multica/core/documents/sheet";
 
 export async function createDOCX(
   reading: ExportReading,
@@ -124,97 +130,149 @@ export async function createDOCX(
         const widths = sheet?.columns.map((column) =>
           Math.round(sheetColumnPixels(sheet.columnWidths[column]) * 15),
         );
-        // Keep relative column sizes on the printable page. Row heights are
-        // minimums so wrapped text is never clipped by a saved short row.
-        const total = widths?.reduce((sum, width) => sum + width, 0) ?? 0;
-        const columnWidths = widths?.map((width) =>
-          Math.round(width * Math.min(1, 9000 / total)),
-        );
-        output.push(
-          new Table({
-            width: columnWidths
-              ? {
-                  size: columnWidths.reduce((sum, width) => sum + width, 0),
-                  type: WidthType.DXA,
-                }
-              : { size: 100, type: WidthType.PERCENTAGE },
-            ...(columnWidths
-              ? { columnWidths, layout: TableLayoutType.FIXED }
-              : {}),
-            rows: await Promise.all(
-              rows.map(
-                async (row, rowIndex) =>
-                  new TableRow({
-                    ...(sheet
-                      ? {
-                          height: {
-                            value:
-                              sheetRowPoints(
-                                sheet.rowHeights[sheet.rows[rowIndex]!],
-                              ) * 20,
-                            rule: HeightRule.ATLEAST,
-                          },
-                        }
-                      : {}),
-                    children: await Promise.all(
-                      [...row.children].map(async (cell, colIndex) => {
-                        const sourceCell =
-                          sheet?.cells[
-                            sheet.rows[rowIndex]! +
-                              ":" +
-                              sheet.columns[colIndex]!
-                          ];
-                        const borders = sourceCell?.styleId
-                          ? sheet?.styles[sourceCell.styleId]?.borders
-                          : undefined;
-                        return new TableCell({
-                          columnSpan: Number(cell.getAttribute("colspan")) || 1,
-                          rowSpan: Number(cell.getAttribute("rowspan")) || 1,
-                          ...(columnWidths
-                            ? {
-                                width: {
-                                  size: columnWidths[colIndex]!,
-                                  type: WidthType.DXA,
-                                },
-                              }
-                            : {}),
-                          ...(borders
-                            ? {
-                                borders: Object.fromEntries(
-                                  borders.map((border) => [
-                                    border.type,
-                                    sheetBorder(border),
-                                  ]),
-                                ),
-                              }
-                            : {}),
-                          children: [
-                            new Paragraph({
-                              children: await inline(cell),
-                              alignment:
-                                (cell as HTMLElement).style.textAlign ===
-                                "right"
-                                  ? "right"
-                                  : (cell as HTMLElement).style.textAlign ===
-                                      "center"
-                                    ? "center"
-                                    : "left",
-                            }),
-                          ],
-                          shading: {
-                            fill:
-                              rgbHex(
-                                (cell as HTMLElement).style.backgroundColor,
-                              ) ?? "FFFFFF",
-                          },
-                        });
-                      }),
+        const bands = widths
+          ? sheetPrintBands(widths)
+          : [{ start: 0, end: Infinity, widths: undefined, split: false }];
+        for (const band of bands) {
+          const columnWidths =
+            band.widths && (band.split ? [480, ...band.widths] : band.widths);
+          if (band.split)
+            output.push(
+              new Paragraph({
+                text: `${columnName(band.start)}–${columnName(band.end - 1)}`,
+                pageBreakBefore: band.start > 0,
+              }),
+            );
+          const header = band.split
+            ? [
+                new TableRow({
+                  tableHeader: true,
+                  children: [
+                    "#",
+                    ...Array.from({ length: band.end - band.start }, (_, i) =>
+                      columnName(band.start + i),
                     ),
-                  }),
-              ),
-            ),
-          }),
-        );
+                  ].map(
+                    (text) =>
+                      new TableCell({
+                        children: [
+                          new Paragraph({
+                            children: [new TextRun({ text, bold: true })],
+                          }),
+                        ],
+                      }),
+                  ),
+                }),
+              ]
+            : [];
+
+          output.push(
+            new Table({
+              width: columnWidths
+                ? {
+                    size: columnWidths.reduce((sum, width) => sum + width, 0),
+                    type: WidthType.DXA,
+                  }
+                : { size: 100, type: WidthType.PERCENTAGE },
+              ...(columnWidths
+                ? { columnWidths, layout: TableLayoutType.FIXED }
+                : {}),
+              rows: [
+                ...header,
+                ...(await Promise.all(
+                  rows.map(
+                    async (row, rowIndex) =>
+                      new TableRow({
+                        ...(sheet
+                          ? {
+                              height: {
+                                value:
+                                  sheetRowPoints(
+                                    sheet.rowHeights[sheet.rows[rowIndex]!],
+                                  ) * 20,
+                                rule: HeightRule.ATLEAST,
+                              },
+                            }
+                          : {}),
+                        children: [
+                          ...(band.split
+                            ? [
+                                new TableCell({
+                                  width: { size: 480, type: WidthType.DXA },
+                                  children: [
+                                    new Paragraph(String(rowIndex + 1)),
+                                  ],
+                                }),
+                              ]
+                            : []),
+                          ...(await Promise.all(
+                            [...row.children]
+                              .slice(band.start, band.end)
+                              .map(async (cell, offset) => {
+                                const colIndex = band.start + offset;
+                                const sourceCell =
+                                  sheet?.cells[
+                                    sheet.rows[rowIndex]! +
+                                      ":" +
+                                      sheet.columns[colIndex]!
+                                  ];
+                                const borders = sourceCell?.styleId
+                                  ? sheet?.styles[sourceCell.styleId]?.borders
+                                  : undefined;
+                                return new TableCell({
+                                  columnSpan:
+                                    Number(cell.getAttribute("colspan")) || 1,
+                                  rowSpan:
+                                    Number(cell.getAttribute("rowspan")) || 1,
+                                  ...(columnWidths
+                                    ? {
+                                        width: {
+                                          size: band.widths![offset]!,
+                                          type: WidthType.DXA,
+                                        },
+                                      }
+                                    : {}),
+                                  ...(borders
+                                    ? {
+                                        borders: Object.fromEntries(
+                                          borders.map((border) => [
+                                            border.type,
+                                            sheetBorder(border),
+                                          ]),
+                                        ),
+                                      }
+                                    : {}),
+                                  children: [
+                                    new Paragraph({
+                                      children: await inline(cell),
+                                      alignment:
+                                        (cell as HTMLElement).style
+                                          .textAlign === "right"
+                                          ? "right"
+                                          : (cell as HTMLElement).style
+                                                .textAlign === "center"
+                                            ? "center"
+                                            : "left",
+                                    }),
+                                  ],
+                                  shading: {
+                                    fill:
+                                      rgbHex(
+                                        (cell as HTMLElement).style
+                                          .backgroundColor,
+                                      ) ?? "FFFFFF",
+                                  },
+                                });
+                              }),
+                          )),
+                        ],
+                      }),
+                  ),
+                )),
+              ],
+            }),
+          );
+        }
       } else if (tag === "ul" || tag === "ol") {
         flush();
         let index = Number(node.getAttribute("start")) || 1;

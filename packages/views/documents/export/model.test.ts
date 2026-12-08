@@ -35,6 +35,56 @@ async function snapshot(body: string): Promise<DocumentExportSnapshot> {
 }
 const signal = () => new AbortController().signal;
 describe("fixed document exports", () => {
+  it("keeps all 10,000 confirmed cells once in readable Office column bands with repeated headers", async () => {
+    const id = crypto.randomUUID();
+    const rows = Array.from({ length: 100 }, (_, i) => "r" + i);
+    const columns = Array.from({ length: 100 }, (_, i) => "c" + i);
+    const cells = Object.fromEntries(
+      rows.flatMap((row, r) =>
+        columns.map((col, c) => [
+          row + ":" + col,
+          { value: `CELL_${r}_${c}_END` },
+        ]),
+      ),
+    );
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      id,
+      rows,
+      columns,
+      cells,
+      styles: {},
+    });
+    const snap = await snapshot(
+      documentSourceHeader +
+        "\n\n" +
+        documentBlock(id, documentFence("multica-sheet", raw)),
+    );
+    snap.sheets = {
+      [id]: {
+        cells: Object.fromEntries(
+          Object.entries(cells).map(([key, cell]) => [
+            key,
+            { display: cell.value },
+          ]),
+        ),
+      },
+    };
+    const reading = await buildReading(snap, new Map(), vi.fn(), signal());
+    expect(reading.root.querySelectorAll("td")).toHaveLength(10000);
+    const office = unzipSync(
+      new Uint8Array(await (await createDOCX(reading)).arrayBuffer()),
+    );
+    const xml = strFromU8(office["word/document.xml"]!);
+    const values = xml.match(/CELL_\d+_\d+_END/g)!;
+    expect(values).toHaveLength(10000);
+    expect(new Set(values).size).toBe(10000);
+    expect(xml.match(/<w:tblHeader\/>/g)).toHaveLength(25);
+    expect(xml.match(/<w:pageBreakBefore\/>/g)).toHaveLength(24);
+    expect(xml).toContain('w:w="1860"');
+    expect(xml).toContain('w:w="480"');
+    expect(reading.root.querySelectorAll("td")).toHaveLength(10000);
+  }, 30000);
   it("exports Markdown and HTML file cards with portable bytes without converting code examples", async () => {
     const id = crypto.randomUUID();
     const url = `/api/attachments/${id}/download`;
@@ -158,11 +208,14 @@ describe("fixed document exports", () => {
         },
       ],
     };
-    const svg = nativeDiagramSVG(JSON.stringify(raw));
+    const svg = nativeDiagramSVG(
+      JSON.stringify(raw),
+      (text) => text.length * 7,
+    );
     expect(svg.svg).toContain('d="M180,50 L260,50"');
-    expect(svg.svg).toContain('<text x="220" y="44"');
+    expect(svg.svg).toContain('data-export-edge="line"');
     expect(svg.svg).toContain('d="M440,30 C510,30 510,70 440,70"');
-    expect(svg.width).toBeGreaterThan(600);
+    expect(svg.width).toBeGreaterThan(550);
   });
   it("keeps confirmed sheet formats, border patterns and relative dimensions in actual Office and ZIP bytes", async () => {
     const id = crypto.randomUUID();
@@ -460,6 +513,7 @@ describe("fixed document exports", () => {
         ],
         edges: [],
       }),
+      (text) => text.length * 7,
     );
     expect(svg.svg).toContain("&lt;Account&gt;");
     expect(svg.svg).toContain("+ save()");

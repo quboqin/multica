@@ -8,6 +8,7 @@ import {
   renderSvgToPngBlob,
 } from "../../editor/utils/mermaid-export";
 import { DocumentExportError, escaped, type DiagramRenderer } from "./model";
+import { layoutDiagram, type TextMeasure } from "./diagram-layout";
 
 export async function imagePNG(
   bytes: Uint8Array,
@@ -50,144 +51,71 @@ export async function imagePNG(
   }
 }
 
-export function nativeDiagramSVG(raw: string) {
-  const diagram = readDiagram(raw);
-  const loopNodes = new Set(
-    diagram.edges
-      .filter((edge) => edge.source === edge.target)
-      .map((edge) => edge.source),
-  );
-  const minX = Math.min(0, ...diagram.nodes.map((n) => n.position.x)) - 24;
-  const minY = Math.min(0, ...diagram.nodes.map((n) => n.position.y)) - 24;
-  const width =
-    Math.max(
-      32,
-      ...diagram.nodes.map(
-        (n) => n.position.x + n.width + (loopNodes.has(n.id) ? 160 : 0),
-      ),
-    ) -
-    minX +
-    24;
-  const height =
-    Math.max(32, ...diagram.nodes.map((n) => n.position.y + n.height)) -
-    minY +
-    24;
-  if (width * height > 4000000 || width > 4096 || height > 4096)
+function canvasTextMeasure(): TextMeasure {
+  const context = document.createElement("canvas").getContext("2d");
+  if (!context) throw new DocumentExportError(["canvas"]);
+  return (text, size) => {
+    context.font = `${size}px Arial, sans-serif`;
+    return context.measureText(text).width;
+  };
+}
+
+export function nativeDiagramSVG(
+  raw: string,
+  measure: TextMeasure = canvasTextMeasure(),
+) {
+  const layout = layoutDiagram(readDiagram(raw), measure);
+  const { minX, minY, width, height } = layout;
+  if (
+    ![minX, minY, width, height].every(Number.isFinite) ||
+    width * height > 4000000 ||
+    width > 4096 ||
+    height > 4096
+  )
     throw new DocumentExportError(["diagram_limit"]);
-  const nodes = new Map(diagram.nodes.map((n) => [n.id, n]));
-  let svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="' +
-    width +
-    '" height="' +
-    height +
-    '" viewBox="' +
-    [minX, minY, width, height].join(" ") +
-    '"><rect x="' +
-    minX +
-    '" y="' +
-    minY +
-    '" width="' +
-    width +
-    '" height="' +
-    height +
-    '" fill="white"/><defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#334155"/></marker><marker id="triangle" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M1,1 L11,6 L1,11 Z" fill="white" stroke="#334155"/></marker></defs>';
-  for (const edge of diagram.edges) {
-    const a = nodes.get(edge.source)!,
-      b = nodes.get(edge.target)!;
-    const centerA = {
-      x: a.position.x + a.width / 2,
-      y: a.position.y + a.height / 2,
-    };
-    const centerB = {
-      x: b.position.x + b.width / 2,
-      y: b.position.y + b.height / 2,
-    };
-    const dx = centerB.x - centerA.x,
-      dy = centerB.y - centerA.y;
-    const boundaryScale = (node: typeof a) =>
-      node.type === "decision"
-        ? 1 /
-          (Math.abs(dx) / (node.width / 2) + Math.abs(dy) / (node.height / 2) ||
-            1)
-        : Math.min(
-            node.width / 2 / (Math.abs(dx) || 1),
-            node.height / 2 / (Math.abs(dy) || 1),
-          );
-    const x1 = centerA.x + dx * boundaryScale(a),
-      y1 = centerA.y + dy * boundaryScale(a);
-    const x2 = centerB.x - dx * boundaryScale(b),
-      y2 = centerB.y - dy * boundaryScale(b);
-    const loop = a.id === b.id;
-    const right = a.position.x + a.width;
-    const path = loop
-      ? `M${right},${a.position.y + a.height * 0.3} C${right + 70},${a.position.y + a.height * 0.3} ${right + 70},${a.position.y + a.height * 0.7} ${right},${a.position.y + a.height * 0.7}`
-      : `M${x1},${y1} L${x2},${y2}`;
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}"><rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="white"/><defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#334155"/></marker><marker id="triangle" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M1,1 L11,6 L1,11 Z" fill="white" stroke="#334155"/></marker></defs>`;
+  for (const edge of layout.edges) {
     svg +=
-      '<path d="' +
-      path +
-      '" fill="none" stroke="#334155" stroke-width="2"' +
+      `<path d="${edge.path}" fill="none" stroke="#334155" stroke-width="2"` +
       (edge.relation === "implementation" ? ' stroke-dasharray="6 4"' : "") +
       (edge.relation === "association"
         ? ""
-        : ' marker-end="url(#' +
-          (edge.relation === "arrow" ? "arrow" : "triangle") +
-          ')"') +
-      '/><text x="' +
-      (loop ? right + 62 : (x1 + x2) / 2) +
-      '" y="' +
-      (loop ? centerA.y : (y1 + y2) / 2 - 6) +
-      '" font-size="13" font-family="Arial, sans-serif" text-anchor="' +
-      (loop ? "start" : "middle") +
-      '">' +
-      escaped(edge.label) +
+        : ` marker-end="url(#${edge.relation === "arrow" ? "arrow" : "triangle"})"`) +
+      "/>";
+    if (edge.moved)
+      svg += `<path d="M${edge.label.x + edge.label.width / 2},${edge.label.y + edge.label.height} L${edge.anchor.x},${edge.anchor.y}" fill="none" stroke="#64748b" stroke-dasharray="2 3"/>`;
+  }
+  for (const node of layout.nodes) {
+    const { x, y } = node.position;
+    if (node.type === "decision") {
+      svg += `<polygon points="${x + node.width / 2},${y} ${x + node.width},${y + node.height / 2} ${x + node.width / 2},${y + node.height} ${x},${y + node.height / 2}" fill="white" stroke="#334155"/>`;
+    } else if (node.type !== "text") {
+      svg += `<rect x="${x}" y="${y}" width="${node.width}" height="${node.height}" rx="${node.type === "rounded" ? 12 : 0}" fill="white" stroke="#334155"/>`;
+    }
+    const textX = x + (node.type === "decision" ? node.width / 4 : 0) + 10;
+    const textY =
+      y +
+      (node.type === "decision" ? (node.height - node.textHeight) / 2 : 6) +
+      14;
+    svg +=
+      `<text data-export-node="${escaped(node.id)}" x="${textX}" y="${textY}" font-size="14" font-family="Arial, sans-serif" fill="#0f172a" xml:space="preserve">` +
+      node.lines
+        .map(
+          (line, index) =>
+            `<tspan x="${textX}" dy="${index ? 18 : 0}">${escaped(line)}</tspan>`,
+        )
+        .join("") +
       "</text>";
   }
-  for (const n of diagram.nodes) {
-    const { x, y } = n.position;
-    if (n.type === "decision")
-      svg +=
-        '<polygon points="' +
-        [
-          [x + n.width / 2, y],
-          [x + n.width, y + n.height / 2],
-          [x + n.width / 2, y + n.height],
-          [x, y + n.height / 2],
-        ]
-          .map((p) => p.join(","))
-          .join(" ") +
-        '" fill="white" stroke="#334155"/>';
-    else if (n.type !== "text")
-      svg +=
-        '<rect x="' +
-        x +
-        '" y="' +
-        y +
-        '" width="' +
-        n.width +
-        '" height="' +
-        n.height +
-        '" rx="' +
-        (n.type === "rounded" ? 12 : 0) +
-        '" fill="white" stroke="#334155"/>';
-    const lines = [n.label, ...(n.fields ?? []), ...(n.methods ?? [])].flatMap(
-      (line) => line.split("\n"),
-    );
+  for (const edge of layout.edges) {
+    if (!edge.lines.length) continue;
+    const { x, y, width: w, height: h } = edge.label;
     svg +=
-      '<text x="' +
-      (x + 10) +
-      '" y="' +
-      (y + 20) +
-      '" font-size="14" font-family="Arial, sans-serif" fill="#0f172a">' +
-      lines
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="white"/><text data-export-edge="${escaped(edge.id)}" x="${x + 6}" y="${y + 17}" font-size="13" font-family="Arial, sans-serif" fill="#334155" xml:space="preserve">` +
+      edge.lines
         .map(
-          (line, i) =>
-            '<tspan x="' +
-            (x + 10) +
-            '" dy="' +
-            (i ? 18 : 0) +
-            '">' +
-            escaped(line) +
-            "</tspan>",
+          (line, index) =>
+            `<tspan x="${x + 6}" dy="${index ? 17 : 0}">${escaped(line)}</tspan>`,
         )
         .join("") +
       "</text>";
