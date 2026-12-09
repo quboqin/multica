@@ -18,6 +18,11 @@ const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const capture = (file, args, cwd) => execFileSync(file, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const hash = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
+export function configurePrivatePostgres(pgData) {
+  // All diagnostic clients use loopback TCP; distro socket defaults may be root-owned.
+  appendFileSync(join(pgData, 'postgresql.conf'), "\nunix_socket_directories = ''\n");
+}
+
 export function redact(text) {
   return text.replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, '[database]')
     .replace(/\b(?:mat_|mpat_|mpt_)[A-Za-z0-9_-]+/g, '[token]')
@@ -143,6 +148,8 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
       DESKTOP_E2E_OUTPUT_DIR: join(privateDir, 'results'),
       PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'results.json') };
     await step('initdb', pg('initdb'), ['-D', pgData, '--auth=trust', '--username=multica', '--encoding=UTF8', '--locale=C']);
+    configurePrivatePostgres(pgData);
+    report.postgresTransport = '127.0.0.1 TCP; Unix sockets disabled';
     // Attempt cleanup even if startup times out after PostgreSQL has launched.
     pgStarted = true;
     await step('postgres-start', pgCtl, ['-D', pgData, '-l', join(privateDir, 'postgres.log'), '-o', '-h 127.0.0.1 -p 15439', '-w', 'start']);
@@ -166,7 +173,8 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     if (workload) await workload.run({ candidate, source, reportDir, privateDir, report, env: runtimeEnv, step });
     else {
       const rootRequire = createRequire(join(candidate, 'package.json'));
-      await step('electron', process.execPath, [rootRequire.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.desktop.config.ts', ...coreSpecs, '--reporter=line,json'], { timeoutMs: 1200000 });
+      await step('electron', process.execPath, [rootRequire.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.desktop.config.ts', ...coreSpecs,
+        `--reporter=line,json,${join(source, 'scripts/native-progress-reporter.mjs')}`], { timeoutMs: 1200000 });
     }
     report.exitCode = 0;
   } catch (error) {

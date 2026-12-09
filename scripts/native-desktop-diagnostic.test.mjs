@@ -6,10 +6,37 @@ import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { parse } from 'yaml';
-import { coreSpecs, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
+import { configurePrivatePostgres, coreSpecs, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
+import NativeProgressReporter from './native-progress-reporter.mjs';
 const require = createRequire(import.meta.url);
 const { platformPlan, allowsChild } = require('../e2e/desktop/isolation.cjs');
 const temp = (t) => { const dir = mkdtempSync(join(tmpdir(), 'native-document-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+
+test('private PG overrides the distro socket location without changing TCP or authentication', (t) => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'postgresql.conf'), "unix_socket_directories = '/var/run/postgresql'\n");
+  writeFileSync(join(dir, 'pg_hba.conf'), 'host all all 127.0.0.1/32 trust\n');
+  configurePrivatePostgres(dir);
+  assert.equal(readFileSync(join(dir, 'postgresql.conf'), 'utf8').trim().split('\n').at(-1), "unix_socket_directories = ''");
+  assert.equal(readFileSync(join(dir, 'pg_hba.conf'), 'utf8'), 'host all all 127.0.0.1/32 trust\n');
+});
+
+test('native progress identifies an unfinished launch without exporting step values or errors', () => {
+  const events = [], reporter = new NativeProgressReporter({}, (event) => events.push(event));
+  const testCase = { location: { file: 'e2e/desktop/documents.spec.ts', line: 1 } };
+  const parent = { category: 'fixture', title: 'private fixture secret' };
+  const launch = { category: 'pw:api', title: 'electron.launch', parent };
+  reporter.onTestBegin(testCase);
+  reporter.onStepBegin(testCase, {}, parent);
+  reporter.onStepBegin(testCase, {}, launch);
+  reporter.onStepEnd(testCase, {}, { ...parent, duration: 180000, error: { message: 'secret' } });
+  reporter.onTestEnd(testCase, { status: 'timedOut', duration: 180000 });
+  assert.equal(events[2].api, 'electron.launch');
+  assert.equal(events[2].parent, events[1].id);
+  assert.equal(events.some((event) => event.nativeProgress === 'step-end' && event.id === events[2].id), false);
+  assert.equal(JSON.stringify(events).includes('secret'), false);
+  assert.equal(events.at(-1).status, 'timedOut');
+});
 
 test('native profile plans require loopback and a Windows executable fixture', () => {
   for (const os of ['linux', 'darwin']) assert.equal(platformPlan(os, '/test/profile', '/test/repo', 'http://127.0.0.1:18124').fake, '/test/profile/resources/bin/multica');
