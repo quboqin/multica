@@ -1,0 +1,26 @@
+{
+  "tag": "v1.2026.10",
+  "jarSha256": "71972b58fe9208a78bbed614c806042b8404ca5f24022581d986bd9a1cc9463e",
+  "files": {
+    "net/sourceforge/plantuml/sequencediagram/SequenceDiagram.java": {
+      "upstreamSha256": "3ef96f584549595deb9fb0a15d630d191f28abbadce26518724b3213b74bc533",
+      "patchedSha256": "8280b89816da9d7344b469068ed9c52f4762dbbd69bbe7a1ad6de0248ed91b77",
+      "normalizedUpstreamSha256": "3ef96f584549595deb9fb0a15d630d191f28abbadce26518724b3213b74bc533"
+    },
+    "net/sourceforge/plantuml/abel/Link.java": {
+      "upstreamSha256": "dbdfd566fb3eb860924cfb1336a4c9618c2d8d7c13b44babdc7f7f439b2a0f36",
+      "patchedSha256": "a8534b4c545ea4801d27a1516c2674104882ba1d85959538726ae4081f58be9c",
+      "normalizedUpstreamSha256": "26a1bd3ea1f788c3db2123e76eb2438902d1619fcb4cb726c60d122835b278e6"
+    },
+    "net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java": {
+      "upstreamSha256": "9784308b7e8bee1d0d3b78d552a5ce4ddadb4771b4a84184cbb8cccbd56bc9ce",
+      "patchedSha256": "2f15d168d0566ce094a8ff12ae02e3be60880eb4c17bb5bc18461e7c98194a6c",
+      "normalizedUpstreamSha256": "54644b6a3d2adea74937822e4e67ef9861e06773283e2b5ea2d7b74f7b85648b"
+    },
+    "net/sourceforge/plantuml/command/note/CommandFactoryNoteActivity.java": {
+      "upstreamSha256": "6e1923d978e6e4f681435811b06c384ff58c88a4926e8607581b283ff4ee223a",
+      "patchedSha256": "e1ebcc0f9df6da963bfec9c1cc51d5dce444738a9f4f0f557cb305384db0e67a",
+      "normalizedUpstreamSha256": "b2f60dd54e23414b8a1034f27d93580f35aad41f285853e4bc6b69e97de99d91"
+    }
+  }
+}

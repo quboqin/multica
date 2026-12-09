@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import net.atmp.CucaDiagram;
+import net.sourceforge.plantuml.SourceStringReader;
+import net.sourceforge.plantuml.abel.Entity;
+import net.sourceforge.plantuml.activitydiagram.ActivityDiagram;
+import net.sourceforge.plantuml.classdiagram.ClassDiagram;
+import net.sourceforge.plantuml.descdiagram.DescriptionDiagram;
+import net.sourceforge.plantuml.statediagram.StateDiagram;
+import net.sourceforge.plantuml.core.Diagram;
+import net.sourceforge.plantuml.error.PSystemError;
+import net.sourceforge.plantuml.sequencediagram.*;
+import net.sourceforge.plantuml.utils.Position;
+import net.sourceforge.plantuml.version.Version;
+
+/** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
+public final class PlantUMLElements {
+    static final int MAX_SOURCE = 2 * 1024 * 1024;
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.1";
+    static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
+        "destructions", "branches", "events", "dataItems", "series");
+
+    static final class Unsupported extends RuntimeException {}
+    static final class Counts {
+        final Map<String, Long> values = new LinkedHashMap<>();
+        final Set<Object> objects = Collections.newSetFromMap(new IdentityHashMap<>());
+        Counts() { for (String key : KEYS) values.put(key, 0L); }
+        void add(String key, Object object) {
+            if (object != null && objects.add(object)) values.compute(key, (k, v) -> v + 1);
+        }
+        long total() { return values.values().stream().mapToLong(Long::longValue).sum(); }
+    }
+
+    record Result(String hash, String status, String kind, Counts counts) {
+        String json() {
+            String categories = counts == null ? "null" : "{" + String.join(",", counts.values.entrySet()
+                .stream().map(e -> "\"" + e.getKey() + "\":" + e.getValue()).toList()) + "}";
+            return "{\"contract\":\"diagram-elements-v1\",\"parser\":\"" + PARSER
+                + "\",\"sourceHash\":\"" + hash + "\",\"status\":\"" + status
+                + "\",\"kind\":" + (kind == null ? "null" : "\"" + kind + "\"")
+                + ",\"count\":" + (counts == null ? "null" : counts.total())
+                + ",\"categories\":" + categories + "}";
+        }
+    }
+
+    static Result analyze(byte[] bytes) throws Exception {
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        if (!Version.versionString().equals("1.2026.10")) throw new IllegalStateException("parser version mismatch");
+        if (bytes.length == 0 || bytes.length > MAX_SOURCE) return new Result(hash, "invalid", null, null);
+        String source;
+        try {
+            source = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+        } catch (java.nio.charset.CharacterCodingException invalid) {
+            return new Result(hash, "invalid", null, null);
+        }
+        if (source.startsWith("\uFEFF")) source = source.substring(1);
+        var blocks = new SourceStringReader(source, StandardCharsets.UTF_8).getBlocks();
+        if (blocks.isEmpty()) return new Result(hash, "invalid", null, null);
+        Counts counts = new Counts();
+        Set<String> kinds = new LinkedHashSet<>();
+        boolean unsupported = false;
+        for (var block : blocks) {
+            Diagram diagram = block.getDiagram();
+            if (diagram instanceof PSystemError) return new Result(hash, "invalid", null, null);
+            try {
+                if (diagram instanceof SequenceDiagram sequence) {
+                    sequence(sequence, counts); kinds.add("sequence");
+                } else if (diagram instanceof CucaDiagram cuca) {
+                    cuca(cuca, counts); kinds.add("cuca");
+                } else unsupported = true;
+            } catch (Unsupported gap) { unsupported = true; }
+        }
+        if (unsupported) return new Result(hash, "unsupported", null, null);
+        return new Result(hash, "counted", kinds.size() == 1 ? kinds.iterator().next() : "mixed", counts);
+    }
+
+    static void sequence(SequenceDiagram diagram, Counts counts) {
+        for (var participant : diagram.semanticParticipants()) counts.add("nodes", participant);
+        for (var box : diagram.semanticBoxes()) counts.add("containers", box);
+        for (var anchor : diagram.getLinkAnchors()) counts.add("edges", anchor);
+        for (var event : diagram.events()) {
+            if (event instanceof AbstractMessage message) {
+                counts.add("edges", message);
+                for (var note : message.getNoteOnMessages()) counts.add("notes", note);
+            } else if (event instanceof Note note) counts.add("notes", note);
+            else if (event instanceof Notes notes) {
+                for (var note : notes) counts.add("notes", note);
+            } else if (event instanceof LifeEvent life) {
+                // The pinned parser keeps every life event in events(), including
+                // those also attached to a message. Never count boolean message flags.
+                switch (life.getType()) {
+                    case ACTIVATE -> counts.add("activations", life);
+                    case DESTROY -> counts.add("destructions", life);
+                    case CREATE, DEACTIVATE -> { }
+                    default -> throw new Unsupported();
+                }
+            } else if (event instanceof Grouping group) {
+                switch (group.getType()) {
+                    case START, START_PARTITION -> counts.add("containers", group);
+                    case ELSE -> counts.add("branches", group);
+                    case END -> { }
+                    default -> throw new Unsupported();
+                }
+                if (group instanceof GroupingLeaf leaf)
+                    for (var note : leaf.getNoteOnMessages()) counts.add("notes", note);
+            } else if (event instanceof Delay || event instanceof Divider) counts.add("events", event);
+            else if (event instanceof Reference reference) {
+                counts.add("containers", reference);
+                for (var note : reference.getNoteOnMessages()) counts.add("notes", note);
+            } else if (!(event instanceof HSpace || event instanceof Newpage)) throw new Unsupported();
+        }
+    }
+
+    static void cuca(CucaDiagram diagram, Counts counts) {
+        if (!(diagram instanceof ClassDiagram
+            || diagram instanceof DescriptionDiagram || diagram instanceof StateDiagram
+            || diagram instanceof ActivityDiagram)) throw new Unsupported();
+        for (Entity group : diagram.groups()) {
+            if (!group.isRoot()) counts.add("containers", group);
+            entityNotes(group, counts);
+        }
+        for (Entity entity : diagram.leafs()) {
+            switch (entity.getLeafType()) {
+                case NOTE -> counts.add("notes", entity);
+                case EMPTY_PACKAGE -> counts.add("containers", entity);
+                // These models split author objects into layout helpers. They need
+                // semantic provenance adapters; do not silently count fragments.
+                case ASSOCIATION, POINT_FOR_ASSOCIATION, TIPS, STATE_TRANSITION_LABEL,
+                     STILL_UNKNOWN -> throw new Unsupported();
+                default -> counts.add("nodes", entity);
+            }
+            entityNotes(entity, counts);
+        }
+        for (var link : diagram.getLinks()) {
+            if (!link.isSemanticDecoration()) counts.add("edges", link);
+            counts.add("notes", link.getNote());
+        }
+    }
+
+    static void entityNotes(Entity entity, Counts counts) {
+        for (Position position : List.of(Position.TOP, Position.BOTTOM))
+            for (var note : entity.getNotes(position)) counts.add("notes", note);
+    }
+
+    public static void main(String[] args) {
+        try {
+            if (!"SANDBOX".equals(System.getProperty("PLANTUML_SECURITY_PROFILE")))
+                throw new IllegalStateException();
+            byte[] source = System.in.readNBytes(MAX_SOURCE + 1);
+            if (source.length > MAX_SOURCE) throw new IllegalArgumentException();
+            System.out.println(analyze(source).json());
+        } catch (Exception failure) {
+            // Parser exceptions may contain source; only the process exit is public.
+            System.err.println("analyzer failed");
+            System.exit(1);
+        }
+    }
+}
