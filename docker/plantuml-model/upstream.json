@@ -9,7 +9,7 @@
     },
     "net/sourceforge/plantuml/abel/Link.java": {
       "upstreamSha256": "dbdfd566fb3eb860924cfb1336a4c9618c2d8d7c13b44babdc7f7f439b2a0f36",
-      "patchedSha256": "ec82ca1627669f1b475f0d7e8110b4eb4b2a450cddcf3b6e08e65a7ef85e7322",
+      "patchedSha256": "21ae7a12e21c726ed3426c9f4772c08fbf90d53d035efc08ceb9fab904b21545",
       "normalizedUpstreamSha256": "26a1bd3ea1f788c3db2123e76eb2438902d1619fcb4cb726c60d122835b278e6"
     },
     "net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java": {
@@ -90,7 +90,12 @@
     "net/sourceforge/plantuml/statediagram/command/CommandLinkStateCommon.java": {
       "upstreamSha256": "472be1714bcce84051204e7b1ebdc869d1c1d1fe289712d77c56846aca814bd7",
       "normalizedUpstreamSha256": "00055160162dc652c42f0ed73017bbbee1d40c97e1b91aeb5c9288539f896ea9",
-      "patchedSha256": "9c3c8be9ce673ebf8f43404d647d8d87cf5a90c34125f82c49858eb239624148"
+      "patchedSha256": "8d725cc3510c5c1d0ba16c149da9b8e923ce0b82624177abb84a6a461ef602f9"
+    },
+    "net/sourceforge/plantuml/objectdiagram/AbstractClassOrObjectDiagram.java": {
+      "upstreamSha256": "1cf0f8d695aea719531614522c7408968d19664e90a6eea5e3abb60775e0750c",
+      "normalizedUpstreamSha256": "1cf0f8d695aea719531614522c7408968d19664e90a6eea5e3abb60775e0750c",
+      "patchedSha256": "b3b6b564b62a69365ee5268fafb0a25c34570d55418bf895f4254be642356b24"
     }
   }
 }

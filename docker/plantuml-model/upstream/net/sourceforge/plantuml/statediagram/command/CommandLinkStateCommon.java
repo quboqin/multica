@@ -327,11 +327,12 @@ abstract class CommandLinkStateCommon extends SingleLineCommand2<StateDiagram> {
 			Entity source, Entity target, Display label, LinkType linkType, int length, Direction dir, RegexResult arg)
 			throws NoSuchColorException {
 
-		// Generate unique ID for the transition node
-		final String transitionNodeId = generateTransitionNodeId(source, target, label);
-
-		// Create the intermediate transition node
-		final Quark<Entity> transitionQuark = diagram.quarkInContext(true, diagram.cleanId(transitionNodeId));
+		// Repeated transitions can be parsed in one millisecond. Use model identity,
+		// not wall-clock time, and avoid collisions with author-defined entities.
+		Quark<Entity> transitionQuark;
+		do {
+			transitionQuark = diagram.quarkInContext(true, diagram.getUniqueSequence("transition_"));
+		} while (transitionQuark.getData() != null);
 		final Entity transitionNode = diagram.reallyCreateLeaf(location, transitionQuark, label,
 				LeafType.STATE_TRANSITION_LABEL, null);
 
@@ -384,15 +385,6 @@ abstract class CommandLinkStateCommon extends SingleLineCommand2<StateDiagram> {
 		diagram.addLink(secondLink);
 
 		return CommandExecutionResult.ok();
-	}
-
-	private String generateTransitionNodeId(Entity source, Entity target, Display label) {
-		// Generate a unique ID for the transition node based on source, target, and
-		// label
-		final String sourceId = source.getName();
-		final String targetId = target.getName();
-		final String labelText = label.toString().replaceAll("[^a-zA-Z0-9_]", "_");
-		return "transition_" + sourceId + "_" + targetId + "_" + labelText + "_" + System.currentTimeMillis();
 	}
 
 }

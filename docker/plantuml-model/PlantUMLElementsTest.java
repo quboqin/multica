@@ -148,11 +148,42 @@ public final class PlantUMLElementsTest {
             "nodes", "500", "edges", "499", "notes", "1");
         check("activity capacity 1001", uml(":work;\n".repeat(501)), 1001, "nodes", "501", "edges", "500");
         status("activity goto requires target adapter", bytes(uml(":work;\nlabel target\n:next;\ngoto target")), "unsupported");
-        status("activity break never reports partial count", bytes(uml("start\nrepeat\n:work;\nbreak\nrepeat while (again)\nstop")), "unsupported");
-        status("activity terminated fork requires join analysis", bytes(uml("start\nfork\nstop\nfork again\n:work;\nend fork\nstop")), "unsupported");
+        check("activity repeat break reaches merge without fake activity", uml("start\nrepeat\n:work;\nbreak\nrepeat while (again)\nstop"), 12, "nodes", "6", "edges", "6");
+        check("activity while break bypasses condition", uml("start\nwhile (again)\n:work;\nbreak\nendwhile\nstop"), 8, "nodes", "4", "edges", "4");
+        check("activity immediate while break retains two distinct paths", uml("start\nwhile (again)\nbreak\nendwhile\nstop"), 6, "nodes", "3", "edges", "3");
+        check("activity conditional while break", uml("start\nwhile (again)\nif (done) then\nbreak\nelse\n:work;\nendif\nendwhile\nstop"), 11, "nodes", "5", "edges", "6");
+        check("activity nested while break targets nearest loop", uml("start\nwhile (outer)\nwhile (inner)\n:work;\nbreak\nendwhile\n:after inner;\nendwhile\nstop"), 13, "nodes", "6", "edges", "7");
+        check("activity multiple repeat breaks share merge", uml("start\nrepeat\nif (test) then\n:left;\nbreak\nelse\n:right;\nbreak\nendif\nrepeat while (again)\nstop"), 17, "nodes", "8", "edges", "9");
+        check("activity terminated fork arm has no outgoing edge", uml("start\nfork\nstop\nfork again\n:work;\nend fork\nstop"), 11, "nodes", "6", "edges", "5");
+        check("activity all terminated fork retains explicit join", uml("start\nfork\nstop\nfork again\nend\nend fork\n:after;"), 10, "nodes", "6", "edges", "4");
+        check("activity terminated merge arm", uml("start\nfork\nstop\nfork again\n:work;\nend merge\nstop"), 11);
+        check("activity all terminated split has no exit", uml("start\nsplit\nstop\nsplit again\nend\nend split\n:separate;"), 8, "nodes", "5", "edges", "3");
+        check("activity partial terminated split", uml("start\nsplit\nstop\nsplit again\n:work;\nend split\nstop"), 11);
+        check("activity repeat terminated body does not connect stop to decision", uml("start\nrepeat\nstop\nrepeat while (again)\n:after;"), 9, "nodes", "5", "edges", "4");
         status("unadapted mindmap never returns zero", bytes("@startmindmap\n* root\n** child\n@endmindmap"), "unsupported");
         status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startjson\n{\"x\":1}\n@endjson"), "unsupported");
-        status("association helpers require provenance adapter", bytes(uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C")), "unsupported");
+        check("association class retains original relation", uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C"), 5,
+            "nodes", "3", "edges", "2");
+        check("association class implicit relation", uml("class A\nclass B\nclass C\n(A, B) .. C"), 5);
+        check("association class two attached classes", uml("class A\nclass B\nclass C\nclass D\nA -- B\n(A, B) .. C\n(A, B) .. D"), 7,
+            "nodes", "4", "edges", "3");
+        check("association repeated author relation", uml("class A\nclass B\nclass C\nA -- B: first\nA -- B: second\n(A, B) .. C"), 6,
+            "edges", "3");
+        check("association note fragments are one note", uml("class A\nclass B\nclass C\nA -- B\nnote on link: one note\n(A, B) .. C"), 6,
+            "notes", "1", "edges", "2");
+        check("association between two relations", uml("class A\nclass B\nclass C\nclass D\nA -- B\nC -- D\n(A, B) .. (C, D)"), 7,
+            "nodes", "4", "edges", "3");
+        check("association second class preserves cloned base note", uml("class A\nclass B\nclass C\nclass D\nA -- B\nnote on link: base note\n(A, B) .. C\n(A, B) .. D"), 8, "nodes", "4", "edges", "3", "notes", "1");
+        check("association reversed endpoints", uml("class A\nclass B\nclass C\nB -- A\n(A, B) .. C"), 5);
+        check("association self relation", uml("class A\nclass C\nA -- A\n(A, A) .. C"), 4);
+        check("association note on author attachment", uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C\nnote on link: attachment"), 6, "notes", "1");
+        check("association author hidden relation remains counted", uml("class A\nclass B\nclass C\nA -[hidden]- B\n(A, B) .. C"), 5);
+        for (int edges : new int[] { 996, 997 }) {
+            check("association capacity " + (edges + 4), uml("class A\nclass B\nclass C\n" + "A -- B\n".repeat(edges) + "(A, B) .. C"), edges + 4);
+        }
+        check("state dense repeated transition identities never use time", uml("state A\nstate B\n" + "A -[node]-> B: same label\n".repeat(998)), 1000, "nodes", "2", "edges", "998");
+        check("activity immediate repeat break has no artificial node", uml("start\nrepeat\nbreak\nrepeat while (again)\nstop"), 10, "nodes", "5", "edges", "5");
+        check("activity break through group retains container", uml("start\nwhile (again)\ngroup Work\n:work;\nbreak\nend group\nendwhile\nstop"), 9, "nodes", "4", "edges", "4", "containers", "1");
         System.out.println("Passed " + passed + " actual parser cases");
     }
 }

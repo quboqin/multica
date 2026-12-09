@@ -3,19 +3,34 @@ package net.sourceforge.plantuml.activitydiagram3;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.function.BiConsumer;
 
 /** Reconstructs semantic control flow from the pinned, compiled instruction tree. */
 public final class ActivityElements {
     public static final class UnsupportedModel extends RuntimeException {}
     private record Flow(Object entry, List<Object> exits) {}
+    private static final class Port {}
+    private record Edge(Object from, Object to) {}
+    private static final class LoopExit {
+        final Port port = new Port();
+        int breaks;
+    }
+    private final List<Edge> edges = new ArrayList<>();
+    private final IdentityHashMap<Port, List<Object>> routes = new IdentityHashMap<>();
+    private LoopExit loopExit;
     private final BiConsumer<String, Object> count;
 
     private ActivityElements(BiConsumer<String, Object> count) { this.count = count; }
 
     public static void analyze(ActivityDiagram3 diagram, BiConsumer<String, Object> count) {
         for (var lane : diagram.semanticSwimlanes()) count.accept("containers", lane);
-        new ActivityElements(count).visit(diagram.semanticRoot());
+        ActivityElements visitor = new ActivityElements(count);
+        visitor.visit(diagram.semanticRoot());
+        for (Edge edge : visitor.edges)
+            visitor.resolve(edge.to, Collections.newSetFromMap(new IdentityHashMap<>()));
     }
 
     private Object node() {
@@ -26,7 +41,25 @@ public final class ActivityElements {
 
     private void connect(Object from, Object to) {
         if (from == null || to == null) throw new UnsupportedModel();
-        count.accept("edges", new Object());
+        if (from instanceof Port port) routes.computeIfAbsent(port, key -> new ArrayList<>()).add(to);
+        else edges.add(new Edge(from, to));
+    }
+
+    // Ports preserve control-flow targets without inventing activity nodes or
+    // counting a routed relation twice. Parallel paths remain separate edges.
+    private void resolve(Object target, Set<Port> path) {
+        if (target instanceof Port port) {
+            if (!path.add(port)) throw new UnsupportedModel();
+            for (Object next : routes.getOrDefault(port, List.of())) resolve(next, path);
+            path.remove(port);
+        } else count.accept("edges", new Object());
+    }
+
+    private Flow loopBody(Instruction body, LoopExit exit) {
+        LoopExit parent = loopExit;
+        loopExit = exit;
+        try { return visit(body); }
+        finally { loopExit = parent; }
     }
 
     private Flow atomic(Object node, boolean terminal) {
@@ -64,17 +97,16 @@ public final class ActivityElements {
         return new Flow(entry, List.of(merge));
     }
 
-    private Flow alternatives(List<InstructionList> branches, boolean parallel) {
+    private Flow alternatives(List<InstructionList> branches, boolean parallel, boolean retainsJoin) {
         if (branches.isEmpty()) throw new UnsupportedModel();
         Object entry = node();
         List<Object> exits = new ArrayList<>();
         for (var body : branches) {
             Flow flow = visit(body);
-            // A terminated parallel arm needs join-specific reachability handling.
-            if (parallel && flow.entry != null && flow.exits.isEmpty()) throw new UnsupportedModel();
             branch(entry, flow, exits);
         }
         if (parallel) {
+            if (exits.isEmpty() && !retainsJoin) return new Flow(entry, List.of());
             Object join = node();
             for (Object exit : exits) connect(exit, join);
             return new Flow(entry, List.of(join));
@@ -86,6 +118,11 @@ public final class ActivityElements {
         if (instruction instanceof WithNote withNote)
             for (var note : withNote.getPositionedNotes()) count.accept("notes", note);
         if (instruction instanceof InstructionList list) return sequence(list.semanticChildren());
+        if (instruction instanceof InstructionBreak) {
+            if (loopExit == null) throw new UnsupportedModel();
+            loopExit.breaks++;
+            return new Flow(loopExit.port, List.of());
+        }
         if (instruction instanceof InstructionSimple simple) return atomic(simple, simple.isKilled());
         if (instruction instanceof InstructionStart) return atomic(instruction, false);
         if (instruction instanceof InstructionStop || instruction instanceof InstructionEnd)
@@ -111,13 +148,16 @@ public final class ActivityElements {
             branch(previous, visit(conditional.semanticElseBranch().semanticBody()), exits);
             return merge(first, exits);
         }
-        if (instruction instanceof InstructionFork fork) return alternatives(fork.semanticBranches(), true);
-        if (instruction instanceof InstructionSplit split) return alternatives(split.semanticBranches(), true);
+        if (instruction instanceof InstructionFork fork) return alternatives(fork.semanticBranches(), true, true);
+        if (instruction instanceof InstructionSplit split) return alternatives(split.semanticBranches(), true, false);
         if (instruction instanceof InstructionSwitch selection)
-            return alternatives(selection.semanticBranches().stream().map(Branch::semanticBody).toList(), false);
+            return alternatives(selection.semanticBranches().stream().map(Branch::semanticBody).toList(), false, false);
         if (instruction instanceof InstructionWhile loop) {
             Object decision = node();
-            Flow body = visit(loop.semanticBody());
+            LoopExit target = new LoopExit();
+            Flow body = loopBody(loop.semanticBody(), target);
+            if (target.breaks > 0 && (loop.semanticKilled() || loop.semanticSpecialOut() != null))
+                throw new UnsupportedModel();
             List<Object> back = new ArrayList<>();
             branch(decision, body, back);
             if (loop.semanticHasBackward()) {
@@ -132,12 +172,15 @@ public final class ActivityElements {
                 connect(decision, out.entry);
                 return new Flow(decision, out.exits);
             }
-            return new Flow(decision, loop.semanticKilled() ? List.of() : List.of(decision));
+            if (loop.semanticKilled()) return new Flow(decision, List.of());
+            connect(decision, target.port);
+            return new Flow(decision, List.of(target.port));
         }
         if (instruction instanceof InstructionRepeat loop) {
             Object entry = node();
-            Flow body = visit(loop.semanticBody());
-            if (body.entry != null && body.exits.isEmpty()) throw new UnsupportedModel();
+            LoopExit target = new LoopExit();
+            Flow body = loopBody(loop.semanticBody(), target);
+            if (target.breaks > 0 && loop.semanticKilled()) throw new UnsupportedModel();
             Object decision = node();
             if (body.entry == null) connect(entry, decision);
             else {
@@ -151,9 +194,15 @@ public final class ActivityElements {
             }
             for (var note : loop.semanticBackwardNotes()) count.accept("notes", note);
             connect(back, entry);
+            if (target.breaks > 0) {
+                Object merge = node();
+                connect(target.port, merge);
+                connect(decision, merge);
+                return new Flow(entry, List.of(merge));
+            }
             return new Flow(entry, loop.semanticKilled() ? List.of() : List.of(decision));
         }
-        // Break/goto/label and future instruction forms require explicit targets.
+        // Goto/label and future instruction forms require explicit targets.
         throw new UnsupportedModel();
     }
 }

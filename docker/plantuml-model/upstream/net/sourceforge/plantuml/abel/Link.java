@@ -66,6 +66,11 @@ public class Link extends WithLinkType implements Hideable, Removeable {
 
 	private boolean semanticDecoration;
 	private Object semanticIdentity = this;
+	private Object semanticNoteIdentity;
+
+	public Object semanticNoteIdentity() {
+		return semanticNoteIdentity == null ? note : semanticNoteIdentity;
+	}
 
 	public Object semanticIdentity() {
 		return semanticIdentity;
@@ -73,6 +78,7 @@ public class Link extends WithLinkType implements Hideable, Removeable {
 
 	public void inheritSemanticIdentity(Link source) {
 		semanticIdentity = source.semanticIdentity();
+		semanticNoteIdentity = source.semanticNoteIdentity();
 	}
 
 	public void markSemanticDecoration() {
@@ -167,6 +173,7 @@ public class Link extends WithLinkType implements Hideable, Removeable {
 		result.inverted = !this.inverted;
 		result.semanticIdentity = this.semanticIdentity;
 		result.semanticDecoration = this.semanticDecoration;
+		result.semanticNoteIdentity = this.semanticNoteIdentity();
 		result.port1 = this.port2;
 		result.port2 = this.port1;
 		result.url = this.url;
@@ -353,9 +360,11 @@ public class Link extends WithLinkType implements Hideable, Removeable {
 
 	public final void addNote(CucaNote note) {
 		this.note = note;
+		this.semanticNoteIdentity = note;
 	}
 
 	public final void addNoteFrom(Link other, NoteLinkStrategy strategy) {
+		this.semanticNoteIdentity = other.semanticNoteIdentity();
 		if (other.note != null)
 			this.note = other.note.withStrategy(strategy);
 	}

@@ -5,9 +5,9 @@ It is not yet connected to the private HTTP renderer or document writes. Existin
 preview support is unchanged. Unsupported models return a null count, never zero.
 
 The adapters cover sequence events, Cuca UML models and structured activity
-control flow. Association-class layout fragments, activity break/goto/label
-targets, terminated parallel arms and non-UML models still require explicit
-adapters. These are implementation gaps, not a new product syntax whitelist.
+control flow, including association-class provenance and loop-local break targets.
+Activity goto/label targets, breaks combined with killed loops or special while
+exits, and non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
 Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
 
@@ -22,7 +22,11 @@ information otherwise unavailable after parsing:
   marker; each final member tip is one note, not an extra helper node;
 - semantic identity shared by the two fragments of a state transition label;
   author association diamonds remain nodes, and repeated transitions remain
-  separate relations;
+  separate relations. Transition helper names use diagram-local unique identities,
+  avoiding the upstream millisecond-name collision on repeated transitions;
+- association-class relation fragments and their cloned notes retain the original
+  identities; implicit base relations count once, while the second attachment's
+  invisible layout connector does not count. Explicit hidden relations still count;
 - the complete activity instruction tree, named swimlanes, child lists, branch
   bodies and termination/backward metadata, exposed through read-only getters.
 
@@ -31,11 +35,16 @@ n activities has n nodes and n−1 edges. Conditional branches, merge points,
 fork/join, switch, while/repeat and explicit start/stop/end/connectors contribute
 their semantic nodes and edges; groups, partitions, swimlanes and notes are
 counted separately. Empty branches are direct paths, and killed/terminated
-paths do not invent outgoing edges. No layout tiles are constructed to count
+paths do not invent outgoing edges. A terminated fork arm has no outgoing edge;
+the explicit fork/merge join remains, whereas a split with all arms terminated
+has no exit. A repeat body terminating before its condition has no edge from the
+terminal node to that condition. Breaks route to the nearest loop exit through
+uncounted ports; repeat breaks share the model's exit merge. Routed connections
+are resolved only after their targets exist, retaining distinct parallel paths. No layout tiles are constructed to count
 elements. Forms without an implemented target/reachability adapter fail with
 an unknown count for the entire diagram, including mixed source blocks.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.2`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.3`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

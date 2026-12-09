@@ -22,7 +22,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.2";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.3";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -138,16 +138,20 @@ public final class PlantUMLElements {
                 // The state command emits one label object and two fragments for
                 // one transition. Link provenance preserves its semantic identity.
                 case STATE_TRANSITION_LABEL -> { }
-                // These models split author objects into layout helpers. They need
-                // semantic provenance adapters; do not silently count fragments.
-                case POINT_FOR_ASSOCIATION, STILL_UNKNOWN -> throw new Unsupported();
+                // Association-class points split an author relation. The patched
+                // class/object model preserves its identity on every fragment.
+                case POINT_FOR_ASSOCIATION -> {
+                    if (!(diagram instanceof net.sourceforge.plantuml.objectdiagram.AbstractClassOrObjectDiagram))
+                        throw new Unsupported();
+                }
+                case STILL_UNKNOWN -> throw new Unsupported();
                 default -> counts.add("nodes", entity);
             }
             entityNotes(entity, counts);
         }
         for (var link : diagram.getLinks()) {
             if (!link.isSemanticDecoration()) counts.add("edges", link.semanticIdentity());
-            counts.add("notes", link.getNote());
+            counts.add("notes", link.semanticNoteIdentity());
         }
     }
 

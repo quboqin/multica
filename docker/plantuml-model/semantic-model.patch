@@ -20,9 +20,14 @@
 +
 --- a/net/sourceforge/plantuml/abel/Link.java
 +++ b/net/sourceforge/plantuml/abel/Link.java
-@@ -66,0 +67,20 @@
+@@ -66,0 +67,26 @@
 +	private boolean semanticDecoration;
 +	private Object semanticIdentity = this;
++	private Object semanticNoteIdentity;
++
++	public Object semanticNoteIdentity() {
++		return semanticNoteIdentity == null ? note : semanticNoteIdentity;
++	}
 +
 +	public Object semanticIdentity() {
 +		return semanticIdentity;
@@ -30,6 +35,7 @@
 +
 +	public void inheritSemanticIdentity(Link source) {
 +		semanticIdentity = source.semanticIdentity();
++		semanticNoteIdentity = source.semanticNoteIdentity();
 +	}
 +
 +	public void markSemanticDecoration() {
@@ -41,9 +47,14 @@
 +	}
 +
 +
-@@ -147,0 +168,2 @@
+@@ -147,0 +174,3 @@
 +		result.semanticIdentity = this.semanticIdentity;
 +		result.semanticDecoration = this.semanticDecoration;
++		result.semanticNoteIdentity = this.semanticNoteIdentity();
+@@ -333,0 +363 @@
++		this.semanticNoteIdentity = note;
+@@ -336,0 +367 @@
++		this.semanticNoteIdentity = other.semanticNoteIdentity();
 --- a/net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java
 +++ b/net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java
 @@ -374,0 +375 @@
@@ -139,5 +150,43 @@
 +			link.markSemanticDecoration();
 --- a/net/sourceforge/plantuml/statediagram/command/CommandLinkStateCommon.java
 +++ b/net/sourceforge/plantuml/statediagram/command/CommandLinkStateCommon.java
-@@ -381,0 +382 @@
+@@ -330,5 +330,6 @@
+-		// Generate unique ID for the transition node
+-		final String transitionNodeId = generateTransitionNodeId(source, target, label);
+-
+-		// Create the intermediate transition node
+-		final Quark<Entity> transitionQuark = diagram.quarkInContext(true, diagram.cleanId(transitionNodeId));
++		// Repeated transitions can be parsed in one millisecond. Use model identity,
++		// not wall-clock time, and avoid collisions with author-defined entities.
++		Quark<Entity> transitionQuark;
++		do {
++			transitionQuark = diagram.quarkInContext(true, diagram.getUniqueSequence("transition_"));
++		} while (transitionQuark.getData() != null);
+@@ -381,0 +383 @@
 +		secondLink.inheritSemanticIdentity(firstLink);
+@@ -388,9 +389,0 @@
+-	private String generateTransitionNodeId(Entity source, Entity target, Display label) {
+-		// Generate a unique ID for the transition node based on source, target, and
+-		// label
+-		final String sourceId = source.getName();
+-		final String targetId = target.getName();
+-		final String labelText = label.toString().replaceAll("[^a-zA-Z0-9_]", "_");
+-		return "transition_" + sourceId + "_" + targetId + "_" + labelText + "_" + System.currentTimeMillis();
+-	}
+-
+--- a/net/sourceforge/plantuml/objectdiagram/AbstractClassOrObjectDiagram.java
++++ b/net/sourceforge/plantuml/objectdiagram/AbstractClassOrObjectDiagram.java
+@@ -80,0 +81,2 @@
++		l1.inheritSemanticIdentity(link);
++		l2.inheritSemanticIdentity(link);
+@@ -173,0 +176,2 @@
++		entity1ToPoint.inheritSemanticIdentity(existingLink1);
++		pointToEntity2.inheritSemanticIdentity(existingLink1);
+@@ -285,0 +290,2 @@
++			entity1ToPoint.inheritSemanticIdentity(existingLink);
++			pointToEntity2.inheritSemanticIdentity(existingLink);
+@@ -321,0 +328,2 @@
++			entity1ToPoint.inheritSemanticIdentity(other.entity1ToPoint);
++			pointToEntity2.inheritSemanticIdentity(other.entity1ToPoint);
+@@ -336,0 +345 @@
++			lnode.markSemanticDecoration();
