@@ -25,7 +25,7 @@ on:
         required: false
         default: load
         type: choice
-        options: [load, growth]
+        options: [load, growth, ui]
       mobile_platform:
         description: "Native mobile device (native-mobile mode only)"
         required: false
@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
-          [[ "$DIAGNOSTIC_STAGE_PHASE" =~ ^(load|growth)$ ]]
+          [[ "$DIAGNOSTIC_STAGE_PHASE" =~ ^(load|growth|ui)$ ]]
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.target_sha }}
@@ -87,6 +87,10 @@ jobs:
       - name: Install candidate dependencies
         working-directory: candidate
         run: pnpm install --frozen-lockfile
+      - name: Install actual Chromium for Stage UI
+        if: ${{ inputs.stage_phase == 'ui' }}
+        working-directory: candidate
+        run: pnpm exec playwright install --with-deps chromium
       - name: Execute isolated Stage phase
         run: node diagnostic/scripts/document-stage-diagnostic.mjs candidate stage-report
       - name: Preserve Stage evidence

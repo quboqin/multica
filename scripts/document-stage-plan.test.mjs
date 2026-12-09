@@ -30,6 +30,9 @@ test('Stage keeps load and one-hour growth independent without changing Go budge
   assert.deepEqual(stagePhase('load'), { sessions: 10, commits: 100, bodyBytes: 65536, timeoutMs: 1200000 });
   assert.equal(stagePhase('growth').durationMs, 3600000);
   assert.equal(stagePhase('growth').intervalMs, 1500);
+  assert.equal(stagePhase('ui').visibleP95Ms, 2000);
+  assert.equal(stagePhase('ui').editableMs, 3000);
+  assert.equal(stagePhase('ui').bodyBytes, 2 * 1024 * 1024);
   assert.throws(() => stagePhase('short-growth'));
   const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
   const job = ci.jobs['document-stage-diagnostic'];
@@ -45,6 +48,20 @@ test('Stage keeps load and one-hour growth independent without changing Go budge
   assert.equal(checkouts[0].with.ref, '${{ github.workflow_sha }}');
   assert.equal(checkouts[1].with.ref, '${{ inputs.target_sha }}');
   assert.equal(ci.jobs['go-test-diagnostic']['timeout-minutes'], 60);
+});
+
+test('Stage UI uses the production frontend with same-origin private API and no published ports', () => {
+  const original = parse(readFileSync('docker-compose.selfhost.yml', 'utf8'));
+  const config = stageCompose(original, 'sha256:backend', 'synthetic-jwt', 'sha256:frontend');
+  assert.equal(config.services.frontend.image, 'sha256:frontend');
+  assert.equal(config.services.frontend.environment.REMOTE_API_URL, 'http://backend:8080');
+  assert.equal(config.services.backend.environment.FRONTEND_ORIGIN, 'http://127.0.0.1:13044');
+  assert.equal(config.services.backend.environment.CORS_ALLOWED_ORIGINS, 'http://127.0.0.1:13044');
+  assert.ok(Object.values(config.services).every((service) => service.ports === undefined));
+  assert.ok(Object.values(config.networks).every((network) => network.internal));
+  assert.deepEqual(config.services.plantuml.command, original.services.plantuml.command);
+  assert.deepEqual(config.services['office-preview'].command, original.services['office-preview'].command);
+  assert.ok(original.services.frontend.ports);
 });
 
 test('Stage retains converter security, pins images and confines all networking and data', () => {

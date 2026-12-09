@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { cpus, release, totalmem } from 'node:os';
 import { verifyCandidate, runCommand, redact } from './native-desktop-diagnostic.mjs';
 import { stageCompose, stageImages, stagePhase } from './document-stage-plan.mjs';
+import { createLoopbackRelay } from './go-diagnostic-converter.mjs';
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const capture = (cmd, args, cwd, env) => execFileSync(cmd, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -46,7 +47,7 @@ export async function diagnoseStage(candidate, output, env = process.env) {
   const runtimeEnv = { ...env, JWT_SECRET: jwt, POSTGRES_DB: 'stage_documents', POSTGRES_USER: 'multica', POSTGRES_PASSWORD: randomBytes(24).toString('hex') };
   const composeFile = join(privateDir, 'compose.json');
   const compose = ['compose', '-p', project, '-f', composeFile];
-  let attempted = false;
+  let attempted = false, relay;
   const step = async (name, cmd, args, options = {}) => {
     const log = join(privateDir, `${name}.log`);
     const result = await runCommand(cmd, args, { cwd: candidate, env: runtimeEnv, log, ...options });
@@ -71,15 +72,27 @@ export async function diagnoseStage(candidate, output, env = process.env) {
     if (!existsSync(join(candidate, 'playwright.stage.config.ts'))) throw new Error('Candidate predates Stage test contract');
     await step('image-build', 'docker', ['build', '--build-arg', `COMMIT=${report.candidate}`, '--build-arg', 'VERSION=stage', '-t', `${project}:candidate`, '.'], { timeoutMs: 1200000 });
     report.backendImage = capture('docker', ['image', 'inspect', `${project}:candidate`, '--format', '{{.Id}}'], candidate, env);
+    if (env.DIAGNOSTIC_STAGE_PHASE === 'ui') {
+      await step('frontend-build', 'docker', ['build', '-f', 'Dockerfile.web', '--build-arg', `NEXT_PUBLIC_APP_VERSION=${report.candidate}`, '-t', `${project}:frontend`, '.'], { timeoutMs: 1200000 });
+      report.frontendImage = capture('docker', ['image', 'inspect', `${project}:frontend`, '--format', '{{.Id}}'], candidate, env);
+      report.scope = 'Production Next browser: online visible latency, 2 MiB mixed-source edit readiness and full sheet capacity/draft protection; not full Stage or real S3';
+    }
     const blankEnv = join(privateDir, 'empty.env'); writeFileSync(blankEnv, '');
     const base = JSON.parse(capture('docker', ['compose', '-p', project, '--env-file', blankEnv, '-f', join(candidate, 'docker-compose.selfhost.yml'), 'config', '--format', 'json'], candidate, runtimeEnv));
-    writeFileSync(composeFile, JSON.stringify(stageCompose(base, report.backendImage, jwt), null, 2), { mode: 0o600 });
+    writeFileSync(composeFile, JSON.stringify(stageCompose(base, report.backendImage, jwt, report.frontendImage), null, 2), { mode: 0o600 });
     attempted = true;
     await step('services', 'docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '180'], { timeoutMs: 240000 });
     const apiURL = `http://${address('backend', 'default')}:8080`;
     const officeURL = `http://${address('office-preview', 'office-preview')}:3000`;
     const plantURL = `http://${address('plantuml', 'plantuml')}:8080`;
-    for (const url of [`${apiURL}/health`, `${officeURL}/health`, `${plantURL}/health`]) {
+    let frontendURL;
+    if (report.frontendImage) {
+      const host = address('frontend', 'default');
+      relay = await createLoopbackRelay(host, 3000, 13044);
+      frontendURL = 'http://127.0.0.1:13044';
+      report.frontendRelay = { target: `${host}:3000`, listener: relay.address };
+    }
+    for (const url of [`${apiURL}/health`, `${officeURL}/health`, `${plantURL}/health`, ...(frontendURL ? [`${frontendURL}/login`] : [])]) {
       const until = Date.now() + 60000;
       let ready = false;
       while (Date.now() < until) {
@@ -93,7 +106,7 @@ export async function diagnoseStage(candidate, output, env = process.env) {
     }
     report.migrations = capture('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'multica', '-d', 'stage_documents', '-Atc', 'SELECT max(version) FROM schema_migrations'], candidate, runtimeEnv);
     report.postgres = capture('docker', [...compose, 'exec', '-T', 'postgres', 'postgres', '--version'], candidate, runtimeEnv);
-    report.actualImages = Object.fromEntries(['postgres', 'redis', 'office-preview', 'plantuml', 'backend'].map((name) =>
+    report.actualImages = Object.fromEntries(['postgres', 'redis', 'office-preview', 'plantuml', 'backend', ...(frontendURL ? ['frontend'] : [])].map((name) =>
       [name, capture('docker', ['inspect', container(name), '--format', '{{.Image}}'], candidate, runtimeEnv)]));
     report.extensions = capture('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'multica', '-d', 'stage_documents', '-Atc', 'SELECT extname,extversion FROM pg_extension ORDER BY extname'], candidate, runtimeEnv);
     report.fonts = capture('docker', [...compose, 'exec', '-T', 'office-preview', 'fc-list', '--format', '%{family}\n'], candidate, runtimeEnv).split('\n').sort();
@@ -103,11 +116,27 @@ export async function diagnoseStage(candidate, output, env = process.env) {
       timeoutMs: phase.timeoutMs,
       env: { ...runtimeEnv, DATABASE_URL: `postgres://multica:${runtimeEnv.POSTGRES_PASSWORD}@${address('postgres', 'default')}:5432/stage_documents?sslmode=disable`,
         NEXT_PUBLIC_API_URL: apiURL, MULTICA_DEV_VERIFICATION_CODE: '888888', OFFICE_PREVIEW_URL: officeURL, PLANTUML_URL: plantURL,
+        STAGE_FRONTEND_URL: frontendURL, STAGE_BROWSER_OUTPUT: join(privateDir, 'browser'),
         STAGE_REPORT_FILE: join(publicDir, 'metrics.json'), PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'results.json') },
     });
+    const results = JSON.parse(readFileSync(join(privateDir, 'results.json'), 'utf8'));
+    report.tests = results.stats;
+    if (!results.stats?.expected || results.stats.unexpected || results.stats.skipped || results.errors?.length) throw new Error('Stage requires complete execution with no failures or skips');
     report.exitCode = 0;
   } catch (error) { report.error = redact(error.message); }
   finally {
+    try {
+      if (relay) await relay.close();
+      const browserOutput = join(privateDir, 'browser');
+      if (existsSync(browserOutput)) {
+        for (const file of readdirSync(browserOutput, { recursive: true })) {
+          if (!file.endsWith('.png')) continue;
+          const target = join(publicDir, 'screenshots', file);
+          mkdirSync(dirname(target), { recursive: true });
+          copyFileSync(join(browserOutput, file), target);
+        }
+      }
+    } catch (error) { report.browserCleanupError = redact(error.message); report.exitCode = 1; }
     if (attempted) {
       try {
         await step('service-logs', 'docker', [...compose, 'logs', '--no-color', '--tail', '300']);
