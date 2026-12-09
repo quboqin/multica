@@ -223,6 +223,7 @@
     "./documents/diff": "./documents/diff.ts",
     "./documents/sheet": "./documents/sheet.ts",
     "./documents/capacity": "./documents/capacity.ts",
+    "./documents/mermaid-elements": "./documents/mermaid-elements.ts",
     "./documents/diagram": "./documents/diagram.ts",
     "./documents/excalidraw": "./documents/excalidraw.ts",
     "./documents/session": "./documents/use-document-session.ts",
