@@ -1,4 +1,5 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import * as documentSource from "@multica/core/documents/source";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -26,7 +27,23 @@ function editorFor(source: string, scope?: string) {
   editors.push(editor);
   return editor;
 }
-afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); });
+afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); vi.restoreAllMocks(); });
+
+it("reuses the exact body parse but reparses changed or malformed incoming content", () => {
+  const source = prefix + documentBlock(a, "# Original\n\nOriginal body");
+  const editor = editorFor(source);
+  const parsedBody = { body: source, parsed: parseDocumentSource(source) };
+  const parse = vi.spyOn(documentSource, "parseDocumentSource");
+  const current = parseDocumentEditorSource(source, (body) => editor.markdown!.parse(body), parsedBody);
+  expect(parse).not.toHaveBeenCalled();
+  editor.commands.setContent(current, { emitUpdate: false });
+  expect(editor.getMarkdown()).toBe(source);
+  const changed = source.replaceAll("Original", "Changed");
+  editor.commands.setContent(parseDocumentEditorSource(changed, (body) => editor.markdown!.parse(body), parsedBody), { emitUpdate: false });
+  expect(parse).toHaveBeenCalledWith(changed);
+  expect(editor.getMarkdown()).toBe(changed);
+  expect(() => parseDocumentEditorSource(prefix + "invalid", (body) => editor.markdown!.parse(body), parsedBody)).toThrow("stable block markers");
+});
 
 it("bounds large structured Markdown parsing without losing source bytes or paragraphs", () => {
   const paragraphs = Array.from({ length: 300 }, (_, index) => `Paragraph ${index} ${"text ".repeat(25)}`);

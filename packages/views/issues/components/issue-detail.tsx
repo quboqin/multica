@@ -52,6 +52,7 @@ import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { documentAccessOptions } from "@multica/core/documents";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import { DocumentBodyEditor } from "../../documents/document-body-editor";
+import type { ParsedDocumentBody } from "@multica/core/documents/source";
 import { DocumentAnchorBadge } from "../../documents/document-anchor-badge";
 import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
 import {
@@ -1265,6 +1266,7 @@ interface IssueDetailProps {
    * own meta rows through `documentSlots`.
    */
   variant?: "page" | "peek" | "document";
+  documentSource?: ParsedDocumentBody;
   documentSlots?: {
     beforeTitle?: ReactNode;
     afterTitle?: ReactNode;
@@ -1493,7 +1495,7 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightAppRequestId, leadingAction, variant = "page", trailingActions, documentSlots, notice, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightAppRequestId, leadingAction, variant = "page", trailingActions, documentSlots, documentSource, notice, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const navigation = useNavigation();
   const isPeek = variant === "peek";
   const isDocumentVariant = variant === "document";
@@ -4011,7 +4013,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
             {descriptionAnnotations.popup}
             <div data-document-owner={issue.kind === "doc" ? issue.id : undefined} data-comment-content={descriptionSourceId} data-document-body={isDocumentVariant ? "" : undefined}>
               {issue.kind === "doc" ? <DocumentBodyEditor
-                key={id} issue={issue} readOnly={documentReadOnly}
+                key={id} issue={issue} readOnly={documentReadOnly} documentSource={documentSource}
                 onCopyCreated={(copyID) => navigation.push(paths.documentDetail(copyID))}
                 attachmentIds={(markdown)=>descPendingAttachmentsRef.current.filter(a=>contentReferencesAttachment(markdown,a)).map(a=>a.id)}
                 onUploadFile={handleDescriptionUpload} debounceMs={1500} flushPendingOnUnmount

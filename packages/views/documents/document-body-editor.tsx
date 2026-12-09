@@ -30,7 +30,7 @@ function downloadSource(body: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOnly = false, ...editorProps }: {
+export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOnly = false, documentSource, ...editorProps }: {
   issue: Issue;
   attachmentIds: (markdown: string) => string[];
   onCopyCreated?: (id: string) => void;
@@ -64,9 +64,9 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   const remote = query.data;
   const body = draft?.body ?? remote?.body ?? "";
   const source = useMemo(() => {
-    try { const parsed = parseDocumentSource(body); const format = parsed.format; return { editable: [0, 1].includes(format), format, parsed }; }
+    try { const parsed = documentSource?.body === body ? documentSource.parsed : parseDocumentSource(body); const format = parsed.format; return { editable: [0, 1].includes(format), format, parsed, parsedBody: { body, parsed } }; }
     catch { return { editable: false }; }
-  }, [body]);
+  }, [body, documentSource]);
   const headings = useMemo(() => {
     try { return source.parsed ? documentHeadings(body, source.parsed) : []; }
     catch { return []; }
@@ -115,7 +115,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     <DocumentCopyAction key={session.id} available={!!draft && !query.isError} pending={copying} retrying={!!draft?.copyOperation} copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
   </div>;
 
-  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body}}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} version={remote.version} save={async () => {
+  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body,parsedBody:source.parsedBody}}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source.parsedBody} version={remote.version} save={async () => {
       editorRef.current?.flushPendingUpdate();
       await session.flush();
       if (session.store.getState().draft) return null;
@@ -139,6 +139,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       {...editorProps}
       ref={editorRef}
       documentMode
+      documentSource={source.parsedBody}
       documentReadingScope={readingScope}
       enableSlashCommands
       slashCommandMode="command"

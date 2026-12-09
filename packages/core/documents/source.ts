@@ -29,6 +29,12 @@ export interface DocumentSource {
   blocks: DocumentSourceBlock[];
 }
 
+/** A derived parse is reusable only for these exact source bytes. */
+export interface ParsedDocumentBody {
+  body: string;
+  parsed: DocumentSource;
+}
+
 export class DocumentSourceError extends Error {
   constructor(message: string, readonly blockId?: string) {
     super(message);

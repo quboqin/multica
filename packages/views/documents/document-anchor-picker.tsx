@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { anchorDraftKey, useDocumentAnchorDraft } from "@multica/core/documents/anchor-draft";
 import { DocumentAnchorSchema, resolveDocumentAnchor, textSelectionAnchor, type DocumentAnchor } from "@multica/core/documents/anchors";
-import { documentBlocks, parseDocumentSource } from "@multica/core/documents/source";
+import { documentBlocks, parseDocumentSource, type ParsedDocumentBody } from "@multica/core/documents/source";
 import { Button } from "@multica/ui/components/ui/button";
 import { documentAnchorSelection } from "./document-anchor-range";
 import { useT } from "../i18n";
 
 type Selection = { blockId: string; quote: string; prefix: string; suffix: string } | { anchor: DocumentAnchor };
 
-export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, version, save, children }: {
+export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, parsedBody, version, save, children }: {
   actorId: string; workspaceId: string; documentId: string; body: string; version: number;
+  parsedBody?: ParsedDocumentBody;
   save: () => Promise<{ body: string; version: number } | null>; children: ReactNode;
 }) {
   const { t } = useT("issues");
@@ -22,6 +23,10 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
   const [selection, setSelection] = useState<Selection | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const blocks = useMemo(() => {
+    try { return documentBlocks(parsedBody?.body === body ? parsedBody.parsed : parseDocumentSource(body)); }
+    catch { return []; }
+  }, [body, parsedBody]);
   const capture = useCallback((target: EventTarget | null) => {
     if (!(target instanceof Element)) return;
     const control = target.closest("button,input,select,textarea");
@@ -35,7 +40,7 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
       setSelection(selected ? { blockId, ...selected } : null); setFailed(false); return;
     }
     try {
-      const source = documentBlocks(parseDocumentSource(body)).find((item) => item.id === blockId);
+      const source = blocks.find((item) => item.id === blockId);
       if (!source) return;
       const common = { block_id: blockId, base_version: version, quote: "" };
       let anchor: DocumentAnchor | null = null;
@@ -51,7 +56,7 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, v
       }
       setSelection(anchor ? { anchor } : null); setFailed(false);
     } catch { setSelection(null); }
-  }, [body, version]);
+  }, [blocks, version]);
   const captureAfterGesture = (target: EventTarget | null) => {
     if (captureFrame.current !== null) cancelAnimationFrame(captureFrame.current);
     captureFrame.current = requestAnimationFrame(() => {

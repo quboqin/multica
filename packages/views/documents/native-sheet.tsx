@@ -24,6 +24,7 @@ import {
 import {
   documentBlocks,
   parseDocumentSource,
+  type ParsedDocumentBody,
 } from "@multica/core/documents/source";
 import type { DocumentContent } from "@multica/core/documents/schema";
 import { Button } from "@multica/ui/components/ui/button";
@@ -46,6 +47,7 @@ export type DocumentCalculationSnapshot = Pick<
 export const DocumentCalculationContext = createContext<{
   snapshot?: DocumentCalculationSnapshot;
   currentBody: string;
+  parsedBody?: ParsedDocumentBody;
 }>({ currentBody: "" });
 
 function cellStyle(style?: SheetStyle): CSSProperties {
@@ -81,19 +83,21 @@ export function NativeSheet({
   const { t } = useT("issues");
   const sheet = useMemo(() => readSheet(raw), [raw]);
   const printing = useDocumentPrinting();
-  const { snapshot, currentBody } = useContext(DocumentCalculationContext);
+  const { snapshot, currentBody, parsedBody } = useContext(DocumentCalculationContext);
+  const savedBody = snapshot?.body;
+  const savedSource = parsedBody && parsedBody.body === savedBody ? parsedBody.parsed : undefined;
   const savedRaw = useMemo(() => {
     try {
       return (
-        snapshot &&
-        documentBlocks(parseDocumentSource(snapshot.body)).find(
+        savedBody !== undefined &&
+        documentBlocks(savedSource ?? parseDocumentSource(savedBody)).find(
           (block) => block.id === sheet.id,
         )?.payload
       );
     } catch {
       return undefined;
     }
-  }, [snapshot, sheet.id]);
+  }, [savedBody, sheet.id, savedSource]);
   const calculation = snapshot?.sheets?.[sheet.id];
   const pending =
     !calculation ||

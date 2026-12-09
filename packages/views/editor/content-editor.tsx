@@ -58,7 +58,7 @@ import type { MentionItem } from "./extensions/mention-suggestion";
 import type { IssueIdentifierResolver } from "./extensions/issue-identifier-autolink";
 import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command-suggestion";
 import { createEditorExtensions } from "./extensions";
-import { documentFormat } from "@multica/core/documents/source";
+import { documentFormat, type ParsedDocumentBody } from "@multica/core/documents/source";
 import { parseDocumentEditorSource } from "./extensions/document-source";
 import { insertDocumentExcalidraw } from "./extensions/document-excalidraw";
 import { insertDocumentColumns } from "./extensions/document-columns";
@@ -134,6 +134,7 @@ function isInNodeViewChrome(target: HTMLElement): boolean {
 
 interface ContentEditorBaseProps {
   documentMode?: boolean;
+  documentSource?: ParsedDocumentBody;
   documentReadingScope?: string;
   /** Called only when a source becomes this editor's base, after dirty guards. */
   onContentAdopt?: (source: string) => void;
@@ -396,6 +397,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     {
       defaultValue,
       documentMode = false,
+      documentSource,
       documentReadingScope,
       onContentAdopt,
       ariaLabel,
@@ -437,6 +439,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const onDraftChangeRef = useRef(onDraftChange);
     const onContentAdoptRef = useRef(onContentAdopt);
     onContentAdoptRef.current = onContentAdopt;
+    const documentSourceRef = useRef(documentSource);
+    documentSourceRef.current = documentSource;
     const onSubmitRef = useRef(onSubmit);
     const onEnterRef = useRef(onEnter);
     const onBlurRef = useRef(onBlur);
@@ -623,7 +627,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // For large docs we mount empty (below) and parse in chunks here, so the
         // O(n²) marked tokenizer never sees the whole document at once.
         if (mountStructured && ed.markdown) {
-          ed.commands.setContent(parseDocumentEditorSource(initialContent, (body) => ed.markdown!.parse(body)), { emitUpdate: false });
+          ed.commands.setContent(parseDocumentEditorSource(initialContent, (body) => ed.markdown!.parse(body), documentSourceRef.current), { emitUpdate: false });
         } else if (mountChunked) {
           const manager = (
             ed.storage as { markdown?: { manager?: MarkdownManagerLike } }
@@ -872,7 +876,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
                 .markdown?.manager
             : undefined;
         if (structured && editor.markdown) {
-          editor.commands.setContent(parseDocumentEditorSource(incoming, (body) => editor.markdown!.parse(body)), { emitUpdate: false });
+          editor.commands.setContent(parseDocumentEditorSource(incoming, (body) => editor.markdown!.parse(body), documentSourceRef.current), { emitUpdate: false });
         } else if (manager) {
           editor.commands.setContent(parseMarkdownChunked(manager, incoming), {
             emitUpdate: false,

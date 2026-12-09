@@ -26,6 +26,7 @@ import {
   parseReferences,
   scrollToHeading,
   type DocumentReference,
+  type OutlineHeading,
 } from "./document-structure";
 
 export type DocumentRailTab = "outline" | "backlinks" | "versions" | "comments";
@@ -33,6 +34,7 @@ export type DocumentRailTab = "outline" | "backlinks" | "versions" | "comments";
 export function DocumentRail({
   readingScope,
   body,
+  headings,
   documents,
   incoming,
   commentCount,
@@ -47,6 +49,7 @@ export function DocumentRail({
   history: DocumentHistoryState;
   /** The body as the author currently sees it (local draft or saved). */
   body: string;
+  headings?: OutlineHeading[];
   documents: readonly Issue[];
   incoming: { doc: Issue; count: number }[];
   commentCount: number;
@@ -90,7 +93,7 @@ export function DocumentRail({
           }
         >
           <TabsContent value="outline">
-            <Outline body={body} scope={readingScope} />
+            <Outline body={body} scope={readingScope} suppliedHeadings={headings} />
           </TabsContent>
           <TabsContent value="backlinks" className="space-y-4">
             <Backlinks body={body} documents={documents} incoming={incoming} />
@@ -142,10 +145,10 @@ function RailTrigger({
   );
 }
 
-function Outline({ body, scope }: { body: string; scope: string }) {
+function Outline({ body, scope, suppliedHeadings }: { body: string; scope: string; suppliedHeadings?: OutlineHeading[] }) {
   const { t } = useT("issues");
   const reading = useDocumentReading((state) => state.views[scope] ?? emptyDocumentReading);
-  const headings = useMemo(() => parseOutline(body), [body]);
+  const headings = useMemo(() => suppliedHeadings ?? parseOutline(body), [body, suppliedHeadings]);
   if (!headings.length)
     return (
       <p className="text-caption text-muted-foreground">

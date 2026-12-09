@@ -14,6 +14,7 @@ import {
   documentSourceHeader,
   parseDocumentSource,
   type DocumentSourceBlock,
+  type ParsedDocumentBody,
 } from "@multica/core/documents/source";
 
 import { readExcalidrawSource, duplicateExcalidrawSource } from "@multica/core/documents/excalidraw";
@@ -28,7 +29,10 @@ const opaqueName = "documentSourceOpaque";
 const wholeName = "documentSourceUnrecognized";
 
 function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: string) => JSONContent): JSONContent | null {
-  if (block.columns && block.payload && parseMarkdown) return columnsJSON(block.payload, (body) => parseDocumentEditorSource(body, parseMarkdown));
+  if (block.columns && block.payload && parseMarkdown) return columnsJSON(block.payload, (body) => {
+    const column = block.columns!.find((item) => item.body === body);
+    return parseDocumentEditorSource(body, parseMarkdown, column ? { body, parsed: column.source } : undefined);
+  });
   if(block.kind === "multica-diagram" && !block.readOnly && block.payload) {
     try { readDiagram(block.payload); return {type:documentDiagramName,attrs:{raw:block.payload}}; }
     catch {
@@ -41,8 +45,8 @@ function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: stri
 }
 
 /** Bypass marked's newline normalization for the enclosing, authoritative source. */
-export function parseDocumentEditorSource(source: string, parseMarkdown: (body: string) => JSONContent): JSONContent {
-  const parsed = parseDocumentSource(source);
+export function parseDocumentEditorSource(source: string, parseMarkdown: (body: string) => JSONContent, parsedBody?: ParsedDocumentBody): JSONContent {
+  const parsed = parsedBody?.body === source ? parsedBody.parsed : parseDocumentSource(source);
   if (parsed.format === 0) return parseMarkdown(source);
   if (parsed.format !== 1) return { type: "doc", content: [{ type: wholeName, attrs: { raw: source } }] };
   const blocks: JSONContent[] = parsed.blocks.map((block) => {

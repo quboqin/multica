@@ -5,6 +5,7 @@ import {
   documentBlock,
   documentFence,
   documentSourceHeader,
+  parseDocumentSource,
 } from "@multica/core/documents/source";
 import { readSheet } from "@multica/core/documents/sheet";
 import { renderWithI18n } from "../test/i18n";
@@ -60,6 +61,20 @@ function Harness({
   );
 }
 afterEach(cleanup);
+it("never uses a draft parse as the acknowledged calculation source", () => {
+  const changed = original.replace('"=A1+3"', '"=A1+4"');
+  const parsedBody = { body: body(changed), parsed: parseDocumentSource(body(changed)) };
+  const saved = snapshot(original, "5");
+  const view = renderWithI18n(<DocumentCalculationContext.Provider value={{ snapshot: saved, currentBody: saved.body, parsedBody }}>
+    <NativeSheet raw={original} />
+  </DocumentCalculationContext.Provider>);
+  expect(screen.getByRole("status")).toHaveTextContent("Calculated from saved content");
+  view.rerender(<DocumentCalculationContext.Provider value={{ snapshot: saved, currentBody: parsedBody.body, parsedBody }}>
+    <NativeSheet raw={changed} />
+  </DocumentCalculationContext.Provider>);
+  expect(screen.getByRole("status")).not.toHaveTextContent("Calculated from saved content");
+  expect(screen.getByRole("gridcell", { name: "B1: 5" })).toBeVisible();
+});
 it("prints all cells beyond the virtual viewport and releases the projection without changing the source", () => {
   const rows = Array.from({ length: 100 }, (_, i) => "r" + i);
   const columns = Array.from({ length: 100 }, (_, i) => "c" + i);

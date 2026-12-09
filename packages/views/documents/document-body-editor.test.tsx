@@ -11,7 +11,7 @@ import { DocumentBodyEditor } from "./document-body-editor";
 import { useContext } from "react";
 import { DocumentImageContext } from "./document-image-context";
 import { createExcalidrawSource } from "@multica/core/documents/excalidraw";
-import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
+import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
 const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), listAgents: vi.fn().mockResolvedValue([]) }));
@@ -43,6 +43,17 @@ beforeEach(() => {
   api.commitDocumentContent.mockImplementation(async (_id, input) => snapshot(input.body, 5, 2));
 });
 afterEach(cleanup);
+it("does not let a route's older parse make a newer unknown source editable", async () => {
+  const future = "<!-- multica-document:2 -->\n\nFuture source";
+  api.getDocumentContent.mockResolvedValue(snapshot(future));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderWithI18n(<QueryClientProvider client={client}><DocumentBodyEditor issue={original}
+    attachmentIds={() => []} documentSource={{ body: "Original", parsed: parseDocumentSource("Original") }}
+  /></QueryClientProvider>);
+  expect((await screen.findByText(/Future source/)).textContent).toBe(future);
+  expect(screen.queryByLabelText("Body")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Download source" })).toBeVisible();
+});
 it("advances the adopted baseline after ACK even when the editor does not replace identical content", async () => {
   await mount();
   const editor = screen.getByLabelText("Body");

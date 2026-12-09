@@ -18,6 +18,7 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
 import { documentHeadings } from "@multica/core/documents/headings";
+import { documentFormat, parseDocumentSource } from "@multica/core/documents/source";
 import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import {
   documentAccessOptions,
@@ -176,10 +177,15 @@ function DocumentView({ documentId }: { documentId: string }) {
   const body = (access?.can_edit ? draftBody : undefined) ?? issue?.description ?? "";
   const readingScope = documentReadingKey({ actorId, workspaceId: wsId, documentId });
   const reading = useDocumentReading((state) => state.views[readingScope] ?? emptyDocumentReading);
-  const headingIds = useMemo(() => {
-    try { return documentHeadings(body).flatMap(({ id }) => id ? [id] : []); }
-    catch { return []; }
+  const documentSource = useMemo(() => {
+    try { return { body, parsed: parseDocumentSource(body) }; }
+    catch { return undefined; }
   }, [body]);
+  const headings = useMemo(() => {
+    try { return documentHeadings(body, documentSource?.parsed); }
+    catch { return []; }
+  }, [body, documentSource]);
+  const headingIds = headings.flatMap(({ id }) => id ? [id] : []);
 
   const moveUp = () => {
     if (!issue) return;
@@ -385,6 +391,7 @@ function DocumentView({ documentId }: { documentId: string }) {
         >
           <IssueDetail
             issueId={documentId}
+            documentSource={documentSource}
             variant="document"
             defaultSidebarOpen={false}
             onDelete={() => {
@@ -441,6 +448,7 @@ function DocumentView({ documentId }: { documentId: string }) {
         <DocumentRail
           readingScope={readingScope}
           body={body}
+          headings={documentFormat(body) !== 0 ? headings : undefined}
           documents={documents}
           incoming={incoming}
           canEdit={access.can_edit}
