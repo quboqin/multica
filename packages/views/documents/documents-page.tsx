@@ -59,7 +59,7 @@ import {
   useDocumentCommand,
 } from "../cortex/use-document-commands";
 import { useIssueActions } from "../issues/actions/use-issue-actions";
-import { IssueDetail } from "../issues/components/issue-detail";
+import { IssueDetail, IssueDetailSkeleton } from "../issues/components/issue-detail";
 import { AppLink, useNavigation } from "../navigation";
 import { useT, useTimeAgo } from "../i18n";
 import { DocumentRail, type DocumentRailTab } from "./document-rail";
@@ -389,7 +389,7 @@ function DocumentView({ documentId }: { documentId: string }) {
             historyOpen ? "hidden" : "flex",
           )}
         >
-          <IssueDetail
+          {issue ? <IssueDetail
             issueId={documentId}
             documentSource={documentSource}
             variant="document"
@@ -441,7 +441,7 @@ function DocumentView({ documentId }: { documentId: string }) {
                   }
                 : undefined
             }
-          />
+          /> : <IssueDetailSkeleton sidebar={false} />}
         </div>
       </main>
       {issue && access && (
