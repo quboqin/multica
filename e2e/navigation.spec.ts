@@ -11,11 +11,11 @@ test.describe("Navigation", () => {
 
   test("rail navigation works", async ({ page }) => {
     const rail = appRail(page);
-    await rail.getByRole("link", { name: "Inbox" }).click();
-    await expect(page).toHaveURL(/\/inbox/, { timeout: ROUTE_CHANGE_TIMEOUT });
-    await waitForPageText(page, "Inbox");
+    await rail.getByRole("link", { name: "Work", exact: true }).click();
+    await expect(page).toHaveURL(/\/issues$/, { timeout: ROUTE_CHANGE_TIMEOUT });
+    await expect(page.getByRole("region", { name: "Inbox", exact: true })).toBeVisible();
     // Each destination renames the browser tab after itself (MUL-6222).
-    await expect(page).toHaveTitle("Inbox | Multica");
+    await expect(page).toHaveTitle("Issues | Multica");
 
     // Team lands on its first page, Agents.
     await rail.getByRole("link", { name: "Team" }).click();
@@ -26,7 +26,7 @@ test.describe("Navigation", () => {
     // Work lands on its first page, Issues.
     await rail.getByRole("link", { name: "Work", exact: true }).click();
     await expect(page).toHaveURL(/\/issues/, { timeout: ROUTE_CHANGE_TIMEOUT });
-    await waitForPageText(page, "Issues");
+    await expect(page.getByRole("button", { name: "New Issue" }).first()).toBeVisible();
     await expect(page).toHaveTitle("Issues | Multica");
   });
 
@@ -35,8 +35,8 @@ test.describe("Navigation", () => {
     await expect(page).toHaveURL(/\/settings/, { timeout: ROUTE_CHANGE_TIMEOUT });
     await waitForPageText(page, "Settings");
 
-    await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
-    await expect(page.getByRole("tab", { name: "Members" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "General", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Members", exact: true })).toBeVisible();
   });
 
   test("agents page shows agent list", async ({ page }) => {
