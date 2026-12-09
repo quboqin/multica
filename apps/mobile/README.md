@@ -61,7 +61,9 @@ Bundle id and display name switch on `APP_ENV` (see `app.config.ts`), so Dev / S
 The app uses Expo SDK 57's scene lifecycle support for builds linked against
 the iOS 27 SDK. `app.config.ts` enables `ios.enableSceneSupport` through
 `expo-build-properties`; Expo owns window creation and forwards scene lifecycle
-and linking events. This requires Expo 57.0.23+ and expo-build-properties
+and linking events. The local `withIosXcode27Support` plugin only raises pod
+deployment targets; it must not also rewrite AppDelegate or the scene manifest.
+This requires Expo 57.0.23+ and expo-build-properties
 57.0.20+; adding a scene manifest alone to an SDK 55 app is insufficient.
 See [Expo's migration guidance](https://github.com/expo/fyi/blob/main/ios-scene-lifecycle.md).
 

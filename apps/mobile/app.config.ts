@@ -72,8 +72,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       "expo-secure-store",
       "@react-native-community/datetimepicker",
       "react-native-enriched-markdown",
-      // Xcode 27 (iOS 27 SDK) compatibility: scene-based life cycle and pod
-      // deployment targets. See plugins/withIosXcode27Support.js.
+      // Raise transitive pod targets; expo-build-properties owns scene lifecycle.
       "./plugins/withIosXcode27Support",
       [
         "expo-image-picker",

@@ -36,7 +36,7 @@ This is a native core document diagnostic, not complete T10 or Stage acceptance.
   the normal native email/code UI; no session, JWT or test login route is injected.
 - Maestro CLI **2.13.0**, Apache-2.0, is downloaded from its official release and
   checked against SHA256 `ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff`.
-  It is a CI tool, not an app dependency. Java 17 is selected. Analytics/update
+  It is a CI tool, not an app dependency. Java 17 is selected. Linux installs `libpulse0`, required by the emulator QEMU binary even with audio disabled. Simulator/emulator readiness deadlines are failures even when the stopped command returns zero. Analytics/update
   checks are disabled; no Maestro Cloud account or paid service is used.
 - The flow reads and edits ordinary Markdown, verifies structured and unknown
   source is read-only, checks document edit and generic issue edit deep links,

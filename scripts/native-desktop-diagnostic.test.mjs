@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { parse } from 'yaml';
-import { configurePrivatePostgres, coreSpecs, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
+import { assertStageSuccess, configurePrivatePostgres, coreSpecs, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
 import NativeProgressReporter from './native-progress-reporter.mjs';
 const require = createRequire(import.meta.url);
 const { platformPlan, allowsChild } = require('../e2e/desktop/isolation.cjs');
@@ -131,4 +131,29 @@ test('health identity must match both the candidate and the owned process', () =
   assert.throws(() => verifyAPI({ status: 'ok', commit: sha, pid: 456 }, sha, 123));
   assert.throws(() => verifyAPI({ status: 'ok', commit: 'old', pid: 123 }, sha, 123));
   assert.throws(() => verifyAPI({ status: 'ok' }, sha, 123));
+});
+
+
+test('a readiness process exiting zero after its deadline still fails the stage', async (t) => {
+  const dir = temp(t), events = [];
+  const result = await runCommand(process.execPath, ['-e',
+    "process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1000)"],
+    { cwd: dir, env: process.env, log: join(dir, 'ready.log'), timeoutMs: 500,
+      onEvent: (event) => events.push(event) });
+  assert.equal(result.code, 0);
+  assert.equal(result.timedOut, true);
+  assert.throws(() => assertStageSuccess('ios-ready', result), /deadline/);
+  for (const name of ['start', 'spawn', 'timeout', 'terminate-start', 'terminate-end', 'exit', 'close'])
+    assert.ok(events.some((event) => event.event === name), name);
+  assert.ok(events.find((event) => event.event === 'spawn').pid > 0);
+  assert.ok(events.every((event) => event.at && event.elapsedMs >= 0));
+});
+
+test('failed executable creation is recorded before the diagnostic exits', async (t) => {
+  const dir = temp(t), events = [];
+  const result = await runCommand(join(dir, 'missing'), [], { cwd: dir, env: process.env,
+    log: join(dir, 'missing.log'), onEvent: (event) => events.push(event) });
+  assert.equal(result.code, 1);
+  assert.ok(events.some((event) => event.event === 'error' && event.code === 'ENOENT'));
+  assert.throws(() => assertStageSuccess('launch', result));
 });

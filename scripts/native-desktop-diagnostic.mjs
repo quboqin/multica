@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { createConnection } from 'node:net';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, release, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -58,19 +59,53 @@ export async function stopOwned(child) {
   }
 }
 
-export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000, background = false }) {
+export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000, background = false, onEvent = () => {} }) {
   const started = Date.now();
-  const child = spawn(file, args, { cwd, env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+  let child;
+  const emit = (event, fields = {}) => onEvent({ event, at: new Date().toISOString(), elapsedMs: Date.now() - started, pid: child?.pid, ...fields });
+  emit('start');
+  child = spawn(file, args, { cwd, env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+  child.once('spawn', () => emit('spawn'));
+  child.on('exit', (code, signal) => emit('exit', { code, signal }));
   child.stdout.on('data', (data) => appendFileSync(log, data));
   child.stderr.on('data', (data) => appendFileSync(log, data));
   const completion = new Promise((done) => {
-    child.once('error', (error) => done({ code: 1, error: error.message, elapsedMs: Date.now() - started }));
-    child.once('close', (code, signal) => done({ code: code ?? 1, signal, elapsedMs: Date.now() - started }));
+    child.once('error', (error) => { emit('error', { code: error.code }); done({ code: 1, error: error.message, elapsedMs: Date.now() - started }); });
+    child.once('close', (code, signal) => { emit('close', { code, signal }); done({ code: code ?? 1, signal, elapsedMs: Date.now() - started }); });
   });
   if (background) return { child, completion };
-  let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; void stopOwned(child); }, timeoutMs);
-  try { return { ...await completion, timedOut }; } finally { clearTimeout(timer); }
+  let timedOut = false, termination;
+  const timer = setTimeout(() => {
+    timedOut = true; emit('timeout'); emit('terminate-start');
+    termination = stopOwned(child).then(() => emit('terminate-end'), (error) => {
+      emit('terminate-error', { code: error.code });
+      return { error: redact(error.message) };
+    });
+  }, timeoutMs);
+  try {
+    const result = await completion;
+    const stopped = await termination;
+    return { ...result, timedOut, ...(stopped?.error ? { terminationError: stopped.error } : {}) };
+  } finally { clearTimeout(timer); }
+}
+
+export function assertStageSuccess(name, result) {
+  if (result.timedOut) throw new Error(`${name} exceeded its deadline (exit ${result.code})`);
+  if (result.code !== 0) throw new Error(`${name} failed with exit ${result.code}`);
+}
+
+async function postgresObservation(pgData, privateDir) {
+  const reachable = await new Promise((done) => {
+    const socket = createConnection({ host: '127.0.0.1', port: 15439 });
+    const finish = (value) => { socket.destroy(); done(value); };
+    socket.setTimeout(1000, () => finish(false));
+    socket.once('connect', () => finish(true)); socket.once('error', () => finish(false));
+  });
+  const pidFile = join(pgData, 'postmaster.pid'), serverLog = join(privateDir, 'postgres.log');
+  let postmasterPID;
+  try { const value = readFileSync(pidFile, 'utf8').split('\n')[0]; if (/^\d+$/.test(value)) postmasterPID = Number(value); } catch { /* Not created or already removed. */ }
+  return { reachable, postmasterPID, pidFileExists: existsSync(pidFile),
+    serverTail: existsSync(serverLog) ? redact(readFileSync(serverLog, 'utf8').slice(-8192)) : '' };
 }
 
 export function verifyAPI(health, candidate, pid) {
@@ -114,13 +149,26 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     node: process.version, scope: workload?.scope ?? 'Native Electron core documents; no mobile, converter, Stage, or S3 coverage',
     specs: workload?.specs ?? coreSpecs, stages: [], exitCode: 1 };
   let api, pgStarted = false, pgCtl, pgData, runtimeEnv;
+  const checkpoint = () => writeFileSync(join(reportDir, 'public', 'report.json'), JSON.stringify(report, null, 2));
   const step = async (name, file, args, options = {}) => {
     const log = join(privateDir, `${name}.log`);
-    const result = await runCommand(file, args, { cwd: candidate, env: runtimeEnv, log, ...options });
+    const events = join(reportDir, 'public', 'lifecycle.jsonl');
+    const emit = (event) => appendFileSync(events, JSON.stringify({ stage: name, ...event }) + '\n');
+    const publishLog = () => { if (existsSync(log)) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(log, 'utf8'))); };
+    const observe = async () => {
+      publishLog();
+      if (name.startsWith('postgres-') && pgData) emit({ event: 'postgres-observation', at: new Date().toISOString(), ...await postgresObservation(pgData, privateDir) });
+    };
+    report.activeStage = { name, startedAt: new Date().toISOString() }; checkpoint();
+    let pending = Promise.resolve();
+    const timer = setInterval(() => { pending = pending.then(observe).catch((error) => emit({ event: 'observation-error', at: new Date().toISOString(), code: error.code })); }, 5000);
+    let result;
+    try { result = await runCommand(file, args, { cwd: candidate, env: runtimeEnv, log, ...options, onEvent: emit }); }
+    finally { clearInterval(timer); await pending; await observe(); }
     report.stages.push({ name, ...result });
-    if (existsSync(log)) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(log, 'utf8')));
-    console.log(`${name}: exit=${result.code} duration=${result.elapsedMs}ms`);
-    if (result.code !== 0) throw new Error(`${name} failed with exit ${result.code}`);
+    report.activeStage = null; checkpoint();
+    console.log(`${name}: exit=${result.code} duration=${result.elapsedMs}ms timedOut=${result.timedOut}`);
+    assertStageSuccess(name, result);
     return result;
   };
   try {
@@ -202,6 +250,8 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     // Traces contain authentication, profiles contain tokens, and the cluster is synthetic.
     // All are confined to this newly created directory; none are artifact inputs.
     if (!report.cleanupError) rmSync(privateDir, { recursive: true });
+    report.privateDirectoryRemoved = !existsSync(privateDir);
+    checkpoint();
   }
   return report;
 }
