@@ -20,12 +20,32 @@ source text cross the output boundary. Every result identifies the contract,
 parser and exact UTF-8 source hash. A counted result can exceed 1000; callers must
 not confuse successful analysis with permission to save.
 
-This module is currently a development and verification entry, not a production
-service. Production integration still requires full syntax/boundary acceptance,
-an OS/container filesystem and network boundary, an RSS/process budget, global
-admission control, shutdown ownership, and packaging of the locked runtime and
-licenses. The JSDOM instance does not load resources or execute scripts, but this
-alone is not an OS network sandbox. No document write path uses this module yet.
+`Dockerfile.mermaid` exports only the locked parser dependency closure, its original
+licenses and `runtime-packages.json`; it does not install from a new manifest or
+resolve new versions. `docker-compose.diagram-analysis.yml` provides a private
+integration topology, with an internal network, no published ports or host mounts,
+read-only filesystem, unprivileged user, dropped capabilities, 512 MiB cgroup
+memory/swap ceiling and 32 PID ceiling. Internal peers can reach one another;
+this network prevents external egress, not communication with authorized peers.
+JSDOM itself is not the OS network boundary.
+
+`POST /analyze` accepts exact UTF-8 source bytes (2 MiB maximum) and returns the
+bounded analysis object; it is not a public or authenticated document endpoint.
+All API replicas must use the same service instance: its single admission slot
+rejects concurrent requests with 503/Retry-After, without a queue or source cache.
+Disconnects cancel and reap the worker process group before releasing the slot;
+the container init reaps orphaned descendants. Input has a 9 second upload budget,
+followed by the worker's 9 second compute deadline (API clients have a 10 second
+total budget). Timeout is 504; process/output/version failures are 503. Syntax
+errors and unsupported models retain null counts. Nothing logs submitted source.
+
+The Go `internal/diagramanalysis` client verifies the exact hash, parser/contract,
+category shape and sum before accepting a result. It sends no credentials, uses
+no proxy and follows no redirects. It must run after authorization and outside
+write transactions; a final candidate CAS remains mandatory. **No document write
+path uses this client yet.** This topology is not yet part of self-host upgrades
+or release images. Complete write integration, PlantUML models and acceptance
+remain outstanding; starting this container alone does not protect writes.
 Mermaid's own 1000-edge parse limit can reject a source before its exact count is
 available; that rejection must not be reported as a measured element count.
 

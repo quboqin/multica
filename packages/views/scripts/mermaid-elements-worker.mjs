@@ -38,7 +38,8 @@ try {
   result = { ...await analyzeMermaidDiagram(diagram), sourceHash };
 } catch (error) {
   // Parser diagnostics contain source text; only the status crosses the process boundary.
-  if (!(error instanceof Error) || !(error instanceof MermaidParseError || error.name === "UnknownDiagramError" || ("hash" in error && error.hash && typeof error.hash === "object"))) process.exitCode = 1;
+  if (error instanceof Error && error.message.startsWith("Edge limit exceeded.")) process.exitCode = 4;
+  else if (!(error instanceof Error) || !(error instanceof MermaidParseError || error.name === "UnknownDiagramError" || ("hash" in error && error.hash && typeof error.hash === "object"))) process.exitCode = 1;
 } finally {
   dom.window.close();
 }

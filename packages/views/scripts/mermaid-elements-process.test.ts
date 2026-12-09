@@ -28,6 +28,26 @@ it("kills and reaps a child that exceeds the output budget", async () => {
   expect(child?.signalCode).toBe("SIGKILL");
 });
 
+it.runIf(process.platform !== "win32")("terminates descendants holding the output pipe when cancelled", async () => {
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => { started = resolve; });
+  vi.mocked(spawn).mockImplementationOnce((_command, _args, options) => {
+    child = actual.spawn(process.execPath, ["-e", `
+      require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {stdio:'inherit'});
+      process.stdout.write('ready'); setInterval(()=>{},1000);
+    `], options);
+    child.stdout!.once("data", started);
+    return child;
+  });
+  const controller = new AbortController();
+  const result = analyzeMermaidSource("flowchart TB\nA", { signal: controller.signal });
+  await ready;
+  controller.abort();
+  await expect(result).rejects.toThrow("cancelled");
+  expect(child?.signalCode).toBe("SIGKILL");
+  expect(() => process.kill(-child!.pid!, 0)).toThrow();
+});
+
 it("does not give the child caller credentials or NODE_OPTIONS", async () => {
   vi.stubEnv("MERMAID_TEST_CREDENTIAL", "secret");
   try {

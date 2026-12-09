@@ -8,7 +8,7 @@ const worker = fileURLToPath(new URL("./mermaid-elements-worker.mjs", import.met
 const maxBytes = 2097152;
 const maxOutput = 8192;
 
-/** Development/verification entry; production network and filesystem isolation is supplied by its host. */
+/** The private container supplies network, filesystem, RSS and PID boundaries. */
 export function analyzeMermaidSource(source, { signal } = {}) {
   if (typeof source !== "string" || Buffer.byteLength(source, "utf8") > maxBytes) return Promise.reject(new Error("source_size"));
   if (signal?.aborted) return Promise.reject(new Error("cancelled"));
@@ -18,13 +18,19 @@ export function analyzeMermaidSource(source, { signal } = {}) {
       // Do not forward API credentials or Node injection flags to the parser.
       env: { NODE_NO_WARNINGS: "1" },
       windowsHide: true,
+      detached: process.platform !== "win32",
     });
     let failure;
     let output = "";
     let outputBytes = 0;
+    const terminate = () => {
+      if (process.platform !== "win32" && child.pid) {
+        try { process.kill(-child.pid, "SIGKILL"); } catch { /* Already reaped. */ }
+      } else child.kill("SIGKILL");
+    };
     const stop = (reason) => {
       failure ??= reason;
-      child.kill("SIGKILL");
+      terminate();
     };
     const cancel = () => stop("cancelled");
     const deadline = setTimeout(() => stop("timeout"), 9000);
@@ -41,9 +47,10 @@ export function analyzeMermaidSource(source, { signal } = {}) {
     child.stdin.on("error", () => stop("input_closed"));
     child.on("error", () => { failure ??= "spawn_failed"; });
     child.on("close", (code) => {
+      terminate();
       clearTimeout(deadline);
       signal?.removeEventListener("abort", cancel);
-      if (failure || code !== 0) return reject(new Error(failure ?? "parser_failed"));
+      if (failure || code !== 0) return reject(new Error(failure ?? (code === 4 ? "parser_limit" : "parser_failed")));
       try { resolve(JSON.parse(output)); } catch { reject(new Error("invalid_output")); }
     });
     child.stdin.end(source);
