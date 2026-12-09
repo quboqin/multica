@@ -1,0 +1,26 @@
+services:
+  plantuml:
+    image: ${MULTICA_PLANTUML_ANALYSIS_IMAGE:-multica-plantuml-analysis:local}
+    build:
+      context: ..
+      dockerfile: Dockerfile.plantuml
+    init: true
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700
+    networks: [private]
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/health]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+networks:
+  private:
+    internal: true

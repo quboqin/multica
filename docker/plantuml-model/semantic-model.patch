@@ -190,3 +190,13 @@
 +			pointToEntity2.inheritSemanticIdentity(other.entity1ToPoint);
 @@ -336,0 +345 @@
 +			lnode.markSemanticDecoration();
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionGoto.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionGoto.java
+@@ -51,0 +52,2 @@
++	public String semanticName() { return name; }
++
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionLabel.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionLabel.java
+@@ -51,0 +52,2 @@
++	public String semanticName() { return name; }
++

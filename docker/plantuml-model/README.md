@@ -1,12 +1,14 @@
 # PlantUML semantic model adapter
 
 This is the model layer for `diagram-elements-v1`, using PlantUML **1.2026.10**.
-It is not yet connected to the private HTTP renderer or document writes. Existing
-preview support is unchanged. Unsupported models return a null count, never zero.
+The dedicated private image exposes the compiled model over HTTP. Document writes,
+browser preflight and the self-hosted deployment are not connected yet. Existing
+preview syntax support is unchanged. Unsupported models return a null count, never zero.
 
 The adapters cover sequence events, Cuca UML models and structured activity
 control flow, including association-class provenance and loop-local break targets.
-Activity goto/label targets, breaks combined with killed loops or special while
+Linear backward goto targets use previously encountered labels; a repeated label
+replaces its previous target. Forward or nested goto/label targets, breaks combined with killed loops or special while
 exits, and non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
 Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
@@ -44,7 +46,11 @@ are resolved only after their targets exist, retaining distinct parallel paths. 
 elements. Forms without an implemented target/reachability adapter fail with
 an unknown count for the entire diagram, including mixed source blocks.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.3`.
+Labels and goto routes add no elements. A goto ends the ordinary outgoing path;
+routes through ports without a reachable semantic node are rejected rather than
+reported as zero elements. Branch label visibility requires a separate adapter.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.4`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records
@@ -72,5 +78,45 @@ non-root container with no network, a read-only filesystem, 512 MiB memory,
 32 PIDs and one CPU. Its 100-second test-driver limit includes compilation and
 all test cases; it does **not** replace the production 9-second request budget.
 The CLI program requires SANDBOX and emits only bounded metadata,
-not source text. Private HTTP lifecycle, aggregate request admission, resource
-limits and write-path integration remain separate work before product use.
+not source text.
+
+## Private analysis runtime
+
+`Dockerfile.plantuml` builds the 21 model extensions and adapter against the
+hash-verified jar from the pinned upstream image. The image includes their complete
+modified sources, license, reversible patch and provenance under
+`/opt/multica/plantuml-model/source`. It does not download code at runtime.
+
+```sh
+docker compose -f docker/plantuml-analysis.compose.yml up --build --wait
+MULTICA_PLANTUML_ANALYSIS_TEST=1 node --test scripts/plantuml-analysis.test.mjs
+docker compose -f docker/plantuml-analysis.compose.yml down
+```
+
+The integration test requires the built image and owns a separate Compose project.
+There are no published ports or host mounts. Authorized peers reach port 8080 on
+the internal Docker network. This network blocks external egress; it is not an
+authorization boundary between its attached peers. Run the image only privately.
+
+`POST /analyze` accepts exact UTF-8 source bytes and returns bounded JSON metadata:
+contract, parser, SHA-256 source hash, status, categories and count. Invalid or
+unsupported models return a null count. Counts above 1000 remain exact; the
+application must map them to its capacity rejection. `/png` retains the existing
+renderer, and `/health` reports readiness. Both compute endpoints share one slot,
+with no queue or source cache; contention returns 503 with `Retry-After: 2`.
+
+The non-root, read-only container has 512 MiB memory (including swap), one CPU,
+128 PIDs and a private 128 MiB tmpfs. The PID bound matches the existing private
+renderer and includes the parent JVM and each child JVM's native threads. Each
+request starts a SANDBOX JVM with a cleared environment and 256 MiB heap. Input
+is limited to 2 MiB and analysis output to 8 KiB. GNU timeout kills the owned
+process group after nine seconds of computation; startup is included. Slot
+release waits for process reaping. This is not a complete slow-upload HTTP deadline.
+The HTTP server detects a disconnected peer when responding, so a disconnected
+request may occupy the slot until that same bounded computation finishes.
+
+Timeouts return 504; process failures return 503 and malformed output returns 502.
+No source or child stderr is logged. Application protocol validation, current
+permissions, transaction-free analysis and all write-path integration remain
+required before product use. Model and private HTTP tests alone do not establish
+the document save or page-loading performance targets.

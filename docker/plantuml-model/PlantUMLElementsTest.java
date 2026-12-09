@@ -147,7 +147,13 @@ public final class PlantUMLElementsTest {
         check("activity capacity 1000", uml(":work;\n".repeat(500) + "note right: final note"), 1000,
             "nodes", "500", "edges", "499", "notes", "1");
         check("activity capacity 1001", uml(":work;\n".repeat(501)), 1001, "nodes", "501", "edges", "500");
-        status("activity goto requires target adapter", bytes(uml(":work;\nlabel target\n:next;\ngoto target")), "unsupported");
+        check("activity backward goto is one relation not two nodes", uml(":work;\nlabel target\n:next;\ngoto target"), 4, "nodes", "2", "edges", "2");
+        check("activity labels preserve sequential edges", uml("start\nlabel first\nlabel second\n:work;\nstop"), 5, "nodes", "3", "edges", "2");
+        check("activity repeated label uses last preceding target", uml("label target\n:first;\nlabel target\n:second;\ngoto target"), 4, "nodes", "2", "edges", "2");
+        check("activity goto terminates its sequential path", uml("label target\n:work;\ngoto target\n:separate;\nstop"), 5, "nodes", "3", "edges", "2");
+        status("activity forward goto has no resolved model target", bytes(uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
+        status("activity nested label requires layout order adapter", bytes(uml("if (test) then\nlabel target\n:work;\nelse\n:other;\nendif\ngoto target")), "unsupported");
+        status("activity zero-node goto cycle is not zero elements", bytes(uml("label target\ngoto target")), "unsupported");
         check("activity repeat break reaches merge without fake activity", uml("start\nrepeat\n:work;\nbreak\nrepeat while (again)\nstop"), 12, "nodes", "6", "edges", "6");
         check("activity while break bypasses condition", uml("start\nwhile (again)\n:work;\nbreak\nendwhile\nstop"), 8, "nodes", "4", "edges", "4");
         check("activity immediate while break retains two distinct paths", uml("start\nwhile (again)\nbreak\nendwhile\nstop"), 6, "nodes", "3", "edges", "3");

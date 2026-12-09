@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
@@ -21,6 +23,8 @@ public final class ActivityElements {
     private final List<Edge> edges = new ArrayList<>();
     private final IdentityHashMap<Port, List<Object>> routes = new IdentityHashMap<>();
     private LoopExit loopExit;
+    private int nestedDepth;
+    private final Map<String, Port> labels = new HashMap<>();
     private final BiConsumer<String, Object> count;
 
     private ActivityElements(BiConsumer<String, Object> count) { this.count = count; }
@@ -29,6 +33,8 @@ public final class ActivityElements {
         for (var lane : diagram.semanticSwimlanes()) count.accept("containers", lane);
         ActivityElements visitor = new ActivityElements(count);
         visitor.visit(diagram.semanticRoot());
+        for (Port port : visitor.routes.keySet())
+            visitor.validateRoute(port, Collections.newSetFromMap(new IdentityHashMap<>()));
         for (Edge edge : visitor.edges)
             visitor.resolve(edge.to, Collections.newSetFromMap(new IdentityHashMap<>()));
     }
@@ -55,10 +61,23 @@ public final class ActivityElements {
         } else count.accept("edges", new Object());
     }
 
+    private void validateRoute(Port port, Set<Port> path) {
+        if (!path.add(port)) throw new UnsupportedModel();
+        for (Object next : routes.getOrDefault(port, List.of()))
+            if (next instanceof Port target) validateRoute(target, path);
+        path.remove(port);
+    }
+
+    private Flow nested(Instruction instruction) {
+        nestedDepth++;
+        try { return visit(instruction); }
+        finally { nestedDepth--; }
+    }
+
     private Flow loopBody(Instruction body, LoopExit exit) {
         LoopExit parent = loopExit;
         loopExit = exit;
-        try { return visit(body); }
+        try { return nested(body); }
         finally { loopExit = parent; }
     }
 
@@ -102,7 +121,7 @@ public final class ActivityElements {
         Object entry = node();
         List<Object> exits = new ArrayList<>();
         for (var body : branches) {
-            Flow flow = visit(body);
+            Flow flow = nested(body);
             branch(entry, flow, exits);
         }
         if (parallel) {
@@ -118,6 +137,18 @@ public final class ActivityElements {
         if (instruction instanceof WithNote withNote)
             for (var note : withNote.getPositionedNotes()) count.accept("notes", note);
         if (instruction instanceof InstructionList list) return sequence(list.semanticChildren());
+        if (instruction instanceof InstructionLabel label) {
+            if (nestedDepth != 0) throw new UnsupportedModel();
+            Port target = new Port();
+            labels.put(label.semanticName(), target);
+            return new Flow(target, List.of(target));
+        }
+        if (instruction instanceof InstructionGoto jump) {
+            if (nestedDepth != 0) throw new UnsupportedModel();
+            Port target = labels.get(jump.semanticName());
+            if (target == null) throw new UnsupportedModel();
+            return new Flow(target, List.of());
+        }
         if (instruction instanceof InstructionBreak) {
             if (loopExit == null) throw new UnsupportedModel();
             loopExit.breaks++;
@@ -131,7 +162,7 @@ public final class ActivityElements {
         if (instruction instanceof InstructionGroup group) {
             count.accept("containers", group);
             if (group.semanticNote() != null) count.accept("notes", group.semanticNote());
-            return visit(group.semanticBody());
+            return nested(group.semanticBody());
         }
         if (instruction instanceof InstructionIf conditional) {
             Object first = null;
@@ -141,11 +172,11 @@ public final class ActivityElements {
                 Object decision = node();
                 if (first == null) first = decision;
                 if (previous != null) connect(previous, decision);
-                branch(decision, visit(branch.semanticBody()), exits);
+                branch(decision, nested(branch.semanticBody()), exits);
                 previous = decision;
             }
             if (previous == null || conditional.semanticElseBranch() == null) throw new UnsupportedModel();
-            branch(previous, visit(conditional.semanticElseBranch().semanticBody()), exits);
+            branch(previous, nested(conditional.semanticElseBranch().semanticBody()), exits);
             return merge(first, exits);
         }
         if (instruction instanceof InstructionFork fork) return alternatives(fork.semanticBranches(), true, true);
@@ -202,7 +233,7 @@ public final class ActivityElements {
             }
             return new Flow(entry, loop.semanticKilled() ? List.of() : List.of(decision));
         }
-        // Goto/label and future instruction forms require explicit targets.
+        // Future instruction forms require an explicit control-flow adapter.
         throw new UnsupportedModel();
     }
 }

@@ -10,6 +10,8 @@ import java.util.jar.JarFile;
 /** Private, single-slot renderer. Each request owns a bounded Java/Graphviz process group. */
 class PlantUMLRenderer {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
+    static final Path MODEL = Path.of("/opt/multica/plantuml-model/classes");
+    static final int MAX_ANALYSIS = 8 * 1024;
     static final int MAX_IMAGE = 8 * 1024 * 1024;
     static final Semaphore slot = new Semaphore(1);
     record Result(int status, byte[] body, String contentType) {}
@@ -27,14 +29,16 @@ class PlantUMLRenderer {
             }
         }
         HttpServer server = HttpServer.create(new InetSocketAddress(8080), 16);
-        server.createContext("/png", exchange -> render(exchange, library));
+        server.createContext("/png", exchange -> render(exchange, library, false));
+        if (Files.isRegularFile(MODEL.resolve("PlantUMLElements.class")))
+            server.createContext("/analyze", exchange -> render(exchange, library, true));
         server.createContext("/health", exchange -> respond(exchange, failure(200, "ready")));
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.start();
     }
 
-    static void render(HttpExchange exchange, Path library) throws IOException {
-        if (!exchange.getRequestURI().getPath().equals("/png") || !exchange.getRequestMethod().equals("POST")) {
+    static void render(HttpExchange exchange, Path library, boolean analysis) throws IOException {
+        if (!exchange.getRequestURI().getPath().equals(analysis ? "/analyze" : "/png") || !exchange.getRequestMethod().equals("POST")) {
             respond(exchange, failure(404, "not found"));
             return;
         }
@@ -47,7 +51,7 @@ class PlantUMLRenderer {
         try {
             byte[] source = exchange.getRequestBody().readNBytes(MAX_SOURCE + 1);
             result = source.length > MAX_SOURCE ? failure(413, "source too large")
-                : source.length == 0 ? failure(400, "empty source") : compute(source, library);
+                : source.length == 0 ? failure(400, "empty source") : compute(source, library, analysis);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             result = failure(503, "renderer interrupted");
@@ -61,21 +65,31 @@ class PlantUMLRenderer {
         respond(exchange, result);
     }
 
-    static Result compute(byte[] source, Path library) throws IOException, InterruptedException {
+    static Result compute(byte[] source, Path library, boolean analysis) throws IOException, InterruptedException {
         // GNU timeout owns a process group, including Graphviz, independently
         // of the HTTP client's lifetime. The API deadline is one second longer.
-        Process process = new ProcessBuilder("/usr/bin/timeout", "--signal=KILL", "9s",
-            "/opt/java/openjdk/bin/java", "-Xmx256m", "-Djava.awt.headless=true",
-            "-DPLANTUML_SECURITY_PROFILE=SANDBOX", "-jar", library.toString(),
-            "-pipe", "-tpng", "-charset", "UTF-8")
-            .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        java.util.List<String> command = new java.util.ArrayList<>(java.util.List.of(
+            "/usr/bin/timeout", "--signal=KILL", "9s", "/opt/java/openjdk/bin/java",
+            "-Xmx256m", "-Djava.awt.headless=true", "-DPLANTUML_SECURITY_PROFILE=SANDBOX"));
+        if (analysis) command.addAll(java.util.List.of("-cp", MODEL + ":" + library, "PlantUMLElements"));
+        else command.addAll(java.util.List.of("-jar", library.toString(), "-pipe", "-tpng", "-charset", "UTF-8"));
+        ProcessBuilder builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().clear();
+        builder.environment().put("PATH", "/usr/bin:/bin");
+        builder.environment().put("LANG", "C.UTF-8");
+        Process process = builder.start();
         try {
             try (OutputStream input = process.getOutputStream()) { input.write(source); }
-            byte[] image = process.getInputStream().readNBytes(MAX_IMAGE + 1);
-            if (image.length > MAX_IMAGE) return failure(413, "image too large");
+            int limit = analysis ? MAX_ANALYSIS : MAX_IMAGE;
+            byte[] image = process.getInputStream().readNBytes(limit + 1);
+            if (image.length > limit) return failure(analysis ? 502 : 413, "output too large");
             int code = process.waitFor();
             if (code == 137 || code == 124) return failure(504, "render deadline exceeded");
-            if (code != 0) return failure(400, "invalid source");
+            if (code != 0) return failure(analysis ? 503 : 400, analysis ? "analysis unavailable" : "invalid source");
+            if (analysis) {
+                if (image.length < 2 || image[0] != '{') return failure(502, "invalid analysis output");
+                return new Result(200, image, "application/json");
+            }
             if (image.length < 8 || image[0] != (byte)0x89 || image[1] != 'P' || image[2] != 'N' || image[3] != 'G')
                 return failure(502, "invalid renderer output");
             return new Result(200, image, "image/png");

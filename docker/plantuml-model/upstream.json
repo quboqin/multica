@@ -96,6 +96,16 @@
       "upstreamSha256": "1cf0f8d695aea719531614522c7408968d19664e90a6eea5e3abb60775e0750c",
       "normalizedUpstreamSha256": "1cf0f8d695aea719531614522c7408968d19664e90a6eea5e3abb60775e0750c",
       "patchedSha256": "b3b6b564b62a69365ee5268fafb0a25c34570d55418bf895f4254be642356b24"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionGoto.java": {
+      "upstreamSha256": "3b3d76edd5733d166f75f161e41757c2ac01f90e2a429ba39d685fd6fcafd1c5",
+      "normalizedUpstreamSha256": "673ed8c057fde561d2493b8e4938c84312ad3de1868e392a2048e8dcbe8dacbc",
+      "patchedSha256": "44dc2a665031ad52ec59057fe772964b1053934495b2faa4f92e00e3f3a6c068"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionLabel.java": {
+      "upstreamSha256": "ff5c9e3bb375688d3ca94222725d834a3aa9ed3cf27c7fe4fc34aa11a6a3864d",
+      "normalizedUpstreamSha256": "5b150c6897fb815a5be4338a88f826a468fb35d08045c41c48a55ca997bd48de",
+      "patchedSha256": "81c044cc905642f3638b617ba974f3d6688828da1e745a5e4f60c02308b33046"
     }
   }
 }
