@@ -26,7 +26,7 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       throw new Error(
         "Build the desktop app for the isolated API before testing",
       );
-    const artifactRoot = resolve(".artifacts/desktop");
+    const artifactRoot = resolve(process.env.DESKTOP_E2E_PROFILE_DIR ?? ".artifacts/desktop");
     mkdirSync(artifactRoot, { recursive: true });
     const profile = mkdtempSync(join(artifactRoot, "session-"));
     const api = await createTestApi();
@@ -37,7 +37,8 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       const require = createRequire(resolve("apps/desktop/package.json"));
       app = await _electron.launch({
         executablePath: require("electron"),
-        args: ["--no-sandbox", resolve("e2e/desktop/runtime.cjs")],
+        args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), resolve("e2e/desktop/runtime.cjs")],
+        recordVideo: { dir: info.outputPath("video") },
         env: {
           ...process.env,
           DESKTOP_APP_SUFFIX: "",

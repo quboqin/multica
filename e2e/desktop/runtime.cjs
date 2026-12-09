@@ -3,20 +3,14 @@ const path = require("node:path");
 const os = require("node:os");
 const Module = require("node:module");
 const electron = require("electron");
+const { platformPlan, allowsChild } = require("./isolation.cjs");
 const root = process.env.MULTICA_E2E_PROFILE;
 const repo = process.env.MULTICA_E2E_REPO;
-if (process.platform !== "linux")
-  throw new Error("The isolated desktop fixture currently supports Linux only");
-const api = new URL(process.env.MULTICA_E2E_API);
-if (!root || !repo || !["localhost", "127.0.0.1"].includes(api.hostname)) {
-  throw new Error(
-    "Desktop tests require an isolated profile and local test API",
-  );
-}
+const { api, fake } = platformPlan(process.platform, root, repo,
+  process.env.MULTICA_E2E_API, process.env.MULTICA_E2E_FAKE_CLI);
 const home = path.join(root, "home");
 const appData = path.join(root, "app-data");
 const userData = path.join(root, "user-data");
-const fake = path.join(root, "resources/bin/multica");
 for (const dir of [
   home,
   path.join(home, ".multica"),
@@ -31,7 +25,9 @@ fs.writeFileSync(
   path.join(root, "package.json"),
   JSON.stringify({ name: "multica-desktop-test", version: "0.10.0" }),
 );
-fs.writeFileSync(
+if (process.platform === "win32") {
+  fs.copyFileSync(process.env.MULTICA_E2E_FAKE_CLI, fake);
+} else fs.writeFileSync(
   fake,
   '#!/bin/sh\nif [ "$1" = version ]; then\n  printf \'{"version":"0.10.0-test"}\\n\'\n  exit 0\nfi\nprintf \'Test fixture refuses command\\n\' >&2\nexit 1\n',
   { mode: 0o700 },
@@ -80,7 +76,8 @@ for (const method of [
       path.join(root, "children.jsonl"),
       JSON.stringify({ method, file, args: args[0] }) + "\n",
     );
-    if (file !== fake)
+    const options = args.find((arg) => arg && typeof arg === "object" && !Array.isArray(arg));
+    if (!allowsChild(method, file, fake, options))
       throw new Error("Isolated desktop test refused child: " + file);
     return original.call(this, file, ...args);
   };

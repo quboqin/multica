@@ -110,9 +110,10 @@ test("manual Go mode isolates source and candidate without changing normal gates
   const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
   const go = workflow.jobs["go-test-diagnostic"];
   const evaluate = (expression, event, sha, mode) => Function("github", "inputs", "cancelled", `return (${expression.slice(3,-2)});`)({ event_name: event }, { target_sha: sha, diagnostic: mode }, () => false);
-  for (const event of ["pull_request", "push", "schedule", "workflow_dispatch"]) for (const sha of ["", "a".repeat(40)]) for (const mode of ["web", "go"]) {
+  for (const event of ["pull_request", "push", "schedule", "workflow_dispatch"]) for (const sha of ["", "a".repeat(40)]) for (const mode of ["web", "go", "native-desktop"]) {
     const selected = event === "workflow_dispatch" && sha !== "";
     assert.equal(evaluate(go.if, event, sha, mode), selected && mode === "go");
+    assert.equal(evaluate(workflow.jobs["native-desktop-diagnostic"].if, event, sha, mode), selected && mode === "native-desktop");
     assert.equal(evaluate(workflow.jobs["web-build-diagnostic"].if, event, sha, mode), selected && mode === "web");
     for (const name of ["changes", "frontend", "backend", "ci-gate"]) assert.equal(evaluate(workflow.jobs[name].if, event, sha, mode), !selected);
   }

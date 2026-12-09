@@ -19,7 +19,13 @@ on:
         required: false
         default: web
         type: choice
-        options: [web, go]
+        options: [web, go, native-desktop]
+      native_platform:
+        description: "Standard native Electron runner (native-desktop mode only)"
+        required: false
+        default: ubuntu-latest
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
 
 run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && format('{0} diagnostic {1} (not CI gates)', inputs.diagnostic || 'web', inputs.target_sha) || format('CI {0}', github.ref_name) }}
 
@@ -33,8 +39,95 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  native-desktop-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'native-desktop' }}
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.native_platform == 'windows-latest' && 'windows-latest' || inputs.native_platform == 'macos-latest' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_WORKFLOW_REF: ${{ github.workflow_ref }}
+      DIAGNOSTIC_EVENT_SHA: ${{ github.sha }}
+      DIAGNOSTIC_NATIVE_PLATFORM: ${{ inputs.native_platform }}
+      NEXT_TELEMETRY_DISABLED: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Validate full candidate SHA
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          [[ "$DIAGNOSTIC_NATIVE_PLATFORM" =~ ^(ubuntu-latest|windows-latest|macos-latest)$ ]]
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '~1.27.4'
+          check-latest: true
+          cache: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Install candidate dependencies
+        working-directory: candidate
+        run: pnpm install --frozen-lockfile
+      - name: Prepare Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-17 xvfb
+          echo 'PG_BIN=/usr/lib/postgresql/17/bin' >> "$GITHUB_ENV"
+          cd candidate
+          pnpm exec playwright install-deps chromium
+      - name: Prepare macOS PostgreSQL binaries
+        if: runner.os == 'macOS'
+        run: |
+          brew install postgresql@17
+          echo "PG_BIN=$(brew --prefix postgresql@17)/bin" >> "$GITHUB_ENV"
+      - name: Locate Windows PostgreSQL binaries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pgBin = 'C:\Program Files\PostgreSQL\17\bin'
+          if (!(Test-Path "$pgBin\initdb.exe")) { throw 'PostgreSQL 17 initdb is unavailable' }
+          "PG_BIN=$pgBin" >> $env:GITHUB_ENV
+      - name: Build actual candidate Electron application
+        working-directory: candidate
+        env:
+          VITE_API_URL: http://127.0.0.1:18124
+          VITE_WS_URL: ws://127.0.0.1:18124/ws
+          VITE_APP_URL: http://127.0.0.1:13044
+        run: pnpm --filter @multica/desktop exec electron-vite build
+      - name: Execute native Linux document scenarios
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node diagnostic/scripts/native-desktop-diagnostic.mjs candidate native-report
+      - name: Execute native Windows or macOS document scenarios
+        if: runner.os != 'Linux'
+        run: node diagnostic/scripts/native-desktop-diagnostic.mjs candidate native-report
+      - name: Preserve sanitized evidence and synthetic UI video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-desktop-${{ runner.os }}-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: native-report/public/
+          if-no-files-found: warn
+          retention-days: 14
+
   web-build-diagnostic:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic != 'go' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && (inputs.diagnostic == 'web' || inputs.diagnostic == '') }}
     name: Web build diagnostic (not CI gates)
     runs-on: ubuntu-latest
     timeout-minutes: 30

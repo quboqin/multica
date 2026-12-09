@@ -1,6 +1,6 @@
 # Isolated Electron document tests
 
-These opt-in Linux tests run the built product main process, preload and renderer against the checkout's local test API. They do not use a browser page in place of Electron. Use an available X display (or Xvfb). The ordinary Playwright configuration excludes this directory.
+These opt-in native Electron tests run the built product main process, preload and renderer against the checkout's local test API. They do not use a browser page in place of Electron. On Linux, use an available X display (or Xvfb). The ordinary Playwright configuration excludes this directory.
 
 Start only the API in a foreground terminal with `make env-exec ARGS='-- make api-dev'`; stop that process when finished. This does not start an agent daemon or invoke environment garbage collection. Build the renderer with this environment's actual API/WebSocket/app origins injected at **build time**, then run:
 
@@ -24,3 +24,24 @@ Authentication is seeded once before reloading the renderer. Account-switch scen
 Test output includes a trace and failure screenshot in `.artifacts/desktop/results` (override with `DESKTOP_E2E_OUTPUT_DIR` to retain separate attempts); the attached profile path locates main-process and child-process logs. These tests cover the scenarios named in the specs, not installer, updater, OS integration, native mobile or complete cross-platform acceptance. Run production builds and platform acceptance separately.
 
 The full suite includes private PlantUML rendering and DOCX/PDF/ZIP exports. Start checkout-owned converters with the pinned configuration in `docker-compose.selfhost.yml`, verify their internal health endpoints, and provide `PLANTUML_URL` and `OFFICE_PREVIEW_URL` to both the API and test command. The export test fails when either URL is missing; it does not silently skip conversion. Keep converters private and stop only the instances created for the test. Download verification listens to Electron’s native `will-download` completion, and printing uses the product window’s `printToPDF`. Preserve the resulting files for text, image and resource-hash checks.
+
+## Optional native runner diagnostic
+
+`CI` (`.github/workflows/ci.yml`) mode `diagnostic=native-desktop` accepts a full `target_sha` and one `native_platform` standard GitHub-hosted runner: `ubuntu-latest`, `windows-latest`, or `macos-latest`. The workflow implementation is checked out at `github.workflow_sha` separately from the candidate. `scripts/native-desktop-diagnostic.mjs` verifies both SHAs and refuses candidate environment files or tracked changes. Record both values when requesting execution; a successful old candidate is not a gate for a later commit.
+
+This entry builds the candidate's actual Electron main/preload/renderer, then runs the complete `documents`, `manual-merge`, `columns`, and `readonly-draft` specs. It covers native editing, offline recovery, conflict handling, columns, and retained drafts after permission changes. It does **not** cover exports/private conversion, the complete desktop suite, Android/iOS, Stage load, S3, installers, or signing. Those need their own environment and acceptance evidence. Regular PR/push/schedule gates and the separate Go diagnostic are unchanged.
+
+Every invocation creates a new PostgreSQL 17 cluster on loopback port 15439, a synthetic `native_documents` database, and an API on port 18124. Clients use loopback; the candidate API retains its existing all-interface listener inside the disposable VM. This workflow creates no public ingress, proxy or tunnel. It probes the installed binaries and records their actual versions, OS/kernel/architecture, memory, lockfile hash, migration version, stage durations and exits. Linux installs PostgreSQL/Xvfb; macOS uses Homebrew PostgreSQL; Windows requires the runner's PostgreSQL 17 binaries. No existing PostgreSQL service/database is reused, no environment GC runs, and no daemon starts. This core-only entry uses the API's existing single-process hub; it does not claim Redis or conversion coverage. Missing capabilities fail the job rather than skipping tests.
+
+Windows uses a Go-built `fixture.exe` copied to the isolated bundled-CLI path. POSIX uses the restricted shell fixture. Both answer only `version`; daemon/probe/agent commands fail. The child guard rejects shell execution even when the executable matches. Linux uses Xvfb; Windows/macOS launch their actual Electron executable without Linux sandbox flags. The fixture records native video in addition to screenshots and local traces.
+
+The driver is restricted to disposable GitHub-hosted runners. It closes its own API process tree and stops its own PostgreSQL cluster before deleting its newly created private directory. Only sanitized reports/logs and synthetic UI PNG/WebM files are uploaded from `native-report/public/`. Raw traces, JWT-bearing profiles and the database are never artifact inputs. If cleanup fails the job fails and retains private files only on the ephemeral runner for teardown; it does not clean unrelated paths. A forced job termination relies on hosted-runner destruction and must not be reported as a successful lifecycle check.
+
+Maintainer execution (source ref and candidate SHA must both be recorded):
+
+```sh
+gh workflow run ci.yml --ref <workflow-source-ref> \
+  -f diagnostic=native-desktop -f target_sha=<full-candidate-sha> -f native_platform=windows-latest
+```
+
+Use one explicit platform per run; inspect the report before claiming native-platform acceptance. Standard runner availability and preinstalled tool versions are documented by [actions/runner-images](https://github.com/actions/runner-images); the probe result, not that inventory alone, is execution evidence.

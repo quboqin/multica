@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { parse } from 'yaml';
+import { coreSpecs, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
+const require = createRequire(import.meta.url);
+const { platformPlan, allowsChild } = require('../e2e/desktop/isolation.cjs');
+const temp = (t) => { const dir = mkdtempSync(join(tmpdir(), 'native-document-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+
+test('native profile plans require loopback and a Windows executable fixture', () => {
+  for (const os of ['linux', 'darwin']) assert.equal(platformPlan(os, '/test/profile', '/test/repo', 'http://127.0.0.1:18124').fake, '/test/profile/resources/bin/multica');
+  assert.equal(platformPlan('win32', 'C:\\test\\profile', 'C:\\test\\repo', 'http://localhost:18124', 'C:\\fixture.exe').fake, 'C:\\test\\profile\\resources\\bin\\multica.exe');
+  for (const api of ['https://localhost:18124', 'http://example.com', 'http://secret@localhost:18124']) assert.throws(() => platformPlan('linux', '/p', '/r', api));
+  assert.throws(() => platformPlan('freebsd', '/p', '/r', 'http://localhost'));
+  assert.throws(() => platformPlan('linux', 'relative', '/r', 'http://localhost'));
+  assert.throws(() => platformPlan('win32', 'C:\\p', 'C:\\r', 'http://localhost'));
+  assert.throws(() => platformPlan('win32', 'C:\\p', 'C:\\r', 'http://localhost', 'C:\\fake.cmd'));
+});
+
+test('child guard permits only direct fixture execution, never a shell or real CLI', () => {
+  for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
+    assert.equal(allowsChild(method, '/test/fake', '/test/fake', {}), true);
+    assert.equal(allowsChild(method, '/usr/bin/multica', '/test/fake', {}), false);
+    assert.equal(allowsChild(method, '/test/fake', '/test/fake', { shell: true }), false);
+    assert.equal(allowsChild(method, '/test/fake', '/test/fake', { shell: '/bin/sh' }), false);
+  }
+  assert.equal(allowsChild('exec', '/test/fake', '/test/fake'), false);
+  assert.equal(allowsChild('execSync', '/test/fake', '/test/fake'), false);
+});
+
+test('native CLI fixture answers version and rejects daemon or agent commands', (t) => {
+  const dir = temp(t), file = join(dir, process.platform === 'win32' ? 'fixture.exe' : 'fixture');
+  execFileSync('go', ['build', '-o', file, resolve('scripts/fixtures/desktop-cli.go')], { env: { ...process.env, CGO_ENABLED: '0' } });
+  assert.deepEqual(JSON.parse(execFileSync(file, ['version'], { encoding: 'utf8' })), { version: '0.10.0-test' });
+  for (const args of [[], ['daemon', 'start'], ['probe'], ['run'], ['agent', 'exec']]) assert.equal(spawnSync(file, args).status, 1);
+  const windows = join(dir, 'windows.exe');
+  execFileSync('go', ['build', '-o', windows, resolve('scripts/fixtures/desktop-cli.go')], { env: { ...process.env, CGO_ENABLED: '0', GOOS: 'windows', GOARCH: 'amd64' } });
+  assert.equal(readFileSync(windows).subarray(0, 2).toString(), 'MZ');
+});
+
+test('driver preserves failure exit codes and kills a timed-out owned process', async (t) => {
+  const dir = temp(t);
+  const failed = await runCommand(process.execPath, ['-e', 'process.exit(7)'], { cwd: dir, env: process.env, log: join(dir, 'failure.log') });
+  assert.equal(failed.code, 7); assert.equal(failed.timedOut, false);
+  const timeout = await runCommand(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { cwd: dir, env: process.env, log: join(dir, 'timeout.log'), timeoutMs: 150 });
+  assert.equal(timeout.timedOut, true); assert.notEqual(timeout.code, 0);
+});
+
+test('provenance refuses shared runners, mismatched commits, local env, and tracked edits', (t) => {
+  const dir = temp(t);
+  execFileSync('git', ['init', '-q', dir]);
+  mkdirSync(join(dir, 'e2e/desktop'), { recursive: true });
+  writeFileSync(join(dir, 'e2e/desktop/isolation.cjs'), 'fixture');
+  execFileSync('git', ['add', '.'], { cwd: dir });
+  execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'fixture'], { cwd: dir });
+  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+  const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', DIAGNOSTIC_TARGET_SHA: sha };
+  assert.equal(verifyCandidate(dir, env), sha);
+  assert.throws(() => verifyCandidate(dir, { ...env, RUNNER_ENVIRONMENT: 'self-hosted' }));
+  assert.throws(() => verifyCandidate(dir, { ...env, DIAGNOSTIC_TARGET_SHA: '0'.repeat(40) }));
+  writeFileSync(join(dir, '.env.worktree'), 'DATABASE_URL=shared');
+  assert.throws(() => verifyCandidate(dir, env));
+  rmSync(join(dir, '.env.worktree'));
+  writeFileSync(join(dir, 'e2e/desktop/isolation.cjs'), 'changed');
+  assert.throws(() => verifyCandidate(dir, env));
+});
+
+test('public evidence omits auth from logs and raw Playwright errors and attachments', () => {
+  assert.equal(redact('postgres://user:secret@localhost/db eyJabc.def.ghi mat_secret authorization: Bearer secret'), '[database] [jwt] [token] authorization: [redacted]');
+  const summary = summarizeTests({ stats: { expected: 1 }, suites: [{ suites: [{ specs: [{ title: 'document', file: 'file.ts', tests: [{ status: 'expected', results: [{ status: 'passed', duration: 2, error: { message: 'secret' }, attachments: [{ path: 'trace.zip' }] }] }] }] }] }] });
+  assert.equal(summary.tests.length, 1);
+  assert.equal(JSON.stringify(summary).includes('secret'), false);
+  assert.equal(JSON.stringify(summary).includes('trace.zip'), false);
+});
+
+test('optional workflow keeps source independent from fixed candidate and uses only standard runners', () => {
+  const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
+  assert.deepEqual(Object.keys(workflow.on), ['push', 'pull_request', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.native_platform.options, ['ubuntu-latest', 'windows-latest', 'macos-latest']);
+  const job = workflow.jobs['native-desktop-diagnostic'];
+  assert.deepEqual(job.permissions, { contents: 'read' });
+  const runner = (value) => Function('inputs', `return (${job['runs-on'].slice(3, -2)});`)({ native_platform: value });
+  for (const os of ['ubuntu-latest', 'windows-latest', 'macos-latest']) assert.equal(runner(os), os);
+  for (const os of ['self-hosted', 'macos-latest-large', 'custom-paid']) assert.equal(runner(os), 'ubuntu-latest');
+  assert.equal(job['continue-on-error'], undefined);
+  const checkouts = job.steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkouts[0].with.ref, '${{ github.workflow_sha }}');
+  assert.equal(checkouts[1].with.ref, '${{ inputs.target_sha }}');
+  assert.ok(checkouts.every((step) => step.with['persist-credentials'] === false));
+  assert.ok(job.steps.every((step) => step['continue-on-error'] === undefined));
+  const upload = job.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(upload.with.path, 'native-report/public/');
+  assert.ok(coreSpecs.every((file) => !/export-print|translation/.test(file)));
+});
+
+
+test('health identity must match both the candidate and the owned process', () => {
+  const sha = 'a'.repeat(40);
+  verifyAPI({ status: 'ok', commit: sha, pid: 123 }, sha, 123);
+  assert.throws(() => verifyAPI({ status: 'ok', commit: sha, pid: 456 }, sha, 123));
+  assert.throws(() => verifyAPI({ status: 'ok', commit: 'old', pid: 123 }, sha, 123));
+  assert.throws(() => verifyAPI({ status: 'ok' }, sha, 123));
+});
