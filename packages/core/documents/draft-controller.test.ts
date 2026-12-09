@@ -181,3 +181,39 @@ it("persists strict replacement identity over failure/recovery and retains the d
   await reopened.flush();
   expect(transport.commit).toHaveBeenCalledTimes(2);
 });
+
+function largeDiagram(count: number) {
+  const id = "019abcde-1111-7111-8111-111111111111";
+  const nodes = Array.from({ length: count }, (_, i) => ({ id: `n${i}`, type: "rectangle", label: "node", position: { x: i, y: 0 }, width: 100, height: 60 }));
+  return `<!-- multica-document:1 -->\n\n<!-- multica:block ${id} -->\n\`\`\`multica-diagram\n${JSON.stringify({ schemaVersion: 1, id, kind: "flowchart", nodes, edges: [] })}\n\`\`\`\n`;
+}
+
+it("retains an oversized native diagram, rejects saving/copying, and saves after repair", async () => {
+  const { controller, transport, repository } = setup();
+  const body = largeDiagram(1001);
+  controller.edit(body, base, []);
+  await controller.flush();
+  expect(transport.commit).not.toHaveBeenCalled();
+  expect(repository.list(scope).drafts[0]?.body).toBe(body);
+  expect(controller.store.getState().error).toContain("1000");
+  await expect(controller.copy("Private copy")).rejects.toThrow("1000");
+  expect(transport.copy).not.toHaveBeenCalled();
+  expect(controller.store.getState().draft?.copyOperation).toBeUndefined();
+  controller.edit(largeDiagram(1000), base, []);
+  await controller.flush();
+  expect(transport.commit).toHaveBeenCalledOnce();
+  expect(controller.store.getState().status).toBe("saved");
+});
+
+it("validates an explicit replacement without discarding its retained source", async () => {
+  const { controller, transport, repository } = setup();
+  controller.resolve(largeDiagram(1001), base, [], true);
+  await controller.flush();
+  expect(transport.commit).not.toHaveBeenCalled();
+  expect(repository.list(scope).drafts[0]?.body).toBe(largeDiagram(1001));
+  expect(controller.store.getState().status).toBe("conflict");
+  controller.resolve(largeDiagram(1000), base, [], true);
+  await controller.flush();
+  expect(transport.commit).toHaveBeenCalledOnce();
+  expect(transport.commit.mock.calls[0]![0].require_current_version).toBe(true);
+});

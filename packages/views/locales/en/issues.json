@@ -2671,6 +2671,7 @@
     "upgrade_notice": "Inserting a sheet or diagram upgrades this document. Older editors will open it read-only."
   },
   "native_diagram": {
+    "capacity_exceeded": "This diagram exceeds 1,000 elements. Remove elements to save; your complete draft stays on this device.",
     "insert_flowchart": "Insert flowchart",
     "insert_uml": "Insert UML diagram",
     "flowchart": "Flowchart",

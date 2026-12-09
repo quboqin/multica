@@ -1,3 +1,4 @@
+import { DiagramCapacityError, validateDiagramCapacity } from "./capacity";
 import { createStore } from "zustand/vanilla";
 import { documentFormat, parseDocumentSource } from "./source";
 import { rebaseDocumentDraft } from "./rebase";
@@ -50,8 +51,8 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
         if (![0, 1].includes(remote.document_format)) throw new Error("This document format is read-only");
         draft = store.getState().draft;
         if (!draft) return;
+        validateDiagramCapacity(parseDocumentSource(draft.operation?.input.body ?? draft.body));
         if (!draft.operation) {
-          parseDocumentSource(draft.body);
           draft = { ...draft, operation: { generation: draft.generation, input: {
             mutation_id: crypto.randomUUID(), base_version: draft.base.version,
             expected_document_revision: draft.base.documentRevision, body: draft.body, document_format: documentFormat(draft.body), attachment_ids: draft.attachmentIds,
@@ -77,6 +78,12 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
         draft = { ...latest, body: rebased, base: { body: saved.body, version: saved.version, documentRevision: saved.document_revision }, operation: null };
         if (!persist(draft)) return;
       } catch (error) {
+        if (error instanceof DiagramCapacityError && draft?.operation) {
+          // A rejected local replacement was never sent; require confirmation again after repair.
+          const latest = store.getState().draft;
+          if (latest && persist({ ...latest, operation: null })) store.setState({ status: "conflict", error: message(error) });
+          return;
+        }
         const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
         store.setState({ status: status === 409 ? "conflict" : "pending-retry", error: message(error) });
         return;
@@ -115,6 +122,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       mutation_id: crypto.randomUUID(), source_version: draft.base.version,
       title, body: draft.body, document_format: documentFormat(draft.body),
     } };
+    validateDiagramCapacity(parseDocumentSource(operation.input.body));
     if (!persist({ ...draft, copyOperation: operation })) throw new Error("Draft is not safely saved");
     store.setState({ copying: true, status: "conflict" });
     try {

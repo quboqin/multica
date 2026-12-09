@@ -8,7 +8,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
-func validateExcalidraw(block Block) error {
+func validateExcalidraw(block Block, enforceCapacity bool) error {
 	fail := func(message string) error { return &SourceError{BlockID: block.ID, Message: message} }
 	var elements []struct {
 		ID, Type            string
@@ -67,6 +67,7 @@ func validateExcalidraw(block Block) error {
 		}
 	}
 	ids := make(map[string]bool)
+	active := 0
 	for _, element := range elements {
 		deleted := false
 		if len(element.IsDeleted) > 0 {
@@ -75,6 +76,9 @@ func validateExcalidraw(block Block) error {
 				return fail("invalid whiteboard deletion flag")
 			}
 			deleted = *value
+		}
+		if !deleted {
+			active++
 		}
 		if element.ID == "" || ids[element.ID] || element.X == nil || element.Y == nil || element.Width == nil || element.Height == nil {
 			return fail("invalid whiteboard element identity or geometry")
@@ -88,6 +92,9 @@ func validateExcalidraw(block Block) error {
 		if element.Type == "image" && !deleted && (element.FileID == "" || files[element.FileID] == nil) {
 			return fail("whiteboard image has no attachment")
 		}
+	}
+	if enforceCapacity && active > MaxDiagramElements {
+		return &DiagramCapacityError{BlockID: block.ID, Count: active}
 	}
 	return nil
 }

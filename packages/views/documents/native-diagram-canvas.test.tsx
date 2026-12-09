@@ -77,3 +77,16 @@ it("keeps the existing author edit path writable", () => {
   fireEvent.change(label, { target: { value: "Updated" } });
   expect(readDiagram(onChange.mock.calls[0]![0]).nodes[0]!.label).toBe("Updated");
 });
+
+it("keeps every oversized draft node editable and announces the save limit", () => {
+  const model = readDiagram(fixture());
+  const raw = JSON.stringify({ ...model, nodes: Array.from({ length: 1001 }, (_, i) => ({ ...model.nodes[0]!, id: `n${i}` })), edges: [] });
+  const change = vi.fn();
+  renderWithI18n(<NativeDiagramCanvas raw={raw} onChange={change} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("1,000");
+  expect(flow.current?.nodes).toHaveLength(1001);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
+  expect(screen.getByRole("textbox", { name: "Label" })).not.toHaveAttribute("readonly");
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+  expect(readDiagram(change.mock.calls.at(-1)![0]).nodes).toHaveLength(1000);
+});

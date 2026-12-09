@@ -1,5 +1,7 @@
 "use client";
 
+import { diagramElementCount, maxDiagramElements } from "@multica/core/documents/capacity";
+
 import {
   createContext,
   useCallback,
@@ -297,6 +299,7 @@ function Canvas({
           </Button>
         )}
       </div>
+      {onChange && diagramElementCount(diagram) > maxDiagramElements && <p role="alert">{t(($) => $.native_diagram.capacity_exceeded)}</p>}
       {error && (
         <p role="alert" className="px-2 text-label text-destructive">
           {t(($) => $.native_diagram.invalid)}

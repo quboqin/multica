@@ -299,3 +299,22 @@ func TestDocumentContentChecksCurrentAudienceAndSource(t *testing.T) {
 	testutil.Call(t, testHandler.GetDocumentContent, withURLParam(newRequestAs(outsider, "GET", "/api/documents/"+doc.ID+"/content", nil), "id", doc.ID)).Want(200)
 	testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequestAs(outsider, "POST", "/api/documents/"+doc.ID+"/content/commit", contentInput(base, "forbidden")), "id", doc.ID)).Want(403)
 }
+
+func TestDocumentCapacityRejectsWithoutCreatingVersion(t *testing.T) {
+	doc := createTestDocument(t, "")
+	base := readContent(t, doc.ID)
+	id := uuidToString(dbid.NewV7())
+	nodes := make([]string, 1001)
+	for i := range nodes {
+		nodes[i] = fmt.Sprintf(`{"id":"n%d","type":"rectangle","label":"node","position":{"x":0,"y":0},"width":100,"height":60}`, i)
+	}
+	body := documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n" + documentcontent.Fence("multica-diagram", `{"schemaVersion":1,"id":"`+id+`","kind":"flowchart","nodes":[`+strings.Join(nodes, ",")+`],"edges":[]}`)
+	commitContent(t, doc.ID, contentInput(base, body), 413)
+	if current := readContent(t, doc.ID); current.Version != base.Version || current.Body != base.Body {
+		t.Fatal("oversized commit changed document history")
+	}
+	input := contentInput(base, body)
+	input.RequireCurrentVersion = true
+	commitContent(t, doc.ID, input, 413)
+	copyDocument(t, testUserID, doc.ID, documentCopyInput{MutationID: uuidToString(dbid.NewV7()), SourceVersion: base.Version, Title: "Oversized copy", Body: body, DocumentFormat: 1}, 413)
+}

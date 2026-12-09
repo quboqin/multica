@@ -401,8 +401,12 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 			writeErrorCode(w, 412, "document_format_required", "use a client that preserves the complete document source")
 			return
 		}
-		if _, err := documentcontent.Parse(snapshot.Body); err != nil {
-			writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		source, sourceErr := documentcontent.Parse(snapshot.Body)
+		if sourceErr == nil {
+			sourceErr = documentcontent.ValidateDiagrams(source)
+		}
+		if sourceErr != nil {
+			writeDocumentSourceError(w, sourceErr)
 			return
 		}
 		if err := q.AuthorizeDocumentFormat(r.Context()); err != nil {

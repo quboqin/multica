@@ -2671,6 +2671,7 @@
     "upgrade_notice": "Insérer une feuille ou un diagramme met à niveau ce document. Les anciens éditeurs pourront seulement le lire."
   },
   "native_diagram": {
+    "capacity_exceeded": "Ce diagramme dépasse 1 000 éléments. Supprimez des éléments pour enregistrer ; le brouillon complet reste sur cet appareil.",
     "insert_flowchart": "Insérer un organigramme",
     "insert_uml": "Insérer un diagramme UML",
     "flowchart": "Organigramme",

@@ -2671,6 +2671,7 @@
     "upgrade_notice": "Insertar una hoja o un diagrama actualiza el formato. Los editores anteriores solo podrán leerlo."
   },
   "native_diagram": {
+    "capacity_exceeded": "Este diagrama supera los 1.000 elementos. Elimina elementos para guardar; el borrador completo permanece en este dispositivo.",
     "insert_flowchart": "Insertar diagrama de flujo",
     "insert_uml": "Insertar diagrama UML",
     "flowchart": "Diagrama de flujo",

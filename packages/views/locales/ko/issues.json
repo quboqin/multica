@@ -2574,6 +2574,7 @@
     "upgrade_notice": "시트나 다이어그램을 삽입하면 문서 형식이 업그레이드됩니다. 이전 편집기에서는 읽기만 가능합니다."
   },
   "native_diagram": {
+    "capacity_exceeded": "다이어그램 요소가 1,000개를 초과했습니다. 요소를 줄인 후 저장하세요. 전체 초안은 이 기기에 보관됩니다.",
     "insert_flowchart": "순서도 삽입",
     "insert_uml": "UML 다이어그램 삽입",
     "flowchart": "순서도",

@@ -2574,6 +2574,7 @@
     "upgrade_notice": "插入计算表或图形会升级此文档，旧编辑器只能读取。"
   },
   "native_diagram": {
+    "capacity_exceeded": "此图超过 1,000 个图元。请减少图元后保存，完整草稿仍保留在本机。",
     "insert_flowchart": "插入流程图",
     "insert_uml": "插入 UML 图",
     "flowchart": "流程图",

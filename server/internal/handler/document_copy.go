@@ -67,12 +67,12 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 		err = documentcontent.ValidateDiagrams(source)
 	}
 	if err != nil {
-		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		writeDocumentSourceError(w, err)
 		return
 	}
 	ids, err := documentcontent.DocumentResourceIDs(input.Body)
 	if err != nil {
-		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		writeDocumentSourceError(w, err)
 		return
 	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))

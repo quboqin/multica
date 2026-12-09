@@ -1,5 +1,7 @@
 "use client";
 
+import { diagramElementCount, maxDiagramElements } from "@multica/core/documents/capacity";
+
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Excalidraw, MainMenu, CaptureUpdateAction, restoreElements, convertToExcalidrawElements, getDataURL, hashElementsVersion, exportToBlob } from "@excalidraw/excalidraw";
@@ -107,6 +109,7 @@ export default function NativeExcalidrawCanvas({ raw, onChange }: { raw: string;
     <DocumentPrintImage create={printImage} label={t(($) => $.native_diagram.excalidraw)} />
     {onChange && uploadImage && <><input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void addImage(file); }} />
       <Button variant="outline" size="sm" disabled={uploading} aria-busy={uploading} onClick={() => fileInput.current?.click()}>{t(($) => $.native_diagram.add_image)}</Button></>}
+      {onChange && diagramElementCount(scene) > maxDiagramElements && <p role="alert">{t(($) => $.native_diagram.capacity_exceeded)}</p>}
     {(error || images.error) && <p role="alert">{t(($) => $.native_diagram.image_failed)} <Button variant="ghost" size="sm" onClick={() => { setError(false); void images.refetch(); }}>{t(($) => $.native_diagram.render_retry)}</Button></p>}
     <div className="h-[560px] min-w-0" onDropCapture={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); setError(true); } }}>
       <Excalidraw excalidrawAPI={setCanvas} initialData={{ elements: restored, appState: persistentState(scene.appState), scrollToContent: true }} viewModeEnabled={!onChange} autoFocus={false}

@@ -2574,6 +2574,7 @@
     "upgrade_notice": "計算シートや図を挿入すると文書形式が更新され、古いエディターでは読み取り専用になります。"
   },
   "native_diagram": {
+    "capacity_exceeded": "図の要素数が1,000を超えています。要素を減らして保存してください。下書き全体はこの端末に残ります。",
     "insert_flowchart": "フローチャートを挿入",
     "insert_uml": "UML 図を挿入",
     "flowchart": "フローチャート",

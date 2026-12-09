@@ -115,7 +115,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	}
 	if err != nil {
 		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
-		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		writeDocumentSourceError(w, err)
 		return
 	}
 	requestBytes, _ := json.Marshal(input)
@@ -221,7 +221,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	body, conflicts, err := documentcontent.Merge(base.Body, input.Body, current.Body)
 	if err != nil {
 		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
-		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		writeDocumentSourceError(w, err)
 		return
 	}
 	if len(conflicts) > 0 {
@@ -239,19 +239,19 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	}
 	if err != nil {
 		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
-		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		writeDocumentSourceError(w, err)
 		return
 	}
 	if err := documentcontent.ValidateReplacement(current.Body, body); err != nil {
 		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
-		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		writeDocumentSourceError(w, err)
 		return
 	}
 	changed := body != current.Body
 	resourceIDs, err = documentcontent.DocumentResourceIDs(body)
 	if err != nil {
 		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
-		writeErrorCode(w, 422, "invalid_document_source", err.Error())
+		writeDocumentSourceError(w, err)
 		return
 	}
 	if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, doc.ID, resourceIDs); !ok {
@@ -316,4 +316,13 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	}
 	logger.InfoContext(r.Context(), "document content committed", "result_version", current.Version, "merged", merged, "duration", time.Since(started))
 	writeJSON(w, 200, contentResponse(current.Title, current.Body, doc.DocumentRevision, current.Version, merged))
+}
+
+func writeDocumentSourceError(w http.ResponseWriter, err error) {
+	var capacity *documentcontent.DiagramCapacityError
+	if errors.As(err, &capacity) {
+		writeErrorCode(w, 413, "document_capacity_exceeded", err.Error())
+		return
+	}
+	writeErrorCode(w, 422, "invalid_document_source", err.Error())
 }

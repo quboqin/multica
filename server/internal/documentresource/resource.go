@@ -69,7 +69,12 @@ func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 	if err != nil {
 		return nil, err
 	}
-	if err := documentcontent.ValidateDiagrams(source); err != nil {
+	if allowMissing {
+		err = documentcontent.ValidateStoredDiagrams(source)
+	} else {
+		err = documentcontent.ValidateDiagrams(source)
+	}
+	if err != nil {
 		return nil, err
 	}
 	sceneIDs := map[string]bool{}

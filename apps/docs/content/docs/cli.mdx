@@ -670,3 +670,5 @@ If the private PlantUML renderer is busy, export retries up to twice at two-seco
 On mobile, ordinary Markdown documents remain editable from the document page. Documents using a new or unknown structured format show their source read-only; use web or desktop to view and edit the full content. If the format changes while editing, saving is blocked and current input stays on screen for copying before leaving. Generic issue edit links cannot save documents; open the document page instead.
 
 For an ordinary Markdown conflict, **Replace input with latest version** explicitly discards the current input and loads the saved version. If that version uses a structured format, input is preserved instead.
+
+Each native flowchart or UML diagram allows up to 1,000 nodes and connections combined. A whiteboard allows 1,000 active elements; deleted elements retained for undo do not count. Above the limit, the editor retains the complete local draft and shows a warning; saving, replacing, copying and restoring an oversized version are refused. Remove elements and save again. Nested columns have the same per-diagram limit.
