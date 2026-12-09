@@ -30,6 +30,50 @@ export async function verifyConverters(candidate, publicDir, officeURL, plantURL
     [kind, { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }]));
 }
 
+export function analysisParsers(candidate) {
+  const text = readFileSync(join(candidate, 'server/internal/diagramanalysis/mermaid.go'), 'utf8');
+  return Object.fromEntries(['Mermaid', 'PlantUML'].map((name) => {
+    const parser = text.match(new RegExp(`const ${name}Parser = "([^"\\r\\n]+)"`))?.[1];
+    if (!parser) throw new Error(`Candidate lacks ${name} analysis protocol`);
+    return [name.toLowerCase(), parser];
+  }));
+}
+
+export async function verifyAnalyzers(urls, parsers, request = fetch) {
+  const evidence = {};
+  for (const [name, source] of [
+    ['mermaid', 'flowchart LR\nA[中文] --> B'],
+    ['plantuml', '@startuml\nAlice -> Bob: 中文\n@enduml'],
+  ]) {
+    const started = performance.now();
+    const response = await request(`${urls[name]}/analyze`, { method: 'POST', body: source, signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(`Private ${name} analysis failed: ${response.status}`);
+    const reader = response.body.getReader();
+    let size = 0;
+    const chunks = [];
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 8192) throw new Error(`Private ${name} metadata exceeds bound`);
+        chunks.push(Buffer.from(value));
+      }
+    } finally { await reader.cancel(); }
+    const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const categories = { nodes: 2, edges: 1, containers: 0, notes: 0, activations: 0, destructions: 0, branches: 0, events: 0, dataItems: 0, series: 0 };
+    if (result.contract !== 'diagram-elements-v1' || result.parser !== parsers[name] ||
+        result.status !== 'counted' || result.count !== 3 || result.kind !== (name === 'mermaid' ? 'flowchart-v2' : 'sequence') ||
+        result.sourceHash !== createHash('sha256').update(source).digest('hex') ||
+        !result.categories || Object.keys(result.categories).length !== Object.keys(categories).length ||
+        Object.entries(categories).some(([key, value]) => result.categories[key] !== value))
+      throw new Error(`Private ${name} analysis protocol mismatch`);
+    evidence[name] = { parser: result.parser, contract: result.contract, sourceHash: result.sourceHash,
+      kind: result.kind, count: result.count, categories: result.categories, elapsedMs: performance.now() - started };
+  }
+  return evidence;
+}
+
 export async function diagnoseStage(candidate, output, env = process.env) {
   candidate = resolve(candidate); output = resolve(output);
   const phase = stagePhase(env.DIAGNOSTIC_STAGE_PHASE);
@@ -68,6 +112,7 @@ export async function diagnoseStage(candidate, output, env = process.env) {
     report.candidate = verifyCandidate(candidate, env);
     report.source = capture('git', ['rev-parse', 'HEAD'], source, env);
     if (report.source !== env.DIAGNOSTIC_WORKFLOW_SHA) throw new Error('Workflow source mismatch');
+    const parsers = analysisParsers(candidate);
     report.lockSHA256 = createHash('sha256').update(readFileSync(join(candidate, 'pnpm-lock.yaml'))).digest('hex');
     if (!existsSync(join(candidate, 'playwright.stage.config.ts'))) throw new Error('Candidate predates Stage test contract');
     await step('image-build', 'docker', ['build', '--build-arg', `COMMIT=${report.candidate}`, '--build-arg', 'VERSION=stage', '-t', `${project}:candidate`, '.'], { timeoutMs: 1200000 });
@@ -78,13 +123,29 @@ export async function diagnoseStage(candidate, output, env = process.env) {
       report.scope = 'Production Next browser: online visible latency, 2 MiB mixed-source edit readiness and full sheet capacity/draft protection; not full Stage or real S3';
     }
     const blankEnv = join(privateDir, 'empty.env'); writeFileSync(blankEnv, '');
+    const analyses = {};
+    report.analysisBuilds = {};
+    for (const [name, dockerfile, file] of [
+      ['mermaid', 'Dockerfile.mermaid', 'docker-compose.diagram-analysis.yml'],
+      ['plantuml', 'Dockerfile.plantuml', 'docker/plantuml-analysis.compose.yml'],
+    ]) {
+      const bytes = readFileSync(join(candidate, dockerfile));
+      await step(`${name}-image-build`, 'docker', ['build', '-f', dockerfile, '-t', `${project}:${name}`, '.'], { timeoutMs: 1200000 });
+      const image = capture('docker', ['image', 'inspect', `${project}:${name}`, '--format', '{{.Id}}'], candidate, env);
+      const definition = JSON.parse(capture('docker', ['compose', '-p', project, '--env-file', blankEnv, '-f', join(candidate, file), 'config', '--format', 'json'], candidate, runtimeEnv));
+      analyses[name] = { image, service: definition.services[name] };
+      report.analysisBuilds[name] = { candidate: report.candidate, image, parser: parsers[name],
+        dockerfileSHA256: createHash('sha256').update(bytes).digest('hex'),
+        baseImages: [...bytes.toString('utf8').matchAll(/^FROM (\S+)/gm)].map((match) => match[1]) };
+    }
     const base = JSON.parse(capture('docker', ['compose', '-p', project, '--env-file', blankEnv, '-f', join(candidate, 'docker-compose.selfhost.yml'), 'config', '--format', 'json'], candidate, runtimeEnv));
-    writeFileSync(composeFile, JSON.stringify(stageCompose(base, report.backendImage, jwt, report.frontendImage), null, 2), { mode: 0o600 });
+    writeFileSync(composeFile, JSON.stringify(stageCompose(base, report.backendImage, jwt, report.frontendImage, analyses), null, 2), { mode: 0o600 });
     attempted = true;
     await step('services', 'docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '180'], { timeoutMs: 240000 });
     const apiURL = `http://${address('backend', 'default')}:8080`;
     const officeURL = `http://${address('office-preview', 'office-preview')}:3000`;
     const plantURL = `http://${address('plantuml', 'plantuml')}:8080`;
+    const mermaidURL = `http://${address('mermaid', 'mermaid')}:8080`;
     let frontendURL;
     if (report.frontendImage) {
       const host = address('frontend', 'default');
@@ -92,7 +153,7 @@ export async function diagnoseStage(candidate, output, env = process.env) {
       frontendURL = 'http://127.0.0.1:13044';
       report.frontendRelay = { target: `${host}:3000`, listener: relay.address };
     }
-    for (const url of [`${apiURL}/health`, `${officeURL}/health`, `${plantURL}/health`, ...(frontendURL ? [`${frontendURL}/login`] : [])]) {
+    for (const url of [`${apiURL}/health`, `${officeURL}/health`, `${plantURL}/health`, `${mermaidURL}/health`, ...(frontendURL ? [`${frontendURL}/login`] : [])]) {
       const until = Date.now() + 60000;
       let ready = false;
       while (Date.now() < until) {
@@ -106,16 +167,17 @@ export async function diagnoseStage(candidate, output, env = process.env) {
     }
     report.migrations = capture('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'multica', '-d', 'stage_documents', '-Atc', 'SELECT max(version) FROM schema_migrations'], candidate, runtimeEnv);
     report.postgres = capture('docker', [...compose, 'exec', '-T', 'postgres', 'postgres', '--version'], candidate, runtimeEnv);
-    report.actualImages = Object.fromEntries(['postgres', 'redis', 'office-preview', 'plantuml', 'backend', ...(frontendURL ? ['frontend'] : [])].map((name) =>
+    report.actualImages = Object.fromEntries(['postgres', 'redis', 'office-preview', 'plantuml', 'mermaid', 'backend', ...(frontendURL ? ['frontend'] : [])].map((name) =>
       [name, capture('docker', ['inspect', container(name), '--format', '{{.Image}}'], candidate, runtimeEnv)]));
     report.extensions = capture('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'multica', '-d', 'stage_documents', '-Atc', 'SELECT extname,extversion FROM pg_extension ORDER BY extname'], candidate, runtimeEnv);
     report.fonts = capture('docker', [...compose, 'exec', '-T', 'office-preview', 'fc-list', '--format', '%{family}\n'], candidate, runtimeEnv).split('\n').sort();
+    report.analyses = await verifyAnalyzers({ mermaid: mermaidURL, plantuml: plantURL }, parsers);
     report.converters = await verifyConverters(candidate, publicDir, officeURL, plantURL);
     const req = createRequire(join(candidate, 'package.json'));
     await step('workload', process.execPath, [req.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.stage.config.ts', '--reporter=line,json'], {
       timeoutMs: phase.timeoutMs,
       env: { ...runtimeEnv, DATABASE_URL: `postgres://multica:${runtimeEnv.POSTGRES_PASSWORD}@${address('postgres', 'default')}:5432/stage_documents?sslmode=disable`,
-        NEXT_PUBLIC_API_URL: apiURL, MULTICA_DEV_VERIFICATION_CODE: '888888', OFFICE_PREVIEW_URL: officeURL, PLANTUML_URL: plantURL,
+        NEXT_PUBLIC_API_URL: apiURL, MULTICA_DEV_VERIFICATION_CODE: '888888', OFFICE_PREVIEW_URL: officeURL, PLANTUML_URL: plantURL, MERMAID_ANALYSIS_URL: mermaidURL,
         STAGE_FRONTEND_URL: frontendURL, STAGE_BROWSER_OUTPUT: join(privateDir, 'browser'),
         STAGE_REPORT_FILE: join(publicDir, 'metrics.json'), PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'results.json') },
     });
@@ -144,7 +206,13 @@ export async function diagnoseStage(candidate, output, env = process.env) {
         const state = rawState.startsWith('[') ? JSON.parse(rawState) : rawState.split('\n').filter(Boolean).map((line) => JSON.parse(line));
         report.containers = state.map(({ Service, State, Health, ExitCode }) => ({ Service, State, Health, ExitCode }));
       } catch (error) { report.evidenceError = redact(error.message); report.exitCode = 1; }
-      try { await step('cleanup', 'docker', [...compose, 'down', '--volumes', '--remove-orphans']); }
+      try {
+        await step('cleanup', 'docker', [...compose, 'down', '--volumes', '--remove-orphans']);
+        report.cleanupRemaining = Object.fromEntries([
+          ['containers', ['ps', '-aq']], ['networks', ['network', 'ls', '-q']], ['volumes', ['volume', 'ls', '-q']],
+        ].map(([name, args]) => [name, capture('docker', [...args, '--filter', `label=com.docker.compose.project=${project}`], candidate, runtimeEnv).split('\n').filter(Boolean)]));
+        if (Object.values(report.cleanupRemaining).some((items) => items.length)) throw new Error('Owned Stage resources remain after cleanup');
+      }
       catch (error) { report.cleanupError = redact(error.message); report.exitCode = 1; }
     }
     writeFileSync(join(publicDir, 'report.json'), JSON.stringify(report, null, 2));
