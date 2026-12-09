@@ -19,7 +19,13 @@ on:
         required: false
         default: web
         type: choice
-        options: [web, go, native-desktop]
+        options: [web, go, native-desktop, native-mobile]
+      mobile_platform:
+        description: "Native mobile device (native-mobile mode only)"
+        required: false
+        default: android
+        type: choice
+        options: [android, ios]
       native_platform:
         description: "Standard native Electron runner (native-desktop mode only)"
         required: false
@@ -39,6 +45,99 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  native-mobile-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'native-mobile' }}
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.mobile_platform == 'ios' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 75
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_WORKFLOW_REF: ${{ github.workflow_ref }}
+      DIAGNOSTIC_EVENT_SHA: ${{ github.sha }}
+      DIAGNOSTIC_MOBILE_PLATFORM: ${{ inputs.mobile_platform }}
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Validate mobile candidate and platform
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          [[ "$DIAGNOSTIC_MOBILE_PLATFORM" =~ ^(android|ios)$ ]]
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '~1.27.4'
+          check-latest: true
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Install candidate dependencies
+        working-directory: candidate
+        run: pnpm install --frozen-lockfile
+      - name: Prepare Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl gnupg xvfb
+          if ! apt-cache show postgresql-17 >/dev/null 2>&1; then
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl --fail --silent --show-error -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            fingerprint=$(gpg --show-keys --with-colons /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc | awk -F: '$1 == "fpr" { print $10; exit }')
+            [[ "$fingerprint" == B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 ]]
+            . /etc/os-release
+            printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" | sudo tee /etc/apt/sources.list.d/pgdg.sources
+            sudo apt-get update
+          fi
+          sudo apt-get install -y postgresql-17
+          echo 'PG_BIN=/usr/lib/postgresql/17/bin' >> "$GITHUB_ENV"
+      - name: Prepare macOS PostgreSQL binaries
+        if: runner.os == 'macOS'
+        run: |
+          brew install postgresql@17
+          echo "PG_BIN=$(brew --prefix postgresql@17)/bin" >> "$GITHUB_ENV"
+      - name: Check Android acceleration and SDK capability
+        if: runner.os == 'Linux'
+        run: |
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version
+      - name: Check installed Apple simulator capability
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+      - name: Run isolated native mobile diagnostic
+        run: node diagnostic/scripts/native-mobile-diagnostic.mjs candidate mobile-report
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: native-mobile-${{ inputs.mobile_platform }}-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: mobile-report/public/
+          if-no-files-found: warn
+          retention-days: 14
+
   native-desktop-diagnostic:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'native-desktop' }}
     permissions:

@@ -153,6 +153,7 @@ export default function EditDocumentPage() {
         options={{
           headerRight: () => (
             <Button
+              testID="document-save"
               variant="ghost"
               disabled={
                 saving ||
@@ -196,6 +197,7 @@ export default function EditDocumentPage() {
             doc.isError ||
             access.isError) && (
             <Text
+              testID="document-edit-readonly"
               accessibilityRole="alert"
               className="text-sm text-muted-foreground"
             >
@@ -209,6 +211,7 @@ export default function EditDocumentPage() {
           <View className="gap-2">
             <Text className="text-sm font-medium">{t("document_title")}</Text>
             <TextInput
+              testID="document-title-input"
               editable={
                 !saving &&
                 !invalid &&
@@ -225,6 +228,7 @@ export default function EditDocumentPage() {
           <View className="gap-2">
             <Text className="text-sm font-medium">{t("body")}</Text>
             <AutosizeTextArea
+              testID="document-body-input"
               editable={
                 !saving &&
                 !invalid &&

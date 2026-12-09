@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { diagnose, redact, runCommand, stopOwned, summarizeTests } from './native-desktop-diagnostic.mjs';
+
+export const maestroRelease = { version: '2.13.0', url: 'https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip', sha256: 'ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff' };
+export function verifyDownload(bytes) {
+  if (createHash('sha256').update(bytes).digest('hex') !== maestroRelease.sha256) throw new Error('Maestro release checksum mismatch');
+}
+export function selectSimulator(runtimes, types) {
+  const runtime = runtimes.filter((r) => r.isAvailable && r.identifier.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-'))
+    .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
+  const type = types.find((t) => t.productFamily === 'iPhone' &&
+    (!t.minRuntimeVersionString || runtime?.version.localeCompare(t.minRuntimeVersionString, undefined, { numeric: true }) >= 0) &&
+    (!t.maxRuntimeVersionString || runtime?.version.localeCompare(t.maxRuntimeVersionString, undefined, { numeric: true }) <= 0));
+  if (!runtime || !type) throw new Error('No compatible installed iPhone simulator runtime/device type');
+  return { runtime: runtime.identifier, deviceType: type.identifier, version: runtime.version };
+}
+export function mobilePlan(platform, host) {
+  if ((platform !== 'android' || host !== 'linux') && (platform !== 'ios' || host !== 'darwin')) throw new Error('Native platform does not match the standard runner');
+  return { platform, appId: 'ai.multica.mobile.documenttest', api: 'http://127.0.0.1:18124', androidImage: 'system-images;android-36;google_apis;x86_64', serial: 'emulator-5580' };
+}
+function visuals(from, to, manifest = []) {
+  if (!existsSync(from)) return manifest;
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const file = join(from, entry.name);
+    if (entry.isDirectory()) visuals(file, join(to, entry.name), manifest);
+    else if (/\.(png|mp4)$/.test(entry.name)) {
+      mkdirSync(to, { recursive: true }); copyFileSync(file, join(to, entry.name));
+      manifest.push({ name: entry.name, bytes: statSync(file).size, sha256: createHash('sha256').update(readFileSync(file)).digest('hex') });
+    }
+  }
+  return manifest;
+}
+
+async function runMobile({ candidate, privateDir, reportDir, report, env, step }) {
+  const plan = mobilePlan(env.DIAGNOSTIC_MOBILE_PLATFORM, process.platform);
+  const capture = (file, args) => execFileSync(file, args, { cwd: candidate, env: nativeEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 }).trim();
+  const nativeEnv = { ...env, EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', NATIVE_DOCUMENT_TEST: '1',
+    APP_ENV: 'development', EXPO_PUBLIC_API_URL: plan.api, EXPO_APPLE_TEAM_ID: '',
+    MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_DISABLE_UPDATE_CHECK: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true',
+    ANDROID_AVD_HOME: join(privateDir, 'avd'), GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx2048m -Dorg.gradle.workers.max=2' };
+  const run = (name, file, args, options = {}) => step(name, file, args, { env: nativeEnv, ...options });
+  const mobile = join(candidate, 'apps/mobile');
+  let emulator, simulator;
+  const result = report.mobile = { ...plan, cases: [], cleanup: [] };
+  try {
+    await run('java-version', 'java', ['-version']);
+    result.maestro = maestroRelease;
+    const response = await fetch(maestroRelease.url, { signal: AbortSignal.timeout(120000) });
+    if (!response.ok) throw new Error(`Maestro download failed: ${response.status}`);
+    const bytes = Buffer.from(await response.arrayBuffer()); verifyDownload(bytes);
+    const zip = join(privateDir, 'maestro.zip'); writeFileSync(zip, bytes);
+    await run('maestro-unpack', 'unzip', ['-q', zip, '-d', join(privateDir, 'tools')]);
+    const maestro = join(privateDir, 'tools/maestro/bin/maestro');
+    await run('maestro-version', maestro, ['--version']);
+    let device;
+    if (plan.platform === 'android') {
+      if (!env.ANDROID_HOME) throw new Error('ANDROID_HOME SDK capability is missing');
+      const sdk = env.ANDROID_HOME, sdkmanager = join(sdk, 'cmdline-tools/latest/bin/sdkmanager');
+      const adb = join(sdk, 'platform-tools/adb');
+      result.sdk = capture(sdkmanager, ['--list_installed']);
+      await run('android-image', sdkmanager, ['platform-tools', 'emulator', plan.androidImage]);
+      await run('android-emulator-version', join(sdk, 'emulator/emulator'), ['-version']);
+      await run('android-acceleration', join(sdk, 'emulator/emulator'), ['-accel-check']);
+      mkdirSync(nativeEnv.ANDROID_AVD_HOME);
+      await run('android-avd', join(sdk, 'cmdline-tools/latest/bin/avdmanager'), ['create', 'avd', '--name', 'multica-document-test', '--package', plan.androidImage, '--device', 'pixel_6']);
+      emulator = await runCommand(join(sdk, 'emulator/emulator'), ['-avd', 'multica-document-test', '-port', '5580', '-no-window', '-no-audio', '-no-snapshot', '-gpu', 'swiftshader', '-memory', '2048'], { cwd: candidate, env: nativeEnv, log: join(privateDir, 'emulator.log'), background: true });
+      device = plan.serial;
+      await run('android-device', adb, ['-s', device, 'wait-for-device'], { timeoutMs: 180000 });
+      const deadline = Date.now() + 180000;
+      while (capture(adb, ['-s', device, 'shell', 'getprop', 'sys.boot_completed']) !== '1') {
+        if (Date.now() > deadline || emulator.child.exitCode !== null) throw new Error('Owned Android emulator did not boot');
+        await new Promise((done) => setTimeout(done, 1000));
+      }
+      result.device = { serial: device, fingerprint: capture(adb, ['-s', device, 'shell', 'getprop', 'ro.build.fingerprint']) };
+      await run('android-loopback', adb, ['-s', device, 'reverse', 'tcp:18124', 'tcp:18124']);
+      await run('android-prebuild', 'pnpm', ['exec', 'expo', 'prebuild', '-p', 'android', '--no-install'], { cwd: mobile });
+      await run('android-release', './gradlew', ['assembleRelease', '--no-daemon', '--max-workers=2'], { cwd: join(mobile, 'android'), timeoutMs: 1800000 });
+      const apk = join(mobile, 'android/app/build/outputs/apk/release/app-release.apk');
+      result.binarySHA256 = createHash('sha256').update(readFileSync(apk)).digest('hex');
+      await run('android-install', adb, ['-s', device, 'install', apk]);
+    } else {
+      result.xcode = capture('xcodebuild', ['-version']);
+      result.sdk = capture('xcodebuild', ['-showsdks']);
+      const inventory = JSON.parse(capture('xcrun', ['simctl', 'list', '-j']));
+      result.simulatorSelection = selectSimulator(inventory.runtimes, inventory.devicetypes);
+      simulator = capture('xcrun', ['simctl', 'create', `Multica-documents-${process.pid}`, result.simulatorSelection.deviceType, result.simulatorSelection.runtime]);
+      device = simulator;
+      await run('ios-boot', 'xcrun', ['simctl', 'boot', simulator]);
+      await run('ios-ready', 'xcrun', ['simctl', 'bootstatus', simulator, '-b'], { timeoutMs: 180000 });
+      result.device = { udid: simulator, runtime: result.simulatorSelection.runtime };
+      await run('ios-release', 'bash', ['scripts/ios-run.sh', '--configuration', 'Release', '--no-bundler', '--device', simulator], { cwd: mobile, timeoutMs: 1800000 });
+      const app = capture('xcrun', ['simctl', 'get_app_container', simulator, plan.appId, 'app']);
+      const executable = capture('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', join(app, 'Info.plist')]);
+      result.binarySHA256 = createHash('sha256').update(readFileSync(join(app, executable))).digest('hex');
+    }
+    const require = createRequire(join(candidate, 'package.json'));
+    const testEnv = { ...nativeEnv, NATIVE_MAESTRO_BIN: maestro, NATIVE_MOBILE_DEVICE: device,
+      NATIVE_MOBILE_OUTPUT: privateDir, PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'native-tests.json') };
+    await run('native-controls', process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.mobile.config.ts', '--reporter=line,json'], { env: testEnv, timeoutMs: 720000 });
+    result.tests = summarizeTests(JSON.parse(readFileSync(join(privateDir, 'native-tests.json'), 'utf8')));
+    if (result.tests.tests.length !== 1 || result.tests.stats.expected !== 1 || result.tests.stats.unexpected || result.tests.stats.flaky || result.tests.stats.skipped) throw new Error('Native test execution was incomplete');
+    result.cases = ['ordinary-native-edit', 'structured-readonly', 'structured-edit-deeplink', 'future-readonly', 'future-edit-deeplink', 'generic-issue-edit-guard'];
+    const evidence = visuals(join(privateDir, 'maestro-results'), join(reportDir, 'public/mobile-visuals'));
+    if (evidence.filter((item) => item.name.endsWith('.png') && item.bytes > 0).length < 5 || !evidence.some((item) => item.name.endsWith('.mp4') && item.bytes > 0)) throw new Error('Native screenshots or completed recording missing');
+    result.visuals = evidence;
+  } finally {
+    // Failure evidence is retained before removing only this run's device/profile.
+    result.visuals = visuals(join(privateDir, 'maestro-results'), join(reportDir, 'public/mobile-visuals'));
+    for (const name of ['emulator', 'maestro']) if (existsSync(join(privateDir, `${name}.log`))) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(join(privateDir, `${name}.log`), 'utf8')));
+    let cleanupError;
+    const clean = async (name, fn) => { try { await fn(); result.cleanup.push({ name, ok: true }); } catch (error) { cleanupError = error; result.cleanup.push({ name, ok: false, error: redact(error.message) }); } };
+    if (simulator) {
+      await clean('simulator-shutdown', () => run('ios-shutdown', 'xcrun', ['simctl', 'shutdown', simulator]));
+      await clean('simulator-delete', () => run('ios-delete', 'xcrun', ['simctl', 'delete', simulator]));
+    }
+    if (emulator) await clean('emulator-stop', async () => { await stopOwned(emulator.child); await emulator.completion; });
+    if (cleanupError) { report.cleanupError = redact(cleanupError.message); throw cleanupError; }
+  }
+}
+export const mobileWorkload = { scope: 'Native Android/iOS document controls; no Stage, S3, or permission-race acceptance', specs: ['e2e/mobile/documents.yaml'], run: runMobile };
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const [candidate, report] = process.argv.slice(2);
+  if (!candidate || !report) throw new Error('Usage: native-mobile-diagnostic.mjs <candidate> <new-report-directory>');
+  diagnose(candidate, report, process.env, mobileWorkload).then((result) => { console.log(JSON.stringify(result, null, 2)); process.exitCode = result.exitCode; })
+    .catch((error) => { console.error(redact(error.message)); process.exitCode = 1; });
+}

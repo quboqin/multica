@@ -44,6 +44,7 @@ export default function DocumentDetailPage() {
             canEdit && document
               ? () => (
                   <Button
+                    testID="document-edit"
                     variant="ghost"
                     onPress={() =>
                       slug && router.push(`/${slug}/document/${id}/edit`)
@@ -78,12 +79,12 @@ export default function DocumentDetailPage() {
         >
           <Text className="text-2xl font-semibold mb-4">{document.title}</Text>
           {!canEdit && (
-            <Text className="text-sm text-muted-foreground mb-4">
+            <Text testID="document-readonly" className="text-sm text-muted-foreground mb-4">
               {t(unsupported ? "unsupported_document" : "read_only")}
             </Text>
           )}
           {unsupported ? (
-            <Text selectable>{document.description}</Text>
+            <Text testID="document-source" selectable>{document.description}</Text>
           ) : document.description ? (
             <Markdown
               content={document.description}

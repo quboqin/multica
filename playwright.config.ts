@@ -3,8 +3,8 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
-  // Performance, Electron and private renderers require dedicated runtimes.
-  testIgnore: ["**/perf/**", "**/desktop/**", "**/renderers/**"],
+  // Performance, native apps and private renderers require dedicated runtimes.
+  testIgnore: ["**/perf/**", "**/desktop/**", "**/renderers/**", "**/mobile/**"],
   timeout: 60000,
   workers: 1,
   retries: 0,

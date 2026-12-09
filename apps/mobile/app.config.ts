@@ -63,6 +63,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           : (process.env.EXPO_BUNDLE_IDENTIFIER_DEV ?? "ai.multica.mobile.dev"),
     },
     plugins: [
+      ...(process.env.NATIVE_DOCUMENT_TEST === "1"
+        ? ["./plugins/withNativeDocumentTest"]
+        : []),
       "expo-router",
       "expo-image",
       "expo-localization",

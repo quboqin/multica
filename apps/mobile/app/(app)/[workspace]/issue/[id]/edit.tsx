@@ -147,6 +147,7 @@ export default function EditIssue() {
   const headerRight = useCallback(
     () => (
       <Pressable
+        testID="issue-save"
         onPress={onSave}
         disabled={!canSave}
         className={canSave ? "px-1 py-1" : "px-1 py-1 opacity-40"}
@@ -180,6 +181,7 @@ export default function EditIssue() {
               {isDocument && (
                 <View className="gap-2">
                   <Text
+                    testID="issue-document-guard"
                     accessibilityRole="alert"
                     className="text-sm text-muted-foreground"
                   >

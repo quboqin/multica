@@ -97,7 +97,7 @@ function copyVisuals(from, to) {
   }
 }
 
-export async function diagnose(candidate, reportDir, env = process.env) {
+export async function diagnose(candidate, reportDir, env = process.env, workload) {
   candidate = resolve(candidate); reportDir = resolve(reportDir);
   if (existsSync(reportDir)) throw new Error('Report directory must be new');
   mkdirSync(join(reportDir, 'public'), { recursive: true });
@@ -106,8 +106,8 @@ export async function diagnose(candidate, reportDir, env = process.env) {
     eventSHA: env.DIAGNOSTIC_EVENT_SHA, requestedCandidate: env.DIAGNOSTIC_TARGET_SHA,
     platform: process.platform, arch: process.arch, kernel: release(), cpuCount: cpus().length,
     memoryBytes: totalmem(), runnerImage: env.ImageOS, runnerImageVersion: env.ImageVersion,
-    node: process.version, scope: 'Native Electron core documents; no mobile, converter, Stage, or S3 coverage',
-    specs: coreSpecs, stages: [], exitCode: 1 };
+    node: process.version, scope: workload?.scope ?? 'Native Electron core documents; no mobile, converter, Stage, or S3 coverage',
+    specs: workload?.specs ?? coreSpecs, stages: [], exitCode: 1 };
   let api, pgStarted = false, pgCtl, pgData, runtimeEnv;
   const step = async (name, file, args, options = {}) => {
     const log = join(privateDir, `${name}.log`);
@@ -128,7 +128,7 @@ export async function diagnose(candidate, reportDir, env = process.env) {
     const pg = (name) => join(env.PG_BIN, name + ext);
     report.postgres = capture(pg('postgres'), ['--version'], candidate);
     report.go = capture('go', ['version'], candidate);
-    report.electron = JSON.parse(readFileSync(join(candidate, 'apps/desktop/node_modules/electron/package.json'), 'utf8')).version;
+    if (!workload) report.electron = JSON.parse(readFileSync(join(candidate, 'apps/desktop/node_modules/electron/package.json'), 'utf8')).version;
     pgData = join(privateDir, 'pg'); pgCtl = pg('pg_ctl');
     const database = 'postgres://multica@127.0.0.1:15439/native_documents?sslmode=disable';
     runtimeEnv = { ...env, DATABASE_URL: database, PORT: '18124', APP_ENV: 'development',
@@ -149,7 +149,7 @@ export async function diagnose(candidate, reportDir, env = process.env) {
     await step('database', pg('createdb'), ['-h', '127.0.0.1', '-p', '15439', '-U', 'multica', 'native_documents']);
     await step('migrate', 'go', ['run', './cmd/migrate', 'up'], { cwd: join(candidate, 'server') });
     report.migration = capture(pg('psql'), [database, '-Atc', 'SELECT max(version) FROM schema_migrations'], candidate);
-    await step('fake-cli', 'go', ['build', '-o', runtimeEnv.MULTICA_E2E_FAKE_CLI, join(source, 'scripts/fixtures/desktop-cli.go')]);
+    if (!workload) await step('fake-cli', 'go', ['build', '-o', runtimeEnv.MULTICA_E2E_FAKE_CLI, join(source, 'scripts/fixtures/desktop-cli.go')]);
     const apiFile = join(privateDir, 'api' + ext);
     await step('api-build', 'go', ['build', '-ldflags', `-X main.commit=${report.candidate}`, '-o', apiFile, './cmd/server'], { cwd: join(candidate, 'server') });
     api = await runCommand(apiFile, [], { cwd: join(candidate, 'server'), env: runtimeEnv, log: join(privateDir, 'api.log'), background: true });
@@ -163,8 +163,11 @@ export async function diagnose(candidate, reportDir, env = process.env) {
     if (!ready) throw new Error('Isolated API readiness failed');
     report.apiHealth = await (await fetch('http://127.0.0.1:18124/health', { signal: AbortSignal.timeout(1000) })).json();
     verifyAPI(report.apiHealth, report.candidate, api.child.pid);
-    const rootRequire = createRequire(join(candidate, 'package.json'));
-    await step('electron', process.execPath, [rootRequire.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.desktop.config.ts', ...coreSpecs, '--reporter=line,json'], { timeoutMs: 1200000 });
+    if (workload) await workload.run({ candidate, source, reportDir, privateDir, report, env: runtimeEnv, step });
+    else {
+      const rootRequire = createRequire(join(candidate, 'package.json'));
+      await step('electron', process.execPath, [rootRequire.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.desktop.config.ts', ...coreSpecs, '--reporter=line,json'], { timeoutMs: 1200000 });
+    }
     report.exitCode = 0;
   } catch (error) {
     report.error = redact(error.message);
@@ -174,12 +177,14 @@ export async function diagnose(candidate, reportDir, env = process.env) {
     if (pgStarted) try { await step('postgres-stop', pgCtl, ['-D', pgData, '-m', 'fast', '-w', 'stop']); }
     catch (error) { report.cleanupError = redact(error.message); report.exitCode = 1; }
     const rawResult = join(privateDir, 'results.json');
-    if (existsSync(rawResult)) try {
-      report.tests = summarizeTests(JSON.parse(readFileSync(rawResult, 'utf8')));
-      if (!report.tests.tests.length || report.tests.stats?.skipped || report.tests.stats?.unexpected || report.tests.stats?.flaky) report.exitCode = 1;
+    if (!workload) {
+      if (existsSync(rawResult)) try {
+        report.tests = summarizeTests(JSON.parse(readFileSync(rawResult, 'utf8')));
+        if (!report.tests.tests.length || report.tests.stats?.skipped || report.tests.stats?.unexpected || report.tests.stats?.flaky) report.exitCode = 1;
+      }
+      catch { report.resultError = 'Invalid or interrupted Playwright JSON'; report.exitCode = 1; }
+      else if (report.exitCode === 0) { report.resultError = 'Missing Playwright JSON'; report.exitCode = 1; }
     }
-    catch { report.resultError = 'Invalid or interrupted Playwright JSON'; report.exitCode = 1; }
-    else if (report.exitCode === 0) { report.resultError = 'Missing Playwright JSON'; report.exitCode = 1; }
     for (const name of ['api', 'postgres']) {
       const log = join(privateDir, `${name}.log`);
       if (existsSync(log)) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(log, 'utf8')));

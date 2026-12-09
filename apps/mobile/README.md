@@ -157,3 +157,10 @@ Edit `EXPO_PUBLIC_API_URL` in `.env.staging`, `.env.production.local`, or `.env.
 - For an installed **Release build**: re-run the `ios:mobile:device:staging:release` command — the value is baked into the embedded bundle at build time.
 
 For local backend testing, use your Mac's LAN IP (`ipconfig getifaddr en0`), not `localhost`.
+
+## Native document verification
+
+The independent fixed-candidate Android emulator/iOS simulator CI entry, isolation,
+SDK requirements and evidence contract are in [e2e/mobile/README.md](../../e2e/mobile/README.md).
+It builds the actual app and uses native controls. Local unit/type checks do not
+replace its runner results; this entry does not certify an Android release.
