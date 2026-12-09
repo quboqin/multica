@@ -28,6 +28,24 @@ function editorFor(source: string, scope?: string) {
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); });
 
+it("bounds large structured Markdown parsing without losing source bytes or paragraphs", () => {
+  const paragraphs = Array.from({ length: 300 }, (_, index) => `Paragraph ${index} ${"text ".repeat(25)}`);
+  const source = prefix + documentBlock(a, paragraphs.join("\n\n"));
+  const editor = new Editor({ extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Markdown] });
+  editors.push(editor);
+  const sizes: number[] = [];
+  const parsed = parseDocumentEditorSource(source, (body) => {
+    sizes.push(body.length);
+    return editor.markdown!.parse(body);
+  });
+  expect(Math.max(...sizes)).toBeLessThan(8000);
+  const ordinary = editor.markdown!.parse(parseDocumentSource(source).blocks[0]!.content);
+  expect(parsed.content![1]!.content).toEqual(ordinary.content);
+  editor.commands.setContent(parsed, { emitUpdate: false });
+  expect(editor.view.dom.textContent).toContain(paragraphs.at(-1));
+  expect(editor.getMarkdown()).toBe(source);
+});
+
 it("folds and searches real editor nodes without changing source, deleting DOM or emitting edits", () => {
   const source = ensureDocumentHeadingIds(prefix + documentBlock(a, "# Same\n\nFirst body\n\n## Nested") + documentBlock(b, "Needle\n\n# Same\n\nLast body"));
   const scope = "reading-editor";

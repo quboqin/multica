@@ -20,6 +20,7 @@ import { readExcalidrawSource, duplicateExcalidrawSource } from "@multica/core/d
 import { DocumentExcalidrawNode, documentExcalidrawName } from "./document-excalidraw";
 import { DocumentHeading } from "./document-heading";
 import { markdownHeadings, headingIdFromMarker, headingMarker } from "@multica/core/documents/headings";
+import { MARKDOWN_CHUNK_THRESHOLD, parseMarkdownChunked } from "../utils/parse-markdown-chunked";
 
 const blockName = "documentSourceBlock";
 const headerName = "documentSourceHeader";
@@ -48,7 +49,9 @@ export function parseDocumentEditorSource(source: string, parseMarkdown: (body: 
     const sheet = structuredChild(block, parseMarkdown);
     const children = sheet ? [sheet] : block.kind.startsWith("multica-")
       ? [{ type: opaqueName, attrs: { raw: block.content } }]
-      : parseMarkdown(block.content).content ?? [];
+      : (block.content.length > MARKDOWN_CHUNK_THRESHOLD
+          ? parseMarkdownChunked({ parse: parseMarkdown }, block.content)
+          : parseMarkdown(block.content)).content ?? [];
     const headings = markdownHeadings(block.content);
     let index = 0;
     for (const child of children) if (child.type === "heading") child.attrs = { ...child.attrs, headingId: headings[index++]?.id ?? null };
