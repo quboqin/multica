@@ -6,7 +6,8 @@ export const stageImages = {
 };
 
 export function stagePhase(phase) {
-  if (!['load', 'growth', 'ui'].includes(phase)) throw new Error('Stage phase must be load, growth or ui');
+  if (!['load', 'growth', 'ui', 'auth'].includes(phase)) throw new Error('Stage phase must be load, growth, ui or auth');
+  if (phase === 'auth') return { sessions: 10, timeoutMs: 1200000 };
   if (phase === 'ui') return { sessions: 2, samples: 20, bodyBytes: 2097152, visibleP95Ms: 2000, editableMs: 3000, timeoutMs: 1200000 };
   return phase === 'load' ? { sessions: 10, commits: 100, bodyBytes: 65536, timeoutMs: 1200000 }
     : { sessions: 1, durationMs: 3600000, intervalMs: 1500, bodyBytes: 65536, timeoutMs: 3900000 };

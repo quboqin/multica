@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { diagnose, redact, runCommand, stopOwned, summarizeTests } from './native-desktop-diagnostic.mjs';
+import { observeBuild } from './native-build-progress.mjs';
 
 export const maestroRelease = { version: '2.13.0', url: 'https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip', sha256: 'ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff' };
 export function verifyDownload(bytes) {
@@ -51,7 +52,12 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
     APP_ENV: 'development', EXPO_PUBLIC_API_URL: plan.api, EXPO_APPLE_TEAM_ID: '',
     MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_DISABLE_UPDATE_CHECK: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true',
     ANDROID_AVD_HOME: join(privateDir, 'avd'), GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx2048m -Dorg.gradle.workers.max=2' };
-  const run = (name, file, args, options = {}) => step(name, file, args, { env: nativeEnv, ...options });
+  const run = async (name, file, args, options = {}) => {
+    if (!['android-release', 'ios-release', 'ios-ready'].includes(name)) return step(name, file, args, { env: nativeEnv, ...options });
+    const observation = observeBuild(options.cwd ?? candidate, (event) => appendFileSync(join(reportDir, 'public', 'build-progress.jsonl'), JSON.stringify({ stage: name, ...event }) + '\n'));
+    try { return await step(name, file, args, { env: nativeEnv, ...options, onOutput: observation.output, onEvent: observation.event }); }
+    finally { await observation.close(); }
+  };
   const mobile = join(candidate, 'apps/mobile');
   let emulator, simulator;
   const result = report.mobile = { ...plan, cases: [], cleanup: [] };
@@ -87,7 +93,7 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
       result.device = { serial: device, fingerprint: capture(adb, ['-s', device, 'shell', 'getprop', 'ro.build.fingerprint']) };
       await run('android-loopback', adb, ['-s', device, 'reverse', 'tcp:18124', 'tcp:18124']);
       await run('android-prebuild', 'pnpm', ['exec', 'expo', 'prebuild', '-p', 'android', '--no-install'], { cwd: mobile });
-      await run('android-release', './gradlew', ['assembleRelease', '--no-daemon', '--max-workers=2'], { cwd: join(mobile, 'android'), timeoutMs: 1800000 });
+      await run('android-release', './gradlew', ['assembleRelease', '--no-daemon', '--max-workers=2', '--console=plain', '--info'], { cwd: join(mobile, 'android'), timeoutMs: 1800000 });
       const apk = join(mobile, 'android/app/build/outputs/apk/release/app-release.apk');
       result.binarySHA256 = createHash('sha256').update(readFileSync(apk)).digest('hex');
       await run('android-install', adb, ['-s', device, 'install', apk]);

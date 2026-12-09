@@ -5,13 +5,39 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { EventEmitter } from 'node:events';
 import { parse } from 'yaml';
 import { assertStageSuccess, configurePrivatePostgres, coreSpecs, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
 import NativeProgressReporter from './native-progress-reporter.mjs';
 const require = createRequire(import.meta.url);
 const { platformPlan, allowsChild } = require('../e2e/desktop/isolation.cjs');
 const { createProgress, recordMainEvent } = require('../e2e/desktop/progress.cjs');
+const { safeRendererEvent, observeRenderers } = require('../e2e/desktop/renderer-progress.cjs');
 const temp = (t) => { const dir = mkdtempSync(join(tmpdir(), 'native-document-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+
+test('renderer observations distinguish loading, crashes and destruction without exporting URLs or messages', (t) => {
+  const dir = temp(t), app = new EventEmitter(), contents = new EventEmitter();
+  let destroyed = false;
+  Object.assign(contents, { id: 7, isDestroyed: () => destroyed, getOSProcessId: () => 123, isLoadingMainFrame: () => true,
+    getURL: () => 'http://localhost/private?token=secret', mainFrame: { processId: 4, routingId: 2 } });
+  app.getAppMetrics = () => [{ pid: 123, cpu: { percentCPUUsage: 5 }, memory: { workingSetSize: 100 } }];
+  observeRenderers(app, dir);
+  try {
+    app.emit('web-contents-created', {}, contents);
+    contents.emit('dom-ready');
+    contents.emit('did-fail-load', {}, -2, 'secret', 'http://private', true);
+    contents.emit('render-process-gone', {}, { reason: 'oom', exitCode: 137 });
+    destroyed = true; contents.emit('destroyed');
+    const text = readFileSync(join(dir, 'renderer-events.jsonl'), 'utf8');
+    const events = text.trim().split('\n').map(JSON.parse);
+    assert.deepEqual(events.map(event => event.event), ['created', 'dom-ready', 'load-failed', 'gone', 'destroyed']);
+    assert.equal(events[0].rendererPID, 123);
+    assert.equal(events[3].reason, 'oom');
+    assert.equal(events[4].destroyed, true);
+    assert.equal(text.includes('secret'), false); assert.equal(text.includes('private'), false);
+    assert.deepEqual(safeRendererEvent('evaluate-completed', { readyState: 'complete', token: 'secret', url: 'private' }), { event: 'evaluate-completed', readyState: 'complete' });
+  } finally { app.emit('will-quit'); }
+});
 
 test('private PG overrides the distro socket location without changing TCP or authentication', (t) => {
   const dir = temp(t);

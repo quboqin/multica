@@ -1,6 +1,7 @@
 const { appendFileSync, openSync, closeSync, fstatSync, readSync } = require("node:fs");
 const { join } = require("node:path");
 const { createHash } = require("node:crypto");
+const { safeRendererEvent } = require("./renderer-progress.cjs");
 
 const phases = new Set([
   "api-fixture", "binary", "launch", "tracing", "first-window", "window-size",
@@ -50,7 +51,11 @@ function createProgress(profile, emit = (event) => console.log(JSON.stringify(ev
           ? [{ event: value.event, pid: value.pid, code: Number.isInteger(value.code) ? value.code : undefined }] : [];
       } catch { return []; }
     });
-    record("snapshot", { phase: active, ownedPID, exitCode, firstWindow, mainEvents: events,
+    const rendererEvents = tail(join(profile, "renderer-events.jsonl")).flatMap((line) => {
+      try { const value = JSON.parse(line); const safe = safeRendererEvent(value.event, value); return safe ? [safe] : []; }
+      catch { return []; }
+    });
+    record("snapshot", { phase: active, ownedPID, exitCode, firstWindow, mainEvents: events, rendererEvents,
       mainTail: safeMainTail(join(profile, "main.log")) });
   };
   const timer = setInterval(() => { if (active) snapshot(); }, 5000);
@@ -69,6 +74,7 @@ function createProgress(profile, emit = (event) => console.log(JSON.stringify(ev
       child.once("exit", (code) => { exitCode = code; record("exit", { ownedPID, exitCode }); });
     },
     firstWindow() { firstWindow = true; record("first-window", { ownedPID }); },
+    renderer(event, fields) { const safe = safeRendererEvent(event, fields); if (safe) record("renderer", safe); },
     close() { clearInterval(timer); snapshot(); },
   };
 }

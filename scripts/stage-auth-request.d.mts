@@ -1,1 +1,2 @@
-export function stageAuthRequest(request: () => Promise<Response>, onWait: (milliseconds: number) => void, wait?: (milliseconds: number) => Promise<unknown>): Promise<Response>;
+export type StageAuthEvent = { event: 'response' | 'wait-begin' | 'wait-end'; at: string; attempt: number; status?: number; retryAfter?: string | null; retryAfterKind?: 'missing' | 'seconds' | 'unrecorded'; parsedSeconds?: number | null; waitMs?: number; elapsedMs?: number };
+export function stageAuthRequest(request: () => Promise<Response>, onWait: (milliseconds: number) => void, wait?: (milliseconds: number) => Promise<unknown>, observe?: (event: StageAuthEvent) => void): Promise<Response>;

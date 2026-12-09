@@ -33,6 +33,8 @@ test('Stage keeps load and one-hour growth independent without changing Go budge
   assert.equal(stagePhase('ui').visibleP95Ms, 2000);
   assert.equal(stagePhase('ui').editableMs, 3000);
   assert.equal(stagePhase('ui').bodyBytes, 2 * 1024 * 1024);
+  assert.deepEqual(stagePhase('auth'), { sessions: 10, timeoutMs: 1200000 });
+  assert.equal(stagePhase('auth').commits, undefined);
   assert.throws(() => stagePhase('short-growth'));
   const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
   const job = ci.jobs['document-stage-diagnostic'];
@@ -43,7 +45,7 @@ test('Stage keeps load and one-hour growth independent without changing Go budge
         assert.equal(selected(event, sha, mode), event === 'workflow_dispatch' && sha !== '' && mode === 'stage');
   const runner = (stage_phase) => Function('inputs', `return (${job['runs-on'].slice(3, -2)});`)({ stage_phase });
   assert.equal(runner('ui'), 'ubuntu-24.04');
-  for (const phase of ['load', 'growth']) assert.equal(runner(phase), 'ubuntu-latest');
+  for (const phase of ['load', 'growth', 'auth']) assert.equal(runner(phase), 'ubuntu-latest');
   assert.equal(job['continue-on-error'], undefined);
   assert.deepEqual(job.permissions, { contents: 'read' });
   const checkouts = job.steps.filter((s) => s.uses?.startsWith('actions/checkout@'));

@@ -11,6 +11,7 @@ import { resolve, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { createTestApi } from "../helpers";
 import type { TestApiClient } from "../fixtures";
+import { observeRendererContext } from "./renderer-context";
 
 interface DesktopSession {
   app: ElectronApplication;
@@ -36,6 +37,7 @@ export const test = base.extend<{ desktop: DesktopSession }>({
         phase<T>(name: string, operation: () => Promise<T>): Promise<T>;
         process(child: ChildProcess): void;
         firstWindow(): void;
+        renderer(event: string, fields?: Record<string, unknown>): void;
         close(): void;
       };
     };
@@ -44,6 +46,7 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       progress.phase(name, () => base.step(`desktop-fixture:${name}`, operation));
     let api: TestApiClient | undefined;
     let app: ElectronApplication | undefined;
+    let stopRendererObservation: (() => Promise<void>) | undefined;
     const errors: string[] = [];
     const log = createWriteStream(join(profile, "main.log"));
     try {
@@ -71,15 +74,21 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
       const page = await phase("first-window", () => currentApp.firstWindow());
       progress.firstWindow();
+      stopRendererObservation = observeRendererContext(page, (event, fields) => progress.renderer(event, fields));
       await phase("window-size", () => currentApp.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0].setSize(1600, 1100),
       ));
       page.on("pageerror", (error) => errors.push(error.message));
       const token = api.getToken();
-      await phase("session-injection", () => page.evaluate((token) => {
+      progress.renderer("evaluate-called");
+      const readiness = await phase("session-injection", () => page.evaluate((token) => {
+        console.debug("multica-e2e:session-entered");
         localStorage.setItem("multica_token", token!);
         localStorage.setItem("multica:chat:isOpen", "false");
+        console.debug("multica-e2e:storage-written");
+        return { readyState: document.readyState, mainWorldReady: window.top === window };
       }, token));
+      progress.renderer("evaluate-completed", readiness);
       await phase("reload", () => page.reload());
       await phase("first-assertion", () => expect(
         page.getByRole("button", { name: "New Issue", exact: true }).first(),
@@ -125,7 +134,8 @@ export const test = base.extend<{ desktop: DesktopSession }>({
               .tracing.stop({ path: info.outputPath("trace.zip") }));
           } finally {
             const closingApp = app;
-            await phase("app-close", () => closingApp.close());
+            try { await phase("app-close", () => closingApp.close()); }
+            finally { await stopRendererObservation?.(); }
           }
         }
       } finally {

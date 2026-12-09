@@ -6,6 +6,8 @@ Select `mobile_platform=android` (standard `ubuntu-latest`) or `ios` (standard
 and product checkout SHA are recorded separately. Ordinary PR/push/schedule gates,
 Web/Go diagnostics and the 1800-second Go command budget are unchanged.
 
+Release compilation and iOS boot readiness publish separate timestamped process lifecycle and output milestones. `build-progress.jsonl` records recognized compile/link/download or Gradle task output, hashing arbitrary output rather than exporting paths or credentials. A task output line is not a completion claim; only explicit outcomes are labeled. Android uses plain informational Gradle output without changing tasks or worker limits. Every five seconds the observer samples only the launched process and its descendants (PID/parent, executable category, CPU/RSS), plus host memory and available disk. Exit, pipe close and timeout remain distinct events in `lifecycle.jsonl`. The original Release 1800s and boot-readiness 180s budgets remain in force; a late close cannot convert a timed-out command into success.
+
 ```sh
 gh workflow run ci.yml --repo quboqin/multica --ref feat/MAGI-77-document-port \
   -f diagnostic=native-mobile -f target_sha=<full-candidate-sha> -f mobile_platform=android

@@ -9,6 +9,8 @@ const repo = process.env.MULTICA_E2E_REPO;
 const { api, fake } = platformPlan(process.platform, root, repo,
   process.env.MULTICA_E2E_API, process.env.MULTICA_E2E_FAKE_CLI);
 const { recordMainEvent } = require("./progress.cjs");
+const { observeRenderers } = require("./renderer-progress.cjs");
+observeRenderers(electron.app, root);
 recordMainEvent(root, "bootstrap");
 process.on("uncaughtExceptionMonitor", () => recordMainEvent(root, "uncaught-exception"));
 process.on("exit", (code) => recordMainEvent(root, "exit", code));

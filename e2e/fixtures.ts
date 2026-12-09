@@ -1,4 +1,4 @@
-import { stageAuthRequest } from "../scripts/stage-auth-request.mjs";
+import { stageAuthRequest, type StageAuthEvent } from "../scripts/stage-auth-request.mjs";
 /**
  * TestApiClient — lightweight API helper for E2E test data setup/teardown.
  *
@@ -58,7 +58,7 @@ export class TestApiClient {
   private seededIssueIds: string[] = [];
   private createdPropertyIds: string[] = [];
 
-  async login(email: string, name: string, onRateLimitWait?: (milliseconds: number) => void) {
+  async login(email: string, name: string, onRateLimitWait?: (milliseconds: number) => void, onAuthEvent?: (event: StageAuthEvent) => void) {
     const client = new pg.Client(DATABASE_URL);
     await client.connect();
     try {
@@ -72,7 +72,7 @@ export class TestApiClient {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
-      const sendRes = onRateLimitWait ? await stageAuthRequest(send, onRateLimitWait) : await send();
+      const sendRes = onRateLimitWait ? await stageAuthRequest(send, onRateLimitWait, undefined, onAuthEvent) : await send();
       if (!sendRes.ok) {
         throw new Error(`send-code failed: ${sendRes.status}`);
       }

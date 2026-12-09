@@ -112,6 +112,8 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
   const { api, slug } = await owner();
   const context = await browser.newContext();
   let started = 0, elapsedMs: number | undefined, bytes = 0;
+  const milestones: { observed: string; elapsedMs: number }[] = [];
+  const milestone = (observed: string) => milestones.push({ observed, elapsedMs: performance.now() - started });
   try {
     const fixture = await createMixedExportFixture(api);
     const tail = documentBlock(randomUUID(), "Stage mixed page end\n");
@@ -129,24 +131,30 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
     const page = await context.newPage();
     started = performance.now();
     await page.goto(`/${slug}/documents/${fixture.doc.id}`, { waitUntil: "domcontentloaded" });
+    milestone("navigation-domcontentloaded");
     const editor = page.locator(`[data-document-owner="${fixture.doc.id}"][data-document-body] .tiptap[contenteditable=true]`).first();
     await expect(editor).toBeVisible({ timeout: 60000 });
+    milestone("editor-visible");
     await expect(editor).toContainText("Stage mixed page end");
+    milestone("tail-present");
     await expect(editor.locator('[data-native-sheet] [role="gridcell"]').first()).toHaveText("20.0%");
+    milestone("sheet-confirmed-value");
     await expect(editor.locator('[data-native-diagram="flowchart"]')).toBeVisible();
     await expect(editor.locator('[data-native-diagram="uml"]')).toBeVisible();
     await expect(editor.locator('[data-native-excalidraw] canvas').first()).toBeVisible();
     await expect(editor.locator('.mermaid-diagram-scroll iframe')).toBeVisible();
     await expect(editor.getByRole("img", { name: "PlantUML", exact: true })).toBeVisible();
+    milestone("five-diagrams-visible");
     await editor.locator("p").first().click();
     await page.keyboard.press("ArrowRight");
     expect(await editor.evaluate((element) => element.contains(document.activeElement))).toBe(true);
     await paint(page);
+    milestone("caret-interaction-and-paint");
     elapsedMs = performance.now() - started;
     await page.screenshot({ path: test.info().outputPath("mixed-editable.png") });
     expect(elapsedMs).toBeLessThanOrEqual(3000);
   } finally {
-    record("mixed", { bytes, elapsedMs, failedAfterMs: elapsedMs === undefined && started ? performance.now() - started : undefined,
+    record("mixed", { bytes, elapsedMs, milestones, milestoneScope: "Sequential readiness observations, not isolated CPU parsing or rendering durations; all costs remain in the original window", failedAfterMs: elapsedMs === undefined && started ? performance.now() - started : undefined,
       limitMs: 3000, timing: "New browser context, route navigation to full mixed content/confirmed sheet/five diagrams and caret interaction; no route warmup" });
     await context.close();
     await api.deleteWorkspace();

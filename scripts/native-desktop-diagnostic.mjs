@@ -59,7 +59,7 @@ export async function stopOwned(child) {
   }
 }
 
-export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000, background = false, fileOutput = false, onEvent = () => {} }) {
+export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000, background = false, fileOutput = false, onEvent = () => {}, onOutput = () => {} }) {
   const started = Date.now();
   let child;
   const emit = (event, fields = {}) => onEvent({ event, at: new Date().toISOString(), elapsedMs: Date.now() - started, pid: child?.pid, ...fields });
@@ -73,8 +73,8 @@ export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000
   } finally { if (descriptor !== undefined) closeSync(descriptor); }
   child.once('spawn', () => emit('spawn'));
   child.on('exit', (code, signal) => emit('exit', { code, signal }));
-  child.stdout?.on('data', (data) => appendFileSync(log, data));
-  child.stderr?.on('data', (data) => appendFileSync(log, data));
+  child.stdout?.on('data', (data) => { appendFileSync(log, data); onOutput(data, 'stdout'); });
+  child.stderr?.on('data', (data) => { appendFileSync(log, data); onOutput(data, 'stderr'); });
   const completion = new Promise((done) => {
     child.once('error', (error) => { emit('error', { code: error.code }); done({ code: 1, error: error.message, elapsedMs: Date.now() - started }); });
     child.once('close', (code, signal) => { emit('close', { code, signal }); done({ code: code ?? 1, signal, elapsedMs: Date.now() - started }); });
@@ -159,7 +159,10 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
   const step = async (name, file, args, options = {}) => {
     const log = join(privateDir, `${name}.log`);
     const events = join(reportDir, 'public', 'lifecycle.jsonl');
-    const emit = (event) => appendFileSync(events, JSON.stringify({ stage: name, ...event }) + '\n');
+    const emit = (event) => {
+      appendFileSync(events, JSON.stringify({ stage: name, ...event }) + '\n');
+      options.onEvent?.(event);
+    };
     const publishLog = () => { if (existsSync(log)) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(log, 'utf8'))); };
     const observe = async () => {
       publishLog();

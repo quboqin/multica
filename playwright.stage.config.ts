@@ -4,7 +4,8 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
   testMatch: process.env.DIAGNOSTIC_STAGE_PHASE === "ui"
-    ? ["stage/ui.spec.ts", "document-sheet-capacity.spec.ts"] : ["stage/documents.spec.ts"],
+    ? ["stage/ui.spec.ts", "document-sheet-capacity.spec.ts"]
+    : process.env.DIAGNOSTIC_STAGE_PHASE === "auth" ? ["stage/auth.spec.ts"] : ["stage/documents.spec.ts"],
   timeout: process.env.DIAGNOSTIC_STAGE_PHASE === "growth" ? 3800000 : 1100000,
   workers: 1,
   retries: 0,

@@ -25,7 +25,7 @@ on:
         required: false
         default: load
         type: choice
-        options: [load, growth, ui]
+        options: [load, growth, ui, auth]
       mobile_platform:
         description: "Native mobile device (native-mobile mode only)"
         required: false
