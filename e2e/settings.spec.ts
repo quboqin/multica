@@ -112,7 +112,13 @@ test.describe("Settings", () => {
     await page.getByRole("button", { name: "Connect my account", exact: true }).click();
 
     // Notion starts disconnected → click Connect.
-    await page.getByRole("button", { name: /^Connect$/ }).first().click();
+    await Promise.all([
+      page.waitForURL((url) =>
+        url.pathname === `/${workspaceSlug}/settings` &&
+        url.searchParams.get("connected") === "notion",
+      ),
+      page.getByRole("button", { name: /^Connect$/ }).first().click(),
+    ]);
 
     // Success toast from the simulated callback redirect.
     await expect(page.getByText("Account connected", { exact: true })).toBeVisible({ timeout: 10000 });

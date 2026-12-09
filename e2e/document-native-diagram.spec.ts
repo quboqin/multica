@@ -124,7 +124,14 @@ for (const kind of ["flowchart", "uml"] as const) {
       expect(changed.nodes[0].label).toBe("Offline diagram draft");
       expect(after.body).not.toContain('"selected"');
       expect(after.body).not.toContain('"viewport"');
+      const reloadStartedAt = Date.now();
+      const reloadedContent = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === `/api/documents/${doc.id}/content` &&
+        response.request().method() === "GET" &&
+        response.request().timing().startTime >= reloadStartedAt,
+      );
       await page.reload();
+      expect((await reloadedContent).status()).toBe(200);
       await expect(
         canvas.getByText("Offline diagram draft", { exact: true }),
       ).toBeVisible();

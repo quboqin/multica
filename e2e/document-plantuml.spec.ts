@@ -26,7 +26,12 @@ test("edits private PlantUML, keeps offline and failed source, and renders histo
     await page.keyboard.insertText("this is invalid ??");
     await expect(code).toContainText("this is invalid ??");
     await expect(preview).toHaveCount(0);
+    const rejectedPreview = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/documents/${doc.id}/render/plantuml` &&
+      response.request().method() === "POST",
+    );
     await context.setOffline(false);
+    expect((await rejectedPreview).status()).toBe(422);
     await expect(page.getByText("Preview unavailable. Check the source or retry when online; your source is preserved.")).toBeVisible();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await page.reload();
