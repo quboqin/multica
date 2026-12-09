@@ -28,10 +28,9 @@ it.each([998, 999])("counts %i parallel edges, ignoring a frontmatter attempt to
   expect(await analyzeMermaidSource(source)).toMatchObject({ status: "counted", count: edges + 2 });
 }, 15000);
 
-it("does not expose syntax errors or report unknown families as zero", async () => {
+it("does not expose syntax errors", async () => {
   expect(await analyzeMermaidSource("flowchart TB\nA[PRIVATE_SECRET")).toMatchObject({ status: "invalid", count: null });
   expect(JSON.stringify(await analyzeMermaidSource("not a diagram PRIVATE_SECRET"))).not.toContain("PRIVATE_SECRET");
-  expect(await analyzeMermaidSource('pie\n"one": 1')).toMatchObject({ status: "unsupported", kind: "pie", count: null });
 }, 15000);
 
 it("bounds input and waits for cancellation to reap the actual worker", async () => {

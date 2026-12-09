@@ -89,7 +89,8 @@
     "packages/views": {
       // Passed to vitest as `--reporter=./test/timing-reporter.ts` when
       // refreshing shard timings (packages/views/test/README.md).
-      "entry": ["test/timing-reporter.ts"],
+      // The parser worker is launched with child_process, not imported by its caller.
+      "entry": ["test/timing-reporter.ts", "scripts/mermaid-elements-worker.mjs"],
       "project": ["**/*.{ts,tsx}"]
     },
     "packages/core": {

@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import process from "node:process";
 import { TextDecoder } from "node:util";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { JSDOM } from "jsdom";
-import { countMermaidElements, diagramElementsContract, mermaidElementsParser } from "../../core/documents/mermaid-elements.ts";
+import { MermaidParseError } from "@mermaid-js/parser";
+import { diagramElementsContract, mermaidElementsParser } from "../../core/documents/mermaid-elements.ts";
+import { analyzeMermaidDiagram } from "../documents/mermaid-element-analysis.ts";
 
 const chunks = [];
 let bytes = 0;
@@ -22,6 +25,8 @@ let result = { contract: diagramElementsContract, parser: mermaidElementsParser,
 const require = createRequire(import.meta.url);
 const manifest = JSON.parse(await readFile(resolve(dirname(require.resolve("mermaid")), "../package.json"), "utf8"));
 if (`mermaid@${manifest.version}` !== mermaidElementsParser) process.exit(3);
+const astManifest = JSON.parse(await readFile(resolve(dirname(fileURLToPath(import.meta.resolve("@mermaid-js/parser"))), "../package.json"), "utf8"));
+if (astManifest.version !== "1.1.0") process.exit(3);
 
 // No resource loader or script execution: parsing gets DOMPurify's DOM, not a browser.
 const dom = new JSDOM("");
@@ -30,10 +35,10 @@ try {
   const { default: mermaid } = await import("mermaid");
   mermaid.initialize({ startOnLoad: false, securityLevel: "strict", logLevel: 5, maxEdges: 1000, maxTextSize: 2097152, secure: ["securityLevel", "maxEdges", "maxTextSize"] });
   const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
-  result = { ...countMermaidElements(diagram), sourceHash };
+  result = { ...await analyzeMermaidDiagram(diagram), sourceHash };
 } catch (error) {
   // Parser diagnostics contain source text; only the status crosses the process boundary.
-  if (!(error instanceof Error) || !(error.name === "UnknownDiagramError" || ("hash" in error && error.hash && typeof error.hash === "object"))) process.exitCode = 1;
+  if (!(error instanceof Error) || !(error instanceof MermaidParseError || error.name === "UnknownDiagramError" || ("hash" in error && error.hash && typeof error.hash === "object"))) process.exitCode = 1;
 } finally {
   dom.window.close();
 }
