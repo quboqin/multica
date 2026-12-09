@@ -54,3 +54,18 @@ Run the real model and process-boundary tests with:
 ```sh
 pnpm --filter @multica/views exec vitest run scripts/mermaid-elements.test.ts scripts/mermaid-elements-families.test.ts scripts/mermaid-elements-process.test.ts --maxWorkers=1
 ```
+
+The document content commit handler uses `MERMAID_ANALYSIS_URL` from trusted API
+configuration. It extracts actual Markdown fences, including format 0 and nested
+columns, from the final merged candidate. After checking edit access and a
+successful mutation receipt it releases the preparation transaction before HTTP
+analysis, then locks and rechecks access, receipt, version and revision before
+writing. A racing title/body change returns 409. Invalid/unsupported input returns
+422, more than 1000 elements returns 413, and unavailable/deadline results return
+503/504. Failed commits preserve the saved source/version and create no receipt.
+Successful receipt replay does not require a live analyzer.
+
+This integration currently covers the content commit endpoint only. Copy, restore,
+create and channel writes, browser prechecks, PlantUML analysis, and self-host
+release wiring remain to be integrated; this is not a complete write boundary.
+No parser time is excluded from end-to-end measurements.

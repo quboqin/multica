@@ -672,3 +672,5 @@ On mobile, ordinary Markdown documents remain editable from the document page. D
 For an ordinary Markdown conflict, **Replace input with latest version** explicitly discards the current input and loads the saved version. If that version uses a structured format, input is preserved instead.
 
 Each native flowchart or UML diagram allows up to 1,000 nodes and connections combined. A whiteboard allows 1,000 active elements; deleted elements retained for undo do not count. Above the limit, the editor retains the complete local draft and shows a warning; saving, replacing, copying and restoring an oversized version are refused. Remove elements and save again. Nested columns have the same per-diagram limit.
+
+Document content commits validate Mermaid fences with the private semantic analyzer, including plain Markdown and nested columns. More than 1,000 elements refuses the save; invalid or unsupported source also keeps the local draft. An unavailable analyzer is retryable. If the saved version changes during analysis, resolve the conflict before retrying. A successful save retried with the same mutation returns its original receipt.

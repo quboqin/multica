@@ -7,7 +7,6 @@ import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { JSDOM } from "jsdom";
-import { MermaidParseError } from "@mermaid-js/parser";
 import { diagramElementsContract, mermaidElementsParser } from "../../core/documents/mermaid-elements.ts";
 import { analyzeMermaidDiagram } from "../documents/mermaid-element-analysis.ts";
 
@@ -37,6 +36,9 @@ try {
   const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
   result = { ...await analyzeMermaidDiagram(diagram), sourceHash };
 } catch (error) {
+  // Most diagram families do not use Langium. Load its error identity only on
+  // failure instead of initializing all its grammars on every successful parse.
+  const { MermaidParseError } = await import("@mermaid-js/parser");
   // Parser diagnostics contain source text; only the status crosses the process boundary.
   if (error instanceof Error && error.message.startsWith("Edge limit exceeded.")) process.exitCode = 4;
   else if (!(error instanceof Error) || !(error instanceof MermaidParseError || error.name === "UnknownDiagramError" || ("hash" in error && error.hash && typeof error.hash === "object"))) process.exitCode = 1;

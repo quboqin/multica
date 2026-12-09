@@ -1,0 +1,251 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/diagramanalysis"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+)
+
+func mermaidCommitBody() string { return "```mermaid\nflowchart LR\nA-->B\n```" }
+
+func mermaidReply(w http.ResponseWriter, body string, count int64, status string) {
+	kind := "flowchart-v2"
+	result := diagramanalysis.Result{Contract: diagramanalysis.Contract, Parser: diagramanalysis.MermaidParser, SourceHash: documentcontent.Hash(body), Kind: &kind, Status: status}
+	if status == "counted" {
+		result.Count = &count
+		result.Categories = map[string]int64{"nodes": count, "edges": 0, "containers": 0, "notes": 0, "activations": 0, "destructions": 0, "branches": 0, "events": 0, "dataItems": 0, "series": 0}
+	}
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+func useMermaidAnalyzer(t *testing.T, callback http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewServer(callback)
+	previous := testHandler.cfg.MermaidAnalysisURL
+	testHandler.cfg.MermaidAnalysisURL = server.URL
+	t.Cleanup(func() { testHandler.cfg.MermaidAnalysisURL = previous; server.Close() })
+}
+
+func TestDocumentMermaidAuthorityAndReplay(t *testing.T) {
+	var calls atomic.Int32
+	count, status, httpStatus := int64(1000), "counted", 200
+	useMermaidAnalyzer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		if httpStatus != 200 {
+			w.WriteHeader(httpStatus)
+			return
+		}
+		mermaidReply(w, string(body), count, status)
+	})
+	doc := createTestDocument(t, "")
+	base := readContent(t, doc.ID)
+	viewer := dbfx.User(t, "Mermaid viewer", t.Name()+"-viewer@test.local")
+	dbfx.Member(t, testWorkspaceID, viewer, "member")
+	shareDocument(t, doc.ID, "workspace", "view", nil, nil, 1, 200)
+	testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequestAs(viewer, "POST", "/api/documents/"+doc.ID+"/content/commit", contentInput(base, mermaidCommitBody())), "id", doc.ID)).Want(403)
+	if calls.Load() != 0 {
+		t.Fatal("read-only request reached private analyzer")
+	}
+	for _, tc := range []struct {
+		name, status     string
+		count            int64
+		httpStatus, want int
+	}{
+		{"over limit", "counted", 1001, 200, 413}, {"invalid", "invalid", 0, 200, 422}, {"unknown", "unsupported", 0, 200, 422},
+		{"unavailable", "counted", 0, 503, 503}, {"deadline", "counted", 0, 504, 504},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			count, status, httpStatus = tc.count, tc.status, tc.httpStatus
+			input := contentInput(base, mermaidCommitBody())
+			commitContent(t, doc.ID, input, tc.want)
+			current := readContent(t, doc.ID)
+			if current.Body != base.Body || current.Version != base.Version || current.DocumentRevision != base.DocumentRevision {
+				t.Fatal("rejected analysis mutated document")
+			}
+			var receipts int
+			dbfx.QueryRow(t, "SELECT count(*) FROM document_operation WHERE issue_id=$1 AND mutation_id=$2", doc.ID, input.MutationID).Scan(&receipts)
+			if receipts != 0 {
+				t.Fatal("rejection created receipt")
+			}
+		})
+	}
+	count, status, httpStatus = 1000, "counted", 200
+	input := contentInput(base, mermaidCommitBody())
+	saved := commitContent(t, doc.ID, input, 200)
+	httpStatus = 503
+	before := calls.Load()
+	if replay := commitContent(t, doc.ID, input, 200); replay.Version != saved.Version || calls.Load() != before {
+		t.Fatal("successful receipt called unavailable parser or created new version")
+	}
+	input.Body += "\nchanged"
+	commitContent(t, doc.ID, input, 409)
+	if calls.Load() != before {
+		t.Fatal("reused mutation reached parser")
+	}
+}
+
+func TestDocumentMermaidRechecksAfterAnalysis(t *testing.T) {
+	for _, change := range []string{"body", "title", "revoke", "downgrade", "same mutation", "delete"} {
+		t.Run(change, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			base := readContent(t, doc.ID)
+			user := dbfx.User(t, "Diagram editor", strings.ReplaceAll(t.Name(), "/", "-")+"@test.local")
+			dbfx.Member(t, testWorkspaceID, user, "member")
+			shareDocument(t, doc.ID, "workspace", "edit", nil, nil, 1, 200)
+			input := contentInput(base, mermaidCommitBody())
+			entered, release := make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			useMermaidAnalyzer(t, func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				if calls.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+				mermaidReply(w, string(body), 3, "counted")
+			})
+			defer close(release)
+			response := httptest.NewRecorder()
+			done := make(chan struct{})
+			request := withURLParam(newRequestAs(user, "POST", "/api/documents/"+doc.ID+"/content/commit", input), "id", doc.ID)
+			go func() { defer close(done); testHandler.CommitDocumentContent(response, request) }()
+			select {
+			case <-entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("parser was not entered")
+			}
+			// NOWAIT proves no issue lock survives into external analysis.
+			tx, err := testHandler.TxStarter.Begin(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = tx.Exec(context.Background(), "SELECT id FROM issue WHERE id=$1 FOR UPDATE NOWAIT", doc.ID)
+			_ = tx.Rollback(context.Background())
+			if err != nil {
+				t.Fatalf("parser retained document lock: %v", err)
+			}
+			want := 409
+			switch change {
+			case "delete":
+				testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+doc.ID, nil), "id", doc.ID)).Want(204)
+				want = 404
+			case "body":
+				commitContent(t, doc.ID, contentInput(base, "remote body"), 200)
+			case "title":
+				testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest("PUT", "/api/issues/"+doc.ID, map[string]any{"title": "concurrent title"}), "id", doc.ID)).Want(200)
+			case "revoke":
+				shareDocument(t, doc.ID, "private", "view", nil, nil, 2, 200)
+				want = 404
+			case "downgrade":
+				shareDocument(t, doc.ID, "workspace", "view", nil, nil, 2, 200)
+				want = 403
+			case "same mutation":
+				testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequestAs(user, "POST", "/api/documents/"+doc.ID+"/content/commit", input), "id", doc.ID)).Want(200)
+				want = 200
+			}
+			release <- struct{}{}
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("commit did not finish")
+			}
+			if response.Code != want {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, want, response.Body.String())
+			}
+			if change == "delete" {
+				return
+			}
+			current := readContent(t, doc.ID)
+			if want != 200 && strings.Contains(current.Body, "flowchart") {
+				t.Fatal("stale candidate committed")
+			}
+		})
+	}
+}
+
+func TestDocumentMermaidAnalyzesFinalMerge(t *testing.T) {
+	var seen []string
+	count := int64(3)
+	useMermaidAnalyzer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen = append(seen, string(body))
+		mermaidReply(w, string(body), count, "counted")
+	})
+	doc := createTestDocument(t, "")
+	graphID, textID := uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7())
+	body := documentcontent.Header + "\n\n<!-- multica:block " + graphID + " -->\n" + mermaidCommitBody() + "\n\n<!-- multica:block " + textID + " -->\noriginal paragraph\n"
+	base := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
+	remote := commitContent(t, doc.ID, contentInput(base, strings.Replace(body, "A-->B", "A-->C", 1)), 200)
+	count = 1001
+	commitContent(t, doc.ID, contentInput(base, strings.Replace(body, "original paragraph", "local paragraph", 1)), 413)
+	if len(seen) != 3 || seen[2] != "flowchart LR\nA-->C\n" {
+		t.Fatalf("analysis used submitted rather than merged diagram: %#v", seen)
+	}
+	if current := readContent(t, doc.ID); current.Body != remote.Body || current.Version != remote.Version {
+		t.Fatal("rejected final merge changed saved version")
+	}
+}
+
+func TestDocumentMermaidLimitIsPerFence(t *testing.T) {
+	useMermaidAnalyzer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		count := int64(1000)
+		if strings.Contains(string(body), "overflow") {
+			count = 1001
+		}
+		mermaidReply(w, string(body), count, "counted")
+	})
+	doc := createTestDocument(t, "")
+	body := mermaidCommitBody() + "\n\n" + mermaidCommitBody()
+	base := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), body), 200)
+	response := testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequest("POST", "/api/documents/"+doc.ID+"/content/commit", contentInput(base, body+"\n\n```mermaid\nflowchart LR\noverflow\n```")), "id", doc.ID)).Want(413)
+	if !strings.Contains(response.Body.String(), "source diagram 3") || !strings.Contains(response.Body.String(), "1001") {
+		t.Fatal("capacity error omitted fence location or count")
+	}
+	if current := readContent(t, doc.ID); current.Body != base.Body || current.Version != base.Version {
+		t.Fatal("later rejected fence partially committed")
+	}
+}
+
+func TestDocumentMermaidPrivateCommit(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_MERMAID_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires an explicitly supplied private parser")
+	}
+	previous := testHandler.cfg.MermaidAnalysisURL
+	testHandler.cfg.MermaidAnalysisURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.MermaidAnalysisURL = previous })
+	doc := createTestDocument(t, "")
+	base := readContent(t, doc.ID)
+	var source strings.Builder
+	source.WriteString("```mermaid\nflowchart LR\n")
+	for i := 0; i < 1000; i++ {
+		source.WriteString("n" + strconv.Itoa(i) + "\n")
+	}
+	input := contentInput(base, source.String()+"```\n")
+	started := time.Now()
+	saved := commitContent(t, doc.ID, input, 200)
+	t.Logf("1000-element actual commit duration: %s (includes private parser)", time.Since(started))
+	commitContent(t, doc.ID, contentInput(saved, source.String()+"extra\n```\n"), 413)
+	commitContent(t, doc.ID, contentInput(saved, "```mermaid\nflowchart LR\nA[broken\n```"), 422)
+	if current := readContent(t, doc.ID); current.Body != saved.Body || current.Version != saved.Version {
+		t.Fatal("private rejection changed source")
+	}
+	testHandler.cfg.MermaidAnalysisURL = ""
+	if replay := commitContent(t, doc.ID, input, 200); replay.Version != saved.Version {
+		t.Fatal("receipt replay required private parser")
+	}
+}

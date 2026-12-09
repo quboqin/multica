@@ -458,6 +458,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		GitExtraCACerts:                gitca.Load(slog.Default()),
 		OfficePreviewURL:               os.Getenv("OFFICE_PREVIEW_URL"),
 		PlantUMLURL:                    os.Getenv("PLANTUML_URL"),
+		MermaidAnalysisURL:             os.Getenv("MERMAID_ANALYSIS_URL"),
 	}
 	h := handler.New(queries, pool, hub, bus, emailSvc, store, cfSigner, analyticsClient, signupConfig, daemonHub)
 	invitationRateLimits := handler.DefaultInvitationRateLimits()

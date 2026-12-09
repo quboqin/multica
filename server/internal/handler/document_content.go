@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/diagramanalysis"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
 	"github.com/multica-ai/multica/server/internal/documentresource"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -158,36 +160,42 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 404, "document not found")
 		return
 	}
-	permission := h.requestDocumentPermission(r, q, doc)
-	if permission == "" {
-		writeError(w, 404, "document not found")
-		return
-	}
-	if permission != "owner" && permission != "edit" {
-		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "permission_denied")
-		writeError(w, 403, "document is read-only")
-		return
-	}
-	receipt, err := q.GetDocumentOperation(r.Context(), db.GetDocumentOperationParams{
-		WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, ActorType: actorType, ActorID: parseUUID(actorID), MutationID: mutationID,
-	})
-	if err == nil {
-		if receipt.Operation != "commit" || receipt.RequestSha256 != requestHash {
-			logger.InfoContext(r.Context(), "document commit conflict", "conflict_kind", "mutation_reused")
-			writeErrorCode(w, 409, "idempotency_mismatch", "mutation_id already identifies a different operation")
-			return
+	checkAccessAndReceipt := func() bool {
+		permission := h.requestDocumentPermission(r, q, doc)
+		if permission == "" {
+			writeError(w, 404, "document not found")
+			return true
 		}
-		snapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: receipt.ResultVersion})
-		if err != nil {
-			writeError(w, 500, "saved commit result is unavailable")
-			return
+		if permission != "owner" && permission != "edit" {
+			logger.WarnContext(r.Context(), "document commit rejected", "error_category", "permission_denied")
+			writeError(w, 403, "document is read-only")
+			return true
 		}
-		logger.InfoContext(r.Context(), "document commit replayed", "result_version", receipt.ResultVersion, "duration", time.Since(started))
-		writeJSON(w, 200, contentResponse(snapshot.Title, snapshot.Body, receipt.ResultDocumentRevision, snapshot.Version, receipt.ResultMerged))
-		return
+		receipt, err := q.GetDocumentOperation(r.Context(), db.GetDocumentOperationParams{
+			WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, ActorType: actorType, ActorID: parseUUID(actorID), MutationID: mutationID,
+		})
+		if err == nil {
+			if receipt.Operation != "commit" || receipt.RequestSha256 != requestHash {
+				logger.InfoContext(r.Context(), "document commit conflict", "conflict_kind", "mutation_reused")
+				writeErrorCode(w, 409, "idempotency_mismatch", "mutation_id already identifies a different operation")
+				return true
+			}
+			snapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: receipt.ResultVersion})
+			if err != nil {
+				writeError(w, 500, "saved commit result is unavailable")
+				return true
+			}
+			logger.InfoContext(r.Context(), "document commit replayed", "result_version", receipt.ResultVersion, "duration", time.Since(started))
+			writeJSON(w, 200, contentResponse(snapshot.Title, snapshot.Body, receipt.ResultDocumentRevision, snapshot.Version, receipt.ResultMerged))
+			return true
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, 500, "failed to read commit receipt")
+			return true
+		}
+		return false
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, 500, "failed to read commit receipt")
+	if checkAccessAndReceipt() {
 		return
 	}
 	currentFormat := documentcontent.Format(doc.Description.String)
@@ -246,6 +254,67 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		logger.WarnContext(r.Context(), "document commit rejected", "error_category", "invalid_source")
 		writeDocumentSourceError(w, err)
 		return
+	}
+	diagrams := documentcontent.SourceDiagrams(mergedSource)
+	hasMermaid := false
+	for _, diagram := range diagrams {
+		if diagram.Language == "mermaid" {
+			hasMermaid = true
+			break
+		}
+	}
+	if hasMermaid {
+		analyzedRevision, analyzedVersion, analyzedBody := doc.DocumentRevision, current.Version, current.Body
+		// The first transaction only prepares a candidate. Never retain row or
+		// upload locks while a private parser is doing bounded external work.
+		if err := tx.Rollback(r.Context()); err != nil {
+			writeError(w, 500, "failed to release document preparation")
+			return
+		}
+		analysisStarted := time.Now()
+		err := diagramanalysis.ValidateMermaid(r.Context(), h.cfg.MermaidAnalysisURL, diagrams)
+		logger.InfoContext(r.Context(), "document diagram analysis completed", "duration", time.Since(analysisStarted), "success", err == nil)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, diagramanalysis.ErrTimeout) {
+				writeErrorCode(w, 504, "diagram_analysis_timeout", "diagram analysis timed out; keep the local draft and retry")
+			} else if errors.Is(err, diagramanalysis.ErrUnavailable) || errors.Is(err, diagramanalysis.ErrProtocol) || errors.Is(err, context.Canceled) {
+				writeErrorCode(w, 503, "diagram_analysis_unavailable", "diagram analysis is unavailable; keep the local draft and retry")
+			} else {
+				writeDocumentSourceError(w, err)
+			}
+			return
+		}
+		tx, err = h.beginWakeupWrite(r.Context())
+		if err != nil {
+			writeError(w, 500, "failed to begin analyzed document commit")
+			return
+		}
+		defer tx.Rollback(r.Context())
+		q = h.Queries.WithTx(tx)
+		if len(attachmentIDs) > 0 {
+			if _, err := q.LockAttachmentsForIssueLink(r.Context(), db.LockAttachmentsForIssueLinkParams{WorkspaceID: doc.WorkspaceID, AttachmentIds: attachmentIDs}); err != nil {
+				writeError(w, 500, "failed to lock document uploads")
+				return
+			}
+		}
+		doc, err = q.LockIssueForDescriptionUpdate(r.Context(), db.LockIssueForDescriptionUpdateParams{ID: doc.ID, WorkspaceID: doc.WorkspaceID})
+		if err != nil {
+			writeError(w, 404, "document not found")
+			return
+		}
+		if checkAccessAndReceipt() {
+			return
+		}
+		current, err = q.GetCurrentDocumentVersion(r.Context(), db.GetCurrentDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID})
+		if err != nil {
+			writeError(w, 500, "failed to recheck document version")
+			return
+		}
+		if current.Version != analyzedVersion || doc.DocumentRevision != analyzedRevision || current.Body != analyzedBody {
+			logger.InfoContext(r.Context(), "document commit conflict", "conflict_kind", "analysis_candidate_changed")
+			writeJSON(w, 409, map[string]any{"error": "document changed during diagram analysis", "code": "document_conflict", "base_version": base.Version, "current_version": current.Version, "document_revision": doc.DocumentRevision})
+			return
+		}
 	}
 	changed := body != current.Body
 	resourceIDs, err = documentcontent.DocumentResourceIDs(body)
