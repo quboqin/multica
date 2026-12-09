@@ -12,7 +12,7 @@ import (
 )
 
 func TestPlantUMLProtocolKind(t *testing.T) {
-	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "mixed", "unknown"} {
+	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "mixed", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count := int64(0)
@@ -44,6 +44,9 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"@startuml\ninvalid !!!\n@enduml", "", "invalid", 0},
 		{"@startmindmap\n* Root\n** Child\n@endmindmap", "mindmap", "counted", 3},
 		{"@startwbs\n* Root\n** Child\n@endwbs", "wbs", "counted", 3},
+		{"\uFEFF@startjson\r\n{\"中文\": [{}]}\r\n@endjson", "json", "counted", 5},
+		{"@startyaml\na:\n  b: value\n@endyaml", "yaml", "counted", 3},
+		{"@startjson\n{broken\n@endjson", "", "invalid", 0},
 		{"@startuml\nrobust A\n@0\nA is idle\n@enduml", "", "unsupported", 0},
 		{"@startuml\n!include /etc/passwd\n@enduml", "", "invalid", 0},
 	} {

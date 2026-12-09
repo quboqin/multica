@@ -9,7 +9,7 @@ preview syntax support is unchanged. Unsupported models return a null count, nev
 
 The adapters cover sequence events, Cuca UML models and structured activity
 control flow, including association-class provenance and loop-local break targets,
-plus MindMap and WBS trees.
+plus MindMap/WBS trees and JSON/YAML data diagrams.
 Linear backward goto targets use previously encountered labels; a repeated label
 replaces its previous target. Forward or nested goto/label targets, breaks combined with killed loops or special while
 exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
@@ -60,7 +60,17 @@ also occurs in the right layout list; code aliases do not add nodes. Explicit
 WBS links remain separate author relations, including repeated or self links.
 Styles and boxes are attributes, not additional elements.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.5`.
+JSON/YAML retain the parser's data before rendering wraps scalars or replaces
+empty containers. The author root is one data node, including a scalar or empty
+object/array. Each nested object or array is another data node with one parent
+relation, matching the model's container-child relation; primitive property/array
+rows are attributes, not additional nodes. Equal data and repeated keys retain
+separate occurrences. Titles, highlights and key labels add no elements. The
+visitor does not instantiate layout objects. A Java-null parse result is invalid;
+a JSON null literal is valid and distinct from parse failure. HCL shares the
+rendering class but its block-to-data mapping requires a separate adapter.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.6`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

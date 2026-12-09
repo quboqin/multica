@@ -126,6 +126,11 @@
       "upstreamSha256": "13242771fcdcc3c7d916b0fd88403f78a9c5c21d20d46a1d9319eab39858ee3e",
       "normalizedUpstreamSha256": "13242771fcdcc3c7d916b0fd88403f78a9c5c21d20d46a1d9319eab39858ee3e",
       "patchedSha256": "912465db61ec4ca35378e5b0981fa70a4dc6d6269d95286c6b44581d7988261e"
+    },
+    "net/sourceforge/plantuml/jsondiagram/JsonDiagram.java": {
+      "upstreamSha256": "9db549ca0e779d56c1692c447841ba1103cf5e659367eef1c916413fc8210244",
+      "patchedSha256": "f6806cb19f52533ec292d2f9fcc60688a8ac85edd51071ca06bac74c3bf0a258",
+      "normalizedUpstreamSha256": "9db549ca0e779d56c1692c447841ba1103cf5e659367eef1c916413fc8210244"
     }
   }
 }

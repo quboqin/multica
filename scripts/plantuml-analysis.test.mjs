@@ -49,7 +49,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     const result = await response.json();
     const simpleMs = performance.now() - simpleStarted;
     assert.equal(result.contract, "diagram-elements-v1");
-    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.5");
+    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.6");
     assert.equal(result.sourceHash, sha(source));
     assert.equal(result.status, "counted");
     assert.equal(result.count, 3);
@@ -66,6 +66,15 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       assert.equal(analyzed.status, "counted");
       assert.equal(analyzed.kind, kind);
       assert.equal(analyzed.count, 3);
+      assert.equal(analyzed.sourceHash, sha(body));
+    }
+    for (const [kind, body, count] of [
+      ["json", '@startjson\n{"a":[{}, {}]}\n@endjson', 7],
+      ["yaml", "@startyaml\na:\n  b: value\n@endyaml", 3],
+    ]) {
+      const analyzed = await (await request("/analyze", body)).json();
+      assert.equal(analyzed.kind, kind);
+      assert.equal(analyzed.count, count);
       assert.equal(analyzed.sourceHash, sha(body));
     }
     for (const [body, expected] of [

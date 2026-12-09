@@ -252,3 +252,39 @@
 +		for (WBSLink link : links) accept.accept("edges", link);
 +	}
 +
+--- a/net/sourceforge/plantuml/jsondiagram/JsonDiagram.java
++++ b/net/sourceforge/plantuml/jsondiagram/JsonDiagram.java
+@@ -70,0 +71 @@
++	private final JsonValue semanticRoot;
+@@ -79,0 +81 @@
++		this.semanticRoot = json;
+@@ -99,0 +102,29 @@
++	}
++
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		if (semanticRoot == null) return false;
++		// Keep author data before scalar/empty-container rendering normalization.
++		final java.util.ArrayDeque<JsonValue> pending = new java.util.ArrayDeque<>();
++		pending.add(semanticRoot);
++		while (!pending.isEmpty()) {
++			final JsonValue value = pending.removeLast();
++			// A scalar singleton or equal record can occur in distinct source blocks.
++			accept.accept("nodes", new Object());
++			if (value.isObject()) {
++				for (net.sourceforge.plantuml.json.JsonObject.Member member : value.asObject()) {
++					final JsonValue child = member.getValue();
++					if (child.isObject() || child.isArray()) {
++						accept.accept("edges", new Object());
++						pending.add(child);
++					}
++				}
++			} else if (value.isArray()) {
++				for (JsonValue child : value.asArray()) {
++					if (child.isObject() || child.isArray()) {
++						accept.accept("edges", new Object());
++						pending.add(child);
++					}
++				}
++			}
++		}
++		return true;

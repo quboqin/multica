@@ -26,6 +26,31 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("json object attributes stay in their data node", "@startjson\n{\"a\":1,\"b\":true,\"text\":\"A -> B\"}\n@endjson", 1, "nodes", "1", "edges", "0");
+        check("json nested records and arrays", "@startjson\n{\"a\":{},\"b\":[1,{\"x\":false}]}\n@endjson", 7, "nodes", "4", "edges", "3");
+        check("json repeated equal containers keep identities", "@startjson\n[{}, {}, []]\n@endjson", 7);
+        check("json scalar rows are attributes", "@startjson\n[1,true,null,\"text\"]\n@endjson", 1);
+        check("json empty object is an author node", "@startjson\n{}\n@endjson", 1);
+        check("json empty array is an author node", "@startjson\n[]\n@endjson", 1);
+        check("json scalar has no extra wrapper", "@startjson\n42\n@endjson", 1);
+        check("json null literal differs from parse failure", "@startjson\nnull\n@endjson", 1);
+        check("json duplicate property containers remain separate", "@startjson\n{\"a\":{},\"a\":{}}\n@endjson", 5);
+        check("yaml nested mapping and sequence", "@startyaml\na:\n  b: value\nc:\n  - one\n  - two\n@endyaml", 5, "nodes", "3", "edges", "2");
+        check("yaml scalar property labels", "@startyaml\nname: Alice\nmessage: A -> B\n@endyaml", 1);
+        check("mixed json yaml count both roots", "@startjson\n{\"a\":{}}\n@endjson\n@startyaml\nname: Bob\n@endyaml", 4);
+        check("json repeated scalar singleton across blocks", "@startjson\nnull\n@endjson\n@startjson\nnull\n@endjson", 2);
+        check("json strings and booleans have one author root", "@startjson\n\"中文 -> {}\"\n@endjson\n@startjson\ntrue\n@endjson", 2);
+        check("json whitespace and CRLF preserve semantics", "\uFEFF@startjson\r\n{ \"中文\": [ {} ], \"x\": 1 }\r\n@endjson", 5);
+        check("json highlight and title are metadata", "@startjson\ntitle Data\n#highlight a\n{\"a\":{}}\n@endjson", 3);
+        check("json preprocessor expands structure", "@startjson\n!$x={\"a\":{}}\n$x\n@endjson", 3);
+        check("yaml equal mappings in a sequence remain distinct", "@startyaml\nitems:\n  - name: same\n  - name: same\n@endyaml", 7);
+        check("yaml empty mapping value is an attribute", "@startyaml\na:\n@endyaml", 1);
+        check("yaml 1001 data nodes and relations", "@startyaml\n" + "- name: item\n".repeat(500) + "@endyaml", 1001);
+        check("yaml 1000 across blocks", "@startyaml\n" + "- name: item\n".repeat(499) + "@endyaml\n@startyaml\nx: value\n@endyaml", 1000);
+        String jsonBranches = "{},".repeat(499) + "{}";
+        check("json 1001 container relation elements", "@startjson\n[" + jsonBranches + "]\n@endjson", 1001);
+        check("json 1000 across blocks", "@startjson\n[" + "{},".repeat(498) + "{}]\n@endjson\n@startjson\n{}\n@endjson", 1000);
+        status("json syntax failure cannot be zero", bytes("@startjson\n{broken\n@endjson"), "invalid");
         check("mindmap shared root with both branches", "@startmindmap\n* Root\n** Right\nleft side\n** Left\n@endmindmap", 5, "nodes", "3", "edges", "2");
         check("wbs tree and explicit repeated relations", "@startwbs\n* Root\n**(a) First\n**(c) Child\na --> c\na --> c\n@endwbs", 7, "nodes", "3", "edges", "4");
         check("mindmap single author root", "@startmindmap\n* Root\n@endmindmap", 1);
@@ -189,7 +214,7 @@ public final class PlantUMLElementsTest {
         check("activity partial terminated split", uml("start\nsplit\nstop\nsplit again\n:work;\nend split\nstop"), 11);
         check("activity repeat terminated body does not connect stop to decision", uml("start\nrepeat\nstop\nrepeat while (again)\n:after;"), 9, "nodes", "5", "edges", "4");
         status("unadapted timing never returns zero", bytes("@startuml\nrobust A\n@0\nA is idle\n@enduml"), "unsupported");
-        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startjson\n{\"x\":1}\n@endjson"), "unsupported");
+        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startuml\nrobust A\n@0\nA is idle\n@enduml"), "unsupported");
         check("association class retains original relation", uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C"), 5,
             "nodes", "3", "edges", "2");
         check("association class implicit relation", uml("class A\nclass B\nclass C\n(A, B) .. C"), 5);
