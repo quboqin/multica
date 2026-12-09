@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/diagramanalysis"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
 	"github.com/multica-ai/multica/server/internal/documentresource"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -271,17 +269,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 			writeError(w, 500, "failed to release document preparation")
 			return
 		}
-		analysisStarted := time.Now()
-		err := diagramanalysis.ValidateMermaid(r.Context(), h.cfg.MermaidAnalysisURL, diagrams)
-		logger.InfoContext(r.Context(), "document diagram analysis completed", "duration", time.Since(analysisStarted), "success", err == nil)
-		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, diagramanalysis.ErrTimeout) {
-				writeErrorCode(w, 504, "diagram_analysis_timeout", "diagram analysis timed out; keep the local draft and retry")
-			} else if errors.Is(err, diagramanalysis.ErrUnavailable) || errors.Is(err, diagramanalysis.ErrProtocol) || errors.Is(err, context.Canceled) {
-				writeErrorCode(w, 503, "diagram_analysis_unavailable", "diagram analysis is unavailable; keep the local draft and retry")
-			} else {
-				writeDocumentSourceError(w, err)
-			}
+		if !h.validateDocumentMermaid(w, r, doc, diagrams) {
 			return
 		}
 		tx, err = h.beginWakeupWrite(r.Context())

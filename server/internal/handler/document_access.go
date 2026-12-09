@@ -368,6 +368,37 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		writeError(w, 400, "invalid restore request")
 		return
 	}
+	if doc.Revision != req.Revision {
+		writeDocumentConflict(w, doc, "document_conflict")
+		return
+	}
+	snapshot, err := h.Queries.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{IssueID: doc.ID, WorkspaceID: doc.WorkspaceID, Version: version})
+	if err != nil {
+		writeError(w, 404, "version not found")
+		return
+	}
+	if documentcontent.Format(doc.Description.String) != 0 || documentcontent.Format(snapshot.Body) != 0 {
+		if req.DocumentFormat == nil || *req.DocumentFormat != 1 ||
+			documentcontent.Format(doc.Description.String) != 0 && documentcontent.Format(doc.Description.String) != 1 ||
+			documentcontent.Format(snapshot.Body) != 0 && documentcontent.Format(snapshot.Body) != 1 {
+			writeErrorCode(w, 412, "document_format_required", "use a client that preserves the complete document source")
+			return
+		}
+	}
+	source, err := documentcontent.Parse(snapshot.Body)
+	if err == nil {
+		err = documentcontent.ValidateSheets(source)
+	}
+	if err == nil {
+		err = documentcontent.ValidateDiagrams(source)
+	}
+	if err != nil {
+		writeDocumentSourceError(w, err)
+		return
+	}
+	if !h.validateDocumentMermaid(w, r, doc, documentcontent.SourceDiagrams(source)) {
+		return
+	}
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeError(w, 500, "failed to begin restore")
@@ -381,6 +412,10 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	permission := h.requestDocumentPermission(r, q, doc)
+	if permission == "" {
+		writeError(w, 404, "document not found")
+		return
+	}
 	if permission != "owner" && permission != "edit" {
 		writeError(w, 403, "document is read-only")
 		return
@@ -389,26 +424,16 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		writeDocumentConflict(w, doc, "document_conflict")
 		return
 	}
-	snapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{IssueID: doc.ID, WorkspaceID: doc.WorkspaceID, Version: version})
+	checkedSnapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{IssueID: doc.ID, WorkspaceID: doc.WorkspaceID, Version: version})
 	if err != nil {
 		writeError(w, 404, "version not found")
 		return
 	}
+	if checkedSnapshot.Body != snapshot.Body || checkedSnapshot.Title != snapshot.Title {
+		writeDocumentConflict(w, doc, "document_conflict")
+		return
+	}
 	if documentcontent.Format(doc.Description.String) != 0 || documentcontent.Format(snapshot.Body) != 0 {
-		if req.DocumentFormat == nil || *req.DocumentFormat != 1 ||
-			documentcontent.Format(doc.Description.String) != 0 && documentcontent.Format(doc.Description.String) != 1 ||
-			documentcontent.Format(snapshot.Body) != 0 && documentcontent.Format(snapshot.Body) != 1 {
-			writeErrorCode(w, 412, "document_format_required", "use a client that preserves the complete document source")
-			return
-		}
-		source, sourceErr := documentcontent.Parse(snapshot.Body)
-		if sourceErr == nil {
-			sourceErr = documentcontent.ValidateDiagrams(source)
-		}
-		if sourceErr != nil {
-			writeDocumentSourceError(w, sourceErr)
-			return
-		}
 		if err := q.AuthorizeDocumentFormat(r.Context()); err != nil {
 			writeError(w, 500, "failed to authorize document format")
 			return

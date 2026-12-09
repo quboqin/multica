@@ -42,8 +42,8 @@ errors and unsupported models retain null counts. Nothing logs submitted source.
 The Go `internal/diagramanalysis` client verifies the exact hash, parser/contract,
 category shape and sum before accepting a result. It sends no credentials, uses
 no proxy and follows no redirects. It must run after authorization and outside
-write transactions; a final candidate CAS remains mandatory. **No document write
-path uses this client yet.** This topology is not yet part of self-host upgrades
+write transactions; a final candidate CAS remains mandatory. The content commit,
+private copy and version restoration paths use this client. This topology is not yet part of self-host upgrades
 or release images. Complete write integration, PlantUML models and acceptance
 remain outstanding; starting this container alone does not protect writes.
 Mermaid's own 1000-edge parse limit can reject a source before its exact count is
@@ -65,7 +65,15 @@ writing. A racing title/body change returns 409. Invalid/unsupported input retur
 503/504. Failed commits preserve the saved source/version and create no receipt.
 Successful receipt replay does not require a live analyzer.
 
-This integration currently covers the content commit endpoint only. Copy, restore,
-create and channel writes, browser prechecks, PlantUML analysis, and self-host
+Private copy checks current read access and a successful receipt before analysis,
+analyzes the final resource-rewritten draft outside the write transaction, then
+rechecks access, receipt and source resources before atomic creation. Rejections
+clean up unbound cloned resources. A newer source body does not replace the fixed
+local draft being copied. Restoration analyzes the selected historical body
+outside a transaction, then rechecks edit access, the current revision and the
+selected snapshot before writing. Historical reads remain available even when a
+new write would be rejected.
+
+Create and channel writes, generic legacy updates, browser prechecks, PlantUML analysis, and self-host
 release wiring remain to be integrated; this is not a complete write boundary.
 No parser time is excluded from end-to-end measurements.

@@ -59,6 +59,13 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, 412, "unsupported_format", "unsupported document format")
 		return
 	}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))
+	requestBytes, _ := json.Marshal(input)
+	receiptKey := db.GetDocumentOperationParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, ActorType: actorType, ActorID: parseUUID(actorID), MutationID: mutationID}
+	requestHash := documentcontent.Hash(string(requestBytes))
+	if h.respondDocumentCopyReceipt(w, r, h.Queries, receiptKey, requestHash) {
+		return
+	}
 	source, err := documentcontent.Parse(input.Body)
 	if err == nil {
 		err = documentcontent.ValidateSheets(source)
@@ -75,11 +82,13 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 		writeDocumentSourceError(w, err)
 		return
 	}
-	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))
-	requestBytes, _ := json.Marshal(input)
-	receiptKey := db.GetDocumentOperationParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, ActorType: actorType, ActorID: parseUUID(actorID), MutationID: mutationID}
-	requestHash := documentcontent.Hash(string(requestBytes))
-	if h.respondDocumentCopyReceipt(w, r, h.Queries, receiptKey, requestHash) {
+	base, err := h.Queries.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: input.SourceVersion})
+	if err != nil {
+		writeError(w, 404, "source version not found")
+		return
+	}
+	if documentcontent.Format(base.Body) != 0 && input.DocumentFormat != documentcontent.Format(base.Body) {
+		writeErrorCode(w, 412, "document_format_required", "preserve the complete source format")
 		return
 	}
 	attachments, ok := h.documentCopyAttachments(w, r, h.Queries, doc.WorkspaceID, doc.ID, ids)
@@ -101,6 +110,14 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 	body, err := documentcontent.RewriteDocumentResources(input.Body, replacements)
 	if err != nil {
 		writeError(w, 422, "failed to rewrite document resources")
+		return
+	}
+	finalSource, err := documentcontent.Parse(body)
+	if err != nil {
+		writeDocumentSourceError(w, err)
+		return
+	}
+	if !h.validateDocumentMermaid(w, r, doc, documentcontent.SourceDiagrams(finalSource)) {
 		return
 	}
 	tx, err := h.beginWakeupWrite(r.Context())
@@ -129,7 +146,7 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 	if h.respondDocumentCopyReceipt(w, r, q, receiptKey, requestHash) {
 		return
 	}
-	base, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: input.SourceVersion})
+	base, err = q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID, Version: input.SourceVersion})
 	if err != nil {
 		writeError(w, 404, "source version not found")
 		return
