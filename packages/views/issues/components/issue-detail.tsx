@@ -2782,6 +2782,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       {
         id: DESCRIPTION_BLOCK_ID,
         content: issue?.description,
+        references: documentSource?.parsed.attachmentReferences,
         attachments: descEditorAttachments,
         standalone: false,
       },
@@ -2790,7 +2791,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       blocks.push({ id: entry.id, content: entry.content, attachments: entry.attachments });
     }
     return collectPreviewSequence(blocks);
-  }, [issue?.description, descEditorAttachments, deliverableSources]);
+  }, [issue?.description, descEditorAttachments, deliverableSources, documentSource]);
 
   // The files this issue has delivered as a whole: the sidebar section, the
   // overview grid, the viewer's info panel and the comments' version badges

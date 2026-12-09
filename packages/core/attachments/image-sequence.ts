@@ -259,7 +259,7 @@ function unescapeLabel(label: string): string {
   return label.replace(/\\([[\]\\()])/g, "$1");
 }
 
-function extractInlineRefs(rawContent: string): ReadonlyArray<InlineRef> {
+function extractInlineRefs(rawContent: string, parsedTree?: ReturnType<typeof fromMarkdown>): ReadonlyArray<InlineRef> {
   // Every supported image or file-card form has one of these markers. Most
   // timeline comments have none, so rebuilding a sequence need not parse them.
   if (
@@ -268,13 +268,13 @@ function extractInlineRefs(rawContent: string): ReadonlyArray<InlineRef> {
       !rawContent.includes("!file[") &&
       !/<img\b/i.test(rawContent))
   ) return [];
-  const cached = inlineRefCache.get(rawContent);
+  const cached = parsedTree ? undefined : inlineRefCache.get(rawContent);
   if (cached) {
     inlineRefCache.delete(rawContent);
     inlineRefCache.set(rawContent, cached);
     return cached;
   }
-  const tree = fromMarkdown(rawContent);
+  const tree = parsedTree ?? fromMarkdown(rawContent);
   const refs: InlineRef[] = [];
   type Node = typeof tree | (typeof tree.children)[number];
   const nodes: Node[] = [];
@@ -358,11 +358,18 @@ function extractInlineRefs(rawContent: string): ReadonlyArray<InlineRef> {
   }
 
   refs.sort((a, b) => a.index - b.index);
-  inlineRefCache.set(rawContent, refs);
-  if (inlineRefCache.size > INLINE_REF_CACHE_LIMIT) {
-    inlineRefCache.delete(inlineRefCache.keys().next().value!);
+  if (!parsedTree) {
+    inlineRefCache.set(rawContent, refs);
+    if (inlineRefCache.size > INLINE_REF_CACHE_LIMIT) {
+      inlineRefCache.delete(inlineRefCache.keys().next().value!);
+    }
   }
   return refs;
+}
+
+/** Derived references keep their source identity; they never retain the Markdown tree. */
+export function attachmentReferences(body: string, tree: ReturnType<typeof fromMarkdown>) {
+  return { body, refs: extractInlineRefs(body, tree) };
 }
 
 // Sequence
@@ -398,6 +405,7 @@ export interface ImageSequenceBlock {
   /** Caller-chosen identity, copied onto each item as `blockId`. */
   id?: string;
   content?: string | null;
+  references?: ReturnType<typeof attachmentReferences>;
   attachments?: ReadonlyArray<Attachment> | null;
   /**
    * Whether the surface renders this block's unreferenced attachments as cards
@@ -447,7 +455,10 @@ export function collectAttachmentSequence(
     const content = block.content ?? "";
     const attachments = block.attachments ?? [];
 
-    for (const ref of extractInlineRefs(content)) {
+    const refs = block.references?.body === content
+      ? block.references.refs
+      : extractInlineRefs(content);
+    for (const ref of refs) {
       const attachment = matchAttachmentByURL(ref.url, attachments);
       if (
         ref.isFileCard &&

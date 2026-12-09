@@ -2,6 +2,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
 import { markdownHeadings } from "./markdown-headings";
 import { applyEdits, modify } from "jsonc-parser";
+import { attachmentReferences } from "../attachments/image-sequence";
 
 export const documentSourceHeader = "<!-- multica-document:1 -->";
 export const maxDocumentSourceBytes = 2 * 1024 * 1024;
@@ -27,6 +28,7 @@ export interface DocumentSource {
   format: number;
   preamble: string;
   blocks: DocumentSourceBlock[];
+  attachmentReferences?: ReturnType<typeof attachmentReferences>;
 }
 
 /** A derived parse is reusable only for these exact source bytes. */
@@ -59,7 +61,8 @@ export function parseDocumentSource(body: string, identities = new Set<string>()
   const format = documentFormat(body);
   if (format !== 1) return { format, preamble: body, blocks: [] };
   const markers: { id: string; start: number; end: number; nodeIndex: number }[] = [];
-  const children = fromMarkdown(body).children;
+  const tree = fromMarkdown(body);
+  const children = tree.children;
   const seen = identities;
   for (const [nodeIndex, node] of children.entries()) {
     if (node.type !== "html") continue;
@@ -124,7 +127,7 @@ export function parseDocumentSource(body: string, identities = new Set<string>()
     }
     return block;
   });
-  return { format, preamble, blocks };
+  return { format, preamble, blocks, attachmentReferences: attachmentReferences(body, tree) };
 }
 
 /** Document-wide identity traversal, including typed children but never opaque payloads. */
