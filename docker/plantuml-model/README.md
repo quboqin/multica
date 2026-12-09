@@ -1,8 +1,10 @@
 # PlantUML semantic model adapter
 
 This is the model layer for `diagram-elements-v1`, using PlantUML **1.2026.10**.
-The dedicated private image exposes the compiled model over HTTP. Document writes,
-browser preflight and the self-hosted deployment are not connected yet. Existing
+The dedicated private image exposes the compiled model over HTTP. Document commit,
+copy, restore, creation, legacy updates and channel materialization validate their
+final candidates through it. Browser preflight and self-hosted deployment wiring
+remain incomplete. Existing
 preview syntax support is unchanged. Unsupported models return a null count, never zero.
 
 The adapters cover sequence events, Cuca UML models and structured activity
@@ -116,7 +118,14 @@ The HTTP server detects a disconnected peer when responding, so a disconnected
 request may occupy the slot until that same bounded computation finishes.
 
 Timeouts return 504; process failures return 503 and malformed output returns 502.
-No source or child stderr is logged. Application protocol validation, current
-permissions, transaction-free analysis and all write-path integration remain
-required before product use. Model and private HTTP tests alone do not establish
+No source or child stderr is logged. Configure the application's existing
+`PLANTUML_URL` with this model-enabled private service; a PNG-only renderer cannot
+validate document writes. The Go client verifies the contract, parser, exact source
+hash, model family and category sum. Callers authorize before analysis, release
+their preparation transactions and recheck current permissions and the final
+candidate before committing. Existing successful operation receipts are replayed
+after current authorization without another analysis. Invalid or unknown models
+return 422, over-capacity diagrams return 413, and unavailable analysis returns 503;
+rejected writes preserve the stored version and resources.
+Model and private HTTP tests alone do not establish
 the document save or page-loading performance targets.

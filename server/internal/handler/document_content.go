@@ -254,14 +254,14 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	diagrams := documentcontent.SourceDiagrams(mergedSource)
-	hasMermaid := false
+	hasDiagrams := false
 	for _, diagram := range diagrams {
-		if diagram.Language == "mermaid" {
-			hasMermaid = true
+		if diagram.Language == "mermaid" || diagram.Language == "plantuml" {
+			hasDiagrams = true
 			break
 		}
 	}
-	if hasMermaid {
+	if hasDiagrams {
 		analyzedRevision, analyzedVersion, analyzedBody := doc.DocumentRevision, current.Version, current.Body
 		// The first transaction only prepares a candidate. Never retain row or
 		// upload locks while a private parser is doing bounded external work.
@@ -269,7 +269,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 			writeError(w, 500, "failed to release document preparation")
 			return
 		}
-		if !h.validateDocumentMermaid(w, r, doc, diagrams) {
+		if !h.validateDocumentSourceDiagrams(w, r, doc, diagrams) {
 			return
 		}
 		tx, err = h.beginWakeupWrite(r.Context())

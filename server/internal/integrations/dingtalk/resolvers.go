@@ -35,7 +35,7 @@ const originDingTalkChat = "dingtalk_chat"
 // per-message reaction, so the ack notifier stands in for a typing indicator (a
 // "working on it" message on ingest); pass nil to disable it. Media is optional:
 // when configured it uses the shared MediaResolver and intent-ledger pipeline.
-func NewDingTalkResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, ack *ackNotifier, media engine.MediaResolver, botNames *BotNameResolver, store storage.Storage, mermaidAnalysisURL string) engine.ResolverSet {
+func NewDingTalkResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, ack *ackNotifier, media engine.MediaResolver, botNames *BotNameResolver, store storage.Storage, mermaidAnalysisURL, plantUMLURL string) engine.ResolverSet {
 	groupPresence := &groupPresenceObserver{
 		q:        q,
 		botNames: botNames,
@@ -49,7 +49,7 @@ func NewDingTalkResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.O
 			Group:    "DingTalk group",
 			Direct:   "DingTalk direct message",
 			Fallback: "DingTalk chat",
-		}, store, mermaidAnalysisURL), groupPresence: groupPresence, replies: replyClient(ack)},
+		}, store, mermaidAnalysisURL, plantUMLURL), groupPresence: groupPresence, replies: replyClient(ack)},
 		Audit:      &auditor{q: q},
 		Replier:    replier,
 		OriginType: originDingTalkChat,

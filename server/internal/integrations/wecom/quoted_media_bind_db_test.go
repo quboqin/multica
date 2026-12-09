@@ -223,7 +223,7 @@ func runQuotedBindScenario(t *testing.T, sc quotedBindScenario, streaming bool, 
 	resolver := newTestResolver(storage, engine.NewDBMediaIntentLedger(queries), nil)
 	session := engine.NewChatSession(queries, pool, TypeWecom, engine.SessionTitles{
 		Group: "群聊", Direct: "单聊", Fallback: "会话",
-	}, nil, "")
+	}, nil, "", "")
 	tasks := &bindTestTasks{}
 	router := engine.NewRouter(bindTestIssues{}, tasks, queries, engine.RouterConfig{
 		MediaTimeout: 20 * time.Second,

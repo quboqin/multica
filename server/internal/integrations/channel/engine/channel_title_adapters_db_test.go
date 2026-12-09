@@ -61,17 +61,17 @@ func TestChannelStartTitleCommandMappingDB(t *testing.T) {
 				return u
 			}
 			q := db.New(pool)
-			session := engine.NewChatSession(q, pool, channel.Type(platform), engine.SessionTitles{}, nil, "")
+			session := engine.NewChatSession(q, pool, channel.Type(platform), engine.SessionTitles{}, nil, "", "")
 			var binder engine.SessionBinder
 			switch platform {
 			case "feishu":
 				binder = lark.NewFeishuResolverSet(nil, session, nil, nil, nil, nil).Session
 			case "telegram":
-				binder = telegram.NewTelegramResolverSet(q, pool, nil, nil, nil, nil, "").Session
+				binder = telegram.NewTelegramResolverSet(q, pool, nil, nil, nil, nil, "", "").Session
 			case "dingtalk":
-				binder = dingtalk.NewDingTalkResolverSet(q, pool, nil, nil, nil, nil, nil, "").Session
+				binder = dingtalk.NewDingTalkResolverSet(q, pool, nil, nil, nil, nil, nil, "", "").Session
 			case "slack":
-				binder = slack.NewSlackResolverSet(q, pool, nil, nil, nil, nil, "").Session
+				binder = slack.NewSlackResolverSet(q, pool, nil, nil, nil, nil, "", "").Session
 			case "wecom":
 				binder = wecom.NewResolverSet(nil, session, nil, nil).Session
 			}

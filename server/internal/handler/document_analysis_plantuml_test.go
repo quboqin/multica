@@ -1,0 +1,196 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/diagramanalysis"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+)
+
+func plantUMLBody(n int) string {
+	return "```plantuml\n@startuml\n" + strings.Repeat("A -> B\n", n-2) + "@enduml\n```"
+}
+
+func usePlantUMLAnalyzer(t *testing.T, callback http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewServer(callback)
+	previous, previousService := testHandler.cfg.PlantUMLURL, testHandler.IssueService.PlantUMLURL
+	testHandler.cfg.PlantUMLURL, testHandler.IssueService.PlantUMLURL = server.URL, server.URL
+	t.Cleanup(func() {
+		testHandler.cfg.PlantUMLURL, testHandler.IssueService.PlantUMLURL = previous, previousService
+		server.Close()
+	})
+}
+
+func plantUMLReply(w http.ResponseWriter, body string, count int64, status string) {
+	kind := "sequence"
+	result := diagramanalysis.Result{Contract: diagramanalysis.Contract, Parser: diagramanalysis.PlantUMLParser, SourceHash: documentcontent.Hash(body), Status: status, Kind: &kind}
+	if status == "counted" {
+		result.Count = &count
+		result.Categories = map[string]int64{"nodes": 2, "edges": count - 2, "containers": 0, "notes": 0, "activations": 0, "destructions": 0, "branches": 0, "events": 0, "dataItems": 0, "series": 0}
+	}
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+func TestDocumentPlantUMLWriteAuthority(t *testing.T) {
+	prepareDocumentStatuses(t)
+	count, status, httpStatus := int64(1000), "counted", 200
+	calls := 0
+	usePlantUMLAnalyzer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		body, _ := io.ReadAll(r.Body)
+		if httpStatus != 200 {
+			w.WriteHeader(httpStatus)
+			return
+		}
+		plantUMLReply(w, string(body), count, status)
+	})
+	doc := createTestDocument(t, "")
+	historical := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), plantUMLBody(1000)), 200)
+	current := commitContent(t, doc.ID, contentInput(historical, "Plain current"), 200)
+	for _, tc := range []struct {
+		name, status   string
+		count          int64
+		response, want int
+	}{
+		{"over", "counted", 1001, 200, 413}, {"invalid", "invalid", 0, 200, 422}, {"unsupported", "unsupported", 0, 200, 422}, {"unavailable", "counted", 0, 503, 503}, {"deadline", "counted", 0, 504, 504},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			count, status, httpStatus = tc.count, tc.status, tc.response
+			before := calls
+			commitContent(t, doc.ID, contentInput(current, historical.Body), tc.want)
+			input := documentCopyInput{MutationID: uuidToString(dbid.NewV7()), SourceVersion: historical.Version, Title: t.Name(), Body: historical.Body}
+			copyDocument(t, testUserID, doc.ID, input, tc.want)
+			testutil.Call(t, testHandler.RestoreDocumentVersion, analysisRestoreRequest(t, testUserID, doc.ID, historical.Version)).Want(tc.want)
+			testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest("PUT", "/issues", map[string]any{"description": historical.Body, "expected_document_revision": current.DocumentRevision}), "id", doc.ID)).Want(tc.want)
+			testutil.Call(t, testHandler.CreateIssue, newRequest("POST", "/issues", map[string]any{"kind": "doc", "title": t.Name(), "description": historical.Body, "allow_duplicate": true})).Want(tc.want)
+			if calls-before != 5 {
+				t.Fatalf("write entry bypassed analysis: %d", calls-before)
+			}
+			if got := readContent(t, doc.ID); got.Body != current.Body || got.Version != current.Version || got.DocumentRevision != current.DocumentRevision {
+				t.Fatal("rejected write changed saved version")
+			}
+			var created, receipts int
+			dbfx.QueryRow(t, "SELECT count(*) FROM issue WHERE workspace_id=$1 AND title=$2", testWorkspaceID, t.Name()).Scan(&created)
+			dbfx.QueryRow(t, "SELECT count(*) FROM document_operation WHERE issue_id=$1 AND mutation_id=$2", doc.ID, input.MutationID).Scan(&receipts)
+			if created != 0 || receipts != 0 {
+				t.Fatal("rejected create/copy left issue or receipt")
+			}
+		})
+	}
+	count, status, httpStatus = 1000, "counted", 200
+	input := contentInput(current, historical.Body)
+	saved := commitContent(t, doc.ID, input, 200)
+	httpStatus = 503
+	before := calls
+	if got := commitContent(t, doc.ID, input, 200); got.Version != saved.Version || calls != before {
+		t.Fatal("successful receipt needs analyzer")
+	}
+	testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest("PUT", "/issues", map[string]any{"title": "Renamed PlantUML"}), "id", doc.ID)).Want(200)
+	if calls != before {
+		t.Fatal("metadata-only change analyzed retained source")
+	}
+}
+
+func TestDocumentPlantUMLCommitRechecksWithoutLocks(t *testing.T) {
+	for _, change := range []string{"body", "title", "revoke", "downgrade", "delete"} {
+		t.Run(change, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			base := readContent(t, doc.ID)
+			user := newWorkspaceMember(t, "plantuml-editor")
+			shareDocument(t, doc.ID, "workspace", "edit", nil, nil, 1, 200)
+			want := 409
+			usePlantUMLAnalyzer(t, func(w http.ResponseWriter, r *http.Request) {
+				tx, err := testHandler.TxStarter.Begin(context.Background())
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(500)
+					return
+				}
+				_, err = tx.Exec(context.Background(), "SELECT id FROM issue WHERE id=$1 FOR UPDATE NOWAIT", doc.ID)
+				_ = tx.Rollback(context.Background())
+				if err != nil {
+					t.Error("held row lock across analysis", err)
+					w.WriteHeader(500)
+					return
+				}
+				switch change {
+				case "body":
+					commitContent(t, doc.ID, contentInput(base, "Concurrent body"), 200)
+				case "title":
+					testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest("PUT", "/issues", map[string]any{"title": "Concurrent title"}), "id", doc.ID)).Want(200)
+				case "revoke":
+					shareDocument(t, doc.ID, "private", "view", nil, nil, 2, 200)
+					want = 404
+				case "downgrade":
+					shareDocument(t, doc.ID, "workspace", "view", nil, nil, 2, 200)
+					want = 403
+				case "delete":
+					testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/issues", nil), "id", doc.ID)).Want(204)
+					want = 404
+				}
+				body, _ := io.ReadAll(r.Body)
+				plantUMLReply(w, string(body), 3, "counted")
+			})
+			response := httptest.NewRecorder()
+			testHandler.CommitDocumentContent(response, withURLParam(newRequestAs(user, "POST", "/commit", contentInput(base, plantUMLBody(3))), "id", doc.ID))
+			if response.Code != want {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, want, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestDocumentPlantUMLPrivateWrites(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous, previousService := testHandler.cfg.PlantUMLURL, testHandler.IssueService.PlantUMLURL
+	testHandler.cfg.PlantUMLURL, testHandler.IssueService.PlantUMLURL = endpoint, endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL, testHandler.IssueService.PlantUMLURL = previous, previousService })
+	prepareDocumentStatuses(t)
+	for _, n := range []int{1000, 1001} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			want := 200
+			if n == 1001 {
+				want = 413
+			}
+			doc := createTestDocument(t, "")
+			base := readContent(t, doc.ID)
+			body := plantUMLBody(n)
+			input := contentInput(base, body)
+			start := time.Now()
+			saved := commitContent(t, doc.ID, input, want)
+			t.Logf("actual complete commit %d: %s", n, time.Since(start))
+			copyWant := 201
+			if n == 1001 {
+				copyWant = 413
+			}
+			copyDocument(t, testUserID, doc.ID, documentCopyInput{MutationID: uuidToString(dbid.NewV7()), SourceVersion: base.Version, Title: t.Name(), Body: body}, copyWant)
+			current := readContent(t, doc.ID)
+			testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest("PUT", "/issues", map[string]any{"description": body, "expected_document_revision": current.DocumentRevision}), "id", doc.ID)).Want(want)
+			created := testutil.Call(t, testHandler.CreateIssue, newRequest("POST", "/issues", map[string]any{"kind": "doc", "title": t.Name(), "description": body, "allow_duplicate": true})).Want(copyWant)
+			if n == 1000 {
+				var newDoc IssueResponse
+				created.JSON(&newDoc)
+				testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/issues", nil), "id", newDoc.ID)).Want(204)
+				commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), "Plain"), 200)
+				testutil.Call(t, testHandler.RestoreDocumentVersion, analysisRestoreRequest(t, testUserID, doc.ID, saved.Version)).Want(200)
+			} else if got := readContent(t, doc.ID); got.Body != base.Body || got.Version != base.Version {
+				t.Fatal("private rejection changed source")
+			}
+		})
+	}
+}

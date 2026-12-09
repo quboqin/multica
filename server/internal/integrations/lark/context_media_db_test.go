@@ -77,7 +77,7 @@ func TestContextMediaCollisionPreservesBindingDB(t *testing.T) {
 				}
 				enricher := NewInboundEnricher(fake, InboundEnricherConfig{RecentContextSize: 5})
 				out := enricher.Enrich(t.Context(), in, InstallationCredentials{})
-				session := engine.NewChatSession(q, pool, channel.TypeFeishu, engine.SessionTitles{}, nil, "")
+				session := engine.NewChatSession(q, pool, channel.TypeFeishu, engine.SessionTitles{}, nil, "", "")
 				sender, workspaceID := util.MustParseUUID(fx.UserID), util.MustParseUUID(fx.WorkspaceID)
 				appended, err := session.AppendUserMessage(t.Context(), engine.AppendInput{
 					SessionID: sessionID, Sender: sender, Body: out.Body, CommandText: command, MediaPendingSeconds: 60,

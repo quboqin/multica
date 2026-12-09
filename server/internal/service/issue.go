@@ -47,6 +47,7 @@ type IssueService struct {
 	TaskService        *TaskService
 	DocumentStorage    storage.Storage
 	MermaidAnalysisURL string
+	PlantUMLURL        string
 }
 
 func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.Client, ts *TaskService) *IssueService {

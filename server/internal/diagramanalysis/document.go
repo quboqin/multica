@@ -6,19 +6,25 @@ import (
 	"github.com/multica-ai/multica/server/internal/documentcontent"
 )
 
-// ValidateMermaid checks every Mermaid fence in the final write candidate. It
-// deliberately does not claim PlantUML authority; that uses its own semantic model.
-func ValidateMermaid(ctx context.Context, endpoint string, diagrams []documentcontent.SourceDiagram) error {
+// ValidateSources checks each rendered source diagram in the final candidate.
+// Callers authorize first and release write locks before calling private services.
+func ValidateSources(ctx context.Context, mermaidURL, plantUMLURL string, diagrams []documentcontent.SourceDiagram) error {
 	for _, diagram := range diagrams {
-		if diagram.Language != "mermaid" {
-			continue
+		var result Result
+		var err error
+		switch diagram.Language {
+		case "mermaid":
+			result, err = AnalyzeMermaid(ctx, mermaidURL, []byte(diagram.Body))
+		case "plantuml":
+			result, err = AnalyzePlantUML(ctx, plantUMLURL, []byte(diagram.Body))
+		default:
+			return ErrSource
 		}
-		result, err := AnalyzeMermaid(ctx, endpoint, []byte(diagram.Body))
 		if err != nil {
 			return err
 		}
 		if result.Status != "counted" {
-			return &documentcontent.SourceError{BlockID: diagram.Location(), Message: "Mermaid semantic analysis could not determine the diagram elements"}
+			return &documentcontent.SourceError{BlockID: diagram.Location(), Message: diagram.Language + " semantic analysis could not determine the diagram elements"}
 		}
 		if *result.Count > documentcontent.MaxDiagramElements {
 			return &documentcontent.DiagramCapacityError{BlockID: diagram.Location(), Count: int(*result.Count)}

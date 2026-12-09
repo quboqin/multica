@@ -18,7 +18,7 @@ import (
 
 const originWeixinChat = "weixin_chat"
 
-func NewWeixinResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver, store storage.Storage, mermaidAnalysisURL string) engine.ResolverSet {
+func NewWeixinResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver, store storage.Storage, mermaidAnalysisURL, plantUMLURL string) engine.ResolverSet {
 	return engine.ResolverSet{
 		Installation: &installationResolver{q: q},
 		Identity:     &identityResolver{q: q},
@@ -27,7 +27,7 @@ func NewWeixinResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.Out
 			Group:    "WeChat group",
 			Direct:   "WeChat direct message",
 			Fallback: "WeChat chat",
-		}, store, mermaidAnalysisURL)},
+		}, store, mermaidAnalysisURL, plantUMLURL)},
 		Media:      media,
 		Audit:      &auditor{q: q},
 		Replier:    replier,

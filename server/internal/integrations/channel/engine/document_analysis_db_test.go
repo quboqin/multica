@@ -64,7 +64,7 @@ func TestDocumentMediaAnalysisAtomicity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, store, "")
+			session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, store, "", "")
 			msg, err := session.AppendUserMessage(ctx, AppendInput{SessionID: f.sessionID, Sender: f.userID, Body: "file", MediaPendingSeconds: 60})
 			if err != nil {
 				t.Fatal(err)
@@ -225,8 +225,18 @@ func TestDocumentMediaAnalysisAtomicity(t *testing.T) {
 	}
 }
 
-func TestDocumentMediaPrivateMermaid(t *testing.T) {
-	endpoint := os.Getenv("MULTICA_MERMAID_TEST_URL")
+func TestDocumentMediaPrivateSources(t *testing.T) {
+	for _, language := range []string{"mermaid", "plantuml"} {
+		t.Run(language, func(t *testing.T) { testDocumentMediaPrivateSource(t, language) })
+	}
+}
+
+func testDocumentMediaPrivateSource(t *testing.T, language string) {
+	key := "MULTICA_MERMAID_TEST_URL"
+	if language == "plantuml" {
+		key = "MULTICA_PLANTUML_ANALYSIS_TEST_URL"
+	}
+	endpoint := os.Getenv(key)
 	if endpoint == "" {
 		t.Skip("requires explicitly supplied private parser")
 	}
@@ -235,15 +245,23 @@ func TestDocumentMediaPrivateMermaid(t *testing.T) {
 	fx := testutil.New(pool, util.UUIDToString(f.workspaceID), util.UUIDToString(f.userID))
 	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
 	store := storage.NewLocalStorageFromEnv()
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, store, endpoint)
+	mermaidURL, plantUMLURL := endpoint, ""
+	if language == "plantuml" {
+		mermaidURL, plantUMLURL = "", endpoint
+	}
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, store, mermaidURL, plantUMLURL)
 	for _, n := range []int{1000, 1001} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			var source strings.Builder
-			source.WriteString("```mermaid\nflowchart LR\n")
-			for i := 0; i < n; i++ {
-				fmt.Fprintf(&source, "n%d\n", i)
+			if language == "plantuml" {
+				source.WriteString("```plantuml\n@startuml\n" + strings.Repeat("A -> B\n", n-2) + "@enduml\n```\n")
+			} else {
+				source.WriteString("```mermaid\nflowchart LR\n")
+				for i := 0; i < n; i++ {
+					fmt.Fprintf(&source, "n%d\n", i)
+				}
+				source.WriteString("```\n")
 			}
-			source.WriteString("```\n")
 			doc := fx.Issue(t, "Private media", testutil.Cols{"kind": "doc", "status": "draft", "description": source.String()})
 			for _, table := range []string{"document_version_resource", "document_version", "document_access", "attachment"} {
 				fx.Cleanup(t, "DELETE FROM "+table+" WHERE issue_id=$1 AND workspace_id=$2", doc, f.workspaceID)
@@ -282,7 +300,7 @@ func TestDocumentMediaPrivateMermaid(t *testing.T) {
 				if attachments != 1 || intents != 0 || resources != 1 || !strings.Contains(got.Description.String, "/api/attachments/") {
 					t.Fatalf("incomplete bind: attachments=%d intents=%d resources=%d", attachments, intents, resources)
 				}
-				replay := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, store, "")
+				replay := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, store, "", "")
 				if replayErr := replay.BindMediaRefs(ctx, in); replayErr != nil {
 					t.Fatal("successful bind replay needs analyzer", replayErr)
 				}

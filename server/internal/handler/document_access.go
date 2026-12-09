@@ -396,7 +396,7 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		writeDocumentSourceError(w, err)
 		return
 	}
-	if !h.validateDocumentMermaid(w, r, doc, documentcontent.SourceDiagrams(source)) {
+	if !h.validateDocumentSourceDiagrams(w, r, doc, documentcontent.SourceDiagrams(source)) {
 		return
 	}
 	tx, err := h.TxStarter.Begin(r.Context())

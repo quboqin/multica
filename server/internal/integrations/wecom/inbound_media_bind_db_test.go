@@ -262,7 +262,7 @@ func TestInboundImageBecomesAnAttachmentOnTheChatMessage(t *testing.T) {
 	resolver := newTestResolver(storage, engine.NewDBMediaIntentLedger(queries), nil)
 	session := engine.NewChatSession(queries, pool, TypeWecom, engine.SessionTitles{
 		Group: "群聊", Direct: "单聊", Fallback: "会话",
-	}, nil, "")
+	}, nil, "", "")
 	tasks := &bindTestTasks{}
 	router := engine.NewRouter(bindTestIssues{}, tasks, queries, engine.RouterConfig{
 		MediaTimeout: 20 * time.Second,
@@ -405,7 +405,7 @@ func TestInboundImageMessageHoldsTheAgentRunUntilMediaLands(t *testing.T) {
 
 	storage := &fakeMediaStorage{}
 	resolver := newTestResolver(storage, engine.NewDBMediaIntentLedger(queries), nil)
-	session := engine.NewChatSession(queries, pool, TypeWecom, engine.SessionTitles{}, nil, "")
+	session := engine.NewChatSession(queries, pool, TypeWecom, engine.SessionTitles{}, nil, "", "")
 	router := engine.NewRouter(bindTestIssues{}, &bindTestTasks{}, queries, engine.RouterConfig{
 		MediaTimeout: 25 * time.Second,
 		Logger:       testLogger(),
@@ -520,7 +520,7 @@ func runMixedIssueThroughTheRouter(t *testing.T, botDisplayName, chatType, chatI
 	resolver := newTestResolver(storage, engine.NewDBMediaIntentLedger(queries), nil)
 	session := engine.NewChatSession(queries, pool, TypeWecom, engine.SessionTitles{
 		Group: "群聊", Direct: "单聊", Fallback: "会话",
-	}, nil, "")
+	}, nil, "", "")
 	issues := &recordingIssues{}
 	router := engine.NewRouter(issues, &bindTestTasks{}, queries, engine.RouterConfig{
 		MediaTimeout: 20 * time.Second,

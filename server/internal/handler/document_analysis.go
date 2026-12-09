@@ -13,19 +13,19 @@ import (
 
 // Call only after authorization and outside any write transaction. Callers must
 // recheck access and the exact candidate's concurrency guard before committing.
-func (h *Handler) validateDocumentMermaid(w http.ResponseWriter, r *http.Request, doc db.Issue, diagrams []documentcontent.SourceDiagram) bool {
-	hasMermaid := false
+func (h *Handler) validateDocumentSourceDiagrams(w http.ResponseWriter, r *http.Request, doc db.Issue, diagrams []documentcontent.SourceDiagram) bool {
+	hasDiagrams := false
 	for _, diagram := range diagrams {
-		if diagram.Language == "mermaid" {
-			hasMermaid = true
+		if diagram.Language == "mermaid" || diagram.Language == "plantuml" {
+			hasDiagrams = true
 			break
 		}
 	}
-	if !hasMermaid {
+	if !hasDiagrams {
 		return true
 	}
 	started := time.Now()
-	err := diagramanalysis.ValidateMermaid(r.Context(), h.cfg.MermaidAnalysisURL, diagrams)
+	err := diagramanalysis.ValidateSources(r.Context(), h.cfg.MermaidAnalysisURL, h.cfg.PlantUMLURL, diagrams)
 	documentRequestLogger(r, doc.WorkspaceID, doc.ID).InfoContext(r.Context(), "document diagram analysis completed", "duration", time.Since(started), "success", err == nil)
 	if err == nil {
 		return true

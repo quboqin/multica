@@ -584,6 +584,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 
 	h.IssueService.DocumentStorage = store
 	h.IssueService.MermaidAnalysisURL = cfg.MermaidAnalysisURL
+	h.IssueService.PlantUMLURL = cfg.PlantUMLURL
 	return h
 }
 

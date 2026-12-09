@@ -83,14 +83,14 @@ func (s *IssueService) prepareDocumentCreation(ctx context.Context, p *IssueCrea
 		return &DocumentCreateAnalysisError{Err: err}
 	}
 	diagrams := documentcontent.SourceDiagrams(source)
-	hasMermaid := false
+	hasDiagrams := false
 	for _, diagram := range diagrams {
-		if diagram.Language == "mermaid" {
-			hasMermaid = true
+		if diagram.Language == "mermaid" || diagram.Language == "plantuml" {
+			hasDiagrams = true
 			break
 		}
 	}
-	if !hasMermaid {
+	if !hasDiagrams {
 		return nil
 	}
 	if !p.DocumentActorID.Valid && p.CreatorType == "member" {
@@ -100,7 +100,7 @@ func (s *IssueService) prepareDocumentCreation(ctx context.Context, p *IssueCrea
 		return err
 	}
 	started := time.Now()
-	err = diagramanalysis.ValidateMermaid(ctx, s.MermaidAnalysisURL, diagrams)
+	err = diagramanalysis.ValidateSources(ctx, s.MermaidAnalysisURL, s.PlantUMLURL, diagrams)
 	logger := opts.DocumentAnalysisLogger
 	if logger == nil {
 		logger = slog.Default()

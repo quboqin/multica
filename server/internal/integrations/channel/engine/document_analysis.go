@@ -100,7 +100,7 @@ func (p *documentMediaPlan) candidate(ctx context.Context, q *db.Queries, arg db
 	}
 	diagrams := documentcontent.SourceDiagrams(source)
 	for _, d := range diagrams {
-		if d.Language == "mermaid" {
+		if d.Language == "mermaid" || d.Language == "plantuml" {
 			p.current, p.body, p.diagrams, p.prepared = current, body, diagrams, true
 			return errMediaAnalysisRequired
 		}
@@ -108,9 +108,9 @@ func (p *documentMediaPlan) candidate(ctx context.Context, q *db.Queries, arg db
 	return nil
 }
 
-func (p *documentMediaPlan) analyze(ctx context.Context, endpoint string) error {
+func (p *documentMediaPlan) analyze(ctx context.Context, mermaidURL, plantUMLURL string) error {
 	started := time.Now()
-	err := diagramanalysis.ValidateMermaid(ctx, endpoint, p.diagrams)
+	err := diagramanalysis.ValidateSources(ctx, mermaidURL, plantUMLURL, p.diagrams)
 	slog.InfoContext(ctx, "document diagram analysis completed", "workspace_id", uuid.UUID(p.current.WorkspaceID.Bytes).String(), "document_id", uuid.UUID(p.current.ID.Bytes).String(), "operation", "channel_media", "duration", time.Since(started), "success", err == nil)
 	return err
 }

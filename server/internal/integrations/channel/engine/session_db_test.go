@@ -137,7 +137,7 @@ func TestChannelRouteRevisionContinuesAfterCurrentBindingIsRemoved(t *testing.T)
 	fixture := seedSessionPersistenceFixture(t, pool)
 	ctx := context.Background()
 	queries := db.New(pool)
-	session := NewChatSession(queries, pool, channel.Type("lark"), SessionTitles{}, nil, "")
+	session := NewChatSession(queries, pool, channel.Type("lark"), SessionTitles{}, nil, "", "")
 
 	if _, err := pool.Exec(ctx, `
 		UPDATE channel_chat_session_binding
@@ -187,7 +187,7 @@ func TestAppendUserMessageReplacesLegacyImplicitChannelTitle(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
 	ctx := context.Background()
-	session := NewChatSession(db.New(pool), pool, channel.Type("lark"), SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.Type("lark"), SessionTitles{}, nil, "", "")
 
 	res, err := session.AppendUserMessage(ctx, AppendInput{
 		SessionID: fixture.sessionID, Sender: fixture.userID,
@@ -211,7 +211,7 @@ func TestAppendUserMessageReplacesLegacyImplicitChannelTitle(t *testing.T) {
 func TestChannelIssueCommandIsExcludedFromLaterChatTaskBatch(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 
 	command, err := session.AppendUserMessage(context.Background(), AppendInput{
 		SessionID: fixture.sessionID, Sender: fixture.userID,
@@ -269,7 +269,7 @@ func TestChannelIssueCommandIsExcludedFromLaterChatTaskBatch(t *testing.T) {
 func TestBindMediaRefs_PersistsAndLinksAttachmentToDurableMessage(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 
 	appendRes, err := session.AppendUserMessage(context.Background(), AppendInput{
 		SessionID:           fixture.sessionID,
@@ -328,7 +328,7 @@ func TestBindMediaRefs_PersistsAndLinksAttachmentToDurableMessage(t *testing.T) 
 func TestBindMediaRefs_IssueAttachmentSurvivesChatSessionDeletion(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 	ctx := context.Background()
 
 	appendRes, err := session.AppendUserMessage(ctx, AppendInput{
@@ -408,7 +408,7 @@ func TestBindMediaRefs_IssueAttachmentSurvivesChatSessionDeletion(t *testing.T) 
 func TestBindMediaRefs_EmptyRefsCreateNoAttachmentAndClearPending(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.Type("dingtalk"), SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.Type("dingtalk"), SessionTitles{}, nil, "", "")
 	ctx := context.Background()
 
 	var issueID pgtype.UUID
@@ -474,7 +474,7 @@ func TestBindMediaRefs_EmptyRefsCreateNoAttachmentAndClearPending(t *testing.T) 
 func TestBindMediaRefs_MaterializesIssueImagesInOriginalRichTextOrder(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.Type("dingtalk"), SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.Type("dingtalk"), SessionTitles{}, nil, "", "")
 	ctx := context.Background()
 	body := "/issue explain below questions\nWhat is this?\n[Image]\nAnd what is this?\n[Image]"
 	commandText := "/issue explain below questions\nWhat is this?And what is this?"
@@ -630,7 +630,7 @@ func TestMaterializeIssueChannelMediaMarkdownReplacesUnchangedBase(t *testing.T)
 func TestIssueDeleteLockPreventsLateMediaBindFromOrphaningObject(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 	ctx := context.Background()
 
 	appendRes, err := session.AppendUserMessage(ctx, AppendInput{
@@ -733,7 +733,7 @@ func TestIssueDeleteLockPreventsLateMediaBindFromOrphaningObject(t *testing.T) {
 func TestBindMediaRefs_MaterializesInlineImagesInOriginalOrder(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 	body := "[Image]\n这是啥?\n[Image]\n这又是啥?"
 	appendRes, err := session.AppendUserMessage(context.Background(), AppendInput{
 		SessionID:           fixture.sessionID,
@@ -825,7 +825,7 @@ func TestBindMediaRefs_RepeatedContextMediaGetsOneReadableAttachment(t *testing.
 		t.Run(tc.label, func(t *testing.T) {
 			pool := sessionPersistenceTestDB(t)
 			fixture := seedSessionPersistenceFixture(t, pool)
-			session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+			session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 			body := "<quoted_message>before [" + tc.label + " 1: unavailable] after [" + tc.label + " 1: unavailable]</quoted_message>\ninspect"
 			appended, err := session.AppendUserMessage(t.Context(), AppendInput{SessionID: fixture.sessionID, Sender: fixture.userID, Body: body, MediaPendingSeconds: 60})
 			if err != nil {
@@ -991,7 +991,7 @@ func (t *rolledBackCommitTx) Commit(ctx context.Context) error {
 // faults into. Returns the bind error and the storage key used.
 func bindOneMediaRef(t *testing.T, pool *pgxpool.Pool, bindSession *ChatSession, fixture sessionPersistenceFixture, key, url string) error {
 	t.Helper()
-	appendSession := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+	appendSession := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 	appendRes, err := appendSession.AppendUserMessage(context.Background(), AppendInput{
 		SessionID:           fixture.sessionID,
 		Sender:              fixture.userID,
@@ -1081,7 +1081,7 @@ func TestBindMediaRefs_RolledBackCommitKeepsIntentRow(t *testing.T) {
 func TestBindMediaRefs_ReconcilerOwnedKeySkipsAttach(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 
 	appendRes, err := session.AppendUserMessage(context.Background(), AppendInput{
 		SessionID:           fixture.sessionID,
@@ -1190,7 +1190,7 @@ func TestDBMediaIntentLedger_CrossWorkspaceKeyCannotBeStolen(t *testing.T) {
 func TestAppendUserMessage_MediaDeadlineUsesDatabaseClock(t *testing.T) {
 	pool := sessionPersistenceTestDB(t)
 	fixture := seedSessionPersistenceFixture(t, pool)
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 
 	appendRes, err := session.AppendUserMessage(context.Background(), AppendInput{
 		SessionID:           fixture.sessionID,
@@ -1577,7 +1577,7 @@ func TestBindMediaRefs_IssueAppendsSelectedMediaWithoutTranscript(t *testing.T) 
 		t.Run(fmt.Sprintf("edited-%v/named-%v", tc.edited, tc.named), func(t *testing.T) {
 			pool := sessionPersistenceTestDB(t)
 			fixture := seedSessionPersistenceFixture(t, pool)
-			session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "")
+			session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, nil, "", "")
 			prefix := "<quoted_message message_id=\"forward-owner\" sender=\"Bob\" type=\"merge_forward\">\n<forwarded_messages count=\"1\">\n[Alice]: before [Image 1: unavailable] after [Image 1: unavailable]\n[Bob]: before [File 2: unavailable] after [Audio 3: unavailable]\n</forwarded_messages>\n</quoted_message>"
 			command := "/issue Investigate\nReporter details"
 			body := "<recent_context>unselected history</recent_context>\n\n" + prefix + "\n\n" + command

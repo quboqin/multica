@@ -48,7 +48,7 @@ func (a *documentUpdateAnalysis) candidate(current db.Issue, body pgtype.Text) e
 	}
 	diagrams := documentcontent.SourceDiagrams(source)
 	for _, diagram := range diagrams {
-		if diagram.Language == "mermaid" {
+		if diagram.Language == "mermaid" || diagram.Language == "plantuml" {
 			a.current, a.body, a.diagrams, a.ready = current, body, diagrams, true
 			return errDocumentAnalysisRequired
 		}
@@ -58,7 +58,7 @@ func (a *documentUpdateAnalysis) candidate(current db.Issue, body pgtype.Text) e
 
 func (h *Handler) analyzeLegacyDocument(ctx context.Context, a *documentUpdateAnalysis) error {
 	started := time.Now()
-	err := diagramanalysis.ValidateMermaid(ctx, h.cfg.MermaidAnalysisURL, a.diagrams)
+	err := diagramanalysis.ValidateSources(ctx, h.cfg.MermaidAnalysisURL, h.cfg.PlantUMLURL, a.diagrams)
 	logger := slog.Default().With("workspace_id", uuidToString(a.current.WorkspaceID), "document_id", uuidToString(a.current.ID), "operation", "legacy_update")
 	if id := chimw.GetReqID(ctx); id != "" {
 		logger = logger.With("request_id", id)

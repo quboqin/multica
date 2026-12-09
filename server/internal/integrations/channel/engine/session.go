@@ -254,13 +254,14 @@ type ChatSession struct {
 	channelType        channel.Type
 	titles             SessionTitles
 	mermaidAnalysisURL string
+	plantUMLURL        string
 }
 
 // NewChatSession builds the shared service over the generated queries. tx is
 // required: AppendUserMessage runs the dedup Mark inside the chat_message
 // transaction so the durable write and the Mark commit (or roll back) together.
-func NewChatSession(q *db.Queries, tx TxStarter, channelType channel.Type, titles SessionTitles, store storage.Storage, mermaidAnalysisURL string) *ChatSession {
-	return &ChatSession{q: dbSessionQueries{q: q, store: store}, tx: tx, channelType: channelType, titles: titles, mermaidAnalysisURL: mermaidAnalysisURL}
+func NewChatSession(q *db.Queries, tx TxStarter, channelType channel.Type, titles SessionTitles, store storage.Storage, mermaidAnalysisURL, plantUMLURL string) *ChatSession {
+	return &ChatSession{q: dbSessionQueries{q: q, store: store}, tx: tx, channelType: channelType, titles: titles, mermaidAnalysisURL: mermaidAnalysisURL, plantUMLURL: plantUMLURL}
 }
 
 // newChatSessionWith is the test seam: it accepts a SessionQueries directly so
@@ -922,7 +923,7 @@ func (s *ChatSession) BindMediaRefsWithResult(ctx context.Context, in BindMediaI
 	if !errors.Is(err, errMediaAnalysisRequired) {
 		return result, err
 	}
-	if err := plan.analyze(ctx, s.mermaidAnalysisURL); err != nil {
+	if err := plan.analyze(ctx, s.mermaidAnalysisURL, s.plantUMLURL); err != nil {
 		if clearErr := s.clearMediaPending(ctx, s.q, in); clearErr != nil {
 			return BindMediaResult{}, errors.Join(err, clearErr)
 		}

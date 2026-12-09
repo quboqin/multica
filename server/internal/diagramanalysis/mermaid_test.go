@@ -13,10 +13,21 @@ import (
 	"testing"
 )
 
-func TestMermaidProtocol(t *testing.T) {
+func TestSourceDiagramProtocol(t *testing.T) {
+	for _, analyzer := range []struct {
+		name, parser, kind string
+		analyze            func(context.Context, string, []byte) (Result, error)
+	}{
+		{"Mermaid", MermaidParser, "flowchart-v2", AnalyzeMermaid},
+		{"PlantUML", PlantUMLParser, "sequence", AnalyzePlantUML},
+	} {
+		t.Run(analyzer.name, func(t *testing.T) { testSourceDiagramProtocol(t, analyzer.parser, analyzer.kind, analyzer.analyze) })
+	}
+}
+
+func testSourceDiagramProtocol(t *testing.T, parser, kind string, analyze func(context.Context, string, []byte) (Result, error)) {
 	source := []byte("flowchart LR\nA-->B")
 	hash := sha256.Sum256(source)
-	kind := "flowchart-v2"
 	for _, tc := range []struct {
 		name   string
 		mutate func(*Result)
@@ -36,7 +47,7 @@ func TestMermaidProtocol(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			count := int64(3)
-			result := Result{Contract: Contract, Parser: MermaidParser, SourceHash: hex.EncodeToString(hash[:]), Kind: &kind, Status: "counted", Count: &count, Categories: map[string]int64{"nodes": 2, "edges": 1, "containers": 0, "notes": 0, "activations": 0, "destructions": 0, "branches": 0, "events": 0, "dataItems": 0, "series": 0}}
+			result := Result{Contract: Contract, Parser: parser, SourceHash: hex.EncodeToString(hash[:]), Kind: &kind, Status: "counted", Count: &count, Categories: map[string]int64{"nodes": 2, "edges": 1, "containers": 0, "notes": 0, "activations": 0, "destructions": 0, "branches": 0, "events": 0, "dataItems": 0, "series": 0}}
 			tc.mutate(&result)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
@@ -46,7 +57,7 @@ func TestMermaidProtocol(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(result)
 			}))
 			defer server.Close()
-			_, err := AnalyzeMermaid(context.Background(), server.URL, source)
+			_, err := analyze(context.Background(), server.URL, source)
 			if tc.bad && !errors.Is(err, ErrProtocol) || !tc.bad && err != nil {
 				t.Fatalf("unexpected error %v", err)
 			}

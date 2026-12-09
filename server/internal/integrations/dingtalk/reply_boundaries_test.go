@@ -57,7 +57,7 @@ func TestImmediateQuoteWithoutSnapshotDoesNotInventHistory(t *testing.T) {
 			t.Fatalf("missing current text quoted unrelated content: %q", got)
 		}
 	}
-	set := NewDingTalkResolverSet(nil, nil, nil, nil, nil, nil, nil, "")
+	set := NewDingTalkResolverSet(nil, nil, nil, nil, nil, nil, nil, "", "")
 	if set.Session == nil {
 		t.Fatal("optional notifier disabled session routing")
 	}

@@ -17,6 +17,7 @@ import (
 
 const Contract = "diagram-elements-v1"
 const MermaidParser = "mermaid@11.14.0"
+const PlantUMLParser = "plantuml@1.2026.10+semantic-model.4"
 
 var (
 	ErrSource      = errors.New("invalid diagram input")
@@ -39,6 +40,15 @@ type Result struct {
 // It neither persists source nor starts a transaction. Callers must authorize first
 // and CAS the exact analyzed candidate before committing any version or resource.
 func AnalyzeMermaid(ctx context.Context, endpoint string, source []byte) (Result, error) {
+	return analyze(ctx, endpoint, source, MermaidParser)
+}
+
+// AnalyzePlantUML uses the same private transport and exact-source protocol.
+func AnalyzePlantUML(ctx context.Context, endpoint string, source []byte) (Result, error) {
+	return analyze(ctx, endpoint, source, PlantUMLParser)
+}
+
+func analyze(ctx context.Context, endpoint string, source []byte, parser string) (Result, error) {
 	var result Result
 	if len(source) > 2*1024*1024 || !utf8.Valid(source) {
 		return result, ErrSource
@@ -79,7 +89,7 @@ func AnalyzeMermaid(ctx context.Context, endpoint string, source []byte) (Result
 		return Result{}, ErrProtocol
 	}
 	hash := sha256.Sum256(source)
-	if result.Contract != Contract || result.Parser != MermaidParser || result.SourceHash != hex.EncodeToString(hash[:]) {
+	if result.Contract != Contract || result.Parser != parser || result.SourceHash != hex.EncodeToString(hash[:]) {
 		return Result{}, ErrProtocol
 	}
 	switch result.Status {
@@ -88,6 +98,16 @@ func AnalyzeMermaid(ctx context.Context, endpoint string, source []byte) (Result
 			return Result{}, ErrProtocol
 		}
 	case "counted":
+		if parser == PlantUMLParser {
+			if result.Kind == nil {
+				return Result{}, ErrProtocol
+			}
+			switch *result.Kind {
+			case "sequence", "cuca", "activity", "mixed":
+			default:
+				return Result{}, ErrProtocol
+			}
+		}
 		if result.Kind == nil || *result.Kind == "" || result.Count == nil || *result.Count < 0 || *result.Count > 1<<53-1 {
 			return Result{}, ErrProtocol
 		}

@@ -1,0 +1,66 @@
+package diagramanalysis
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestPlantUMLProtocolKind(t *testing.T) {
+	for _, kind := range []string{"sequence", "cuca", "activity", "mixed", "unknown"} {
+		t.Run(kind, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count := int64(0)
+				result := Result{Contract: Contract, Parser: PlantUMLParser, SourceHash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", Kind: &kind, Status: "counted", Count: &count, Categories: map[string]int64{"nodes": 0, "edges": 0, "containers": 0, "notes": 0, "activations": 0, "destructions": 0, "branches": 0, "events": 0, "dataItems": 0, "series": 0}}
+				_ = json.NewEncoder(w).Encode(result)
+			}))
+			defer server.Close()
+			_, err := AnalyzePlantUML(context.Background(), server.URL, nil)
+			if kind == "unknown" && !errors.Is(err, ErrProtocol) || kind != "unknown" && err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPrivatePlantUML(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires an explicitly supplied private model runtime")
+	}
+	for _, tc := range []struct {
+		source, kind, status string
+		count                int64
+	}{
+		{"\uFEFF@startuml\r\nAlice -> Bob: 中文\r\n@enduml", "sequence", "counted", 3},
+		{"@startuml\nclass A\nA --> B\n@enduml", "cuca", "counted", 3},
+		{"@startuml\nstart\n:work;\nstop\n@enduml", "activity", "counted", 5},
+		{"@startuml\nA -> B\n@enduml\n@startuml\nclass C\n@enduml", "mixed", "counted", 4},
+		{"@startuml\ninvalid !!!\n@enduml", "", "invalid", 0},
+		{"@startmindmap\n* Root\n** Child\n@endmindmap", "", "unsupported", 0},
+		{"@startuml\n!include /etc/passwd\n@enduml", "", "invalid", 0},
+	} {
+		result, err := AnalyzePlantUML(context.Background(), endpoint, []byte(tc.source))
+		if err != nil || result.Status != tc.status {
+			t.Fatalf("status=%s err=%v", result.Status, err)
+		}
+		if tc.status == "counted" && (result.Count == nil || *result.Count != tc.count || result.Kind == nil || *result.Kind != tc.kind) {
+			t.Fatalf("counted result=%+v", result)
+		}
+		if tc.status != "counted" && result.Count != nil {
+			t.Fatal("unknown count was populated")
+		}
+	}
+	for _, count := range []int64{1000, 1001} {
+		source := "@startuml\n" + strings.Repeat("A -> B\n", int(count-2)) + "@enduml"
+		result, err := AnalyzePlantUML(context.Background(), endpoint, []byte(source))
+		if err != nil || result.Count == nil || *result.Count != count {
+			t.Fatalf("boundary %d: %+v %v", count, result, err)
+		}
+	}
+}
