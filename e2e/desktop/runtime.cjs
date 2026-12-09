@@ -8,6 +8,11 @@ const root = process.env.MULTICA_E2E_PROFILE;
 const repo = process.env.MULTICA_E2E_REPO;
 const { api, fake } = platformPlan(process.platform, root, repo,
   process.env.MULTICA_E2E_API, process.env.MULTICA_E2E_FAKE_CLI);
+const { recordMainEvent } = require("./progress.cjs");
+recordMainEvent(root, "bootstrap");
+process.on("uncaughtExceptionMonitor", () => recordMainEvent(root, "uncaught-exception"));
+process.on("exit", (code) => recordMainEvent(root, "exit", code));
+electron.app.on("browser-window-created", () => recordMainEvent(root, "window-created"));
 const home = path.join(root, "home");
 const appData = path.join(root, "app-data");
 const userData = path.join(root, "user-data");
@@ -83,6 +88,7 @@ for (const method of [
   };
 }
 electron.app.whenReady().then(() => {
+  recordMainEvent(root, "ready");
   electron.session.defaultSession.webRequest.onBeforeRequest(
     (request, done) => {
       const url = new URL(request.url);
@@ -100,4 +106,6 @@ electron.app.whenReady().then(() => {
     },
   );
 });
+recordMainEvent(root, "product-load");
 require(path.join(repo, "apps/desktop/out/main/index.js"));
+recordMainEvent(root, "product-loaded");

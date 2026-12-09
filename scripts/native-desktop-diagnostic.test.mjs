@@ -10,6 +10,7 @@ import { assertStageSuccess, configurePrivatePostgres, coreSpecs, redact, runCom
 import NativeProgressReporter from './native-progress-reporter.mjs';
 const require = createRequire(import.meta.url);
 const { platformPlan, allowsChild } = require('../e2e/desktop/isolation.cjs');
+const { createProgress, recordMainEvent } = require('../e2e/desktop/progress.cjs');
 const temp = (t) => { const dir = mkdtempSync(join(tmpdir(), 'native-document-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 
 test('private PG overrides the distro socket location without changing TCP or authentication', (t) => {
@@ -36,6 +37,32 @@ test('native progress identifies an unfinished launch without exporting step val
   assert.equal(events.some((event) => event.nativeProgress === 'step-end' && event.id === events[2].id), false);
   assert.equal(JSON.stringify(events).includes('secret'), false);
   assert.equal(events.at(-1).status, 'timedOut');
+});
+
+test('fixture diagnostics name the unfinished operation and omit raw product logs', async (t) => {
+  const dir = temp(t), events = [];
+  writeFileSync(join(dir, 'main.log'), 'Error: selected private text token=secret\n');
+  recordMainEvent(dir, 'bootstrap');
+  const progress = createProgress(dir, (event) => events.push(event));
+  try {
+    await progress.phase('binary', async () => 1);
+    await assert.rejects(progress.phase('launch', async () => { throw new Error('secret'); }));
+    await assert.rejects(progress.phase('private text', async () => 1));
+    const snapshot = events.find((event) => event.desktopFixture === 'snapshot');
+    assert.equal(snapshot.phase, 'launch');
+    assert.equal(snapshot.mainEvents[0].event, 'bootstrap');
+    assert.equal(snapshot.mainEvents[0].pid, process.pid);
+    assert.equal(snapshot.mainTail[0].category, 'error');
+    assert.equal(snapshot.mainTail[0].sha256.length, 64);
+    assert.equal(events.filter((event) => event.desktopFixture === 'end').length, 1);
+    assert.equal(JSON.stringify(events).includes('secret'), false);
+    assert.equal(JSON.stringify(events).includes('selected private text'), false);
+  } finally { progress.close(); }
+  const reported = [], reporter = new NativeProgressReporter({}, (event) => reported.push(event));
+  reporter.onStepBegin({}, {}, { category: 'test.step', title: 'desktop-fixture:session-injection' });
+  reporter.onStepBegin({}, {}, { category: 'test.step', title: 'desktop-fixture:private text' });
+  assert.equal(reported[0].phase, 'session-injection');
+  assert.equal(reported[1].phase, undefined);
 });
 
 test('native profile plans require loopback and a Windows executable fixture', () => {
@@ -75,6 +102,30 @@ test('driver preserves failure exit codes and kills a timed-out owned process', 
   assert.equal(failed.code, 7); assert.equal(failed.timedOut, false);
   const timeout = await runCommand(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { cwd: dir, env: process.env, log: join(dir, 'timeout.log'), timeoutMs: 150 });
   assert.equal(timeout.timedOut, true); assert.notEqual(timeout.code, 0);
+});
+
+test('daemon launcher completion does not wait for inherited output handles', async (t) => {
+  const dir = temp(t);
+  const launcher = `
+    const child = require('node:child_process').spawn(process.execPath,
+      ['-e', 'setTimeout(()=>{ console.log("descendant-finished"); }, 1200)'],
+      { stdio: ['ignore', 1, 2] });
+    console.log('launcher-finished'); child.unref();
+  `;
+  const piped = await runCommand(process.execPath, ['-e', launcher], {
+    cwd: dir, env: process.env, log: join(dir, 'pipe.log'), timeoutMs: 700,
+  });
+  assert.equal(piped.code, 0);
+  assert.equal(piped.timedOut, true);
+  const direct = await runCommand(process.execPath, ['-e', launcher], {
+    cwd: dir, env: process.env, log: join(dir, 'file.log'), timeoutMs: 700, fileOutput: true,
+  });
+  assert.equal(direct.code, 0);
+  assert.equal(direct.timedOut, false);
+  assert.match(readFileSync(join(dir, 'file.log'), 'utf8'), /launcher-finished/);
+  // Collect the bounded fixture descendant before removing its output directory.
+  await new Promise((done) => setTimeout(done, 1400));
+  assert.match(readFileSync(join(dir, 'file.log'), 'utf8'), /descendant-finished/);
 });
 
 test('provenance refuses shared runners, mismatched commits, local env, and tracked edits', (t) => {

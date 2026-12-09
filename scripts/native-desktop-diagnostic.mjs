@@ -2,7 +2,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createConnection } from 'node:net';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, release, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -59,16 +59,22 @@ export async function stopOwned(child) {
   }
 }
 
-export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000, background = false, onEvent = () => {} }) {
+export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000, background = false, fileOutput = false, onEvent = () => {} }) {
   const started = Date.now();
   let child;
   const emit = (event, fields = {}) => onEvent({ event, at: new Date().toISOString(), elapsedMs: Date.now() - started, pid: child?.pid, ...fields });
   emit('start');
-  child = spawn(file, args, { cwd, env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+  // A daemon spawned by pg_ctl can inherit stdout handles beyond the launcher's exit.
+  // Regular files preserve its output without holding Node's pipe-close completion open.
+  const descriptor = fileOutput ? openSync(log, 'a') : undefined;
+  try {
+    child = spawn(file, args, { cwd, env, detached: process.platform !== 'win32',
+      stdio: descriptor === undefined ? ['ignore', 'pipe', 'pipe'] : ['ignore', descriptor, descriptor] });
+  } finally { if (descriptor !== undefined) closeSync(descriptor); }
   child.once('spawn', () => emit('spawn'));
   child.on('exit', (code, signal) => emit('exit', { code, signal }));
-  child.stdout.on('data', (data) => appendFileSync(log, data));
-  child.stderr.on('data', (data) => appendFileSync(log, data));
+  child.stdout?.on('data', (data) => appendFileSync(log, data));
+  child.stderr?.on('data', (data) => appendFileSync(log, data));
   const completion = new Promise((done) => {
     child.once('error', (error) => { emit('error', { code: error.code }); done({ code: 1, error: error.message, elapsedMs: Date.now() - started }); });
     child.once('close', (code, signal) => { emit('close', { code, signal }); done({ code: code ?? 1, signal, elapsedMs: Date.now() - started }); });
@@ -200,7 +206,7 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     report.postgresTransport = '127.0.0.1 TCP; Unix sockets disabled';
     // Attempt cleanup even if startup times out after PostgreSQL has launched.
     pgStarted = true;
-    await step('postgres-start', pgCtl, ['-D', pgData, '-l', join(privateDir, 'postgres.log'), '-o', '-h 127.0.0.1 -p 15439', '-w', 'start']);
+    await step('postgres-start', pgCtl, ['-D', pgData, '-l', join(privateDir, 'postgres.log'), '-o', '-h 127.0.0.1 -p 15439', '-w', 'start'], { fileOutput: true });
     await step('database', pg('createdb'), ['-h', '127.0.0.1', '-p', '15439', '-U', 'multica', 'native_documents']);
     await step('migrate', 'go', ['run', './cmd/migrate', 'up'], { cwd: join(candidate, 'server') });
     report.migration = capture(pg('psql'), [database, '-Atc', 'SELECT max(version) FROM schema_migrations'], candidate);

@@ -37,10 +37,17 @@ function visuals(from, to, manifest = []) {
   return manifest;
 }
 
+export function prepareExpoState(privateDir) {
+  const directory = join(privateDir, 'expo-state');
+  mkdirSync(directory, { recursive: true });
+  // Expo reads this shell-only override before dotenv; never share the runner's auth cache.
+  return { __UNSAFE_EXPO_HOME_DIRECTORY: directory };
+}
+
 async function runMobile({ candidate, privateDir, reportDir, report, env, step }) {
   const plan = mobilePlan(env.DIAGNOSTIC_MOBILE_PLATFORM, process.platform);
   const capture = (file, args) => execFileSync(file, args, { cwd: candidate, env: nativeEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 }).trim();
-  const nativeEnv = { ...env, EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', NATIVE_DOCUMENT_TEST: '1',
+  const nativeEnv = { ...env, ...prepareExpoState(privateDir), EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', NATIVE_DOCUMENT_TEST: '1',
     APP_ENV: 'development', EXPO_PUBLIC_API_URL: plan.api, EXPO_APPLE_TEAM_ID: '',
     MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_DISABLE_UPDATE_CHECK: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true',
     ANDROID_AVD_HOME: join(privateDir, 'avd'), GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx2048m -Dorg.gradle.workers.max=2' };

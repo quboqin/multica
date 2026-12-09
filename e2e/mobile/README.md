@@ -28,10 +28,13 @@ This is a native core document diagnostic, not complete T10 or Stage acceptance.
   creates a new simulator UDID, and uses the repository's incremental
   `apps/mobile/scripts/ios-run.sh` for a Release simulator build without Metro.
   No signing team, device account or distribution archive is used. Missing or
-  incompatible SDKs fail with evidence rather than becoming skips.
+  incompatible SDKs fail with evidence rather than becoming skips. Expo state is created
+  under the diagnostic private directory through its shell-only home override; the
+  real CLI probes and writes its own devicectl marker there. Runner HOME and shared
+  Expo credentials are not modified, and cleanup removes this private state.
 - `NATIVE_DOCUMENT_TEST=1` activates a guarded test-only Expo plugin: separate
   `ai.multica.mobile.documenttest` identity, development hosted runner only,
-  loopback API only. Android cleartext exceptions cover localhost/127.0.0.1 only.
+  loopback API only. Android cleartext exceptions cover localhost/127.0.0.1 only, with subdomains explicitly excluded.
   Production/staging builds do not activate the plugin. Authentication remains
   the normal native email/code UI; no session, JWT or test login route is injected.
 - Maestro CLI **2.13.0**, Apache-2.0, is downloaded from its official release and

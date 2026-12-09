@@ -55,7 +55,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'stage' }}
     permissions:
       contents: read
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.stage_phase == 'ui' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 100
     env:
       DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}

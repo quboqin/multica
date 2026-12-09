@@ -41,7 +41,9 @@ test('Stage keeps load and one-hour growth independent without changing Go budge
     for (const mode of ['web', 'go', 'native-desktop', 'native-mobile', 'stage'])
       for (const sha of ['', 'a'.repeat(40)])
         assert.equal(selected(event, sha, mode), event === 'workflow_dispatch' && sha !== '' && mode === 'stage');
-  assert.equal(job['runs-on'], 'ubuntu-latest');
+  const runner = (stage_phase) => Function('inputs', `return (${job['runs-on'].slice(3, -2)});`)({ stage_phase });
+  assert.equal(runner('ui'), 'ubuntu-24.04');
+  for (const phase of ['load', 'growth']) assert.equal(runner(phase), 'ubuntu-latest');
   assert.equal(job['continue-on-error'], undefined);
   assert.deepEqual(job.permissions, { contents: 'read' });
   const checkouts = job.steps.filter((s) => s.uses?.startsWith('actions/checkout@'));

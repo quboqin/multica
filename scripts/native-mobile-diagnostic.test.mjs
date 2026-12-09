@@ -1,11 +1,45 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { parse, parseAllDocuments } from 'yaml';
-import { maestroRelease, mobilePlan, selectSimulator, verifyDownload } from './native-mobile-diagnostic.mjs';
+import { maestroRelease, mobilePlan, prepareExpoState, selectSimulator, verifyDownload } from './native-mobile-diagnostic.mjs';
 const require = createRequire(import.meta.url);
 const { validateNativeTestEnvironment } = require('../apps/mobile/plugins/withNativeDocumentTest.js');
+
+test('Android generated HTTP exception explicitly excludes subdomains and all other hosts', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'native-network-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', APP_ENV: 'development', EXPO_PUBLIC_API_URL: 'http://127.0.0.1:18124' };
+  const original = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, env);
+    const config = require('../apps/mobile/plugins/withNativeDocumentTest.js')({ name: 'fixture', slug: 'fixture' });
+    await config.mods.android.dangerous({ ...config, modRequest: { platformProjectRoot: directory } });
+    const xml = readFileSync(join(directory, 'app/src/main/res/xml/document_test_network_security.xml'), 'utf8');
+    assert.ok(xml.includes('<base-config cleartextTrafficPermitted="false"/>'));
+    assert.deepEqual([...xml.matchAll(/<domain\s+([^>]+)>([^<]+)<\/domain>/g)].map((match) => [match[1], match[2]]),
+      [['includeSubdomains="false"', '127.0.0.1'], ['includeSubdomains="false"', 'localhost']]);
+  } finally {
+    for (const [key, value] of Object.entries(original)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+});
+
+test('installed Expo devicectl probe can persist in private state without touching runner home', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'native-expo-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const mobileRequire = createRequire(resolve('apps/mobile/package.json'));
+  const expoRequire = createRequire(mobileRequire.resolve('expo/package.json'));
+  const probe = join(dirname(expoRequire.resolve('@expo/cli/package.json')), 'build/src/start/platforms/ios/devicectl.js');
+  const script = `require('node:child_process').execSync = () => Buffer.from('fixture version'); require(process.argv[1]).hasDevicectlEverBeenInstalled();`;
+  const env = { ...process.env, __UNSAFE_EXPO_HOME_DIRECTORY: join(directory, 'expo-state') };
+  assert.throws(() => execFileSync(process.execPath, ['-e', script, probe], { env, stdio: 'pipe' }), /ENOENT/);
+  execFileSync(process.execPath, ['-e', script, probe], { env: { ...process.env, ...prepareExpoState(directory) }, stdio: 'pipe' });
+  assert.equal(readFileSync(join(directory, 'expo-state/devicectl-exists'), 'utf8'), '1');
+});
 
 test('native mobile plans reject browser, wrong OS, and unapproved platform combinations', () => {
   assert.equal(mobilePlan('android', 'linux').api, 'http://127.0.0.1:18124');

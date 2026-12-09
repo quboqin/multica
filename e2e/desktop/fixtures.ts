@@ -8,6 +8,7 @@ import {
 import { createRequire } from "node:module";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { resolve, join } from "node:path";
+import type { ChildProcess } from "node:child_process";
 import { createTestApi } from "../helpers";
 import type { TestApiClient } from "../fixtures";
 
@@ -29,14 +30,27 @@ export const test = base.extend<{ desktop: DesktopSession }>({
     const artifactRoot = resolve(process.env.DESKTOP_E2E_PROFILE_DIR ?? ".artifacts/desktop");
     mkdirSync(artifactRoot, { recursive: true });
     const profile = mkdtempSync(join(artifactRoot, "session-"));
-    const api = await createTestApi();
+    const require = createRequire(resolve("apps/desktop/package.json"));
+    const { createProgress } = require(resolve("e2e/desktop/progress.cjs")) as {
+      createProgress(profile: string): {
+        phase<T>(name: string, operation: () => Promise<T>): Promise<T>;
+        process(child: ChildProcess): void;
+        firstWindow(): void;
+        close(): void;
+      };
+    };
+    const progress = createProgress(profile);
+    const phase = <T,>(name: string, operation: () => Promise<T>) =>
+      progress.phase(name, () => base.step(`desktop-fixture:${name}`, operation));
+    let api: TestApiClient | undefined;
     let app: ElectronApplication | undefined;
     const errors: string[] = [];
     const log = createWriteStream(join(profile, "main.log"));
     try {
-      const require = createRequire(resolve("apps/desktop/package.json"));
-      app = await _electron.launch({
-        executablePath: require("electron"),
+      api = await phase("api-fixture", () => createTestApi());
+      const executablePath = await phase("binary", async () => require("electron") as string);
+      app = await phase("launch", () => _electron.launch({
+        executablePath,
         args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), resolve("e2e/desktop/runtime.cjs")],
         recordVideo: { dir: info.outputPath("video") },
         env: {
@@ -48,29 +62,34 @@ export const test = base.extend<{ desktop: DesktopSession }>({
             process.env.NEXT_PUBLIC_API_URL ||
             `http://localhost:${process.env.PORT || "8080"}`,
         },
-      });
+      }));
+      progress.process(app.process());
       app.process().stdout!.pipe(log);
       app.process().stderr!.pipe(log);
       app.context().setDefaultTimeout(20000);
-      await app.context().tracing.start({ screenshots: true, snapshots: true });
-      const page = await app.firstWindow();
-      await app.evaluate(({ BrowserWindow }) =>
+      const currentApp = app;
+      await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
+      const page = await phase("first-window", () => currentApp.firstWindow());
+      progress.firstWindow();
+      await phase("window-size", () => currentApp.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0].setSize(1600, 1100),
-      );
+      ));
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.evaluate((token) => {
+      const token = api.getToken();
+      await phase("session-injection", () => page.evaluate((token) => {
         localStorage.setItem("multica_token", token!);
         localStorage.setItem("multica:chat:isOpen", "false");
-      }, api.getToken());
-      await page.reload();
-      await expect(
+      }, token));
+      await phase("reload", () => page.reload());
+      await phase("first-assertion", () => expect(
         page.getByRole("button", { name: "New Issue", exact: true }).first(),
-      ).toBeVisible({ timeout: 45000 });
-      const slug = (await api.getWorkspaces())[0]!.slug;
-      await use({
-        app,
+      ).toBeVisible({ timeout: 45000 }));
+      const currentApi = api;
+      const slug = (await phase("workspace-query", () => currentApi.getWorkspaces()))[0]!.slug;
+      await phase("test", () => use({
+        app: currentApp,
         page,
-        api,
+        api: currentApi,
         slug,
         openDocument: async (id) => {
           await app!.evaluate(
@@ -85,33 +104,39 @@ export const test = base.extend<{ desktop: DesktopSession }>({
             page.locator(`[data-document-owner="${id}"]`),
           ).toBeVisible({ timeout: 20000 });
         },
-      });
+      }));
       expect(errors).toEqual([]);
     } finally {
       try {
         if (app) {
           try {
+            const closingApp = app;
             if (info.status !== info.expectedStatus)
-              await app
+              await phase("failure-screenshot", () => closingApp
                 .firstWindow()
                 .then((page) =>
                   page.screenshot({
                     path: info.outputPath("desktop-failure.png"),
                   }),
                 )
-                .catch(() => {});
-            await app
+                .catch(() => {}));
+            await phase("trace-stop", () => closingApp
               .context()
-              .tracing.stop({ path: info.outputPath("trace.zip") });
+              .tracing.stop({ path: info.outputPath("trace.zip") }));
           } finally {
-            await app.close();
+            const closingApp = app;
+            await phase("app-close", () => closingApp.close());
           }
         }
       } finally {
         try {
-          await api.cleanup();
+          if (api) {
+            const closingApi = api;
+            await phase("api-cleanup", () => closingApi.cleanup());
+          }
         } finally {
           log.end();
+          progress.close();
           await info.attach("desktop-profile", {
             body: profile,
             contentType: "text/plain",
