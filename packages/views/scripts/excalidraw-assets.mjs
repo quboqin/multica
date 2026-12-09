@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 
 export function prepareExcalidrawAssets(publicDirectory) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const require = createRequire(resolve(root, "packages/views/package.json"));
+  const require = createRequire(resolve(root, "package.json"));
   const fonts = resolve(dirname(require.resolve("@excalidraw/excalidraw")), "fonts");
   const destination = resolve(publicDirectory, "excalidraw/fonts");
   mkdirSync(destination, { recursive: true });
   cpSync(fonts, destination, { recursive: true });
-  cpSync(resolve(root, "packages/views/documents/excalidraw-licenses"), resolve(publicDirectory, "excalidraw/licenses"), { recursive: true });
+  cpSync(resolve(root, "documents/excalidraw-licenses"), resolve(publicDirectory, "excalidraw/licenses"), { recursive: true });
 }

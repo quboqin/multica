@@ -17,7 +17,7 @@ it.each([ ["email", "person@example.com", "email"], ["url", "https://example.com
   expect(input).toHaveAttribute("type", inputType);
   fireEvent.change(input, { target: { value } });
   fireEvent.submit(input.closest("form")!);
-  expect(onChange).toHaveBeenCalledWith(value);
+  expect(onChange).toHaveBeenCalledWith(value, null);
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
 

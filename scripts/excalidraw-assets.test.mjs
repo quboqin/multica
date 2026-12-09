@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareExcalidrawAssets } from "./excalidraw-assets.mjs";
+import { prepareExcalidrawAssets } from "../packages/views/scripts/excalidraw-assets.mjs";
 
 test("packages local fonts including CJK for both frontend public directories", () => {
   const root = mkdtempSync(join(tmpdir(), "multica-fonts-"));

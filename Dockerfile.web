@@ -46,7 +46,6 @@ COPY --from=deps /app ./
 COPY package.json turbo.json pnpm-workspace.yaml ./
 COPY apps/web/ apps/web/
 COPY packages/ packages/
-COPY scripts/excalidraw-assets.mjs scripts/excalidraw-assets.d.mts scripts/
 
 # Re-link after source overlay (fixes any symlinks overwritten by COPY)
 RUN pnpm install --frozen-lockfile --offline

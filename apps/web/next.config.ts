@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { prepareExcalidrawAssets } from "../../scripts/excalidraw-assets.mjs";
+import { prepareExcalidrawAssets } from "../../packages/views/scripts/excalidraw-assets.mjs";
 import { config } from "dotenv";
 import { resolve } from "path";
 import {
