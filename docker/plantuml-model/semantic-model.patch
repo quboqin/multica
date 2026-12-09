@@ -254,37 +254,74 @@
 +
 --- a/net/sourceforge/plantuml/jsondiagram/JsonDiagram.java
 +++ b/net/sourceforge/plantuml/jsondiagram/JsonDiagram.java
-@@ -70,0 +71 @@
+@@ -70,0 +71,3 @@
 +	private final JsonValue semanticRoot;
-@@ -79,0 +81 @@
++	private List<JsonValue> hclSemanticRoots;
++	private java.util.Set<JsonValue> hclAuxiliaries = java.util.Collections.emptySet();
+@@ -79,0 +83 @@
 +		this.semanticRoot = json;
-@@ -99,0 +102,29 @@
+@@ -99,0 +104,41 @@
 +	}
++
++	public void setHclSemanticData(List<JsonValue> roots, java.util.Set<JsonValue> auxiliaries) {
++		hclSemanticRoots = java.util.Collections.unmodifiableList(new ArrayList<>(roots));
++		final java.util.Set<JsonValue> copy = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++		copy.addAll(auxiliaries);
++		hclAuxiliaries = java.util.Collections.unmodifiableSet(copy);
++	}
++
++	private record SemanticVisit(JsonValue value, boolean hasParent) { }
 +
 +	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
 +		if (semanticRoot == null) return false;
 +		// Keep author data before scalar/empty-container rendering normalization.
-+		final java.util.ArrayDeque<JsonValue> pending = new java.util.ArrayDeque<>();
-+		pending.add(semanticRoot);
++		final java.util.ArrayDeque<SemanticVisit> pending = new java.util.ArrayDeque<>();
++		if (getDiagramType() == DiagramType.HCL) {
++			if (hclSemanticRoots == null) return false;
++			for (JsonValue value : hclSemanticRoots) pending.add(new SemanticVisit(value, false));
++		} else pending.add(new SemanticVisit(semanticRoot, false));
 +		while (!pending.isEmpty()) {
-+			final JsonValue value = pending.removeLast();
-+			// A scalar singleton or equal record can occur in distinct source blocks.
-+			accept.accept("nodes", new Object());
++			final SemanticVisit visit = pending.removeLast();
++			final JsonValue value = visit.value();
++			final boolean auxiliary = hclAuxiliaries.contains(value);
++			if (!auxiliary) {
++				// A scalar singleton or equal record can occur in distinct source blocks.
++				accept.accept("nodes", new Object());
++				if (visit.hasParent()) accept.accept("edges", new Object());
++			}
++			// Function wrappers preserve the nearest author parent, without extra nodes or edges.
++			final boolean hasParent = !auxiliary || visit.hasParent();
 +			if (value.isObject()) {
 +				for (net.sourceforge.plantuml.json.JsonObject.Member member : value.asObject()) {
 +					final JsonValue child = member.getValue();
-+					if (child.isObject() || child.isArray()) {
-+						accept.accept("edges", new Object());
-+						pending.add(child);
-+					}
++					if (child.isObject() || child.isArray()) pending.add(new SemanticVisit(child, hasParent));
 +				}
 +			} else if (value.isArray()) {
-+				for (JsonValue child : value.asArray()) {
-+					if (child.isObject() || child.isArray()) {
-+						accept.accept("edges", new Object());
-+						pending.add(child);
-+					}
-+				}
++				for (JsonValue child : value.asArray())
++					if (child.isObject() || child.isArray()) pending.add(new SemanticVisit(child, hasParent));
 +			}
 +		}
 +		return true;
+--- a/net/sourceforge/plantuml/hcl/HclParser.java
++++ b/net/sourceforge/plantuml/hcl/HclParser.java
+@@ -55,0 +56,5 @@
++	private List<JsonValue> semanticRoots = java.util.Collections.emptyList();
++	private final java.util.Set<JsonValue> semanticAuxiliaries = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++
++	public List<JsonValue> semanticRoots() { return java.util.Collections.unmodifiableList(semanticRoots); }
++	public java.util.Set<JsonValue> semanticAuxiliaries() { return java.util.Collections.unmodifiableSet(semanticAuxiliaries); }
+@@ -65,0 +71,2 @@
++
++		semanticRoots = new ArrayList<>(map.values());
+@@ -103,0 +111,2 @@
++				semanticAuxiliaries.add(result);
++				semanticAuxiliaries.add(args);
+--- a/net/sourceforge/plantuml/hcl/HclDiagramFactory.java
++++ b/net/sourceforge/plantuml/hcl/HclDiagramFactory.java
+@@ -66,0 +67 @@
++		HclParser parser = null;
+@@ -79 +80 @@
+-			HclParser parser = new HclParser(list);
++			parser = new HclParser(list);
+@@ -85,0 +87 @@
++		if (data != null) result.setHclSemanticData(parser.semanticRoots(), parser.semanticAuxiliaries());

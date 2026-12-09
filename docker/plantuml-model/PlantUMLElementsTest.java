@@ -26,6 +26,32 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("hcl same shape author data is not a helper", "@starthcl\na { call = fn(\"x\") literal = { \"fn()\" = [\"x\"] } }\n@endhcl", 5);
+        check("hcl two authored object arguments", "@starthcl\na { call = fn({}, {}) }\n@endhcl", 5);
+        check("hcl helper under an author nested object", "@starthcl\na { nested = { call = fn({ x = {} }) } }\n@endhcl", 7);
+        check("hcl roots remain independent after nested data", "@starthcl\na { x = {} }\nb { x = {} }\n@endhcl", 6, "nodes", "4", "edges", "2");
+        check("hcl BOM CRLF Unicode and comment", "\uFEFF@starthcl\r\n# ignored { -> }\r\nresource \"中文\" { title = \"A -> B\" }\r\n@endhcl", 1);
+        check("hcl preprocessor selected branch only", "@starthcl\n!if 1\na {}\n!else\nb {}\n!endif\n@endhcl", 1);
+        check("hcl mixed blocks preserve repeated model identities", "@starthcl\na {}\n@endhcl\n@startjson\n{}\n@endjson\n@starthcl\na {}\n@endhcl", 3);
+        StringBuilder hclBoundary = new StringBuilder("@starthcl\n");
+        for (int i = 0; i < 1000; i++) hclBoundary.append("resource \"").append(i).append("\" {}\n");
+        check("hcl 1000 author roots", hclBoundary + "@endhcl", 1000, "nodes", "1000", "edges", "0");
+        check("hcl 1001 author roots", hclBoundary + "extra {}\n@endhcl", 1001);
+        check("hcl single author block", "@starthcl\nresource \"a\" { name = \"value\" }\n@endhcl", 1);
+        check("hcl multiple roots exclude generated wrapper", "@starthcl\na {}\nb {}\n@endhcl", 2, "nodes", "2", "edges", "0");
+        check("hcl nested author data", "@starthcl\na { options = { key = \"value\" } items = [{ name = \"same\" }, { name = \"same\" }] }\n@endhcl", 9, "nodes", "5", "edges", "4");
+        check("hcl scalar function arguments are attributes", "@starthcl\na { value = concat(\"one\", \"two\") }\n@endhcl", 1);
+        check("hcl empty call is an attribute", "@starthcl\na { value = empty() }\n@endhcl", 1);
+        check("hcl authored function object argument", "@starthcl\na { value = fn({ x = \"value\" }) }\n@endhcl", 3);
+        check("hcl authored function array argument", "@starthcl\na { value = fn([{ x = \"value\" }]) }\n@endhcl", 5);
+        check("hcl nested function wrappers remain uncounted", "@starthcl\na { value = fn(other({ x = \"value\" })) }\n@endhcl", 3);
+        check("hcl equal authored objects do not merge", "@starthcl\na { x = {} y = {} }\n@endhcl", 5);
+        check("hcl function shaped authored property is still data", "@starthcl\na { x = { \"fn()\" = [] } }\n@endhcl", 5);
+        check("hcl latest same block identity matches parser", "@starthcl\na { child = {} }\na {}\n@endhcl", 1);
+        check("hcl different labels retain roots", "@starthcl\nresource \"a\" {}\nresource \"b\" {}\n@endhcl", 2);
+        check("hcl same property repeated preserves actual objects", "@starthcl\na { x = {} x = {} }\n@endhcl", 5);
+        check("hcl empty array is author data", "@starthcl\na { items = [] }\n@endhcl", 3);
+        status("hcl malformed source is invalid", bytes("@starthcl\na { x = }\n@endhcl"), "invalid");
         check("json object attributes stay in their data node", "@startjson\n{\"a\":1,\"b\":true,\"text\":\"A -> B\"}\n@endjson", 1, "nodes", "1", "edges", "0");
         check("json nested records and arrays", "@startjson\n{\"a\":{},\"b\":[1,{\"x\":false}]}\n@endjson", 7, "nodes", "4", "edges", "3");
         check("json repeated equal containers keep identities", "@startjson\n[{}, {}, []]\n@endjson", 7);

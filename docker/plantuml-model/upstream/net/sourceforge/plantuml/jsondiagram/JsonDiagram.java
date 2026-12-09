@@ -69,6 +69,8 @@ public class JsonDiagram extends TitledDiagram implements TextBlock {
 
 	private final JsonValue root;
 	private final JsonValue semanticRoot;
+	private List<JsonValue> hclSemanticRoots;
+	private java.util.Set<JsonValue> hclAuxiliaries = java.util.Collections.emptySet();
 	private final List<Highlighted> highlighted;
 	private final boolean handwritten;
 	private XDimension2D cachedDimension;
@@ -101,30 +103,42 @@ public class JsonDiagram extends TitledDiagram implements TextBlock {
 		}
 	}
 
+	public void setHclSemanticData(List<JsonValue> roots, java.util.Set<JsonValue> auxiliaries) {
+		hclSemanticRoots = java.util.Collections.unmodifiableList(new ArrayList<>(roots));
+		final java.util.Set<JsonValue> copy = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+		copy.addAll(auxiliaries);
+		hclAuxiliaries = java.util.Collections.unmodifiableSet(copy);
+	}
+
+	private record SemanticVisit(JsonValue value, boolean hasParent) { }
+
 	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
 		if (semanticRoot == null) return false;
 		// Keep author data before scalar/empty-container rendering normalization.
-		final java.util.ArrayDeque<JsonValue> pending = new java.util.ArrayDeque<>();
-		pending.add(semanticRoot);
+		final java.util.ArrayDeque<SemanticVisit> pending = new java.util.ArrayDeque<>();
+		if (getDiagramType() == DiagramType.HCL) {
+			if (hclSemanticRoots == null) return false;
+			for (JsonValue value : hclSemanticRoots) pending.add(new SemanticVisit(value, false));
+		} else pending.add(new SemanticVisit(semanticRoot, false));
 		while (!pending.isEmpty()) {
-			final JsonValue value = pending.removeLast();
-			// A scalar singleton or equal record can occur in distinct source blocks.
-			accept.accept("nodes", new Object());
+			final SemanticVisit visit = pending.removeLast();
+			final JsonValue value = visit.value();
+			final boolean auxiliary = hclAuxiliaries.contains(value);
+			if (!auxiliary) {
+				// A scalar singleton or equal record can occur in distinct source blocks.
+				accept.accept("nodes", new Object());
+				if (visit.hasParent()) accept.accept("edges", new Object());
+			}
+			// Function wrappers preserve the nearest author parent, without extra nodes or edges.
+			final boolean hasParent = !auxiliary || visit.hasParent();
 			if (value.isObject()) {
 				for (net.sourceforge.plantuml.json.JsonObject.Member member : value.asObject()) {
 					final JsonValue child = member.getValue();
-					if (child.isObject() || child.isArray()) {
-						accept.accept("edges", new Object());
-						pending.add(child);
-					}
+					if (child.isObject() || child.isArray()) pending.add(new SemanticVisit(child, hasParent));
 				}
 			} else if (value.isArray()) {
-				for (JsonValue child : value.asArray()) {
-					if (child.isObject() || child.isArray()) {
-						accept.accept("edges", new Object());
-						pending.add(child);
-					}
-				}
+				for (JsonValue child : value.asArray())
+					if (child.isObject() || child.isArray()) pending.add(new SemanticVisit(child, hasParent));
 			}
 		}
 		return true;

@@ -129,8 +129,18 @@
     },
     "net/sourceforge/plantuml/jsondiagram/JsonDiagram.java": {
       "upstreamSha256": "9db549ca0e779d56c1692c447841ba1103cf5e659367eef1c916413fc8210244",
-      "patchedSha256": "f6806cb19f52533ec292d2f9fcc60688a8ac85edd51071ca06bac74c3bf0a258",
+      "patchedSha256": "279e2ca21b98ae684cefc3ee6487a716225d2ceb5484f879d920a5223ca14efc",
       "normalizedUpstreamSha256": "9db549ca0e779d56c1692c447841ba1103cf5e659367eef1c916413fc8210244"
+    },
+    "net/sourceforge/plantuml/hcl/HclParser.java": {
+      "upstreamSha256": "9156dd6e51c9f2d13911c044422395f742fd4be6297678f2ad51faca1571b415",
+      "patchedSha256": "617206cb4565c1c1cdb67c3710acc6e590cebb9aab6750152fc6a5474412fe25",
+      "normalizedUpstreamSha256": "14357fa881d6eea6e20ec0aa3e21dad7e74fd7a00f61af26ad5c249125c7e58f"
+    },
+    "net/sourceforge/plantuml/hcl/HclDiagramFactory.java": {
+      "upstreamSha256": "0778ad7a18095a1287bce2c8ca69a706fae6810476f547e6d1ac04abf10f4990",
+      "patchedSha256": "c0f6cdc77097040785020905f1dda296782ccf285c6ae5fcb0f240f1d746720a",
+      "normalizedUpstreamSha256": "ae421605c88a91a623785c74658141ff48b7a7356e795334379b9219b0adacec"
     }
   }
 }

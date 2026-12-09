@@ -9,7 +9,7 @@ preview syntax support is unchanged. Unsupported models return a null count, nev
 
 The adapters cover sequence events, Cuca UML models and structured activity
 control flow, including association-class provenance and loop-local break targets,
-plus MindMap/WBS trees and JSON/YAML data diagrams.
+plus MindMap/WBS trees and JSON/YAML/HCL data diagrams.
 Linear backward goto targets use previously encountered labels; a repeated label
 replaces its previous target. Forward or nested goto/label targets, breaks combined with killed loops or special while
 exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
@@ -67,10 +67,16 @@ relation, matching the model's container-child relation; primitive property/arra
 rows are attributes, not additional nodes. Equal data and repeated keys retain
 separate occurrences. Titles, highlights and key labels add no elements. The
 visitor does not instantiate layout objects. A Java-null parse result is invalid;
-a JSON null literal is valid and distinct from parse failure. HCL shares the
-rendering class but its block-to-data mapping requires a separate adapter.
+a JSON null literal is valid and distinct from parse failure. HCL retains the parser's final named author blocks as independent roots, excluding
+its generated multi-block wrapper. Function result/argument wrappers are marked by
+object identity and skipped; authored object/array arguments keep their relation
+to the nearest author data parent. Equal-shaped author values are not helpers.
+Repeated declarations of the same complete block identity follow the parser's
+last-value resolution. Scalar arguments and function labels are attributes. The
+adapter preserves the pinned grammar rather than interpreting arbitrary Terraform
+or executing function calls.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.6`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.7`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

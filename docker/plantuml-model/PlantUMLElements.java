@@ -26,7 +26,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.6";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.7";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -85,9 +85,9 @@ public final class PlantUMLElements {
                 } else if (diagram instanceof WBSDiagram wbs) {
                     wbs.semanticElements(counts::add); kinds.add("wbs");
                 } else if (diagram instanceof JsonDiagram data &&
-                    (data.getDiagramType() == DiagramType.JSON || data.getDiagramType() == DiagramType.YAML)) {
+                    (data.getDiagramType() == DiagramType.JSON || data.getDiagramType() == DiagramType.YAML || data.getDiagramType() == DiagramType.HCL)) {
                     if (!data.semanticElements(counts::add)) return new Result(hash, "invalid", null, null);
-                    kinds.add(data.getDiagramType() == DiagramType.JSON ? "json" : "yaml");
+                    kinds.add(switch (data.getDiagramType()) { case JSON -> "json"; case YAML -> "yaml"; case HCL -> "hcl"; default -> throw new Unsupported(); });
                 } else unsupported = true;
             } catch (Unsupported | ActivityElements.UnsupportedModel gap) { unsupported = true; }
         }

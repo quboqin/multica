@@ -252,7 +252,7 @@ func TestDocumentPlantUMLPrivateData(t *testing.T) {
 	testHandler.cfg.PlantUMLURL = endpoint
 	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
 	prepareDocumentStatuses(t)
-	for _, family := range []string{"json", "yaml"} {
+	for _, family := range []string{"json", "yaml", "hcl"} {
 		t.Run(family, func(t *testing.T) {
 			doc := createTestDocument(t, "")
 			for _, count := range []int{1000, 1001} {
@@ -262,7 +262,15 @@ func TestDocumentPlantUMLPrivateData(t *testing.T) {
 						children = 499
 					}
 					var source string
-					if family == "json" {
+					if family == "hcl" {
+						var blocks strings.Builder
+						blocks.WriteString("@starthcl\n")
+						for i := 0; i < count; i++ {
+							blocks.WriteString("resource \"" + strconv.Itoa(i) + "\" {}\n")
+						}
+						blocks.WriteString("@endhcl")
+						source = blocks.String()
+					} else if family == "json" {
 						source = "@startjson\n[" + strings.Repeat("{},", children-1) + "{}]\n@endjson"
 						if count == 1000 {
 							source += "\n@startjson\n{}\n@endjson"
@@ -293,13 +301,18 @@ func TestDocumentPlantUMLPrivateData(t *testing.T) {
 			}
 		})
 	}
-	t.Run("invalid data is rejected without rewriting saved body", func(t *testing.T) {
-		doc := createTestDocument(t, "")
-		base := readContent(t, doc.ID)
-		commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startjson\n{broken\n@endjson\n```"), http.StatusUnprocessableEntity)
-		got := readContent(t, doc.ID)
-		if got.Body != base.Body || got.Version != base.Version {
-			t.Fatal("invalid data diagram changed saved content")
-		}
-	})
+	for _, tc := range []struct{ name, source string }{
+		{"json", "@startjson\n{broken\n@endjson"},
+		{"hcl", "@starthcl\na { x = }\n@endhcl"},
+	} {
+		t.Run("invalid "+tc.name+" is rejected without rewriting saved body", func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			base := readContent(t, doc.ID)
+			commitContent(t, doc.ID, contentInput(base, "```plantuml\n"+tc.source+"\n```"), http.StatusUnprocessableEntity)
+			got := readContent(t, doc.ID)
+			if got.Body != base.Body || got.Version != base.Version {
+				t.Fatal("invalid data diagram changed saved content")
+			}
+		})
+	}
 }
