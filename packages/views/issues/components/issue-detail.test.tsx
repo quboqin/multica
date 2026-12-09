@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, useState, useImperativeHandle } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, Issue, IssueStatusEntry, Label, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
@@ -2226,6 +2226,47 @@ describe("IssueDetail (shared)", () => {
         screen.getByText("This issue does not exist or has been deleted in this workspace."),
       ).toBeInTheDocument();
     });
+  });
+
+  it.each(["offline", "temporary failure"] as const)("does not treat a cache reset during %s as deletion", async (mode) => {
+    const client = createTestQueryClient();
+    const onDelete = vi.fn();
+    const view = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={client}>
+          <IssueDetail issueId="issue-1" onDelete={onDelete} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    const key = issueKeys.detail("ws-1", "issue-1");
+    try {
+      await waitFor(() => expect(client.getQueryData(key)).toEqual(mockIssue));
+      await screen.findByText(mockIssue.title);
+      mockApiObj.getIssue.mockRejectedValue(new ApiError("Temporary failure", 503, "Unavailable"));
+      await act(async () => {
+        if (mode === "offline") onlineManager.setOnline(false);
+        void client.resetQueries({ queryKey: key, exact: true });
+      });
+      await waitFor(() => {
+        const state = client.getQueryState(key);
+        expect(mode === "offline" ? state?.fetchStatus : state?.status)
+          .toBe(mode === "offline" ? "paused" : "error");
+      });
+      expect(onDelete).not.toHaveBeenCalled();
+
+      mockApiObj.getIssue.mockRejectedValue(new ApiError("Not found", 404, "Not Found"));
+      await act(async () => {
+        onlineManager.setOnline(true);
+        await client.resetQueries({ queryKey: key, exact: true });
+      });
+      await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
+      await act(async () => { await client.refetchQueries({ queryKey: key, exact: true }); });
+      expect(onDelete).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      client.clear();
+      onlineManager.setOnline(true);
+    }
   });
 
   it("shows 'Back' button when issue is not found and no onDelete prop", async () => {

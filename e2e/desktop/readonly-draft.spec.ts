@@ -48,6 +48,10 @@ test("keeps drafts through edit downgrade, revoked copy and reload, then saves a
       viewer.getByRole("button", { name: "New Issue", exact: true }).first(),
     ).toBeVisible();
     await desktop.openDocument(doc.id);
+    const reloadDocument = async () => {
+      await viewer.reload();
+      await expect(viewer.locator(`[data-document-owner="${doc.id}"]`)).toBeVisible();
+    };
     const editor = viewer
       .locator('[data-document-body] [contenteditable="true"]')
       .first();
@@ -60,7 +64,7 @@ test("keeps drafts through edit downgrade, revoked copy and reload, then saves a
     ).toBeVisible();
     await share("view");
     await context.setOffline(false);
-    await viewer.reload();
+    await reloadDocument();
     expect(
       await viewer.evaluate(
         (token) => localStorage.getItem("multica_token") === token,
@@ -99,7 +103,7 @@ test("keeps drafts through edit downgrade, revoked copy and reload, then saves a
       .click();
     expect((await rejected).status()).toBe(404);
     await share("view");
-    await viewer.reload();
+    await reloadDocument();
     await viewer
       .getByRole("button", { name: /^Recover local drafts / })
       .last()

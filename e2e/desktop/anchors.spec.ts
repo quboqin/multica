@@ -40,16 +40,9 @@ for (const target of ["text", "image", "mermaid", "plantuml"] as const) {
       } else {
         const preview = source.locator("iframe");
         await expect(preview).toBeVisible();
-        await preview.scrollIntoViewIfNeeded();
-        const bounds = await preview.boundingBox();
-        expect(bounds).not.toBeNull();
         // The sandbox is pointer-transparent; the host owns tap and drag.
-        const point = { x: bounds!.x + bounds!.width * 0.25, y: bounds!.y + bounds!.height * 0.85 };
-        expect(await page.evaluate(({ x, y }) => {
-          const hit = document.elementFromPoint(x, y);
-          return !!hit?.closest(".mermaid-diagram-scroll") && !hit.closest("button");
-        }, point)).toBe(true);
-        await page.mouse.click(point.x, point.y);
+        await expect(preview).toHaveCSS("pointer-events", "none");
+        await source.locator(".mermaid-diagram-scroll").click({ position: { x: 20, y: 20 } });
         await expect(page.getByRole("application")).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(page.getByRole("application")).toHaveCount(0);

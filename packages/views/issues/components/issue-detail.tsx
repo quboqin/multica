@@ -1818,10 +1818,12 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
     ),
   );
 
-  // Fire `onDelete` once when the issue transitions from loaded to missing.
+  // Fire `onDelete` once when a previously loaded issue becomes unavailable.
   // Delete goes through a shell-level modal, so the caller (e.g. inbox) can't
   // be notified directly — instead, the detail page observes its own cache
-  // clearing and runs the callback. We navigate via `onDeletedFallbackPath` on
+  // clearing and confirms the unavailable read before running the callback.
+  // A permission refresh may clear data while offline; pending or failed
+  // network reads are not evidence of deletion. We use `onDeletedFallbackPath` on
   // the actions menu when no callback is supplied (standalone routes).
   const hadIssueRef = useRef(false);
   const firedDeleteCallbackRef = useRef(false);
@@ -1833,14 +1835,14 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
     }
     if (
       hadIssueRef.current &&
-      !issueLoading &&
+      issueReadState.notFound &&
       !firedDeleteCallbackRef.current &&
       onDelete
     ) {
       firedDeleteCallbackRef.current = true;
       onDelete();
     }
-  }, [issue, issueLoading, onDelete]);
+  }, [issue, issueReadState.notFound, onDelete]);
 
   // Custom hooks — encapsulate timeline, reactions, subscribers
   const {

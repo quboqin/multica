@@ -127,3 +127,12 @@ test("a narrow desktop document keeps its parent menu and switches an image anch
   await expect(badge).toBeInViewport();
   await page.screenshot({ path: info.outputPath("desktop-cell-anchor.png") });
 });
+
+test("an open desktop document leaves only after the server confirms deletion", async ({ desktop }) => {
+  const { page, api } = desktop;
+  const doc = await api.createIssue("Deleted desktop document", { kind: "doc", description: "Saved content" });
+  await desktop.openDocument(doc.id);
+  await api.deleteIssue(doc.id);
+  await expect(page.getByRole("heading", { name: "Select or create a document", exact: true })).toBeVisible();
+  await expect(page.locator(`[data-document-owner="${doc.id}"]`)).toHaveCount(0);
+});
