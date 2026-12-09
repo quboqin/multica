@@ -618,3 +618,5 @@ L’enregistrement du contenu vérifie les blocs Mermaid avec l’analyseur sém
 La création d’une copie privée et la restauration d’une version appliquent la même validation Mermaid. Une copie refusée supprime les ressources temporaires clonées ; le document original et son historique restent intacts. Réessayer une copie déjà réussie renvoie le reçu initial sans appeler l’analyseur. La restauration revérifie la révision courante après l’analyse et refuse d’écraser une modification concurrente.
 
 La création d’un document contenant Mermaid exécute la même validation sémantique avant la transaction. L’appartenance est revérifiée avant l’insertion ; une perte d’accès pendant l’analyse refuse la création sans créer de document.
+
+Les mises à jour de documents héritées avec `expected_document_revision` valident aussi le Markdown final après fusion des médias du canal. L’analyse ne conserve pas la transaction d’écriture ; toute modification des droits, de la révision ou du contenu fusionné rejette l’écriture obsolète. La modification en lot du corps des documents reste indisponible : utilisez la commande de sauvegarde versionnée.

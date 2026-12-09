@@ -3980,6 +3980,18 @@ func refreshUntouchedNullableIssueParams(params *db.UpdateIssueParams, current d
 var errIssueFieldConflict = errors.New("issue text field conflict")
 
 func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, titleBase, descriptionBase *string, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, documentRevision *int64) (db.Issue, db.Issue, bool, error) {
+	analysis := &documentUpdateAnalysis{}
+	issue, current, attachmentsChanged, err := h.updateIssueAtomicallyOnce(ctx, workspaceID, params, rawFields, titleBase, descriptionBase, attachmentIDs, statusKey, workflowAssignee, documentRevision, analysis)
+	if !errors.Is(err, errDocumentAnalysisRequired) {
+		return issue, current, attachmentsChanged, err
+	}
+	if err := h.analyzeLegacyDocument(ctx, analysis); err != nil {
+		return db.Issue{}, current, false, err
+	}
+	return h.updateIssueAtomicallyOnce(ctx, workspaceID, params, rawFields, titleBase, descriptionBase, attachmentIDs, statusKey, workflowAssignee, documentRevision, analysis)
+}
+
+func (h *Handler) updateIssueAtomicallyOnce(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, titleBase, descriptionBase *string, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, documentRevision *int64, analysis *documentUpdateAnalysis) (db.Issue, db.Issue, bool, error) {
 	if h.TxStarter == nil {
 		return db.Issue{}, db.Issue{}, false, errors.New("atomic issue update requires transaction starter")
 	}
@@ -4009,6 +4021,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 		WorkspaceID: workspaceID,
 	})
 	if err != nil {
+		if analysis.ready && errors.Is(err, pgx.ErrNoRows) {
+			return db.Issue{}, db.Issue{}, false, errDocumentAnalysisMissing
+		}
 		return db.Issue{}, db.Issue{}, false, fmt.Errorf("lock issue for update: %w", err)
 	}
 
@@ -4074,6 +4089,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			String: mergeIssueChannelMediaDescription(currentDescription, incomingDescription, descriptionBase, attachments),
 			Valid:  true,
 		}
+	}
+	if err := analysis.candidate(current, params.Description); err != nil {
+		return db.Issue{}, current, false, err
 	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
@@ -4437,6 +4455,15 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if writeIssueStatusRaceError(w, err) {
+			return
+		}
+		var analysisError *documentAnalysisError
+		if errors.As(err, &analysisError) {
+			writeDocumentAnalysisError(w, analysisError.err)
+			return
+		}
+		if errors.Is(err, errDocumentAnalysisMissing) {
+			writeError(w, http.StatusNotFound, "document not found")
 			return
 		}
 		if errors.Is(err, errDocumentAccessRevoked) {

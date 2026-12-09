@@ -678,3 +678,5 @@ Document content commits validate Mermaid fences with the private semantic analy
 Private-copy creation and version restoration use the same Mermaid validation. A rejected copy removes its temporary cloned resources; the original document and saved history remain unchanged. A successful copy retry returns the original receipt without requiring the analyzer. Restoration checks the current revision again after analysis and rejects concurrent edits.
 
 Creating a document containing Mermaid runs the same semantic validation before the write transaction. Membership is checked again before insertion; losing access during analysis rejects creation without creating a document.
+
+Legacy document updates with `expected_document_revision` also validate the final Markdown after channel media is merged. Analysis runs without holding the write transaction; changes to access, the document revision, or the merged body reject the stale write. Batch document-body updates remain unavailable; use the versioned document save command.
