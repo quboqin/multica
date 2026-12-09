@@ -19,7 +19,13 @@ on:
         required: false
         default: web
         type: choice
-        options: [web, go, native-desktop, native-mobile]
+        options: [web, go, native-desktop, native-mobile, stage]
+      stage_phase:
+        description: "Independent Stage workload (stage mode only)"
+        required: false
+        default: load
+        type: choice
+        options: [load, growth]
       mobile_platform:
         description: "Native mobile device (native-mobile mode only)"
         required: false
@@ -45,6 +51,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  document-stage-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'stage' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_STAGE_PHASE: ${{ inputs.stage_phase }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Validate Stage candidate and phase
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          [[ "$DIAGNOSTIC_STAGE_PHASE" =~ ^(load|growth)$ ]]
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Install candidate dependencies
+        working-directory: candidate
+        run: pnpm install --frozen-lockfile
+      - name: Execute isolated Stage phase
+        run: node diagnostic/scripts/document-stage-diagnostic.mjs candidate stage-report
+      - name: Preserve Stage evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: document-stage-${{ inputs.stage_phase }}-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: stage-report/public/
+          if-no-files-found: warn
+          retention-days: 14
+
   native-mobile-diagnostic:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'native-mobile' }}
     permissions:

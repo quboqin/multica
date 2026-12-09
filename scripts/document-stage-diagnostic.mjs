@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import { cpus, release, totalmem } from 'node:os';
+import { verifyCandidate, runCommand, redact } from './native-desktop-diagnostic.mjs';
+import { stageCompose, stageImages, stagePhase } from './document-stage-plan.mjs';
+
+const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const capture = (cmd, args, cwd, env) => execFileSync(cmd, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+export async function verifyConverters(candidate, publicDir, officeURL, plantURL, request = fetch) {
+  const form = new FormData();
+  form.append('files', new Blob([readFileSync(join(candidate, 'e2e/fixtures/office/sample.docx'))]), 'sample.docx');
+  const pdf = await request(`${officeURL}/forms/libreoffice/convert`, { method: 'POST', body: form, signal: AbortSignal.timeout(65000) });
+  if (!pdf.ok) throw new Error(`Private PDF conversion failed: ${pdf.status}`);
+  const pdfBytes = Buffer.from(await pdf.arrayBuffer());
+  if (pdfBytes.length < 1000 || pdfBytes.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid private PDF output');
+  const png = await request(`${plantURL}/png`, { method: 'POST', body: '@startuml\nAlice -> Bob: Stage 中文\n@enduml', signal: AbortSignal.timeout(10000) });
+  if (!png.ok) throw new Error(`Private PlantUML conversion failed: ${png.status}`);
+  const pngBytes = Buffer.from(await png.arrayBuffer());
+  if (!pngBytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) throw new Error('Invalid private PNG output');
+  writeFileSync(join(publicDir, 'converter.pdf'), pdfBytes);
+  writeFileSync(join(publicDir, 'converter.png'), pngBytes);
+  return Object.fromEntries([['pdf', pdfBytes], ['png', pngBytes]].map(([kind, bytes]) =>
+    [kind, { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }]));
+}
+
+export async function diagnoseStage(candidate, output, env = process.env) {
+  candidate = resolve(candidate); output = resolve(output);
+  const phase = stagePhase(env.DIAGNOSTIC_STAGE_PHASE);
+  if (process.platform !== 'linux') throw new Error('Stage requires the standard Linux runner');
+  if (existsSync(output)) throw new Error('Stage report directory must be new');
+  const privateDir = join(output, 'private'), publicDir = join(output, 'public');
+  mkdirSync(privateDir, { recursive: true }); mkdirSync(publicDir);
+  const project = `document-stage-${randomUUID().slice(0, 12)}`;
+  const report = { phase: env.DIAGNOSTIC_STAGE_PHASE, parameters: phase, project,
+    requestedCandidate: env.DIAGNOSTIC_TARGET_SHA, workflowSHA: env.DIAGNOSTIC_WORKFLOW_SHA,
+    runner: { kernel: release(), arch: process.arch, cpuCount: cpus().length, memoryBytes: totalmem(), image: env.ImageOS, version: env.ImageVersion },
+    images: stageImages, stages: [], exitCode: 1,
+    scope: 'API save latency and version growth in disposable production-image topology; not UI visibility, mixed-page readiness, real S3 or full Stage acceptance' };
+  const jwt = randomBytes(32).toString('hex');
+  const runtimeEnv = { ...env, JWT_SECRET: jwt, POSTGRES_DB: 'stage_documents', POSTGRES_USER: 'multica', POSTGRES_PASSWORD: randomBytes(24).toString('hex') };
+  const composeFile = join(privateDir, 'compose.json');
+  const compose = ['compose', '-p', project, '-f', composeFile];
+  let attempted = false;
+  const step = async (name, cmd, args, options = {}) => {
+    const log = join(privateDir, `${name}.log`);
+    const result = await runCommand(cmd, args, { cwd: candidate, env: runtimeEnv, log, ...options });
+    report.stages.push({ name, ...result });
+    if (existsSync(log)) writeFileSync(join(publicDir, `${name}.log`), redact(readFileSync(log, 'utf8')).replaceAll(jwt, '[jwt]').replaceAll(runtimeEnv.POSTGRES_PASSWORD, '[database-password]'));
+    console.log(`${name}: exit=${result.code} duration=${result.elapsedMs}ms`);
+    if (result.code !== 0) throw new Error(`${name} failed: ${result.code}`);
+  };
+  const container = (service) => capture('docker', [...compose, 'ps', '-q', service], candidate, runtimeEnv);
+  const address = (service, network) => {
+    const value = JSON.parse(capture('docker', ['inspect', container(service)], candidate, runtimeEnv))[0];
+    if (value.Config.Labels['com.docker.compose.project'] !== project || !value.State.Running) throw new Error(`Invalid owned ${service}`);
+    const ip = value.NetworkSettings.Networks[`${project}_${network}`]?.IPAddress;
+    if (!ip || !/^\d+\.\d+\.\d+\.\d+$/.test(ip)) throw new Error(`Missing private ${service} IP`);
+    return ip;
+  };
+  try {
+    report.candidate = verifyCandidate(candidate, env);
+    report.source = capture('git', ['rev-parse', 'HEAD'], source, env);
+    if (report.source !== env.DIAGNOSTIC_WORKFLOW_SHA) throw new Error('Workflow source mismatch');
+    report.lockSHA256 = createHash('sha256').update(readFileSync(join(candidate, 'pnpm-lock.yaml'))).digest('hex');
+    if (!existsSync(join(candidate, 'playwright.stage.config.ts'))) throw new Error('Candidate predates Stage test contract');
+    await step('image-build', 'docker', ['build', '--build-arg', `COMMIT=${report.candidate}`, '--build-arg', 'VERSION=stage', '-t', `${project}:candidate`, '.'], { timeoutMs: 1200000 });
+    report.backendImage = capture('docker', ['image', 'inspect', `${project}:candidate`, '--format', '{{.Id}}'], candidate, env);
+    const blankEnv = join(privateDir, 'empty.env'); writeFileSync(blankEnv, '');
+    const base = JSON.parse(capture('docker', ['compose', '-p', project, '--env-file', blankEnv, '-f', join(candidate, 'docker-compose.selfhost.yml'), 'config', '--format', 'json'], candidate, runtimeEnv));
+    writeFileSync(composeFile, JSON.stringify(stageCompose(base, report.backendImage, jwt), null, 2), { mode: 0o600 });
+    attempted = true;
+    await step('services', 'docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '180'], { timeoutMs: 240000 });
+    const apiURL = `http://${address('backend', 'default')}:8080`;
+    const officeURL = `http://${address('office-preview', 'office-preview')}:3000`;
+    const plantURL = `http://${address('plantuml', 'plantuml')}:8080`;
+    for (const url of [`${apiURL}/health`, `${officeURL}/health`, `${plantURL}/health`]) {
+      const until = Date.now() + 60000;
+      let ready = false;
+      while (Date.now() < until) {
+        try { const response = await fetch(url, { signal: AbortSignal.timeout(1000) }); ready = response.ok;
+          if (ready && url === `${apiURL}/health`) { report.health = await response.json(); if (report.health.commit !== report.candidate) throw new Error('API candidate mismatch'); }
+        } catch { ready = false; }
+        if (ready) break;
+        await new Promise((done) => setTimeout(done, 500));
+      }
+      if (!ready) throw new Error(`Private readiness failed: ${new URL(url).pathname}`);
+    }
+    report.migrations = capture('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'multica', '-d', 'stage_documents', '-Atc', 'SELECT max(version) FROM schema_migrations'], candidate, runtimeEnv);
+    report.postgres = capture('docker', [...compose, 'exec', '-T', 'postgres', 'postgres', '--version'], candidate, runtimeEnv);
+    report.actualImages = Object.fromEntries(['postgres', 'redis', 'office-preview', 'plantuml', 'backend'].map((name) =>
+      [name, capture('docker', ['inspect', container(name), '--format', '{{.Image}}'], candidate, runtimeEnv)]));
+    report.extensions = capture('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'multica', '-d', 'stage_documents', '-Atc', 'SELECT extname,extversion FROM pg_extension ORDER BY extname'], candidate, runtimeEnv);
+    report.fonts = capture('docker', [...compose, 'exec', '-T', 'office-preview', 'fc-list', '--format', '%{family}\n'], candidate, runtimeEnv).split('\n').sort();
+    report.converters = await verifyConverters(candidate, publicDir, officeURL, plantURL);
+    const req = createRequire(join(candidate, 'package.json'));
+    await step('workload', process.execPath, [req.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.stage.config.ts', '--reporter=line,json'], {
+      timeoutMs: phase.timeoutMs,
+      env: { ...runtimeEnv, DATABASE_URL: `postgres://multica:${runtimeEnv.POSTGRES_PASSWORD}@${address('postgres', 'default')}:5432/stage_documents?sslmode=disable`,
+        NEXT_PUBLIC_API_URL: apiURL, MULTICA_DEV_VERIFICATION_CODE: '888888', OFFICE_PREVIEW_URL: officeURL, PLANTUML_URL: plantURL,
+        STAGE_REPORT_FILE: join(publicDir, 'metrics.json'), PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'results.json') },
+    });
+    report.exitCode = 0;
+  } catch (error) { report.error = redact(error.message); }
+  finally {
+    if (attempted) {
+      try {
+        await step('service-logs', 'docker', [...compose, 'logs', '--no-color', '--tail', '300']);
+        const rawState = capture('docker', [...compose, 'ps', '-a', '--format', 'json'], candidate, runtimeEnv);
+        const state = rawState.startsWith('[') ? JSON.parse(rawState) : rawState.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+        report.containers = state.map(({ Service, State, Health, ExitCode }) => ({ Service, State, Health, ExitCode }));
+      } catch (error) { report.evidenceError = redact(error.message); report.exitCode = 1; }
+      try { await step('cleanup', 'docker', [...compose, 'down', '--volumes', '--remove-orphans']); }
+      catch (error) { report.cleanupError = redact(error.message); report.exitCode = 1; }
+    }
+    writeFileSync(join(publicDir, 'report.json'), JSON.stringify(report, null, 2));
+  }
+  return report;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  diagnoseStage(process.argv[2], process.argv[3]).then((report) => { console.log(JSON.stringify(report, null, 2)); process.exitCode = report.exitCode; })
+    .catch((error) => { console.error(redact(error.message)); process.exitCode = 1; });
+}

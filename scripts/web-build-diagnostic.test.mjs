@@ -95,7 +95,7 @@ test("production wiring isolates candidate diagnostics from normal event checkou
   assert.equal(checkouts[0].with.ref, "${{ github.workflow_sha }}");
   assert.equal(checkouts[1].with.ref, "${{ inputs.target_sha }}");
   for (const checkout of checkouts) { assert.equal(checkout.with.repository, undefined); assert.equal(checkout.with["persist-credentials"], false); }
-  for (const [name, job] of Object.entries(workflow.jobs)) if (!["web-build-diagnostic", "go-test-diagnostic", "native-desktop-diagnostic", "native-mobile-diagnostic"].includes(name)) {
+  for (const [name, job] of Object.entries(workflow.jobs)) if (!["web-build-diagnostic", "go-test-diagnostic", "native-desktop-diagnostic", "native-mobile-diagnostic", "document-stage-diagnostic"].includes(name)) {
     assert.ok(!JSON.stringify(job.needs ?? []).includes("web-build-diagnostic"));
     for (const step of job.steps ?? []) if (step.uses?.startsWith("actions/checkout@")) assert.ok(!JSON.stringify(step).includes("target_sha"));
   }
