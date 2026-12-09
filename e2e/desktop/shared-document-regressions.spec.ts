@@ -128,11 +128,28 @@ test("a narrow desktop document keeps its parent menu and switches an image anch
   await page.screenshot({ path: info.outputPath("desktop-cell-anchor.png") });
 });
 
-test("an open desktop document leaves only after the server confirms deletion", async ({ desktop }) => {
+test("a document deleted by another client becomes unavailable in desktop", async ({ desktop }) => {
   const { page, api } = desktop;
   const doc = await api.createIssue("Deleted desktop document", { kind: "doc", description: "Saved content" });
   await desktop.openDocument(doc.id);
   await api.deleteIssue(doc.id);
+  await expect(page.getByRole("alert")).toHaveText("This document is unavailable or you no longer have access.");
+  await expect(page.locator(`[data-document-owner="${doc.id}"]`)).toHaveCount(0);
+  expect((await api.cortexRequest(`/api/documents/${doc.id}/content`)).status).toBe(404);
+});
+
+test("confirming desktop document deletion returns to the document list", async ({ desktop }) => {
+  const { page, api } = desktop;
+  const doc = await api.createIssue("Confirmed desktop deletion", { kind: "doc", description: "Saved content" });
+  await desktop.openDocument(doc.id);
+  await page.getByRole("button", { name: "More actions", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Delete document", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  expect((await api.cortexRequest(`/api/documents/${doc.id}/content`)).status).toBe(200);
+  const deleted = page.waitForResponse(response => response.request().method() === "DELETE" && response.url().endsWith(`/api/issues/${doc.id}`));
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  expect((await deleted).status()).toBe(204);
   await expect(page.getByRole("heading", { name: "Select or create a document", exact: true })).toBeVisible();
   await expect(page.locator(`[data-document-owner="${doc.id}"]`)).toHaveCount(0);
 });
