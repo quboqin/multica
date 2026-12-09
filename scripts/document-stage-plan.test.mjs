@@ -3,9 +3,28 @@ import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { stageCompose, stageImages, stagePhase } from './document-stage-plan.mjs';
 import { verifyConverters } from './document-stage-diagnostic.mjs';
+
+test('workflow preflight accepts every supported Stage phase and rejects invalid inputs', () => {
+  const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
+  const preflight = ci.jobs['document-stage-diagnostic'].steps.find((step) =>
+    step.run?.includes('DIAGNOSTIC_STAGE_PHASE') && step.run.includes('DIAGNOSTIC_TARGET_SHA'));
+  assert.ok(preflight);
+  const run = (phase, sha) => spawnSync('bash', ['-e', '-c', preflight.run], {
+    env: { ...process.env, DIAGNOSTIC_STAGE_PHASE: phase, DIAGNOSTIC_TARGET_SHA: sha },
+    encoding: 'utf8',
+  });
+  for (const phase of ci.on.workflow_dispatch.inputs.stage_phase.options) {
+    assert.doesNotThrow(() => stagePhase(phase));
+    assert.equal(run(phase, 'a'.repeat(40)).status, 0, phase);
+    assert.notEqual(run(phase, 'main').status, 0, 'candidate must remain a complete SHA');
+  }
+  for (const phase of ['', 'unknown', 'auth; true', 'ui\nauth'])
+    assert.notEqual(run(phase, 'a'.repeat(40)).status, 0, phase);
+});
 
 test('Stage requires actual binary converter responses and rejects errors without skipping', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'stage-converter-'));
