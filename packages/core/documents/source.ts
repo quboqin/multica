@@ -1,5 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
+import { markdownHeadings } from "./markdown-headings";
 import { applyEdits, modify } from "jsonc-parser";
 
 export const documentSourceHeader = "<!-- multica-document:1 -->";
@@ -18,6 +19,7 @@ export interface DocumentSourceBlock {
   data?: z.infer<typeof structuredDataSchema>;
   payload?: string;
   readOnly: boolean;
+  headings?: ReturnType<typeof markdownHeadings>;
   columns?: { id: string; body: string; source: DocumentSource }[];
 }
 
@@ -77,12 +79,15 @@ export function parseDocumentSource(body: string, identities = new Set<string>()
     const end = markers[index + 1]?.start ?? body.length;
     const content = body.slice(marker.end, end).replace(/^\r?\n/, "");
     const block: DocumentSourceBlock = {
-      id: marker.id, raw: body.slice(marker.start, end), content, kind: "markdown", readOnly: false,
+      id: marker.id, raw: body.slice(marker.start, end), content, kind: "markdown", readOnly: false, headings: [],
     };
     // Root marker boundaries already delimit these nodes in the parsed document.
     const nodes = children.slice(marker.nodeIndex + 1, markers[index + 1]?.nodeIndex);
     const fence = nodes[0];
-    if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) return block;
+    if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) {
+      block.headings = markdownHeadings(content, { nodes, offset: end - content.length });
+      return block;
+    }
     if (fence.lang === "mermaid" || fence.lang === "plantuml") block.kind = fence.lang;
     if (!fence.lang.startsWith("multica-")) return block;
     block.kind = fence.lang;

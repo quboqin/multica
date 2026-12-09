@@ -47,8 +47,8 @@ export function revealDocumentTarget(element: Element) {
   element.dispatchEvent(new CustomEvent("multica:reveal-document-target", { bubbles: true, detail: element }));
 }
 
-export function DocumentReadingSurface({ scope, body, title, readOnly, children }: {
-  scope: string; body: string; title?: string; readOnly: boolean; children: ReactNode;
+export function DocumentReadingSurface({ scope, body, title, readOnly, children, headings: suppliedHeadings }: {
+  scope: string; body: string; title?: string; readOnly: boolean; children: ReactNode; headings?: ReadingUnit[];
 }) {
   const { t } = useT("issues");
   const root = useRef<HTMLDivElement>(null);
@@ -56,8 +56,8 @@ export function DocumentReadingSurface({ scope, body, title, readOnly, children 
   const state = useDocumentReading((store) => store.views[scope] ?? emptyDocumentReading);
   const [count, setCount] = useState(0);
   const headings = useMemo<ReadingUnit[]>(() => {
-    try { return documentHeadings(body); } catch { return []; }
-  }, [body]);
+    try { return suppliedHeadings ?? documentHeadings(body); } catch { return []; }
+  }, [body, suppliedHeadings]);
   const ids = headings.flatMap(({ id }) => id ? [id] : []);
   useEffect(() => {
     const element = root.current;

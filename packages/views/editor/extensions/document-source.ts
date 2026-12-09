@@ -52,7 +52,7 @@ export function parseDocumentEditorSource(source: string, parseMarkdown: (body: 
       : (block.content.length > MARKDOWN_CHUNK_THRESHOLD
           ? parseMarkdownChunked({ parse: parseMarkdown }, block.content)
           : parseMarkdown(block.content)).content ?? [];
-    const headings = markdownHeadings(block.content);
+    const headings = block.headings ?? markdownHeadings(block.content);
     let index = 0;
     for (const child of children) if (child.type === "heading") child.attrs = { ...child.attrs, headingId: headings[index++]?.id ?? null };
     return { type: blockName, attrs: { id: block.id, raw: block.raw }, content: children.length ? children : [{ type: "paragraph" }] };

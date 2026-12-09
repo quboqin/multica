@@ -64,13 +64,14 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   const remote = query.data;
   const body = draft?.body ?? remote?.body ?? "";
   const source = useMemo(() => {
-    try { const format = parseDocumentSource(body).format; return { editable: [0, 1].includes(format), format }; }
+    try { const parsed = parseDocumentSource(body); const format = parsed.format; return { editable: [0, 1].includes(format), format, parsed }; }
     catch { return { editable: false }; }
   }, [body]);
-  const needsHeadingIds = useMemo(() => {
-    try { return documentHeadings(body).some((heading) => !heading.id); }
-    catch { return false; }
-  }, [body]);
+  const headings = useMemo(() => {
+    try { return source.parsed ? documentHeadings(body, source.parsed) : []; }
+    catch { return []; }
+  }, [body, source]);
+  const needsHeadingIds = headings.some((heading) => !heading.id);
   if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
   const baseline = { body: remote.body, version: remote.version, documentRevision: remote.document_revision };
   const referencedAttachments = (body: string) => [...new Set([...attachmentIds(body), ...documentSceneAttachmentIds(body)])];
@@ -133,7 +134,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     {source.editable && needsHeadingIds && <Button size="sm" variant="outline" onClick={() => { editorRef.current?.flushPendingUpdate(); edit(ensureDocumentHeadingIds(session.store.getState().draft?.body ?? body)); void session.flush(); }}>{t(($) => $.document_editing.enable_heading_ids)}</Button>}
     {source.format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
     {recoveryPanel}
-    {source.editable ? <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}><DocumentReadingSurface title={issue.title} scope={readingScope} body={body} readOnly={false}><ContentEditor
+    {source.editable ? <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}><DocumentReadingSurface title={issue.title} scope={readingScope} body={body} headings={headings} readOnly={false}><ContentEditor
       key={readingScope}
       {...editorProps}
       ref={editorRef}

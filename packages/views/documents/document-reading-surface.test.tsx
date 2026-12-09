@@ -43,3 +43,11 @@ it("does not reparse unchanged source on search or fold updates", () => {
   rerender(<DocumentReadingSurface scope="memo" body={source.replace("Section", "Renamed")} readOnly>{children}</DocumentReadingSurface>);
   expect(documentHeadings).toHaveBeenCalledTimes(1);
 });
+
+it("uses the editing owner's derived headings without parsing a second source", () => {
+  const body = ensureDocumentHeadingIds("# Shared section");
+  const headings = documentHeadings(body);
+  vi.mocked(documentHeadings).mockClear();
+  render(<DocumentReadingSurface scope="shared" body={body} headings={headings} readOnly={false}><p>Content</p></DocumentReadingSurface>);
+  expect(documentHeadings).not.toHaveBeenCalled();
+});
