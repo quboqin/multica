@@ -200,3 +200,55 @@
 @@ -51,0 +52,2 @@
 +	public String semanticName() { return name; }
 +
+--- a/net/sourceforge/plantuml/mindmap/Branch.java
++++ b/net/sourceforge/plantuml/mindmap/Branch.java
+@@ -128,0 +129,2 @@
++	Idea semanticRoot() { return root; }
++
+--- a/net/sourceforge/plantuml/mindmap/MindMap.java
++++ b/net/sourceforge/plantuml/mindmap/MindMap.java
+@@ -151,0 +152,16 @@
++	public void semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		final Idea root = regular.semanticRoot();
++		if (root == null) return;
++		// Both direction branches have copies of one author root.
++		accept.accept("nodes", root);
++		final java.util.ArrayDeque<Idea> pending = new java.util.ArrayDeque<>();
++		pending.addAll(root.getChildren());
++		pending.addAll(reverse.semanticRoot().getChildren());
++		while (!pending.isEmpty()) {
++			final Idea child = pending.removeFirst();
++			accept.accept("nodes", child);
++			accept.accept("edges", new Object[] {child.getParent(), child});
++			pending.addAll(child.getChildren());
++		}
++	}
++
+--- a/net/sourceforge/plantuml/mindmap/MindMapDiagram.java
++++ b/net/sourceforge/plantuml/mindmap/MindMapDiagram.java
+@@ -158,0 +159,4 @@
++	public void semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		for (MindMap map : mindmaps) map.semanticElements(accept);
++	}
++
+--- a/net/sourceforge/plantuml/wbs/WBSDiagram.java
++++ b/net/sourceforge/plantuml/wbs/WBSDiagram.java
+@@ -256,0 +257,18 @@
++	public void semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		if (root == null) return;
++		final java.util.ArrayDeque<WElement> pending = new java.util.ArrayDeque<>();
++		final java.util.Set<WElement> visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++		pending.add(root);
++		while (!pending.isEmpty()) {
++			final WElement element = pending.removeFirst();
++			// Left root children also occur in the right layout list.
++			if (!visited.add(element)) continue;
++			accept.accept("nodes", element);
++			if (element != root) accept.accept("edges", new Object[] {element.getParent(), element});
++			pending.addAll(element.getChildren(Direction.LEFT));
++			pending.addAll(element.getChildren(Direction.RIGHT));
++		}
++		// The code lookup map aliases tree nodes; author links are separate objects.
++		for (WBSLink link : links) accept.accept("edges", link);
++	}
++

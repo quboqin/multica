@@ -26,6 +26,28 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("mindmap shared root with both branches", "@startmindmap\n* Root\n** Right\nleft side\n** Left\n@endmindmap", 5, "nodes", "3", "edges", "2");
+        check("wbs tree and explicit repeated relations", "@startwbs\n* Root\n**(a) First\n**(c) Child\na --> c\na --> c\n@endwbs", 7, "nodes", "3", "edges", "4");
+        check("mindmap single author root", "@startmindmap\n* Root\n@endmindmap", 1);
+        check("mindmap distinct equal labels", "@startmindmap\n* same\n** same\n*** same\n** same\n@endmindmap", 7, "nodes", "4", "edges", "3");
+        check("mindmap multiple roots", "@startmindmap\n* Root\n** Child\n* Other\n** Child\n@endmindmap", 6);
+        check("mindmap reverse-only branch", "@startmindmap\n* Root\nleft side\n** Left\n*** Nested\n@endmindmap", 5);
+        check("mindmap box styles are attributes", "@startmindmap\n* Root\n**_ unboxed\n*** boxed\n@endmindmap", 5);
+        check("wbs root without children", "@startwbs\n* Root\n@endwbs", 1);
+        check("wbs nested opposite directions", "@startwbs\n* Root\n**> Right\n*** Nested\n**< Left\n@endwbs", 7, "nodes", "4", "edges", "3");
+        check("wbs overwritten aliases retain author nodes", "@startwbs\n* Root\n**(a) same\n**(a) same\na --> a\n@endwbs", 6, "nodes", "3", "edges", "3");
+        check("wbs styled explicit self relation", "@startwbs\n* Root\n**(a) Child\na ..> a #red : label\n@endwbs", 4);
+        check("wbs child to descendant relation distinct from tree edge", "@startwbs\n* Root\n**(a) A\n***(b) B\na --> b\n@endwbs", 6);
+        check("mixed trees aggregate", "@startmindmap\n* Root\n** Child\n@endmindmap\n@startwbs\n* Root\n** Child\n@endwbs", 6);
+        String branches = "** Child\n".repeat(499);
+        check("mindmap capacity 1000", "@startmindmap\n* Root\n" + branches + "* Other\n@endmindmap", 1000);
+        check("mindmap capacity 1001", "@startmindmap\n* Root\n" + branches + "** Child\n@endmindmap", 1001);
+        String wbsTree = "@startwbs\n* Root\n**(a) A\n" + "** Child\n".repeat(498);
+        check("wbs capacity 1000", wbsTree + "a --> a\n@endwbs", 1000);
+        check("wbs capacity 1001", wbsTree + "a --> a\na --> a\n@endwbs", 1001);
+        check("mindmap macro expanded children", "@startmindmap\n* Root\n!$i=0\n!while $i < 4\n** Child\n!$i=$i+1\n!endwhile\n@endmindmap", 9);
+        status("wbs unresolved code remains invalid", bytes("@startwbs\n* Root\n**(a) A\na --> missing\n@endwbs"), "invalid");
+        status("unadapted mixed block cannot partially pass", bytes("@startmindmap\n* Root\n@endmindmap\n@startuml\nrobust A\n@0\nA is idle\n@enduml"), "unsupported");
         check("sequence implicit aliases and repeated messages", uml("Alice -> Bob: hi\nAlice -> Bob: hi"), 4,
             "nodes", "2", "edges", "2");
         check("same label distinct identities", uml("participant \"same\" as A\nparticipant \"same\" as B\nA -> B"), 3);
@@ -166,7 +188,7 @@ public final class PlantUMLElementsTest {
         check("activity all terminated split has no exit", uml("start\nsplit\nstop\nsplit again\nend\nend split\n:separate;"), 8, "nodes", "5", "edges", "3");
         check("activity partial terminated split", uml("start\nsplit\nstop\nsplit again\n:work;\nend split\nstop"), 11);
         check("activity repeat terminated body does not connect stop to decision", uml("start\nrepeat\nstop\nrepeat while (again)\n:after;"), 9, "nodes", "5", "edges", "4");
-        status("unadapted mindmap never returns zero", bytes("@startmindmap\n* root\n** child\n@endmindmap"), "unsupported");
+        status("unadapted timing never returns zero", bytes("@startuml\nrobust A\n@0\nA is idle\n@enduml"), "unsupported");
         status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startjson\n{\"x\":1}\n@endjson"), "unsupported");
         check("association class retains original relation", uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C"), 5,
             "nodes", "3", "edges", "2");

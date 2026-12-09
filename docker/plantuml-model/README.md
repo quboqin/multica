@@ -8,10 +8,11 @@ remain incomplete. Existing
 preview syntax support is unchanged. Unsupported models return a null count, never zero.
 
 The adapters cover sequence events, Cuca UML models and structured activity
-control flow, including association-class provenance and loop-local break targets.
+control flow, including association-class provenance and loop-local break targets,
+plus MindMap and WBS trees.
 Linear backward goto targets use previously encountered labels; a repeated label
 replaces its previous target. Forward or nested goto/label targets, breaks combined with killed loops or special while
-exits, and non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
+exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
 Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
 
@@ -52,7 +53,14 @@ Labels and goto routes add no elements. A goto ends the ordinary outgoing path;
 routes through ports without a reachable semantic node are rejected rather than
 reported as zero elements. Branch label visibility requires a separate adapter.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.4`.
+MindMap counts its shared author root once across both directions, then each
+child and its parent relation. Distinct equal labels and multiple roots retain
+their identities. WBS traverses its model by identity because a left root child
+also occurs in the right layout list; code aliases do not add nodes. Explicit
+WBS links remain separate author relations, including repeated or self links.
+Styles and boxes are attributes, not additional elements.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.5`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records
@@ -84,7 +92,7 @@ not source text.
 
 ## Private analysis runtime
 
-`Dockerfile.plantuml` builds the 21 model extensions and adapter against the
+`Dockerfile.plantuml` builds the 25 model extensions and adapter against the
 hash-verified jar from the pinned upstream image. The image includes their complete
 modified sources, license, reversible patch and provenance under
 `/opt/multica/plantuml-model/source`. It does not download code at runtime.

@@ -14,6 +14,8 @@ import net.sourceforge.plantuml.classdiagram.ClassDiagram;
 import net.sourceforge.plantuml.descdiagram.DescriptionDiagram;
 import net.sourceforge.plantuml.statediagram.StateDiagram;
 import net.sourceforge.plantuml.core.Diagram;
+import net.sourceforge.plantuml.mindmap.MindMapDiagram;
+import net.sourceforge.plantuml.wbs.WBSDiagram;
 import net.sourceforge.plantuml.error.PSystemError;
 import net.sourceforge.plantuml.sequencediagram.*;
 import net.sourceforge.plantuml.utils.Position;
@@ -22,7 +24,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.4";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.5";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -76,6 +78,10 @@ public final class PlantUMLElements {
                     cuca(cuca, counts); kinds.add("cuca");
                 } else if (diagram instanceof ActivityDiagram3 activity) {
                     ActivityElements.analyze(activity, counts::add); kinds.add("activity");
+                } else if (diagram instanceof MindMapDiagram mindmap) {
+                    mindmap.semanticElements(counts::add); kinds.add("mindmap");
+                } else if (diagram instanceof WBSDiagram wbs) {
+                    wbs.semanticElements(counts::add); kinds.add("wbs");
                 } else unsupported = true;
             } catch (Unsupported | ActivityElements.UnsupportedModel gap) { unsupported = true; }
         }

@@ -194,3 +194,51 @@ func TestDocumentPlantUMLPrivateWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentPlantUMLPrivateTrees(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	for _, family := range []string{"mindmap", "wbs"} {
+		t.Run(family, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			for _, count := range []int{1000, 1001} {
+				t.Run(strconv.Itoa(count), func(t *testing.T) {
+					var source string
+					if family == "mindmap" {
+						source = "@startmindmap\n* Root\n" + strings.Repeat("** Child\n", 499)
+						if count == 1000 {
+							source += "* Other\n"
+						} else {
+							source += "** Child\n"
+						}
+						source += "@endmindmap"
+					} else {
+						source = "@startwbs\n* Root\n**(a) Child\n" + strings.Repeat("** Child\n", 498) + strings.Repeat("a --> a\n", count-999) + "@endwbs"
+					}
+					base := readContent(t, doc.ID)
+					body := "```plantuml\n" + source + "\n```"
+					want := http.StatusOK
+					if count == 1001 {
+						want = http.StatusRequestEntityTooLarge
+					}
+					started := time.Now()
+					commitContent(t, doc.ID, contentInput(base, body), want)
+					t.Logf("actual %s %d complete commit: %s", family, count, time.Since(started))
+					got := readContent(t, doc.ID)
+					if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+						t.Fatal("accepted tree was not persisted exactly")
+					}
+					if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version) {
+						t.Fatal("rejected tree changed saved content")
+					}
+				})
+			}
+		})
+	}
+}

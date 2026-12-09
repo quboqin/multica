@@ -49,7 +49,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     const result = await response.json();
     const simpleMs = performance.now() - simpleStarted;
     assert.equal(result.contract, "diagram-elements-v1");
-    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.4");
+    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.5");
     assert.equal(result.sourceHash, sha(source));
     assert.equal(result.status, "counted");
     assert.equal(result.count, 3);
@@ -60,11 +60,19 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       assert.equal(analyzed.count, count);
       assert.equal(analyzed.sourceHash, sha(body));
     }
+    for (const kind of ["mindmap", "wbs"]) {
+      const body = `@start${kind}\n* Root\n** Child\n@end${kind}`;
+      const analyzed = await (await request("/analyze", body)).json();
+      assert.equal(analyzed.status, "counted");
+      assert.equal(analyzed.kind, kind);
+      assert.equal(analyzed.count, 3);
+      assert.equal(analyzed.sourceHash, sha(body));
+    }
     for (const [body, expected] of [
       ["@startuml\nnot a valid diagram !\n@enduml", "invalid"],
       ["@startuml\n!include /etc/passwd\n@enduml", "invalid"],
       ["@startuml\n!includeurl http://127.0.0.1:8080/health\n@enduml", "invalid"],
-      ["@startmindmap\n* root\n** child\n@endmindmap", "unsupported"],
+      ["@startuml\nrobust A\n@0\nA is idle\n@enduml", "unsupported"],
     ]) {
       const analyzed = await (await request("/analyze", body)).json();
       assert.equal(analyzed.status, expected);
