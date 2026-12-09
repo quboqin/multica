@@ -103,7 +103,7 @@ func newAnchorHarness(t *testing.T) *anchorHarness {
 	queries := db.New(pool)
 
 	tasks := &service.TaskService{Queries: queries, TxStarter: pool, Bus: events.New()}
-	binder := realSessionBinder{session: NewChatSession(queries, pool, channel.Type("lark"), SessionTitles{}, nil)}
+	binder := realSessionBinder{session: NewChatSession(queries, pool, channel.Type("lark"), SessionTitles{}, nil, "")}
 	router := NewRouter(&fakeIssues{}, tasks, queries, RouterConfig{Logger: discardLogger()})
 	timers := &fakeTimerFactory{}
 	router.batcher = newTestBatcher(timers)

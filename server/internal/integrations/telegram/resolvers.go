@@ -32,7 +32,7 @@ const originTelegramChat = "telegram_chat"
 // replier to disable outbound verdict notices; typing (sendChatAction) is
 // enabled when deps carry a decrypter. A nil media resolver (no object
 // storage) ingests photos and files as their placeholder text only.
-func NewTelegramResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver, store storage.Storage) engine.ResolverSet {
+func NewTelegramResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver, store storage.Storage, mermaidAnalysisURL string) engine.ResolverSet {
 	return engine.ResolverSet{
 		Installation: &installationResolver{q: q},
 		Identity:     &identityResolver{q: q},
@@ -41,7 +41,7 @@ func NewTelegramResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.O
 			Group:    "Telegram group",
 			Direct:   "Telegram direct message",
 			Fallback: "Telegram chat",
-		}, store)},
+		}, store, mermaidAnalysisURL)},
 		Media:      media,
 		Audit:      &auditor{q: q},
 		Replier:    replier,

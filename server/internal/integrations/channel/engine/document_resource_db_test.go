@@ -19,7 +19,7 @@ func TestDocumentMediaBindCapturesResourcesAtomically(t *testing.T) {
 	fx := testutil.New(pool, util.UUIDToString(f.workspaceID), util.UUIDToString(f.userID))
 	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
 	store := storage.NewLocalStorageFromEnv()
-	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, store)
+	session := NewChatSession(db.New(pool), pool, channel.TypeFeishu, SessionTitles{}, store, "")
 	ctx := context.Background()
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprint("missing=", missing), func(t *testing.T) {

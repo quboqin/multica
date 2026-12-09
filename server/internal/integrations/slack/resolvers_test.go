@@ -93,7 +93,7 @@ func TestSlackThreadIsolation(t *testing.T) {
 }
 
 func TestNewSlackResolverSet(t *testing.T) {
-	set := NewSlackResolverSet(nil, nil, nil, nil, nil, nil)
+	set := NewSlackResolverSet(nil, nil, nil, nil, nil, nil, "")
 	if set.Installation == nil || set.Identity == nil || set.Dedup == nil || set.Session == nil || set.Audit == nil {
 		t.Error("resolver set must populate all required resolvers")
 	}
@@ -111,7 +111,7 @@ func TestNewSlackResolverSet(t *testing.T) {
 	}
 
 	// A real replier + typing manager thread through.
-	set = NewSlackResolverSet(nil, nil, NewOutboundReplier(OutboundReplierConfig{}), NewTypingIndicatorManager(nil, nil, nil), NewMediaResolver(nil, nil, nil, nil), nil)
+	set = NewSlackResolverSet(nil, nil, NewOutboundReplier(OutboundReplierConfig{}), NewTypingIndicatorManager(nil, nil, nil), NewMediaResolver(nil, nil, nil, nil), nil, "")
 	if set.Replier == nil {
 		t.Error("a non-nil replier must populate ResolverSet.Replier")
 	}
