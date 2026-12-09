@@ -48,3 +48,19 @@ describe("document source", () => {
     expect(encodeDocumentSource(parseDocumentSource(unknown))).toBe(unknown);
   });
 });
+
+
+it("classifies blocks from their root boundaries without consuming adjacent content", () => {
+  const ids = Array.from({ length: 4 }, (_, index) => `019abcde-1111-7111-8111-${String(index).padStart(12, "0")}`);
+  const bodies = [
+    "Paragraph [link][ref]\n\n[ref]: https://example.test\n\n" + "plain text paragraph\n\n".repeat(2000),
+    documentFence("mermaid", "graph LR\nA-->B"),
+    documentFence("multica-future", "retained") + "\nExtra paragraph\n",
+    documentFence("multica-sheet", JSON.stringify({ schemaVersion: 1, id: ids[3], future: "untouched" })),
+  ];
+  const body = documentSourceHeader + "\n\n" + bodies.map((content, index) => documentBlock(ids[index]!, content)).join("");
+  const parsed = parseDocumentSource(body);
+  expect(parsed.blocks.map((block) => block.kind)).toEqual(["markdown", "mermaid", "markdown", "multica-sheet"]);
+  expect(parsed.blocks[3]?.data?.future).toBe("untouched");
+  expect(encodeDocumentSource(parsed)).toBe(body);
+});

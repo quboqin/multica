@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
 import { ensureDocumentHeadingIds, documentHeadings } from "@multica/core/documents/headings";
 import { DocumentReadingSurface, revealDocumentTarget } from "./document-reading-surface";
+vi.mock("@multica/core/documents/headings", { spy: true });
 vi.mock("../i18n", async () => {
   const bundle = (await import("../locales/en/issues.json")).default;
   return { useT: () => ({ t: (select: (value: typeof bundle) => string, values: Record<string, string> = {}) => select(bundle).replace(/{{(\w+)}}/g, (_, key) => String(values[key] ?? "")) }) };
@@ -27,4 +28,18 @@ it("keeps readonly DOM, reveals a nested search result, and restores folds on Es
   act(() => revealDocumentTarget(screen.getByText("Needle")));
   expect(container.querySelectorAll("[data-document-section-hidden]")).toHaveLength(0);
   expect(useDocumentReading.getState().views.reader?.collapsed).toEqual([last!.id]);
+});
+
+it("does not reparse unchanged source on search or fold updates", () => {
+  useDocumentReading.setState({ views: {} });
+  const source = ensureDocumentHeadingIds("# Section\n\nNeedle");
+  const [heading] = documentHeadings(source);
+  const children = <div data-rich-content=""><h1 data-document-heading-id={heading!.id}>Section</h1><p>Needle</p></div>;
+  const { rerender } = render(<DocumentReadingSurface scope="memo" body={source} readOnly>{children}</DocumentReadingSurface>);
+  vi.mocked(documentHeadings).mockClear();
+  act(() => updateDocumentReading("memo", { collapsed: [heading!.id!] }));
+  act(() => updateDocumentReading("memo", { query: "needle", match: 0 }));
+  expect(documentHeadings).not.toHaveBeenCalled();
+  rerender(<DocumentReadingSurface scope="memo" body={source.replace("Section", "Renamed")} readOnly>{children}</DocumentReadingSurface>);
+  expect(documentHeadings).toHaveBeenCalledTimes(1);
 });

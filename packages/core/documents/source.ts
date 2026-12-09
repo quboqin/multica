@@ -50,9 +50,10 @@ export function parseDocumentSource(body: string, identities = new Set<string>()
   }
   const format = documentFormat(body);
   if (format !== 1) return { format, preamble: body, blocks: [] };
-  const markers: { id: string; start: number; end: number }[] = [];
+  const markers: { id: string; start: number; end: number; nodeIndex: number }[] = [];
+  const children = fromMarkdown(body).children;
   const seen = identities;
-  for (const node of fromMarkdown(body).children) {
+  for (const [nodeIndex, node] of children.entries()) {
     if (node.type !== "html") continue;
     const literal = node.value.trim();
     if (!literal.startsWith("<!-- multica:block ")) continue;
@@ -63,7 +64,7 @@ export function parseDocumentSource(body: string, identities = new Set<string>()
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) throw new DocumentSourceError("missing block position", id);
-    markers.push({ id, start, end });
+    markers.push({ id, start, end, nodeIndex });
   }
   const firstMarker = markers[0];
   if (!firstMarker) {
@@ -78,7 +79,8 @@ export function parseDocumentSource(body: string, identities = new Set<string>()
     const block: DocumentSourceBlock = {
       id: marker.id, raw: body.slice(marker.start, end), content, kind: "markdown", readOnly: false,
     };
-    const nodes = fromMarkdown(content).children;
+    // Root marker boundaries already delimit these nodes in the parsed document.
+    const nodes = children.slice(marker.nodeIndex + 1, markers[index + 1]?.nodeIndex);
     const fence = nodes[0];
     if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) return block;
     if (fence.lang === "mermaid" || fence.lang === "plantuml") block.kind = fence.lang;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { emptyDocumentReading, getDocumentReading, resolveDocumentSections, revealDocumentAncestors, updateDocumentReading, useDocumentReading, type DocumentReadingState, type ReadingUnit } from "@multica/core/documents/reading";
 import { documentHeadings } from "@multica/core/documents/headings";
 import { Button } from "@multica/ui/components/ui/button";
@@ -55,8 +55,9 @@ export function DocumentReadingSurface({ scope, body, title, readOnly, children 
   const input = useRef<HTMLInputElement>(null);
   const state = useDocumentReading((store) => store.views[scope] ?? emptyDocumentReading);
   const [count, setCount] = useState(0);
-  let headings: ReadingUnit[] = [];
-  try { headings = documentHeadings(body); } catch { /* Unknown formats remain readable. */ }
+  const headings = useMemo<ReadingUnit[]>(() => {
+    try { return documentHeadings(body); } catch { return []; }
+  }, [body]);
   const ids = headings.flatMap(({ id }) => id ? [id] : []);
   useEffect(() => {
     const element = root.current;
