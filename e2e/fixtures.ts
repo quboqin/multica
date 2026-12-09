@@ -1,3 +1,4 @@
+import { stageAuthRequest } from "../scripts/stage-auth-request.mjs";
 /**
  * TestApiClient — lightweight API helper for E2E test data setup/teardown.
  *
@@ -57,7 +58,7 @@ export class TestApiClient {
   private seededIssueIds: string[] = [];
   private createdPropertyIds: string[] = [];
 
-  async login(email: string, name: string) {
+  async login(email: string, name: string, onRateLimitWait?: (milliseconds: number) => void) {
     const client = new pg.Client(DATABASE_URL);
     await client.connect();
     try {
@@ -66,11 +67,12 @@ export class TestApiClient {
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
 
       // Step 1: Send verification code
-      const sendRes = await fetch(`${API_BASE}/auth/send-code`, {
+      const send = () => fetch(`${API_BASE}/auth/send-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
+      const sendRes = onRateLimitWait ? await stageAuthRequest(send, onRateLimitWait) : await send();
       if (!sendRes.ok) {
         throw new Error(`send-code failed: ${sendRes.status}`);
       }

@@ -19,12 +19,13 @@ test("measures document saves or independent hourly version growth", async () =>
     const { rows } = await db.query("SELECT count(*)::int AS versions, coalesce(sum(octet_length(body)),0)::float8 AS body_bytes, coalesce(sum(pg_column_size(v)),0)::float8 AS row_bytes FROM document_version v WHERE issue_id=ANY($1::uuid[])", [documents]);
     growth.push({ elapsedMs: performance.now() - started, versions: rows[0].versions, bodyBytes: rows[0].body_bytes, rowBytes: rows[0].row_bytes });
   };
+  const authWaitsMs: number[] = [];
   try {
     const sessions = [];
     for (let i = 0; i < (phase === "load" ? 10 : 1); i++) {
       const api = new TestApiClient(); clients.push(api);
       const suffix = randomUUID();
-      await api.login(`stage-${suffix}@e2e.test`, "Stage synthetic tester");
+      await api.login(`stage-${suffix}@e2e.test`, "Stage synthetic tester", (ms) => authWaitsMs.push(ms));
       await api.ensureWorkspace("Stage synthetic workspace", `stage-${suffix}`);
       const doc = await api.createIssue("Stage document", { kind: "doc", description: "Stage baseline" });
       documents.push(doc.id);
@@ -64,7 +65,7 @@ test("measures document saves or independent hourly version growth", async () =>
       expect([...samples].sort((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1]).toBeLessThanOrEqual(500);
     } else expect(performance.now() - started).toBeGreaterThanOrEqual(3600000);
   } finally {
-    writeFileSync(process.env.STAGE_REPORT_FILE!, JSON.stringify({ phase, sessions: clients.length, commits, bodyBytes: 65536,
+    writeFileSync(process.env.STAGE_REPORT_FILE!, JSON.stringify({ phase, authWaitsMs, sessions: clients.length, commits, bodyBytes: 65536,
       elapsedMs: started ? performance.now() - started : 0, samplesMs: samples, growth,
       scope: "Independent authenticated API writers, one document/workspace per session; no UI visibility, shared-document conflict or S3 claim" }, null, 2));
     const cleaned = await Promise.allSettled(clients.map((client) => client.deleteWorkspace()));
