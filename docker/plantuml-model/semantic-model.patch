@@ -20,8 +20,17 @@
 +
 --- a/net/sourceforge/plantuml/abel/Link.java
 +++ b/net/sourceforge/plantuml/abel/Link.java
-@@ -66,0 +67,11 @@
+@@ -66,0 +67,20 @@
 +	private boolean semanticDecoration;
++	private Object semanticIdentity = this;
++
++	public Object semanticIdentity() {
++		return semanticIdentity;
++	}
++
++	public void inheritSemanticIdentity(Link source) {
++		semanticIdentity = source.semanticIdentity();
++	}
 +
 +	public void markSemanticDecoration() {
 +		semanticDecoration = true;
@@ -32,6 +41,9 @@
 +	}
 +
 +
+@@ -147,0 +168,2 @@
++		result.semanticIdentity = this.semanticIdentity;
++		result.semanticDecoration = this.semanticDecoration;
 --- a/net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java
 +++ b/net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java
 @@ -374,0 +375 @@
@@ -40,3 +52,92 @@
 +++ b/net/sourceforge/plantuml/command/note/CommandFactoryNoteActivity.java
 @@ -236,0 +237 @@
 +		link.markSemanticDecoration();
+--- a/net/sourceforge/plantuml/activitydiagram3/ActivityDiagram3.java
++++ b/net/sourceforge/plantuml/activitydiagram3/ActivityDiagram3.java
+@@ -500,0 +501,4 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public Instruction semanticRoot() { return swimlanes.semanticRoot(); }
++	public java.util.List<net.sourceforge.plantuml.activitydiagram3.ftile.Swimlane> semanticSwimlanes() { return swimlanes.semanticSwimlanes(); }
+--- a/net/sourceforge/plantuml/activitydiagram3/ftile/Swimlanes.java
++++ b/net/sourceforge/plantuml/activitydiagram3/ftile/Swimlanes.java
+@@ -494,0 +495,4 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public Instruction semanticRoot() { return root; }
++	public java.util.List<Swimlane> semanticSwimlanes() { return java.util.Collections.unmodifiableList(swimlanesRaw); }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionList.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionList.java
+@@ -233,0 +234,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<Instruction> semanticChildren() { return java.util.Collections.unmodifiableList(all); }
+--- a/net/sourceforge/plantuml/activitydiagram3/Branch.java
++++ b/net/sourceforge/plantuml/activitydiagram3/Branch.java
+@@ -267,0 +268,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public InstructionList semanticBody() { return list; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionIf.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionIf.java
+@@ -267,0 +268,4 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<Branch> semanticThenBranches() { return java.util.Collections.unmodifiableList(thens); }
++	public Branch semanticElseBranch() { return elseBranch; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionGroup.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionGroup.java
+@@ -152,0 +153,4 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public InstructionList semanticBody() { return list; }
++	public PositionedNote semanticNote() { return note; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionFork.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionFork.java
+@@ -198,0 +199,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<InstructionList> semanticBranches() { return java.util.Collections.unmodifiableList(forks); }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionSplit.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionSplit.java
+@@ -175,0 +176,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<InstructionList> semanticBranches() { return java.util.Collections.unmodifiableList(splits); }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionSwitch.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionSwitch.java
+@@ -192,0 +193,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<Branch> semanticBranches() { return java.util.Collections.unmodifiableList(switches); }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionWhile.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionWhile.java
+@@ -215,0 +216,6 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public InstructionList semanticBody() { return repeatList; }
++	public boolean semanticHasBackward() { return !Display.isNull(backward); }
++	public Instruction semanticSpecialOut() { return specialOut; }
++	public boolean semanticKilled() { return killed; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionRepeat.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionRepeat.java
+@@ -244,0 +245,5 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public InstructionList semanticBody() { return repeatList; }
++	public java.util.List<PositionedNote> semanticBackwardNotes() { return java.util.Collections.unmodifiableList(backwardNotes); }
++	public boolean semanticKilled() { return killed; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionSpot.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionSpot.java
+@@ -105,0 +106,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public boolean semanticKilled() { return killed; }
+--- a/net/sourceforge/plantuml/command/note/CommandFactoryTipOnEntity.java
++++ b/net/sourceforge/plantuml/command/note/CommandFactoryTipOnEntity.java
+@@ -239,0 +240 @@
++			link.markSemanticDecoration();
+--- a/net/sourceforge/plantuml/statediagram/command/CommandLinkStateCommon.java
++++ b/net/sourceforge/plantuml/statediagram/command/CommandLinkStateCommon.java
+@@ -381,0 +382 @@
++		secondLink.inheritSemanticIdentity(firstLink);

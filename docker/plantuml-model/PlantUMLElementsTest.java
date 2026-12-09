@@ -59,11 +59,25 @@ public final class PlantUMLElementsTest {
         check("nested empty containers", uml("package Outer {\npackage Empty {\n}\nclass A\n}"), 3,
             "containers", "2");
         check("class self link", uml("class A\nA <--> A: self"), 2);
+        check("member tips count notes not layout helper", uml("class A {\nf\ng\n}\nnote right of A::f\nfirst\nend note\nnote right of A::g\nsecond\nend note"), 3,
+            "nodes", "1", "notes", "2", "edges", "0");
+        check("member tip update keeps semantic identity", uml("class A {\nf\n}\nnote right of A::f\nfirst\nend note\nnote right of A::f\nchanged\nend note"), 2,
+            "notes", "1", "edges", "0");
+        check("member tips on both sides and author relation", uml("class A {\nf\n}\nclass B\nA -[hidden]-> B\nnote left of A::f\nleft\nend note\nnote right of A::f\nright\nend note"), 5,
+            "nodes", "2", "notes", "2", "edges", "1");
         check("object model", uml("object A\nobject B\nA -- B"), 3);
         check("component model", uml("[A] --> [B]"), 3);
         check("usecase model", uml("actor A\nusecase U\nA --> U"), 3);
         check("deployment model", uml("node Server {\ncomponent App\n}"), 2, "containers", "1");
         check("state model", uml("state A\nstate B\nA --> B"), 3);
+        check("state transition label fragments remain one relation", uml("skinparam stateDiagramEdgeLabelStyle node\nstate A\nstate B\nA --> B: event"), 3,
+            "nodes", "2", "edges", "1");
+        check("state reversed transition label", uml("state A\nstate B\nA -left[node]-> B: event"), 3,
+            "edges", "1");
+        check("state repeated transitions retain separate identities", uml("state A\nstate B\nA -[node]-> B: event\nA -[node]-> B: event"), 4,
+            "nodes", "2", "edges", "2");
+        check("author association diamond is a node", uml("class A\nclass B\n<> junction\nA -- junction\njunction -- B"), 5,
+            "nodes", "3", "edges", "2");
         check("legacy activity note", uml("(*) --> \"work\"\nnote right: activity note\n--> (*)"), 6,
             "notes", "1", "edges", "2");
         for (int messages : new int[] {998, 999}) {
@@ -85,7 +99,57 @@ public final class PlantUMLElementsTest {
         status("external file forbidden", bytes(uml("!include /etc/passwd")), "invalid");
         status("valid local include still forbidden", bytes(uml("!include /work/include.puml")), "invalid");
         status("external URL forbidden", bytes(uml("!includeurl https://example.com/diagram")), "invalid");
-        status("new activity remains an explicit adapter gap", bytes(uml("start\n:work;\nstop")), "unsupported");
+        check("new activity control-flow edges", uml("start\n:work;\nstop"), 5, "nodes", "3", "edges", "2");
+        check("activity sequential identities", uml(":same;\n:same;\n:same;"), 5, "nodes", "3", "edges", "2");
+        check("activity notes are not edges", uml("start\n:work;\nnote right: attached\nstop"), 6, "notes", "1");
+        check("activity group and partition", uml("start\ngroup Outer\npartition Inner {\n:work;\n}\nend group\nstop"), 7,
+            "containers", "2", "edges", "2");
+        check("activity empty group note", uml("start\ngroup Empty\nnote right: note\nend group\nstop"), 5,
+            "containers", "1", "notes", "1", "edges", "1");
+        check("activity named swimlanes", uml("|A|\nstart\n:work;\n|B|\n:next;\n|A|\nstop"), 9,
+            "containers", "2", "nodes", "4", "edges", "3");
+        check("activity if merge", uml("start\nif (test) then (yes)\n:left;\nelse (no)\n:right;\nendif\nstop"), 12,
+            "nodes", "6", "edges", "6");
+        check("activity empty else", uml("start\nif (test) then (yes)\n:left;\nendif\nstop"), 10,
+            "nodes", "5", "edges", "5");
+        check("activity elseif", uml("start\nif (a) then (yes)\n:a;\nelseif (b) then (yes)\n:b;\nelse\n:c;\nendif\nstop"), 17,
+            "nodes", "8", "edges", "9");
+        check("activity terminal branch has no merge edge", uml("start\nif (test) then (yes)\nstop\nelse\n:right;\nendif\nstop"), 9,
+            "nodes", "5", "edges", "4");
+        check("activity fork join", uml("start\nfork\n:left;\nfork again\n:right;\nend fork\nstop"), 12,
+            "nodes", "6", "edges", "6");
+        check("activity one arm still has explicit fork join", uml("start\nfork\n:work;\nend fork\nstop"), 9,
+            "nodes", "5", "edges", "4");
+        check("activity fork merge", uml("start\nfork\n:left;\nfork again\n:right;\nend merge\nstop"), 12);
+        check("activity split join", uml("start\nsplit\n:left;\nsplit again\n:right;\nend split\nstop"), 12);
+        check("activity switch", uml("start\nswitch (value)\ncase (a)\n:left;\ncase (b)\n:right;\nendswitch\nstop"), 12);
+        check("activity while", uml("start\nwhile (test) is (yes)\n:work;\nendwhile (no)\nstop"), 8,
+            "nodes", "4", "edges", "4");
+        check("activity while backward", uml("start\nwhile (test) is (yes)\n:work;\nbackward :back;\nendwhile (no)\nstop"), 10);
+        check("activity while terminal body", uml("start\nwhile (test)\nstop\nendwhile\n:after;\nstop"), 9,
+            "nodes", "5", "edges", "4");
+        check("activity empty while retains self relation", uml("start\nwhile (test)\nendwhile\nstop"), 6,
+            "nodes", "3", "edges", "3");
+        check("activity killed while", uml("start\nwhile (test)\n:work;\nendwhile\nkill"), 6,
+            "nodes", "3", "edges", "3");
+        check("activity repeat", uml("start\nrepeat\n:work;\nrepeat while (again)\nstop"), 10,
+            "nodes", "5", "edges", "5");
+        check("activity repeat named entry and backward note", uml("start\nrepeat :entry;\n:work;\nbackward :back;\nnote right: back note\nrepeat while (again)\nstop"), 13,
+            "nodes", "6", "edges", "6", "notes", "1");
+        check("activity connector", uml("start\n(A)\n:work;\nend"), 7, "nodes", "4", "edges", "3");
+        check("activity killed path", uml(":work;\nkill\n:separate;"), 2, "nodes", "2", "edges", "0");
+        check("activity both conditional paths terminate", uml("start\nif (test) then\nstop\nelse\nend\nendif"), 7,
+            "nodes", "4", "edges", "3");
+        check("activity nested branch and group", uml("start\ngroup Container\nif (test) then\nwhile (again)\n:work;\nendwhile\nelse\n:other;\nendif\nend group\nstop"), 16,
+            "nodes", "7", "edges", "8", "containers", "1");
+        check("activity labels do not create elements", uml("start\n-[#red]-> label;\n:work;\n-> another;\nstop"), 5);
+        check("activity macro expansion", uml("!$i = 0\n!while $i < 3\n:work;\n!$i = $i + 1\n!endwhile"), 5);
+        check("activity capacity 1000", uml(":work;\n".repeat(500) + "note right: final note"), 1000,
+            "nodes", "500", "edges", "499", "notes", "1");
+        check("activity capacity 1001", uml(":work;\n".repeat(501)), 1001, "nodes", "501", "edges", "500");
+        status("activity goto requires target adapter", bytes(uml(":work;\nlabel target\n:next;\ngoto target")), "unsupported");
+        status("activity break never reports partial count", bytes(uml("start\nrepeat\n:work;\nbreak\nrepeat while (again)\nstop")), "unsupported");
+        status("activity terminated fork requires join analysis", bytes(uml("start\nfork\nstop\nfork again\n:work;\nend fork\nstop")), "unsupported");
         status("unadapted mindmap never returns zero", bytes("@startmindmap\n* root\n** child\n@endmindmap"), "unsupported");
         status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startjson\n{\"x\":1}\n@endjson"), "unsupported");
         status("association helpers require provenance adapter", bytes(uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C")), "unsupported");

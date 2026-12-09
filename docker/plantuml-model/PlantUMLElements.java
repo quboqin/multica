@@ -8,6 +8,8 @@ import net.atmp.CucaDiagram;
 import net.sourceforge.plantuml.SourceStringReader;
 import net.sourceforge.plantuml.abel.Entity;
 import net.sourceforge.plantuml.activitydiagram.ActivityDiagram;
+import net.sourceforge.plantuml.activitydiagram3.ActivityDiagram3;
+import net.sourceforge.plantuml.activitydiagram3.ActivityElements;
 import net.sourceforge.plantuml.classdiagram.ClassDiagram;
 import net.sourceforge.plantuml.descdiagram.DescriptionDiagram;
 import net.sourceforge.plantuml.statediagram.StateDiagram;
@@ -20,7 +22,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.1";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.2";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -72,8 +74,10 @@ public final class PlantUMLElements {
                     sequence(sequence, counts); kinds.add("sequence");
                 } else if (diagram instanceof CucaDiagram cuca) {
                     cuca(cuca, counts); kinds.add("cuca");
+                } else if (diagram instanceof ActivityDiagram3 activity) {
+                    ActivityElements.analyze(activity, counts::add); kinds.add("activity");
                 } else unsupported = true;
-            } catch (Unsupported gap) { unsupported = true; }
+            } catch (Unsupported | ActivityElements.UnsupportedModel gap) { unsupported = true; }
         }
         if (unsupported) return new Result(hash, "unsupported", null, null);
         return new Result(hash, "counted", kinds.size() == 1 ? kinds.iterator().next() : "mixed", counts);
@@ -128,16 +132,21 @@ public final class PlantUMLElements {
             switch (entity.getLeafType()) {
                 case NOTE -> counts.add("notes", entity);
                 case EMPTY_PACKAGE -> counts.add("containers", entity);
+                case TIPS -> {
+                    for (var tip : entity.getTips().values()) counts.add("notes", tip);
+                }
+                // The state command emits one label object and two fragments for
+                // one transition. Link provenance preserves its semantic identity.
+                case STATE_TRANSITION_LABEL -> { }
                 // These models split author objects into layout helpers. They need
                 // semantic provenance adapters; do not silently count fragments.
-                case ASSOCIATION, POINT_FOR_ASSOCIATION, TIPS, STATE_TRANSITION_LABEL,
-                     STILL_UNKNOWN -> throw new Unsupported();
+                case POINT_FOR_ASSOCIATION, STILL_UNKNOWN -> throw new Unsupported();
                 default -> counts.add("nodes", entity);
             }
             entityNotes(entity, counts);
         }
         for (var link : diagram.getLinks()) {
-            if (!link.isSemanticDecoration()) counts.add("edges", link);
+            if (!link.isSemanticDecoration()) counts.add("edges", link.semanticIdentity());
             counts.add("notes", link.getNote());
         }
     }

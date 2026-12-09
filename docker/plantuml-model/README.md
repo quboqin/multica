@@ -4,20 +4,38 @@ This is the model layer for `diagram-elements-v1`, using PlantUML **1.2026.10**.
 It is not yet connected to the private HTTP renderer or document writes. Existing
 preview support is unchanged. Unsupported models return a null count, never zero.
 
-The initial adapters cover sequence events and the directly readable Cuca UML
-models. Association-class layout fragments, member tips, new activity diagrams
-and non-UML models still require explicit adapters. This is an implementation
-gap, not a new product syntax whitelist. Counts aggregate every parsed block;
+The adapters cover sequence events, Cuca UML models and structured activity
+control flow. Association-class layout fragments, activity break/goto/label
+targets, terminated parallel arms and non-UML models still require explicit
+adapters. These are implementation gaps, not a new product syntax whitelist.
+Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
 
 The pinned parser retains attached life events in `events()`. Message boolean
-flags must not be counted a second time. Three narrow model extensions preserve
+flags must not be counted a second time. Narrow model extensions preserve
 information otherwise unavailable after parsing:
 
 - sequence participant identities before `hide unlinked` filters rendering;
 - every declared participant box, including empty boxes;
 - a marker on generated note attachment links, distinct from explicit relations
-  to named notes. The old activity note command uses the same marker.
+  to named notes. Old activity notes and member-tip layout links use the same
+  marker; each final member tip is one note, not an extra helper node;
+- semantic identity shared by the two fragments of a state transition label;
+  author association diamonds remain nodes, and repeated transitions remain
+  separate relations;
+- the complete activity instruction tree, named swimlanes, child lists, branch
+  bodies and termination/backward metadata, exposed through read-only getters.
+
+`activity/ActivityElements.java` composes entry/exit control flow. A sequence of
+n activities has n nodes and n−1 edges. Conditional branches, merge points,
+fork/join, switch, while/repeat and explicit start/stop/end/connectors contribute
+their semantic nodes and edges; groups, partitions, swimlanes and notes are
+counted separately. Empty branches are direct paths, and killed/terminated
+paths do not invent outgoing edges. No layout tiles are constructed to count
+elements. Forms without an implemented target/reachability adapter fail with
+an unknown count for the entire diagram, including mixed source blocks.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.2`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

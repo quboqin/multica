@@ -9,7 +9,7 @@
     },
     "net/sourceforge/plantuml/abel/Link.java": {
       "upstreamSha256": "dbdfd566fb3eb860924cfb1336a4c9618c2d8d7c13b44babdc7f7f439b2a0f36",
-      "patchedSha256": "a8534b4c545ea4801d27a1516c2674104882ba1d85959538726ae4081f58be9c",
+      "patchedSha256": "ec82ca1627669f1b475f0d7e8110b4eb4b2a450cddcf3b6e08e65a7ef85e7322",
       "normalizedUpstreamSha256": "26a1bd3ea1f788c3db2123e76eb2438902d1619fcb4cb726c60d122835b278e6"
     },
     "net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java": {
@@ -21,6 +21,76 @@
       "upstreamSha256": "6e1923d978e6e4f681435811b06c384ff58c88a4926e8607581b283ff4ee223a",
       "patchedSha256": "e1ebcc0f9df6da963bfec9c1cc51d5dce444738a9f4f0f557cb305384db0e67a",
       "normalizedUpstreamSha256": "b2f60dd54e23414b8a1034f27d93580f35aad41f285853e4bc6b69e97de99d91"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/ActivityDiagram3.java": {
+      "upstreamSha256": "4ed2237e3693fc3b67f58c9dedacdc41ba1927d2945ce2c56f6bff137cb369f6",
+      "normalizedUpstreamSha256": "0c133e77d7bfa841dbaef9987dd12f1f0f8ec09422a5d63ab1d98bec86c5c0db",
+      "patchedSha256": "72f4753496a6ba60da9edb037dd194055547b9f86636edfdc0d8f3cc14f711a0"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/ftile/Swimlanes.java": {
+      "upstreamSha256": "14f100c3fb4791b234272099961b38170cbd8f551741ff26d7b954c11d62f76e",
+      "normalizedUpstreamSha256": "94a5d057df09b5a60c8a2133219ccd4cbb85b3f94a3453e8ee94d407c3da23f5",
+      "patchedSha256": "ff1c9848ec6226af4f50ad1901f2aeee201b6342f8f4e95c4088512291991c0b"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionList.java": {
+      "upstreamSha256": "d2fd2ca068944ae2c25ba42be8b970d605e5de55ef4a52ac3261220de924dd89",
+      "normalizedUpstreamSha256": "fe69b42c04dfd87dd7c0e93422c0d963317a60acbb2898f24af0a73446d145d9",
+      "patchedSha256": "a89a8b7dd78077d3125ccf68535ad30ab9f89bf4a2db994b2b73945613d125ee"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/Branch.java": {
+      "upstreamSha256": "3aa35efc2413cf7dabd4663d2ef65abf276a18836069bcab5498d42afa889d73",
+      "normalizedUpstreamSha256": "662c92201986a701131d8c461c62ca4ae3ae2bd602d109340d1cbb695608ec37",
+      "patchedSha256": "d2f20f44f8e8b380aa0f78bda7d3f3c83ac5eb5e94475e4f7ccfdf117e1e59f1"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionIf.java": {
+      "upstreamSha256": "963a38ed41abe6a100d2fa6924b3332c17325965dacb0a3fbdfc03bb5a83a0b9",
+      "normalizedUpstreamSha256": "b4cdd637bf340d1d0dc75d705d9c7e163a4c2c3c041a462295285803b20fa34d",
+      "patchedSha256": "61cd954258e05d7fffe1700fd8f8a18e3ba4a43fdedb95e4cff629eb015dbd43"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionGroup.java": {
+      "upstreamSha256": "ec6e3242c0c29b37c21cba24eb5ee229cad3b078a76d1f04afb94e63faad8cfc",
+      "normalizedUpstreamSha256": "afd4aad706dfacc6e199f1894a22327f58ddb70fe8de5def8ff4b3e3cc850b67",
+      "patchedSha256": "e3b29385d641349ea95a31144b06ef9e654b8017c5e473c81a95fa5e769ec3e1"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionFork.java": {
+      "upstreamSha256": "2ac495c878a7c0a1b03f1bc0c75dc1e4cef257f0ddc8eca7b95fcde53556f75a",
+      "normalizedUpstreamSha256": "6a2859d7d5921fa2bd05dcf3bda424a69da02eda48c27a4d9857952da82873fb",
+      "patchedSha256": "5ab134010e20c7bd4019ee93b9b1dc2a3f19fb2927569ce30d6c18eb4085bc76"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionSplit.java": {
+      "upstreamSha256": "50897da2aa85cebfeae78a5d0f84ef5b580efac8416096b865f3476a1ec52f50",
+      "normalizedUpstreamSha256": "e2cb8dd28ca3d3df946fbd97f42e26231313415cbb87edd4dd901473fe5d03b2",
+      "patchedSha256": "915baed1df323db202a80978a74bbc80c7ae7fdec9871c5b0ca8d108f2a51ffe"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionSwitch.java": {
+      "upstreamSha256": "d8cb333e8023afda6ec4ed08a50c839291fb4d258cd1dd4bc5f500042a2a6402",
+      "normalizedUpstreamSha256": "68ed775edebddcb2aff9c82dd14696afad08aa898b0610217b5b0edfd1e5399c",
+      "patchedSha256": "f613a238bf8ba423abc71b351de9cf659dbdeb6f9f8060c44639206735b8d142"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionWhile.java": {
+      "upstreamSha256": "5ac596908a52235f7a5078e0ab0418906c33431e4c578f7e429573afae587e6d",
+      "normalizedUpstreamSha256": "d136e176ba4896eb4ec0c1e3cc2f688f203e943f4a00140f5371cac2fc6e8a1a",
+      "patchedSha256": "f01ee8191e46e50ffa1b92e7181c42fcee9b81548dbb952214a38b1ac3347c78"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionRepeat.java": {
+      "upstreamSha256": "1f05e4cec1d46289a0a5e7acea34cef6a0e38fe642eeeca3feb00b51bfc49434",
+      "normalizedUpstreamSha256": "fca994fac9cf00ed5ed7e01fc708bb3060d6296eef81587023bbbaf1f18e60ac",
+      "patchedSha256": "f2515a310654e0a9ac4f338147f2f098332328da3ded6b02e1ed749e60d9e898"
+    },
+    "net/sourceforge/plantuml/activitydiagram3/InstructionSpot.java": {
+      "upstreamSha256": "8315cfe9cb989685af175765a0f903d31ff4248afcf5518eacabbdf2db0605c5",
+      "normalizedUpstreamSha256": "6eb9fae37e72fb7b0ba9fdae8371e8e8c54012d2a3d5cf7f36f3531b96c1de1b",
+      "patchedSha256": "4484333c5b74f5e00ff325f36e832075b3e42e6f9d1bed1c1f70ba7b2d0cfd00"
+    },
+    "net/sourceforge/plantuml/command/note/CommandFactoryTipOnEntity.java": {
+      "upstreamSha256": "e4145a792d1d0ea626f24ec5e52445fcb35f8adb2d959c5bb6d21e234fbef38a",
+      "normalizedUpstreamSha256": "61d2d4909bb170e115ea3f8752e01cabc110330000f5fc21e16d85d553325ab8",
+      "patchedSha256": "ef0a12815d07085a81a30be3c5767e7409dd76cf5b10799e0180fb01d0f7e90f"
+    },
+    "net/sourceforge/plantuml/statediagram/command/CommandLinkStateCommon.java": {
+      "upstreamSha256": "472be1714bcce84051204e7b1ebdc869d1c1d1fe289712d77c56846aca814bd7",
+      "normalizedUpstreamSha256": "00055160162dc652c42f0ed73017bbbee1d40c97e1b91aeb5c9288539f896ea9",
+      "patchedSha256": "9c3c8be9ce673ebf8f43404d647d8d87cf5a90c34125f82c49858eb239624148"
     }
   }
 }

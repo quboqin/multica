@@ -65,6 +65,15 @@ import net.sourceforge.plantuml.utils.LineLocation;
 public class Link extends WithLinkType implements Hideable, Removeable {
 
 	private boolean semanticDecoration;
+	private Object semanticIdentity = this;
+
+	public Object semanticIdentity() {
+		return semanticIdentity;
+	}
+
+	public void inheritSemanticIdentity(Link source) {
+		semanticIdentity = source.semanticIdentity();
+	}
 
 	public void markSemanticDecoration() {
 		semanticDecoration = true;
@@ -156,6 +165,8 @@ public class Link extends WithLinkType implements Hideable, Removeable {
 	public Link getInv() {
 		final Link result = new Link(location, cucaDiagram, styleBuilder, cl2, cl1, getType().getInversed(), linkArg.getInv());
 		result.inverted = !this.inverted;
+		result.semanticIdentity = this.semanticIdentity;
+		result.semanticDecoration = this.semanticDecoration;
 		result.port1 = this.port2;
 		result.port2 = this.port1;
 		result.url = this.url;

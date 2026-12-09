@@ -43,7 +43,7 @@ test("actual PlantUML models obey semantic counts and preserve unknown results",
       "-ec", `cd /work
 jar xf /plantuml.war WEB-INF/lib/plantuml-1.2026.10.jar
 printf '%s  %s\\n' '${manifest.jarSha256}' WEB-INF/lib/plantuml-1.2026.10.jar | sha256sum -c -
-javac -cp WEB-INF/lib/plantuml-1.2026.10.jar -d classes $(find /src/upstream -name '*.java') /src/PlantUMLElements.java /src/PlantUMLElementsTest.java
+javac -cp WEB-INF/lib/plantuml-1.2026.10.jar -d classes $(find /src/upstream -name '*.java') /src/activity/ActivityElements.java /src/PlantUMLElements.java /src/PlantUMLElementsTest.java
 printf 'A -> B\\n' > /work/include.puml
 java -Xmx256m -Djava.awt.headless=true -DPLANTUML_SECURITY_PROFILE=SANDBOX -cp classes:WEB-INF/lib/plantuml-1.2026.10.jar PlantUMLElementsTest
 printf '@startuml\\nA -> B\\n@enduml' | /usr/bin/timeout --signal=KILL 9s java -Xmx256m -Djava.awt.headless=true -DPLANTUML_SECURITY_PROFILE=SANDBOX -cp classes:WEB-INF/lib/plantuml-1.2026.10.jar PlantUMLElements
