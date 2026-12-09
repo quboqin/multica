@@ -9,7 +9,10 @@ import (
 )
 
 func documentRequestLogger(r *http.Request, workspaceID, documentID pgtype.UUID) *slog.Logger {
-	logger := slog.Default().With("workspace_id", uuidToString(workspaceID), "document_id", uuidToString(documentID))
+	logger := slog.Default().With("workspace_id", uuidToString(workspaceID))
+	if documentID.Valid {
+		logger = logger.With("document_id", uuidToString(documentID))
+	}
 	if id := chimw.GetReqID(r.Context()); id != "" {
 		logger = logger.With("request_id", id)
 	}

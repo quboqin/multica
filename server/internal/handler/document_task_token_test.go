@@ -19,6 +19,7 @@ func documentTokenRouter() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Auth(testHandler.Queries, nil, nil, nil))
 	r.Use(middleware.RequireWorkspaceMember(testHandler.Queries))
+	r.Post("/api/issues", testHandler.CreateIssue)
 	r.Get("/api/issues/{id}", testHandler.GetIssue)
 	r.Put("/api/issues/{id}", testHandler.UpdateIssue)
 	r.Post("/api/issues/{id}/comments", testHandler.CreateComment)

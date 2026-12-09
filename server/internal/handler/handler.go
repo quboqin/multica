@@ -583,6 +583,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
 
 	h.IssueService.DocumentStorage = store
+	h.IssueService.MermaidAnalysisURL = cfg.MermaidAnalysisURL
 	return h
 }
 

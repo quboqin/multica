@@ -43,9 +43,10 @@ type IssueService struct {
 	// cmd/server/router.go after construction; nil in tests / self-hosted
 	// without the metrics listener — obsmetrics.RecordEvent treats a nil
 	// Metrics as "PostHog only", so leaving it unset is safe.
-	Metrics         *obsmetrics.BusinessMetrics
-	TaskService     *TaskService
-	DocumentStorage storage.Storage
+	Metrics            *obsmetrics.BusinessMetrics
+	TaskService        *TaskService
+	DocumentStorage    storage.Storage
+	MermaidAnalysisURL string
 }
 
 func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.Client, ts *TaskService) *IssueService {
@@ -62,6 +63,7 @@ func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.
 // to IssueService.Create. The handler owns the parsing step that turns its
 // request payload into this struct; the service stays transport-agnostic.
 type IssueCreateParams struct {
+	DocumentActorID pgtype.UUID
 	DocumentOwnerID pgtype.UUID
 	Kind            string
 	WorkspaceID     pgtype.UUID
@@ -105,6 +107,10 @@ type IssueCreateParams struct {
 // IssueCreateOpts groups optional knobs for IssueService.Create. Most
 // callers leave it zero-valued.
 type IssueCreateOpts struct {
+	DocumentAnalysisLogger *slog.Logger
+	// DocumentParentPermission resolves transport-bound task grants using the supplied transaction queries.
+	DocumentParentPermission func(context.Context, *db.Queries, db.Issue) string
+
 	// BroadcastPayload, if non-nil, is invoked after the issue row is
 	// created and attachments are linked. Its return value is sent as
 	// the EventIssueCreated payload via the event bus. The HTTP handler
@@ -237,6 +243,9 @@ type IssueCreateResult struct {
 // savepoint has to be established before the statement that might fail, so every
 // successful create would pay for it too.
 func (s *IssueService) Create(ctx context.Context, p IssueCreateParams, opts IssueCreateOpts) (IssueCreateResult, error) {
+	if err := s.prepareDocumentCreation(ctx, &p, opts); err != nil {
+		return IssueCreateResult{}, err
+	}
 	res, err := s.createOnce(ctx, p, opts)
 	if err == nil {
 		return res, nil
@@ -318,6 +327,11 @@ func (s *IssueService) createInTransaction(ctx context.Context, tx pgx.Tx, p Iss
 		}
 		if err := qtx.LockDocumentTree(ctx, util.UUIDToString(p.WorkspaceID)); err != nil {
 			return IssueCreateResult{}, err
+		}
+		if p.DocumentActorID.Valid {
+			if err := authorizeDocumentCreator(ctx, qtx, p, opts); err != nil {
+				return IssueCreateResult{}, err
+			}
 		}
 		if err := qtx.SeedDocumentStatuses(ctx, p.WorkspaceID); err != nil {
 			return IssueCreateResult{}, err

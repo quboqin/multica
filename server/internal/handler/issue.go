@@ -3716,6 +3716,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	documentOwnerID, runtimeEditorID := h.createdResourceOwners(r, wsUUID, creatorID)
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		Kind:                   req.Kind,
+		DocumentActorID:        parseUUID(creatorID),
 		DocumentOwnerID:        documentOwnerID,
 		WorkspaceID:            wsUUID,
 		Title:                  req.Title,
@@ -3739,6 +3740,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		AllowDuplicate:         req.AllowDuplicate,
 		PRAutoCompleteDisabled: req.PRAutoCompleteDisabled,
 	}, service.IssueCreateOpts{
+		DocumentAnalysisLogger: documentRequestLogger(r, wsUUID, pgtype.UUID{}),
+		DocumentParentPermission: func(ctx context.Context, q *db.Queries, parent db.Issue) string {
+			return h.effectiveDocumentPermission(ctx, q, parent, creatorID, requestTaskID(r))
+		},
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
@@ -3761,6 +3766,15 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
+	var analysisError *service.DocumentCreateAnalysisError
+	if errors.As(err, &analysisError) {
+		writeDocumentAnalysisError(w, analysisError.Err)
+		return
+	}
+	if errors.Is(err, service.ErrDocumentCreatorAccess) {
+		writeError(w, http.StatusForbidden, "workspace membership required")
+		return
+	}
 	if errors.Is(err, service.ErrActiveDuplicate) {
 		dup := *res.DuplicateIssue
 		existing := issueToResponse(dup, h.getIssuePrefix(r.Context(), dup.WorkspaceID))

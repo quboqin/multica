@@ -35,8 +35,14 @@ func useMermaidAnalyzer(t *testing.T, callback http.HandlerFunc) {
 	t.Helper()
 	server := httptest.NewServer(callback)
 	previous := testHandler.cfg.MermaidAnalysisURL
+	previousService := testHandler.IssueService.MermaidAnalysisURL
 	testHandler.cfg.MermaidAnalysisURL = server.URL
-	t.Cleanup(func() { testHandler.cfg.MermaidAnalysisURL = previous; server.Close() })
+	testHandler.IssueService.MermaidAnalysisURL = server.URL
+	t.Cleanup(func() {
+		testHandler.cfg.MermaidAnalysisURL = previous
+		testHandler.IssueService.MermaidAnalysisURL = previousService
+		server.Close()
+	})
 }
 
 func TestDocumentMermaidAuthorityAndReplay(t *testing.T) {
