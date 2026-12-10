@@ -1,11 +1,45 @@
 // @vitest-environment node
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { appendExcalidrawImage, documentSceneAttachmentIds, createExcalidrawSource, duplicateExcalidrawSource, excalidrawAttachmentIds, readExcalidrawSource, updateExcalidrawSource } from "./excalidraw";
 import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "./source";
 
 const id = "00000000-0000-4000-8000-000000000001";
 const attachmentId = "00000000-0000-4000-8000-000000000002";
 const rectangle = { id: "rect", type: "rectangle" as const, x: 0, y: 0, width: 100, height: 100 };
+
+afterEach(() => { performance.clearMarks(); performance.clearMeasures(); });
+
+it.each([false, true])("settles an image using one source traversal (nested: %s)", (nested) => {
+  const raw = createExcalidrawSource(id).replace('"schemaVersion":1', '"future":900719925474099312345,"schemaVersion":1');
+  const sceneBody = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", raw));
+  const columnsId = "00000000-0000-4000-8000-000000000003";
+  const columnId = "00000000-0000-4000-8000-000000000004";
+  const body = (nested ? documentSourceHeader + "\n\n" + documentBlock(columnsId, documentFence("multica-columns", JSON.stringify({
+    id: columnsId, schemaVersion: 1, columns: [{ id: columnId, body: sceneBody }],
+  }))) : sceneBody) + documentBlock(attachmentId, "最新输入 😀\r\n\r\nKeep [reference][r]\r\n\r\n[r]: https://example.test");
+  const element = { ...rectangle, id: "uploaded", type: "image" as const, fileId: "upload" };
+  performance.mark("multica-document-diagnostics-enabled");
+  const next = appendExcalidrawImage(body, id, element, attachmentId)!;
+  expect(performance.getEntriesByName("multica-document:source-commonmark", "measure")).toHaveLength(nested ? 4 : 1);
+  performance.clearMarks();
+  const parsed = parseDocumentSource(next);
+  const block = nested ? parsed.blocks[0]!.columns![0]!.source.blocks[0]! : parsed.blocks[0]!;
+  expect(block.payload).toContain('"future":900719925474099312345');
+  expect(readExcalidrawSource(block.payload!)).toMatchObject({ elements: [element], files: { upload: { attachmentId } } });
+  expect(next.endsWith(documentBlock(attachmentId, "最新输入 😀\r\n\r\nKeep [reference][r]\r\n\r\n[r]: https://example.test"))).toBe(true);
+  expect(appendExcalidrawImage(next, id, element, attachmentId)).toBeNull();
+});
+
+it.each(["deleted", "read-only", "different-kind", "duplicate-id"])("does not attach to an unavailable or ambiguous image target: %s", (state) => {
+  let raw = createExcalidrawSource(id);
+  if (state === "read-only") raw = raw.replace('"schemaVersion":1', '"schemaVersion":2');
+  const body = documentSourceHeader + "\n\n" + (state === "deleted" ? "" : documentBlock(id,
+    documentFence(state === "different-kind" ? "multica-future" : "multica-diagram", raw))) +
+    (state === "duplicate-id" ? documentBlock(id, "later typing") : "");
+  const settle = () => appendExcalidrawImage(body, id, { ...rectangle, id: "image", type: "image", fileId: "upload" }, attachmentId);
+  if (state === "duplicate-id") expect(settle).toThrow(/duplicate/);
+  else expect(settle()).toBeNull();
+});
 
 it("settles an uploaded image against the latest source and never resurrects a deleted target", () => {
   const raw = updateExcalidrawSource(createExcalidrawSource(id), [rectangle], {}, {});

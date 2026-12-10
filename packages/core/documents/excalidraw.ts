@@ -145,11 +145,14 @@ export function documentSceneAttachmentIds(body: string): string[] {
 
 /** Settle against the latest draft, never a scene captured before an upload. */
 export function appendExcalidrawImage(body: string, sceneId: string, element: ExcalidrawSourceElement, attachmentId: string): string | null {
-  const source = parseDocumentSource(body);
-  const block = documentBlocks(source).find((block) => block.id === sceneId);
-  if (!block || block.readOnly || block.kind !== "multica-diagram" || !block.payload || !element.fileId) return null;
-  const scene = readExcalidrawSource(block.payload);
-  if (scene.id !== sceneId || scene.elements.some((item) => item.id === element.id)) return null;
-  const raw = updateExcalidrawSource(block.payload, [...scene.elements, element], scene.appState, { ...scene.files, [element.fileId]: { attachmentId } });
-  return mapDocumentBlocks(body, (item) => item.id === block.id ? item.raw.replace(block.payload!, raw) : item.raw);
+  let appended = false;
+  const updated = mapDocumentBlocks(body, (block) => {
+    if (block.id !== sceneId || block.readOnly || block.kind !== "multica-diagram" || !block.payload || !element.fileId) return block.raw;
+    const scene = readExcalidrawSource(block.payload);
+    if (scene.id !== sceneId || scene.elements.some((item) => item.id === element.id)) return block.raw;
+    const raw = updateExcalidrawSource(block.payload, [...scene.elements, element], scene.appState, { ...scene.files, [element.fileId]: { attachmentId } });
+    appended = true;
+    return block.raw.replace(block.payload, raw);
+  });
+  return appended ? updated : null;
 }
