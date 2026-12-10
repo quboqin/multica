@@ -9,6 +9,39 @@ test.describe("Document source sessions", () => {
   test.beforeEach(async ({ page }) => { api = await createTestApi(); slug = await loginAsDefault(page); });
   test.afterEach(async () => { await api.cleanup(); });
 
+  test("keeps a large loose list as one list through editing and reload", async ({ page }) => {
+    const doc = await api.createIssue("Large list round trip", { kind: "doc", description: "Initial" });
+    const base = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    const id = crypto.randomUUID();
+    const items = Array.from({ length: 75 }, (_, index) => `${index + 1}. Item ${index} ${"text ".repeat(25)}`);
+    const source = `<!-- multica-document:1 -->\n\n<!-- multica:block ${id} -->\n${items.join("\n\n")}\n\nAfter the list\n\n`;
+    expect(source.length).toBeGreaterThan(8000);
+    expect((await api.cortexRequest(`/api/documents/${doc.id}/content/commit`, "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+      body: source, document_format: 1,
+    })).status).toBe(200);
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const block = page.locator(`[data-document-body] .tiptap [data-document-block-id="${id}"]`).first();
+    await expect(block.locator("ol")).toHaveCount(1);
+    await expect(block.locator("ol > li")).toHaveCount(75);
+    const after = block.getByText("After the list", { exact: true });
+    await after.click();
+    await page.keyboard.press("End");
+    const saved = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(`/api/documents/${doc.id}/content/commit`));
+    await page.keyboard.insertText(" edited");
+    await page.keyboard.press("Tab");
+    expect((await saved).status()).toBe(200);
+    const current = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    expect(current.version).toBeGreaterThan(base.version + 1);
+    expect(current.body).toContain("After the list edited");
+    await page.reload();
+    await expect(block.locator("ol")).toHaveCount(1);
+    await expect(block.locator("ol > li")).toHaveCount(75);
+    await expect(block.getByText("After the list edited", { exact: true })).toBeVisible();
+    await block.locator("li").first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath("large-list-preserved.png") });
+  });
+
   test("edits a stable block without changing an opaque neighbor, then reopens it", async ({ page }) => {
     const doc = await api.createIssue("Document source round trip", { kind: "doc", description: "Initial" });
     expect(doc, "document creation response").toHaveProperty("id");

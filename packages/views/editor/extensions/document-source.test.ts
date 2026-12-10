@@ -63,6 +63,21 @@ it("bounds large structured Markdown parsing without losing source bytes or para
   expect(editor.getMarkdown()).toBe(source);
 });
 
+it("preserves a loose list across large-document chunk boundaries and subsequent edits", () => {
+  const items = Array.from({ length: 75 }, (_, index) => `${index + 1}. Item ${index} ${"text ".repeat(25)}`);
+  const content = items.join("\n\n") + "\n\nAfter the list";
+  const source = prefix + documentBlock(a, content);
+  const editor = editorFor(source);
+  expect(editor.view.dom.querySelectorAll("ol")).toHaveLength(1);
+  expect(editor.view.dom.querySelectorAll("ol > li")).toHaveLength(75);
+  const ordinary = editor.markdown!.parse(parseDocumentSource(source).blocks[0]!.content);
+  const parsed = parseDocumentEditorSource(source, body => editor.markdown!.parse(body));
+  expect(parsed.content![1]!.content).toEqual(ordinary.content);
+  editor.commands.insertContentAt(editor.state.doc.content.size - 2, " edited");
+  const saved = parseDocumentSource(editor.getMarkdown()).blocks[0]!.content;
+  expect(editor.markdown!.parse(saved).content?.filter(node => node.type === "orderedList")).toHaveLength(1);
+});
+
 it("folds and searches real editor nodes without changing source, deleting DOM or emitting edits", () => {
   const source = ensureDocumentHeadingIds(prefix + documentBlock(a, "# Same\n\nFirst body\n\n## Nested") + documentBlock(b, "Needle\n\n# Same\n\nLast body"));
   const scope = "reading-editor";
