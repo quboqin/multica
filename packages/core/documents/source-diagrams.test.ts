@@ -1,4 +1,5 @@
 // @vitest-environment node
+import mathDiagrams from "./testdata/math-diagrams.json";
 import { expect, it, vi } from "vitest";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { documentBlock, documentFence, documentSourceDiagrams, documentSourceHeader, parseDocumentSource } from "./source";
@@ -42,4 +43,14 @@ it("checks mixed Markdown and nested typed columns without executing opaque futu
     { blockId: id(1), language: "mermaid", source: "flowchart LR\nA-->B" },
     { blockId: id(3), language: "plantuml", source: "@startuml\nA->B\n@enduml" },
   ]);
+});
+
+it.each(mathDiagrams)("extracts rendered root formula fences: $name", fixture => {
+  const child = documentSourceHeader + "\n\n" + documentBlock(id(10), fixture.body);
+  const columns = documentSourceHeader + "\n\n" + documentBlock(id(11), documentFence("multica-columns", JSON.stringify({ id: id(11), schemaVersion: 1, columns: [{ id: id(12), body: child }] })));
+  for (const body of [fixture.body, child, columns]) {
+    const parsed = parseDocumentSource(body);
+    expect(documentSourceDiagrams(parsed).map(diagram => diagram.language)).toEqual(fixture.languages);
+    expect(parsed.preamble + parsed.blocks.map(block => block.raw).join("")).toBe(body);
+  }
 });

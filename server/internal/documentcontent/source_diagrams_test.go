@@ -1,7 +1,10 @@
 package documentcontent
 
 import (
+	"encoding/json"
+	"os"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -29,5 +32,40 @@ func TestSourceDiagramsFollowRenderedFences(t *testing.T) {
 	}
 	if source.Encode() != nested {
 		t.Fatal("nested source changed")
+	}
+}
+
+func TestRootMathDiagramContract(t *testing.T) {
+	data, err := os.ReadFile("../../../packages/core/documents/testdata/math-diagrams.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures []struct {
+		Name, Body string
+		Languages  []string
+	}
+	if err := json.Unmarshal(data, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range fixtures {
+		t.Run(fixture.Name, func(t *testing.T) {
+			child := childFixture(fixture.Body, "")
+			for _, body := range []string{fixture.Body, child, columnFixture(child)} {
+				source, err := Parse(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var languages []string
+				for _, diagram := range SourceDiagrams(source) {
+					languages = append(languages, diagram.Language)
+				}
+				if !slices.Equal(languages, fixture.Languages) {
+					t.Fatalf("got %v want %v", languages, fixture.Languages)
+				}
+				if source.Encode() != body {
+					t.Fatal("source changed")
+				}
+			}
+		})
 	}
 }

@@ -31,8 +31,19 @@ func SourceDiagrams(source Source) []SourceDiagram {
 	markdown := func(id, body string) {
 		raw := []byte(body)
 		root := goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser().Parse(text.NewReader(raw))
+		mathRanges := rootBlockMathRanges(raw, root)
+		mathIndex := 0
 		_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 			if fence, ok := node.(*ast.FencedCodeBlock); ok && entering {
+				if fence.Info != nil {
+					position := fence.Info.Segment.Start
+					for mathIndex < len(mathRanges) && mathRanges[mathIndex].end <= position {
+						mathIndex++
+					}
+					if mathIndex < len(mathRanges) && position >= mathRanges[mathIndex].start {
+						return ast.WalkSkipChildren, nil
+					}
+				}
 				language := string(fence.Language(raw))
 				if language == "mermaid" || language == "plantuml" {
 					diagrams = append(diagrams, SourceDiagram{BlockID: id, Language: language, Body: string(fence.Lines().Value(raw)), Index: len(diagrams) + 1})

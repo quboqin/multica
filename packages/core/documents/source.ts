@@ -110,7 +110,7 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
     // Root marker boundaries already delimit these nodes in the parsed document.
     const nodes = children.slice(marker.nodeIndex + 1, markers[index + 1]?.nodeIndex);
     block.markdownRanges = markdownSourceRanges(content, { nodes, offset: end - content.length });
-    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(nodes) : [] };
+    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(nodes, mathRanges) : [] };
     const fence = nodes[0];
     if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) {
       block.headings = markdownHeadings(content, { nodes, offset: end - content.length });
@@ -156,9 +156,13 @@ export function documentBlocks(source: DocumentSource): DocumentSourceBlock[] {
 
 const hasCodeFence = (body: string) => body.includes("```") || body.includes("~~~");
 
-function renderedDiagramFences(nodes: ReturnType<typeof fromMarkdown>["children"]) {
+function renderedDiagramFences(nodes: ReturnType<typeof fromMarkdown>["children"], mathRanges: ReturnType<typeof rootBlockMathRanges>) {
   const fences: { language: "mermaid" | "plantuml"; source: string }[] = [];
+  let mathIndex = 0;
   function visit(node: ReturnType<typeof fromMarkdown>["children"][number]) {
+    const position = node.position?.start.offset ?? -1;
+    while (mathRanges[mathIndex] && mathRanges[mathIndex]!.end <= position) mathIndex++;
+    if (mathRanges[mathIndex] && position >= mathRanges[mathIndex]!.start) return;
     if (node.type === "code" && (node.lang === "mermaid" || node.lang === "plantuml")) {
       fences.push({ language: node.lang, source: node.value });
     } else if ("children" in node) node.children.forEach(visit);
@@ -172,7 +176,11 @@ export function documentSourceDiagrams(source: DocumentSource) {
   const diagrams: { blockId: string; language: "mermaid" | "plantuml"; source: string }[] = [];
   function markdown(body: string, blockId: string, derived?: DocumentSourceBlock["sourceDiagrams"]) {
     if (!hasCodeFence(body)) return;
-    const fences = derived?.body === body ? derived.fences : renderedDiagramFences(fromMarkdown(body).children);
+    let fences = derived?.body === body ? derived.fences : undefined;
+    if (!fences) {
+      const nodes = fromMarkdown(body).children;
+      fences = renderedDiagramFences(nodes, rootBlockMathRanges(body, nodes));
+    }
     for (const fence of fences) diagrams.push({ blockId, ...fence });
   }
   function visit(current: DocumentSource) {

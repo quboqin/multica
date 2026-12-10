@@ -1,0 +1,212 @@
+[
+  {
+    "name": "root-mermaid-lf",
+    "body": "$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "root-plantuml-lf",
+    "body": "$$\nx\n\n~~~plantuml\n@startuml\nA->B\n@enduml\n~~~\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "empty-fence-lf",
+    "body": "$$\nx\n\n```mermaid\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "two-formulas-lf",
+    "body": "$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$\n\n$$\nx\n\n~~~plantuml\n@startuml\nA->B\n@enduml\n~~~\n\nz\n$$",
+    "math": 2,
+    "languages": []
+  },
+  {
+    "name": "literal-quote-lf",
+    "body": "$$\nx\n\n> ```mermaid\n> flowchart LR\n> A-->B\n> ```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "literal-list-lf",
+    "body": "$$\nx\n\n- item\n\n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "before-after-lf",
+    "body": "~~~plantuml\n@startuml\nA->B\n@enduml\n~~~\n\n$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$\n\n```mermaid\nflowchart LR\nA-->B\n```",
+    "math": 1,
+    "languages": [
+      "plantuml",
+      "mermaid"
+    ]
+  },
+  {
+    "name": "mid-paragraph-lf",
+    "body": "Before\n$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "same-line-open-lf",
+    "body": "$$ x\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "unclosed-lf",
+    "body": "$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "code-literal-lf",
+    "body": "````text\n$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$\n````\n\n~~~plantuml\n@startuml\nA->B\n@enduml\n~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "html-literal-lf",
+    "body": "<div>\n$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n$$\n</div>",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "quote-cannot-close-outside-lf",
+    "body": "> $$\n> x\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "list-cannot-close-outside-lf",
+    "body": "- $$\n  x\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "escaped-delimiters-lf",
+    "body": "\\$\\$\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n\\$\\$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "root-mermaid-crlf",
+    "body": "$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "root-plantuml-crlf",
+    "body": "$$\r\nx\r\n\r\n~~~plantuml\r\n@startuml\r\nA->B\r\n@enduml\r\n~~~\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "empty-fence-crlf",
+    "body": "$$\r\nx\r\n\r\n```mermaid\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "two-formulas-crlf",
+    "body": "$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$\r\n\r\n$$\r\nx\r\n\r\n~~~plantuml\r\n@startuml\r\nA->B\r\n@enduml\r\n~~~\r\n\r\nz\r\n$$",
+    "math": 2,
+    "languages": []
+  },
+  {
+    "name": "literal-quote-crlf",
+    "body": "$$\r\nx\r\n\r\n> ```mermaid\r\n> flowchart LR\r\n> A-->B\r\n> ```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "literal-list-crlf",
+    "body": "$$\r\nx\r\n\r\n- item\r\n\r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "before-after-crlf",
+    "body": "~~~plantuml\r\n@startuml\r\nA->B\r\n@enduml\r\n~~~\r\n\r\n$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```",
+    "math": 1,
+    "languages": [
+      "plantuml",
+      "mermaid"
+    ]
+  },
+  {
+    "name": "mid-paragraph-crlf",
+    "body": "Before\r\n$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "same-line-open-crlf",
+    "body": "$$ x\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "unclosed-crlf",
+    "body": "$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "code-literal-crlf",
+    "body": "````text\r\n$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$\r\n````\r\n\r\n~~~plantuml\r\n@startuml\r\nA->B\r\n@enduml\r\n~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "html-literal-crlf",
+    "body": "<div>\r\n$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\n$$\r\n</div>",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "quote-cannot-close-outside-crlf",
+    "body": "> $$\r\n> x\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "list-cannot-close-outside-crlf",
+    "body": "- $$\r\n  x\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "escaped-delimiters-crlf",
+    "body": "\\$\\$\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\n\\$\\$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  }
+]

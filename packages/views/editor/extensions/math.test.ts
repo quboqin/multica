@@ -1,3 +1,4 @@
+import mathDiagrams from "../../../core/documents/testdata/math-diagrams.json";
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
@@ -60,6 +61,13 @@ afterEach(() => {
 });
 
 describe("math editor extension", () => {
+  it.each(mathDiagrams)("renders the shared root formula contract: $name", fixture => {
+    editor = makeEditor();
+    const rendered = editor.markdown!.parse(fixture.body);
+    expect(findAll(rendered, "blockMath")).toHaveLength(fixture.math);
+    expect(findAll(rendered, "codeBlock").map(node => node.attrs?.language).filter(language => language === "mermaid" || language === "plantuml")).toEqual(fixture.languages);
+  });
+
   it.each(["\n", "\r\n"])("keeps marker-looking formula text through actual document editing (%j)", newline => {
     const id = "00000000-0000-4000-8000-000000000001";
     const tailId = "00000000-0000-4000-8000-000000000002";
