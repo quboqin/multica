@@ -32,7 +32,35 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     static String wire(String body) { return "@startwire\n" + body + "\n@endwire"; }
+    static String packet(String body) { return "@startpacketdiag\n" + body + "\n@endpacketdiag"; }
     public static void main(String[] args) throws Exception {
+        check("packet single field", packet("0: A"), 1, "nodes", "1", "edges", "0");
+        check("packet range is one field", packet("0-63: Wide"), 1);
+        check("packet repeated labels remain separate", packet("0-7: Same\n8-15: Same"), 2);
+        check("packet repeated intervals retain objects", packet("0-7: Same\n0-7: Same"), 2);
+        check("packet overlapping intervals retain objects", packet("0-7: A\n4-11: B"), 2);
+        check("packet position gaps are not filler fields", packet("0-3: A\n20-23: B"), 2);
+        check("packet auto-positioned fields", packet("* A\n* B [len=8]\n* C"), 3);
+        check("packet explicit then auto position", packet("10-17: A\n* B [len=24]"), 2);
+        check("packet row split adds no semantic fields", packet("colwidth=8\n0-63: Wide\n64-70: Tail"), 2);
+        check("packet frame width is not a container", packet("colwidth=32\n0-63: Wide"), 1, "containers", "0");
+        check("packet scale and direction are properties", packet("scale_interval=2\nscale_direction=rtl\n0-15: A"), 1);
+        check("packet height rotation are properties", packet("same_height=true\nnode_height=40\n0-7: A [height=2,rotate=90]\n8-15: B"), 2);
+        check("packet label arrows are not edges", packet("0-7: A -> B"), 1, "edges", "0");
+        check("packet multiline label is one field", packet("0-7: A\\nB"), 1);
+        check("packet explicit wrapper is not author container", packet("packetdiag {\n0-7: A\n}"), 1, "containers", "0");
+        check("packet title and comment excluded", packet("title Header\n' comment\n0-7: A"), 1);
+        check("packet macro fields", packet("!$i = 0\n!while $i < 3\n* Same\n!$i = $i + 1\n!endwhile"), 3);
+        check("packet inactive macro excluded", packet("* A\n!if 0\n* Hidden\n!endif"), 1);
+        check("packet blocks have independent identities", packet("0-7: Same") + "\n" + packet("0-7: Same"), 2);
+        check("packet BOM CRLF unicode", "\uFEFF@startpacketdiag\r\n0-7: 中文\r\n8-15: 字段\r\n@endpacketdiag", 2);
+        check("packet auto capacity 1000", packet("* Same\n".repeat(1000)), 1000);
+        check("packet auto capacity 1001", packet("* Same\n".repeat(1001)), 1001);
+        check("packet repeated range capacity 1000", packet("0-31: Same\n".repeat(1000)), 1000);
+        check("packet repeated range capacity 1001", packet("0-31: Same\n".repeat(1001)), 1001);
+        status("packet invalid directive", bytes(packet("not-a-field")), "invalid");
+        status("packet mixed unknown not partial count", bytes(packet("0-7: A") + "\n" + uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
+
         check("wire component", wire("* A"), 1, "nodes", "1", "containers", "0");
         check("wire nested components", wire("* A\n    * B\n        * C"), 3, "nodes", "1", "containers", "2", "edges", "0");
         check("wire names scoped by parent", wire("* A\n    * Child\n* B\n    * Child\nA.Child -> B.Child"), 5, "nodes", "2", "containers", "2", "edges", "1");

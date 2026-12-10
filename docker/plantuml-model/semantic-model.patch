@@ -581,3 +581,10 @@
 +		for (WPrint text : prints) count.accept("notes", text);
 +		for (WBlock child : children) child.semanticElements(count, false);
 +	}
+--- a/net/sourceforge/plantuml/packetdiag/PacketDiagram.java
++++ b/net/sourceforge/plantuml/packetdiag/PacketDiagram.java
+@@ -538,0 +539,4 @@
++
++	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		for (PacketItem item : packetItems) count.accept("nodes", item);
++	}

@@ -151,7 +151,14 @@ vertical link object is one edge regardless of arrowheads, label or coordinates.
 Component labels, sizes and colors are properties. The visitor does not call
 layout or drawing methods; upstream parsing itself may measure text or positions.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.19`.
+Packet diagrams count the original authored PacketItem objects once each,
+including repeated labels or bit ranges. Automatic row fragments, indicators,
+frame wrappers and layout gaps add nothing; bit positions, lengths, rotation
+and height are field properties. No adjacency edges are invented. The visitor
+reads packetItems without invoking build or drawing; upstream checkFinalError
+already builds the layout, and that parsing cost remains in the request budget.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.20`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

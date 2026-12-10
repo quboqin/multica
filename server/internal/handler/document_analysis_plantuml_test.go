@@ -601,6 +601,50 @@ func TestDocumentPlantUMLPrivateNetwork(t *testing.T) {
 	}
 }
 
+func TestDocumentPlantUMLPrivatePacket(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	for _, kind := range []string{"automatic", "ranges"} {
+		t.Run(kind, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			for _, count := range []int{1000, 1001} {
+				rows := strings.Repeat("* Field\n", count)
+				if kind == "ranges" {
+					rows = strings.Repeat("0-31: Field\n", count)
+				}
+				body := "```plantuml\n@startpacketdiag\n" + rows + "@endpacketdiag\n```"
+				base := readContent(t, doc.ID)
+				want := http.StatusOK
+				if count > 1000 {
+					want = http.StatusRequestEntityTooLarge
+				}
+				started := time.Now()
+				commitContent(t, doc.ID, contentInput(base, body), want)
+				t.Logf("actual packetdiag %s %d complete commit: %s", kind, count, time.Since(started))
+				got := readContent(t, doc.ID)
+				if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+					t.Fatal("accepted packetdiag source was not persisted exactly")
+				}
+				if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+					t.Fatal("rejected packetdiag source changed saved content")
+				}
+			}
+			base := readContent(t, doc.ID)
+			commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startpacketdiag\nnot-a-field\n@endpacketdiag\n```"), http.StatusUnprocessableEntity)
+			got := readContent(t, doc.ID)
+			if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+				t.Fatal("invalid packetdiag source changed saved content")
+			}
+		})
+	}
+}
+
 func TestDocumentPlantUMLPrivateWire(t *testing.T) {
 	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
 	if endpoint == "" {
