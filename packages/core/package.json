@@ -219,6 +219,7 @@
     "./documents/performance": "./documents/performance.ts",
     "./documents/source": "./documents/source.ts",
     "./documents/markdown-ranges": "./documents/markdown-ranges.ts",
+    "./documents/block-math": "./documents/block-math.ts",
     "./documents/columns": "./documents/columns.ts",
     "./documents/headings": "./documents/headings.ts",
     "./documents/reading": "./documents/reading.ts",

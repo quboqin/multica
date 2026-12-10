@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { markdownSourceRanges, type MarkdownSourceRange } from "@multica/core/documents/markdown-ranges";
-import { blockMathPattern } from "./block-math-source";
+import { blockMathPattern } from "@multica/core/documents/block-math";
 
 /**
  * Above this source size, ContentEditor parses markdown in chunks instead of in

@@ -4,7 +4,7 @@ import katex from "katex";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
-import { blockMathPattern } from "../utils/block-math-source";
+import { blockMathPattern } from "@multica/core/documents/block-math";
 
 function renderMath(expression: string, displayMode: boolean): string {
   return katex.renderToString(expression, {

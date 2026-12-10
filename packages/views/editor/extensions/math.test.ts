@@ -4,6 +4,8 @@ import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { BlockMathExtension, InlineMathExtension } from "./math";
 import { parseMarkdownChunked } from "../utils/parse-markdown-chunked";
+import { documentHeadings, ensureDocumentHeadingIds } from "@multica/core/documents/headings";
+import { parseDocumentSource } from "@multica/core/documents/source";
 
 const FINANCE_TEXT =
   "Revenue increased from $100~$120 in Q1 to $140~$160 in Q2.";
@@ -57,6 +59,22 @@ afterEach(() => {
 });
 
 describe("math editor extension", () => {
+  it.each(["\n", "\r\n"])("keeps outline identities outside complete formulas (%j)", (newline) => {
+    editor = makeEditor();
+    const formula = "$$ x + y\n\n# formula text\n\nz $$".replaceAll("\n", newline);
+    const body = ["# Before", formula, "## After", "$$", "## Unclosed is text"].join(newline + newline);
+    const whole = editor.markdown!.parse(body);
+    expect(findAll(whole, "blockMath")).toHaveLength(1);
+    const headings = findAll(whole, "heading").map(h => h.content?.map(n => (n as { text?: string }).text ?? "").join(""));
+    expect(headings).toEqual(["Before", "After", "Unclosed is text"]);
+    expect(documentHeadings(body).map(h => h.text)).toEqual(headings);
+    const upgraded = ensureDocumentHeadingIds(body);
+    expect(upgraded).toContain(formula);
+    const parsed = editor.markdown!.parse(parseDocumentSource(upgraded).blocks[0]!.content);
+    expect(findAll(parsed, "blockMath")).toEqual(findAll(whole, "blockMath"));
+    expect(documentHeadings(upgraded).every(h => h.id)).toBe(true);
+  });
+
   it("keeps typed single-dollar amounts as literal text", () => {
     editor = makeEditor();
 

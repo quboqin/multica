@@ -3,6 +3,44 @@ import { createTestApi, loginAsDefault } from "./helpers";
 import { TestApiClient } from "./fixtures";
 
 test.use({ viewport: { width: 1600, height: 1100 }, actionTimeout: 20000 });
+test("assigns section links without modifying formula text or hiding an unfinished delimiter", async ({ page }) => {
+  test.setTimeout(120000);
+  const api = await createTestApi();
+  try {
+    const slug = await loginAsDefault(page);
+    const formula = "$$ x + y\n\n# formula text\n\nz $$";
+    const body = ["# Before", formula, "## After", "$$", "## Unclosed is text"].join("\n\n");
+    const doc = await api.createIssue("Formula and section identities", { kind: "doc", description: body });
+    const base = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const outline = page.getByRole("navigation", { name: "Outline", exact: true });
+    await expect(outline.getByRole("button", { name: "Unclosed is text", exact: true })).toHaveCount(1);
+    await expect(outline.getByRole("button", { name: "formula text", exact: true })).toHaveCount(0);
+    const math = page.locator('[data-document-body] [data-type="block-math"]');
+    await expect(math).toHaveCount(1);
+    const expression = await math.getAttribute("data-expression");
+    expect(expression).toContain("# formula text");
+    const saved = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(`/api/documents/${doc.id}/content/commit`));
+    await page.getByRole("button", { name: "Enable stable section links", exact: true }).click();
+    expect((await saved).status()).toBe(200);
+    const current = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    expect(current.version).toBeGreaterThan(base.version);
+    expect(current.body).toContain(formula);
+    expect(current.body.match(/<!-- multica:heading /g)).toHaveLength(3);
+    const headings = page.locator('[data-document-body] [data-document-heading-id]');
+    await expect(headings).toHaveCount(3);
+    const ids = await headings.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-document-heading-id")));
+    expect(new Set(ids).size).toBe(3);
+    await page.reload();
+    await expect(math).toHaveAttribute("data-expression", expression!);
+    await expect(headings).toHaveCount(3);
+    expect(await headings.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-document-heading-id")))).toEqual(ids);
+    await expect(outline.getByRole("button", { name: "Unclosed is text", exact: true })).toHaveCount(1);
+    await expect(outline.getByRole("button", { name: "formula text", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath("formula-outline-identities.png") });
+  } finally { await api.cleanup(); }
+});
+
 test("retains section identity after rename and locates duplicate titles in editor and reader", async ({ page, browser }) => {
   test.setTimeout(180000);
   const api = await createTestApi();
