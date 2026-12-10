@@ -42,6 +42,37 @@ test.describe("Document source sessions", () => {
     await page.screenshot({ path: test.info().outputPath("large-list-preserved.png") });
   });
 
+  test("keeps distant reference links through editing and reload", async ({ page }) => {
+    const doc = await api.createIssue("Reference links round trip", { kind: "doc", description: "Initial" });
+    const base = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    const id = crypto.randomUUID();
+    const padding = Array.from({ length: 100 }, (_, index) => `Paragraph ${index} ${"text ".repeat(25)}`).join("\n\n");
+    const source = `<!-- multica-document:1 -->\n\n<!-- multica:block ${id} -->\nRead [the **manual**][MANUAL], [manual][] and [Manual].\n\n${padding}\n\n[Manual]: https://example.com/guide "Guide"\n\nAfter the references\n\n`;
+    expect(source.length).toBeGreaterThan(8000);
+    expect((await api.cortexRequest(`/api/documents/${doc.id}/content/commit`, "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+      body: source, document_format: 1,
+    })).status).toBe(200);
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const block = page.locator(`[data-document-body] .tiptap [data-document-block-id="${id}"]`).first();
+    const links = block.locator('a[href="https://example.com/guide"]');
+    await expect(links).toHaveCount(3);
+    await block.getByText("After the references", { exact: true }).click();
+    await page.keyboard.press("End");
+    const saved = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(`/api/documents/${doc.id}/content/commit`));
+    await page.keyboard.insertText(" edited");
+    await page.keyboard.press("Tab");
+    expect((await saved).status()).toBe(200);
+    const current = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    expect(current.version).toBeGreaterThan(base.version + 1);
+    expect(current.body).toContain("After the references edited");
+    await page.reload();
+    await expect(links).toHaveCount(3);
+    await expect(block.getByText("After the references edited", { exact: true })).toBeVisible();
+    await links.first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath("reference-links-preserved.png") });
+  });
+
   test("edits a stable block without changing an opaque neighbor, then reopens it", async ({ page }) => {
     const doc = await api.createIssue("Document source round trip", { kind: "doc", description: "Initial" });
     expect(doc, "document creation response").toHaveProperty("id");

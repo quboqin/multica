@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { visit } from "unist-util-visit";
 
 /**
  * Above this source size, ContentEditor parses markdown in chunks instead of in
@@ -34,26 +35,43 @@ export function parseMarkdownChunked(
   chunkSize = MARKDOWN_CHUNK_SIZE,
 ): JSONContent {
   const lines = markdown.split("\n");
+  const contentEnd = markdown.trimEnd().length;
   const chunks: string[] = [];
   let current: string[] = [];
   let currentLen = 0;
   // This is only a plain-prose fast path, not a Markdown boundary parser.
   // Any possible container/code syntax delegates boundaries to CommonMark.
-  const blockRanges = /[>*+<`~\t-]|[0-9][.)]| {4}/.test(markdown)
+  const references = new Map<string, { start: number; end: number }>();
+  const blockRanges = /[>*+<`~\t-]|\[|[0-9][.)]| {4}/.test(markdown)
     ? fromMarkdown(markdown).children.flatMap((node) => {
         const start = node.position?.start.offset;
         const end = node.position?.end.offset;
-        return start === undefined || end === undefined ? [] : [{ start, end }];
+        if (start === undefined || end === undefined) return [];
+        visit(node, (child) => {
+          if (child.type !== "definition" && child.type !== "linkReference" && child.type !== "imageReference") return;
+          const previous = references.get(child.identifier);
+          references.set(child.identifier, { start: previous?.start ?? start, end });
+        });
+        return [{ start, end }];
       })
     : [];
+  // Definitions (including duplicates and nested definitions) have document
+  // scope. Keep each definition and all its uses in the same parse, without
+  // copying definitions into chunks or changing the source before parsing.
+  const ranges: { start: number; end: number }[] = [];
+  for (const range of [...blockRanges, ...references.values()].sort((a, b) => a.start - b.start)) {
+    const previous = ranges.at(-1);
+    if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
+    else ranges.push({ ...range });
+  }
   let rangeIndex = 0;
   let offset = 0;
 
   for (const line of lines) {
-    while (blockRanges[rangeIndex] && offset >= blockRanges[rangeIndex]!.end) {
+    while (ranges[rangeIndex] && offset >= ranges[rangeIndex]!.end) {
       rangeIndex += 1;
     }
-    const range = blockRanges[rangeIndex];
+    const range = ranges[rangeIndex];
     const inBlock = range !== undefined && offset >= range.start;
     offset += line.length + 1;
     current.push(line);
@@ -61,7 +79,7 @@ export function parseMarkdownChunked(
 
     // Cut only at a root boundary (blank line) outside a block, once the
     // accumulated chunk is large enough.
-    if (currentLen >= chunkSize && !inBlock && line.trim() === "") {
+    if (currentLen >= chunkSize && !inBlock && line.trim() === "" && offset < contentEnd) {
       chunks.push(current.join("\n"));
       current = [];
       currentLen = 0;

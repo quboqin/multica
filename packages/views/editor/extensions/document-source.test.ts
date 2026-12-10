@@ -3,6 +3,7 @@ import * as documentSource from "@multica/core/documents/source";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
+import Image from "@tiptap/extension-image";
 import { documentBlock, documentBlocks, documentFence, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
 import { createDocumentSourceExtensions, parseDocumentEditorSource } from "./document-source";
 import { insertDocumentSheet, documentSheetName } from "./document-sheet";
@@ -76,6 +77,41 @@ it("preserves a loose list across large-document chunk boundaries and subsequent
   editor.commands.insertContentAt(editor.state.doc.content.size - 2, " edited");
   const saved = parseDocumentSource(editor.getMarkdown()).blocks[0]!.content;
   expect(editor.markdown!.parse(saved).content?.filter(node => node.type === "orderedList")).toHaveLength(1);
+});
+
+it.each(["before", "after", "nested", "duplicate"])("preserves document-wide reference links with definitions %s the chunks", (placement) => {
+  const paragraphs = Array.from({ length: 100 }, (_, index) => `Paragraph ${index} ${"text ".repeat(25)}`).join("\n\n");
+  const definition = '[Manual]: https://example.com/guide "Guide"';
+  const links = "Read [the **manual**][MANUAL], [manual][] and [Manual].";
+  const content = placement === "duplicate" ? `${definition}\n\n${paragraphs}\n\n[manual]: https://example.com/wrong\n\n${links}`
+    : placement === "before" ? `${definition}\n\n${paragraphs}\n\n${links}`
+    : placement === "nested" ? `${links}\n\n${paragraphs}\n\n> ${definition}`
+    : `${links}\n\n${paragraphs}\n\n${definition}`;
+  const source = prefix + documentBlock(a, content + "\n\nAfter the references");
+  const editor = editorFor(source);
+  expect(editor.view.dom.querySelectorAll('a[href="https://example.com/guide"]')).toHaveLength(3);
+  const body = parseDocumentSource(source).blocks[0]!.content;
+  expect(parseDocumentEditorSource(source, text => editor.markdown!.parse(text)).content![1]!.content)
+    .toEqual(editor.markdown!.parse(body).content);
+  expect(editor.getMarkdown()).toBe(source);
+  editor.commands.insertContentAt(editor.state.doc.content.size - 2, " edited");
+  const saved = editor.getMarkdown();
+  const reloaded = editorFor(saved);
+  expect(reloaded.view.dom.querySelectorAll('a[href="https://example.com/guide"]')).toHaveLength(3);
+});
+
+it("preserves image references, normalized identifiers and unresolved literal text", () => {
+  const padding = Array.from({ length: 100 }, () => "Padding " + "text ".repeat(25)).join("\n\n");
+  const source = prefix + documentBlock(a, `![Diagram][Team   Plan]\n\n[Missing]\n\n${padding}\n\n[team plan]: https://example.com/diagram.png "Diagram title"`);
+  const editor = new Editor({ extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Image, Markdown] });
+  editors.push(editor);
+  const body = parseDocumentSource(source).blocks[0]!.content;
+  const parsed = parseDocumentEditorSource(source, text => editor.markdown!.parse(text));
+  expect(parsed.content![1]!.content).toEqual(editor.markdown!.parse(body).content);
+  editor.commands.setContent(parsed, { emitUpdate: false });
+  expect(editor.view.dom.querySelector('img[src="https://example.com/diagram.png"]')?.getAttribute("title")).toBe("Diagram title");
+  expect(editor.view.dom.textContent).toContain("[Missing]");
+  expect(editor.getMarkdown()).toBe(source);
 });
 
 it("folds and searches real editor nodes without changing source, deleting DOM or emitting edits", () => {
