@@ -601,6 +601,63 @@ func TestDocumentPlantUMLPrivateNetwork(t *testing.T) {
 	}
 }
 
+func TestDocumentPlantUMLPrivateGit(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	for _, kind := range []string{"disconnected", "compressed"} {
+		t.Run(kind, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			for _, count := range []int{1000, 1001} {
+				var rows strings.Builder
+				commits := count
+				if kind == "compressed" {
+					commits = 500
+					if count == 1001 {
+						commits = 501
+					}
+				}
+				for i := 0; i < commits; i++ {
+					rows.WriteString("* c" + strconv.Itoa(i) + "\n")
+					if kind == "disconnected" {
+						rows.WriteString("\n")
+					}
+				}
+				if kind == "compressed" && count == 1000 {
+					rows.WriteString("\n* separate\n")
+				}
+				body := "```plantuml\n@startgit\n" + rows.String() + "@endgit\n```"
+				base := readContent(t, doc.ID)
+				want := http.StatusOK
+				if count > 1000 {
+					want = http.StatusRequestEntityTooLarge
+				}
+				started := time.Now()
+				commitContent(t, doc.ID, contentInput(base, body), want)
+				t.Logf("actual git %s %d complete commit: %s", kind, count, time.Since(started))
+				got := readContent(t, doc.ID)
+				if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+					t.Fatal("accepted git source was not persisted exactly")
+				}
+				if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+					t.Fatal("rejected git source changed saved content")
+				}
+			}
+			base := readContent(t, doc.ID)
+			commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startgit\n* a\n|\n@endgit\n```"), http.StatusUnprocessableEntity)
+			got := readContent(t, doc.ID)
+			if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+				t.Fatal("invalid git source changed saved content")
+			}
+		})
+	}
+}
+
 func TestDocumentPlantUMLPrivatePacket(t *testing.T) {
 	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
 	if endpoint == "" {

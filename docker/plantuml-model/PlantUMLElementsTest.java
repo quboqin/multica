@@ -33,7 +33,34 @@ public final class PlantUMLElementsTest {
     }
     static String wire(String body) { return "@startwire\n" + body + "\n@endwire"; }
     static String packet(String body) { return "@startpacketdiag\n" + body + "\n@endpacketdiag"; }
+    static String git(String body) { return "@startgit\n" + body + "\n@endgit"; }
+    static String gitChain(int count, boolean disconnected) {
+        var result = new StringBuilder();
+        for (int i = 0; i < count; i++) result.append("* c").append(i).append(disconnected ? "\n\n" : "\n");
+        return result.toString();
+    }
     public static void main(String[] args) throws Exception {
+        check("git single commit", git("* a"), 1, "nodes", "1", "edges", "0");
+        check("git parent relation", git("* a\n* b"), 3, "nodes", "2", "edges", "1");
+        check("git linear layout compression preserves commits", git(gitChain(8, false)), 15, "nodes", "8", "edges", "7");
+        check("git disconnected commits", git("* a\n\n* b"), 2, "edges", "0");
+        check("git parent through vertical route", git("* a\n|\n|\n* b"), 3);
+        check("git branch and merge", git("* a\n|\\  \n| * b\n|/  \n* c"), 6, "nodes", "3", "edges", "3");
+        check("git two paths retain duplicate parent relations", git("* a\n|\\  \n|/  \n* b"), 4, "edges", "2");
+        check("git names share model identity", git("* a\n\n* a"), 1);
+        check("git repeated name self relation", git("* a\n* a"), 2, "nodes", "1", "edges", "1");
+        check("git repeated parent relations", git("* a\n* b\n\n* a\n* b"), 4, "nodes", "2", "edges", "2");
+        check("git comments are attributes", git("* a (same)\n* b (same)"), 3, "notes", "0");
+        check("git disconnected same comment independent commits", git("* a (same)\n\n* b (same)"), 2);
+        check("git multi block identities", git("* a\n* b") + "\n" + git("* a\n* b"), 6);
+        check("git BOM CRLF unicode", "\uFEFF@startgit\r\n* 中文 (说明)\r\n* 父\r\n@endgit", 3);
+        check("git preprocessor inactive commit", git("* a\n!if 0\n* hidden\n!endif\n* b"), 3);
+        check("git disconnected 1000", git(gitChain(1000, true)), 1000);
+        check("git disconnected 1001", git(gitChain(1001, true)), 1001);
+        check("git compressed chain 1000", git(gitChain(500, false) + "\n* separate"), 1000);
+        check("git compressed chain 1001", git(gitChain(501, false)), 1001);
+        status("git dangling parent route invalid", bytes(git("* a\n|")), "invalid");
+        status("git mixed unknown rejects whole source", bytes(git("* a") + "\n" + uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
         check("packet single field", packet("0: A"), 1, "nodes", "1", "edges", "0");
         check("packet range is one field", packet("0-63: Wide"), 1);
         check("packet repeated labels remain separate", packet("0-7: Same\n8-15: Same"), 2);

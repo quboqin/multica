@@ -588,3 +588,37 @@
 +	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
 +		for (PacketItem item : packetItems) count.accept("nodes", item);
 +	}
+--- a/net/sourceforge/plantuml/gitlog/GitDiagram.java
++++ b/net/sourceforge/plantuml/gitlog/GitDiagram.java
+@@ -52,0 +53 @@
++	private final GNodeBuilder semanticModel;
+@@ -53,0 +55,4 @@
++
++	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		semanticModel.semanticElements(count);
++	}
+@@ -57 +62,2 @@
+-		this.gnodes = new GNodeBuilder(textArea.getAllCommits()).getAllNodes();
++		this.semanticModel = new GNodeBuilder(textArea.getAllCommits());
++		this.gnodes = semanticModel.getAllNodes();
+--- a/net/sourceforge/plantuml/gitlog/GNodeBuilder.java
++++ b/net/sourceforge/plantuml/gitlog/GNodeBuilder.java
+@@ -47,0 +48,9 @@
++	private final List<GNode> semanticNodes = new ArrayList<>();
++	private final List<Object> semanticEdges = new ArrayList<>();
++
++	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		for (GNode node : semanticNodes)
++			count.accept("nodes", node);
++		for (Object edge : semanticEdges)
++			count.accept("edges", edge);
++	}
+@@ -60 +69 @@
+-			for (Commit parent : commit.getAncestors())
++			for (Commit parent : commit.getAncestors()) {
+@@ -61,0 +71,2 @@
++				semanticEdges.add(new Object());
++			}
+@@ -63,0 +75,2 @@
++		// Keep author identities before linear chains are compressed for drawing.
++		this.semanticNodes.addAll(tmp.values());

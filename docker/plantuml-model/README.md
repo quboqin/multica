@@ -158,7 +158,14 @@ and height are field properties. No adjacency edges are invented. The visitor
 reads packetItems without invoking build or drawing; upstream checkFinalError
 already builds the layout, and that parsing cost remains in the request budget.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.20`.
+Git diagrams preserve the actual name-indexed commit nodes and each parent
+relation from GNodeBuilder before linear chains are merged for drawing. Repeated
+names share the upstream model identity; repeated parent relations remain
+separate. Comments are attributes, not independent note objects. The visitor
+does not invoke Smetana or count ASCII characters. Existing parser construction
+and compression costs remain within the same deadline.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.21`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records
