@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -23,8 +24,8 @@ public final class ActivityElements {
     private final List<Edge> edges = new ArrayList<>();
     private final IdentityHashMap<Port, List<Object>> routes = new IdentityHashMap<>();
     private LoopExit loopExit;
-    private int nestedDepth;
-    private final Map<String, Port> labels = new HashMap<>();
+    private Map<String, Port> labels = new HashMap<>();
+    private Set<String> changedLabels = new HashSet<>();
     private final BiConsumer<String, Object> count;
 
     private ActivityElements(BiConsumer<String, Object> count) { this.count = count; }
@@ -69,9 +70,19 @@ public final class ActivityElements {
     }
 
     private Flow nested(Instruction instruction) {
-        nestedDepth++;
+        Map<String, Port> parentLabels = labels;
+        Set<String> parentChanges = changedLabels;
+        labels = new HashMap<>();
+        changedLabels = new HashSet<>();
         try { return visit(instruction); }
-        finally { nestedDepth--; }
+        finally {
+            // Nested draw order can replace a globally registered name. Do not
+            // resolve a later jump to an older enclosing target or a sibling.
+            for (String name : changedLabels) parentLabels.remove(name);
+            parentChanges.addAll(changedLabels);
+            labels = parentLabels;
+            changedLabels = parentChanges;
+        }
     }
 
     private Flow loopBody(Instruction body, LoopExit exit) {
@@ -138,13 +149,12 @@ public final class ActivityElements {
             for (var note : withNote.getPositionedNotes()) count.accept("notes", note);
         if (instruction instanceof InstructionList list) return sequence(list.semanticChildren());
         if (instruction instanceof InstructionLabel label) {
-            if (nestedDepth != 0) throw new UnsupportedModel();
             Port target = new Port();
             labels.put(label.semanticName(), target);
+            changedLabels.add(label.semanticName());
             return new Flow(target, List.of(target));
         }
         if (instruction instanceof InstructionGoto jump) {
-            if (nestedDepth != 0) throw new UnsupportedModel();
             Port target = labels.get(jump.semanticName());
             if (target == null) throw new UnsupportedModel();
             return new Flow(target, List.of());
@@ -162,7 +172,8 @@ public final class ActivityElements {
         if (instruction instanceof InstructionGroup group) {
             count.accept("containers", group);
             if (group.semanticNote() != null) count.accept("notes", group.semanticNote());
-            return nested(group.semanticBody());
+            // Groups decorate a single sequence without changing its order.
+            return visit(group.semanticBody());
         }
         if (instruction instanceof InstructionIf conditional) {
             Object first = null;

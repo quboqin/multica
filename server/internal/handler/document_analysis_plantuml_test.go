@@ -429,3 +429,50 @@ func TestDocumentPlantUMLPrivateGantt(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentPlantUMLPrivateLocalRouting(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	doc := createTestDocument(t, "")
+	for _, count := range []int{1000, 1001} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			source := "@startuml\ngroup Group\nlabel target\n" + strings.Repeat(":work;\n", 499) + "note right: first\n"
+			if count == 1001 {
+				source += "note left: second\n"
+			}
+			body := "```plantuml\n" + source + "goto target\nend group\n@enduml\n```"
+			base := readContent(t, doc.ID)
+			want := http.StatusOK
+			if count > 1000 {
+				want = http.StatusRequestEntityTooLarge
+			}
+			started := time.Now()
+			commitContent(t, doc.ID, contentInput(base, body), want)
+			t.Logf("actual local routing %d complete commit: %s", count, time.Since(started))
+			got := readContent(t, doc.ID)
+			if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+				t.Fatal("accepted local routing source was not persisted exactly")
+			}
+			if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+				t.Fatal("rejected local routing source changed saved content")
+			}
+		})
+	}
+	for _, source := range []string{
+		"if (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif",
+		"label target\n:first;\nif (test) then\nlabel target\n:second;\nelse\n:other;\nendif\ngoto target",
+		"group Group\n:work;\ngoto later\nlabel later\n:next;\nend group",
+	} {
+		base := readContent(t, doc.ID)
+		commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startuml\n"+source+"\n@enduml\n```"), http.StatusUnprocessableEntity)
+		if got := readContent(t, doc.ID); got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+			t.Fatal("unknown local routing source changed saved content")
+		}
+	}
+}

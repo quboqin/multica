@@ -17,8 +17,12 @@ count, never zero; the remaining semantic adapters are implementation gaps.
 The adapters cover sequence events, Cuca UML models and structured activity
 control flow, including association-class provenance and loop-local break targets,
 plus MindMap/WBS trees, JSON/YAML/HCL data diagrams, Timing tracks and Gantt schedules.
-Linear backward goto targets use previously encountered labels; a repeated label
-replaces its previous target. Forward or nested goto/label targets, breaks combined with killed loops or special while
+Backward goto targets use previously encountered labels in the same sequence,
+including a branch or loop body. Groups decorate that sequence without introducing
+a label scope. Repeated names replace their preceding target; labels encountered
+inside a nested control-flow body invalidate older enclosing targets with the same
+name, rather than incorrectly resolving a later jump to that older target.
+Forward or cross-control-flow goto targets, breaks combined with killed loops or special while
 exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
 Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
@@ -103,7 +107,7 @@ no elements. Empty groups count as containers in a valid schedule; the pinned
 parser rejects a schedule with no dated tasks during its date validation. Group
 membership does not invent dependency arrows. No Gantt layout objects are built.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.9`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.10`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records
