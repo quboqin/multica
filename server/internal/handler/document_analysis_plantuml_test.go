@@ -601,6 +601,46 @@ func TestDocumentPlantUMLPrivateNetwork(t *testing.T) {
 	}
 }
 
+func TestDocumentPlantUMLPrivateSaltCompound(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	for _, kind := range []string{"menu", "popup", "tabs"} {
+		t.Run(kind, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			for _, count := range []int{1000, 1001} {
+				header, footer, items := "{ {* ", " } }", count-2
+				if kind == "tabs" {
+					header = "{ {/ "
+				} else if kind == "popup" {
+					header, footer, items = "{ {* File\nFile | ", "\n} }", count-3
+				}
+				body := "```plantuml\n@startsalt\n" + header + strings.Repeat("Same | ", items-1) + "Last" + footer + "\n@endsalt\n```"
+				base := readContent(t, doc.ID)
+				want := http.StatusOK
+				if count > 1000 {
+					want = http.StatusRequestEntityTooLarge
+				}
+				started := time.Now()
+				commitContent(t, doc.ID, contentInput(base, body), want)
+				t.Logf("actual salt %s %d complete commit: %s", kind, count, time.Since(started))
+				got := readContent(t, doc.ID)
+				if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+					t.Fatal("accepted compound source was not persisted exactly")
+				}
+				if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+					t.Fatal("rejected compound source changed saved content")
+				}
+			}
+		})
+	}
+}
+
 func TestDocumentPlantUMLPrivateSalt(t *testing.T) {
 	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
 	if endpoint == "" {

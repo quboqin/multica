@@ -201,6 +201,21 @@
       "upstreamSha256": "87e441811ffcbbaf636bac49ddf18c8701f21f13480ec38563856b1a91f49117",
       "normalizedUpstreamSha256": "6eff05dbad3dabbcbd4f7815fc0a43d8edec7881552525c1bca6f5dee6b270fa",
       "patchedSha256": "57d837a7d40bdc0451ea3374b54cf802ee75353e354d946e4786832ee7c301a7"
+    },
+    "net/sourceforge/plantuml/salt/element/ElementMenuBar.java": {
+      "upstreamSha256": "c5d8756cdb235e55c8b9bfe2662ab53f7c4eba977d14904b12fb1121d7a9e322",
+      "normalizedUpstreamSha256": "ff3c82e55ce2bf4dfac392c1ed21457a6d5b28045720995672a988da83426c38",
+      "patchedSha256": "d2eabea6087ee3e9ea4c2914637fc158a49f1a153cbf10a782ade2aa0effb00c"
+    },
+    "net/sourceforge/plantuml/salt/element/ElementMenuPopup.java": {
+      "upstreamSha256": "f632f32d42926a6986b4f672de81538ad8b2a03087fabc03d95a7d6a916e26b6",
+      "normalizedUpstreamSha256": "9cf4f9e8b3429b987c40bf373c46e6f127b8f13dc79723b7cf607701871bf3f9",
+      "patchedSha256": "30cb72649112b6f8f2dc7a8df4acaa4ddf814efb7523266d0f75365a87df91c5"
+    },
+    "net/sourceforge/plantuml/salt/element/ElementTabBar.java": {
+      "upstreamSha256": "723998f6a54690bfa2566355dadf16269ec5a36d2b9e47b8687d174470b873fa",
+      "normalizedUpstreamSha256": "02bf6178bac2477c9dcc87e77b56c2c55e2421fd1bc7ac7929e157467fce02de",
+      "patchedSha256": "6e479039eb11406568961f0c4a64201adf153bbb7c4e2bfa56603a3672e14982"
     }
   }
 }

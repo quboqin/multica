@@ -32,6 +32,29 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("salt menu author container and entries", salt("{ {* File | Edit } }"), 4, "containers", "2", "nodes", "2", "edges", "0");
+        check("salt empty menu remains explicit", salt("{ {* } }"), 2);
+        check("salt duplicate menu labels keep identity", salt("{ {* File | File } }"), 4);
+        check("salt popup wrapper is automatic", salt("{ {* File | Edit\nFile | Open | Close\n} }"), 6, "containers", "2", "nodes", "4");
+        check("salt popup separators excluded", salt("{ {* File\nFile | Open | - | Close\n} }"), 5);
+        check("salt repeated popup entries remain distinct", salt("{ {* File\nFile | Open | Open\nFile | Open\n} }"), 6);
+        check("salt duplicate parent label targets first identity", salt("{ {* File | File\nFile | Open\n} }"), 5);
+        check("salt two popups remain independent", salt("{ {* File | Edit\nFile | Same\nEdit | Same\n} }"), 6);
+        check("salt top menu hyphen is a label", salt("{ {* - | File } }"), 4);
+        status("salt absent popup parent invalid", bytes(salt("{ {* File\nMissing | Open\n} }")), "invalid");
+        check("salt tabs author container and entries", salt("{ {/ First | Second } }"), 4, "containers", "2", "nodes", "2");
+        check("salt empty tabs remain explicit", salt("{ {/ } }"), 2);
+        check("salt repeated tabs are distinct", salt("{ {/ Same | Same } }"), 4);
+        check("salt vertical tabs do not add elements", salt("{ {/ First\nSecond\n} }"), 4);
+        check("salt tab hidden dot is spacer", salt("{ {/ First | . } }"), 3);
+        check("salt nested menu and tabs", salt("{ {* File | Edit } | {/ A | B } }"), 7);
+        check("salt overwritten menu drops old entries", salt("{ N= | {* File | Edit }\nN= | {/ A } }"), 3);
+        check("salt menu exact thousand", salt("{ {* " + "Item | ".repeat(997) + "Last } }"), 1000);
+        check("salt menu thousand and one", salt("{ {* " + "Item | ".repeat(998) + "Last } }"), 1001);
+        check("salt popup exact thousand", salt("{ {* File\nFile | " + "Item | ".repeat(996) + "Last\n} }"), 1000);
+        check("salt popup thousand and one", salt("{ {* File\nFile | " + "Item | ".repeat(997) + "Last\n} }"), 1001);
+        check("salt tabs exact thousand", salt("{ {/ " + "Item | ".repeat(997) + "Last } }"), 1000);
+        check("salt tabs thousand and one", salt("{ {/ " + "Item | ".repeat(998) + "Last } }"), 1001);
         check("salt empty explicit group", salt("{}"), 1, "containers", "1");
         check("salt escaped delimiters remain one widget", salt("{ a\\|b\\{c\\} }"), 2);
         check("salt author grid and text", salt("{Hello}"), 2, "nodes", "1", "containers", "1");

@@ -31,7 +31,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.15";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.16";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -123,6 +123,16 @@ public final class PlantUMLElements {
         } else if (element instanceof ElementBorder border) {
             counts.add("containers", border);
             for (Element child : border.semanticChildren()) salt(child, counts);
+        } else if (element instanceof ElementMenuBar menu) {
+            counts.add("containers", menu);
+            for (ElementMenuEntry entry : menu.semanticEntries()) counts.add("nodes", entry);
+            // Popups are created for an existing entry; only their authored items add elements.
+            for (ElementMenuPopup popup : menu.semanticPopups())
+                for (ElementMenuEntry entry : popup.semanticEntries())
+                    if (!"-".equals(entry.getText())) counts.add("nodes", entry);
+        } else if (element instanceof ElementTabBar tabs) {
+            counts.add("containers", tabs);
+            for (Element tab : tabs.semanticTabs()) salt(tab, counts);
         } else if (element instanceof WrappedElement placement) {
             // The dictionary currently stores images. Each wrapper is a separate placement.
             if (!(placement.semanticTarget() instanceof ElementImage)) throw new Unsupported();
@@ -134,7 +144,7 @@ public final class PlantUMLElements {
             || element instanceof ElementImage) {
             counts.add("nodes", element);
         } else if (!(element instanceof ElementEmpty || element instanceof ElementLine)) {
-            // Compound menu, tab and tree models need their own child/relationship adapters.
+            // Unknown compound models must not produce a partial count.
             throw new Unsupported();
         }
     }

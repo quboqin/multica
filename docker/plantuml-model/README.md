@@ -125,13 +125,16 @@ fields, radio/checkboxes, dropdowns and bitmap placements count as nodes;
 labels/options are widget properties, not extra nodes. Merge placeholders,
 hidden dot spacers, empty border slots, grid rules and scrollbar decorations
 do not add elements. Overwritten border slots use the final retained object.
-Dictionary image references each have their own placement identity. Compound
-menus, tabs and trees remain unknown pending their semantic child/relationship
-adapters; this is an implementation gap, not a product syntax whitelist.
+Dictionary image references each have their own placement identity. Menu and tab
+bars are explicit containers; each authored entry retains its object identity.
+Popup wrappers are automatic, popup separators are decoration, and repeated
+popup items remain distinct. Horizontal and vertical tabs use the same count.
+Tree child/relationship adaptation remains an implementation gap, not a product
+syntax whitelist.
 Malformed factory input is invalid, not a zero count. Model construction and
 all analysis still run inside the existing bounded private process.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.15`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.16`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

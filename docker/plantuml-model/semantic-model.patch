@@ -498,3 +498,28 @@
 +		return wrapped;
 +	}
 +
+--- a/net/sourceforge/plantuml/salt/element/ElementMenuBar.java
++++ b/net/sourceforge/plantuml/salt/element/ElementMenuBar.java
+@@ -130,0 +131,8 @@
++
++	public Collection<ElementMenuEntry> semanticEntries() {
++		return java.util.Collections.unmodifiableCollection(entries);
++	}
++
++	public Collection<ElementMenuPopup> semanticPopups() {
++		return java.util.Collections.unmodifiableCollection(popups.values());
++	}
+--- a/net/sourceforge/plantuml/salt/element/ElementMenuPopup.java
++++ b/net/sourceforge/plantuml/salt/element/ElementMenuPopup.java
+@@ -95,0 +96,4 @@
++
++	public Collection<ElementMenuEntry> semanticEntries() {
++		return java.util.Collections.unmodifiableCollection(entries);
++	}
+--- a/net/sourceforge/plantuml/salt/element/ElementTabBar.java
++++ b/net/sourceforge/plantuml/salt/element/ElementTabBar.java
+@@ -151,0 +152,4 @@
++
++	public Collection<Element> semanticTabs() {
++		return java.util.Collections.unmodifiableCollection(tabs);
++	}

@@ -64,6 +64,7 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"@startnwdiag\nnwdiag {\n A -- B;\n B -- C;\n B -- C;\n}\n@endnwdiag", "nwdiag", "counted", 5},
 		{"\uFEFF@startsalt\r\n{ 中文 | [OK] }\r\n@endsalt", "salt", "counted", 3},
 		{"@startsalt\n{ [One] | * }\n@endsalt", "salt", "counted", 2},
+		{"@startsalt\n{ {* File\nFile | Open | - | Close\n} | {/ A | A } }\n@endsalt", "salt", "counted", 8},
 		{"@startsalt\n{T\nRoot\n+Child\n}\n@endsalt", "", "unsupported", 0},
 		{"@startsalt\n{ <<missing>> }\n@endsalt", "", "invalid", 0},
 		{"@startuml\n!include /etc/passwd\n@enduml", "", "invalid", 0},
