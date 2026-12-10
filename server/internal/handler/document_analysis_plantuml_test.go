@@ -697,6 +697,63 @@ func TestDocumentPlantUMLPrivateBinaryRouting(t *testing.T) {
 	}
 }
 
+func TestDocumentPlantUMLPrivateParallelRouting(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	doc := createTestDocument(t, "")
+	for _, style := range []string{"fork", "merge", "split"} {
+		t.Run(style, func(t *testing.T) {
+			start := "fork"
+			if style == "split" {
+				start = "split"
+			}
+			for _, count := range []int{1000, 1001} {
+				t.Run(strconv.Itoa(count), func(t *testing.T) {
+					source := "@startuml\n" + start + "\nlabel target\n" + strings.Repeat(":work;\n", 497)
+					if count == 1001 {
+						source += "note right: extra\n"
+					}
+					body := "```plantuml\n" + source + start + " again\n:right;\ngoto target\nend " + style + "\n@enduml\n```"
+					base := readContent(t, doc.ID)
+					want := http.StatusOK
+					if count > 1000 {
+						want = http.StatusRequestEntityTooLarge
+					}
+					began := time.Now()
+					commitContent(t, doc.ID, contentInput(base, body), want)
+					t.Logf("actual parallel %s %d complete commit: %s", style, count, time.Since(began))
+					got := readContent(t, doc.ID)
+					if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+						t.Fatal("accepted parallel routing was not persisted exactly")
+					}
+					if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+						t.Fatal("rejected parallel routing changed saved content")
+					}
+				})
+			}
+			for _, source := range []string{
+				start + "\nlabel target\n" + start + " again\n:right;\ngoto target\nend " + style,
+				"label target\n:before;\n" + start + "\ngoto target\n" + start + " again\n:right;\nend " + style,
+				start + "\n:left;\ngoto target\n" + start + " again\nlabel target\n:right;\nend " + style,
+				"|Lane|\n" + start + "\nlabel target\n:left;\n" + start + " again\n:right;\ngoto target\nend " + style,
+			} {
+				base := readContent(t, doc.ID)
+				commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startuml\n"+source+"\n@enduml\n```"), http.StatusUnprocessableEntity)
+				got := readContent(t, doc.ID)
+				if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+					t.Fatal("unknown parallel routing changed saved content")
+				}
+			}
+		})
+	}
+}
+
 func TestDocumentPlantUMLPrivateSwitchRouting(t *testing.T) {
 	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
 	if endpoint == "" {

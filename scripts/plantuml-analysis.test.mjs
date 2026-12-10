@@ -52,7 +52,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     const result = await response.json();
     const simpleMs = performance.now() - simpleStarted;
     assert.equal(result.contract, "diagram-elements-v1");
-    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.29");
+    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.30");
     assert.equal(result.sourceHash, sha(source));
     assert.equal(result.status, "counted");
     assert.equal(result.count, 3);
@@ -123,6 +123,17 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       const analyzed = await (await request("/analyze", body)).json();
       assert.equal(analyzed.kind, "activity");
       assert.equal(analyzed.count, 6);
+      assert.equal(analyzed.sourceHash, sha(body));
+      const rendered = await request("/png", body);
+      assert.equal(rendered.status, 200);
+      assert.deepEqual(Buffer.from(await rendered.arrayBuffer()).subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    }
+    for (const style of ["fork", "merge", "split"]) {
+      const start = style === "split" ? "split" : "fork";
+      const body = "\uFEFF@startuml\r\n" + start + "\r\nlabel target\r\n:第一;\r\n" + start + " again\r\n:第二;\r\ngoto target\r\nend " + style + "\r\n@enduml";
+      const analyzed = await (await request("/analyze", body)).json();
+      assert.equal(analyzed.kind, "activity");
+      assert.equal(analyzed.count, 8);
       assert.equal(analyzed.sourceHash, sha(body));
       const rendered = await request("/png", body);
       assert.equal(rendered.status, 200);
