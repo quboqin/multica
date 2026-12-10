@@ -1,6 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { visit } from "unist-util-visit";
+import { markdownSourceRanges, type MarkdownSourceRange } from "@multica/core/documents/markdown-ranges";
 import { blockMathPattern } from "./block-math-source";
 
 /**
@@ -34,28 +33,13 @@ export function parseMarkdownChunked(
   manager: MarkdownManagerLike,
   markdown: string,
   chunkSize = MARKDOWN_CHUNK_SIZE,
+  sourceRanges?: readonly MarkdownSourceRange[],
 ): JSONContent {
   const lines = markdown.split("\n");
   const contentEnd = markdown.trimEnd().length;
   const chunks: string[] = [];
   let current: string[] = [];
   let currentLen = 0;
-  // This is only a plain-prose fast path, not a Markdown boundary parser.
-  // Any possible container/code syntax delegates boundaries to CommonMark.
-  const references = new Map<string, { start: number; end: number }>();
-  const blockRanges = /[>*+<`~\t-]|\[|[0-9][.)]| {4}/.test(markdown)
-    ? fromMarkdown(markdown).children.flatMap((node) => {
-        const start = node.position?.start.offset;
-        const end = node.position?.end.offset;
-        if (start === undefined || end === undefined) return [];
-        visit(node, (child) => {
-          if (child.type !== "definition" && child.type !== "linkReference" && child.type !== "imageReference") return;
-          const previous = references.get(child.identifier);
-          references.set(child.identifier, { start: previous?.start ?? start, end });
-        });
-        return [{ start, end }];
-      })
-    : [];
   // Definitions (including duplicates and nested definitions) have document
   // scope. Keep each definition and all its uses in the same parse, without
   // copying definitions into chunks or changing the source before parsing.
@@ -67,7 +51,7 @@ export function parseMarkdownChunked(
     start: match.index,
     end: match.index + match[0].length,
   }));
-  for (const range of [...blockRanges, ...references.values(), ...mathRanges].sort((a, b) => a.start - b.start)) {
+  for (const range of [...(sourceRanges ?? markdownSourceRanges(markdown)), ...mathRanges].sort((a, b) => a.start - b.start)) {
     const previous = ranges.at(-1);
     if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
     else ranges.push({ ...range });

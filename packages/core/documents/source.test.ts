@@ -6,6 +6,20 @@ import { documentBlock, documentFence, documentSourceHeader, encodeDocumentSourc
 const id = "019abcde-1111-7111-8111-111111111111";
 const source = (content: string) => documentSourceHeader + "\n\n" + documentBlock(id, content);
 
+it.each(["\n", "\r\n"])("retains block-relative list and reference ranges with %j newlines", (newline) => {
+  const other = "019abcde-2222-7111-8111-111111111111";
+  const content = "Read [Guide].\n\n1. first\n\n2. second\n\n[guide]: https://example.com\n";
+  const body = (source("前文 😀\n\n") + documentBlock(other, content)).replaceAll("\n", newline);
+  const block = parseDocumentSource(body).blocks[1]!;
+  const ranges = block.markdownRanges!;
+  expect(ranges.every(range => range.start >= 0 && range.end <= block.content.length)).toBe(true);
+  expect(ranges.map(range => block.content.slice(range.start, range.end)))
+    .toContain(`1. first${newline}${newline}2. second`);
+  const reference = ranges.find(range => block.content.slice(range.start, range.end).startsWith("Read [Guide].") && block.content.slice(range.start, range.end).includes("[guide]:"));
+  expect(reference).toBeDefined();
+  expect(encodeDocumentSource(parseDocumentSource(body))).toBe(body);
+});
+
 describe("document source", () => {
   it.each(contract)("shared contract: $name", (sample) => {
     if (sample.error) {

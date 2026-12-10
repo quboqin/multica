@@ -2,6 +2,7 @@ import { startDocumentMeasure } from "./performance";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
 import { markdownHeadings } from "./markdown-headings";
+import { markdownSourceRanges } from "./markdown-ranges";
 import { applyEdits, modify } from "jsonc-parser";
 import { attachmentReferences } from "../attachments/image-sequence";
 
@@ -22,6 +23,7 @@ export interface DocumentSourceBlock {
   payload?: string;
   readOnly: boolean;
   headings?: ReturnType<typeof markdownHeadings>;
+  markdownRanges?: ReturnType<typeof markdownSourceRanges>;
   columns?: { id: string; body: string; source: DocumentSource }[];
 }
 
@@ -98,6 +100,7 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
     };
     // Root marker boundaries already delimit these nodes in the parsed document.
     const nodes = children.slice(marker.nodeIndex + 1, markers[index + 1]?.nodeIndex);
+    block.markdownRanges = markdownSourceRanges(content, { nodes, offset: end - content.length });
     const fence = nodes[0];
     if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) {
       block.headings = markdownHeadings(content, { nodes, offset: end - content.length });

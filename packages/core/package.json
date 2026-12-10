@@ -218,6 +218,7 @@
     "./documents/anchors": "./documents/anchors.ts",
     "./documents/performance": "./documents/performance.ts",
     "./documents/source": "./documents/source.ts",
+    "./documents/markdown-ranges": "./documents/markdown-ranges.ts",
     "./documents/columns": "./documents/columns.ts",
     "./documents/headings": "./documents/headings.ts",
     "./documents/reading": "./documents/reading.ts",

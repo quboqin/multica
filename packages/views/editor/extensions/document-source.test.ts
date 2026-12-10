@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import * as documentSource from "@multica/core/documents/source";
+import * as commonmark from "mdast-util-from-markdown";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -16,6 +17,8 @@ import { documentHeadings, ensureDocumentHeadingIds } from "@multica/core/docume
 import { updateDocumentReading } from "@multica/core/documents/reading";
 import { DocumentReading } from "./document-reading";
 
+vi.mock("mdast-util-from-markdown", { spy: true });
+
 const a = "019abcde-1111-7111-8111-111111111111";
 const b = "019abcde-2222-7111-8111-111111111111";
 const prefix = documentSourceHeader + "\n\n";
@@ -29,6 +32,24 @@ function editorFor(source: string, scope?: string) {
   return editor;
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); vi.restoreAllMocks(); });
+
+it("reuses exact source block boundaries without a second CommonMark parse", () => {
+  const content = Array.from({ length: 100 }, () => "**Formatted** [link](https://example.com) " + "text ".repeat(25)).join("\n\n");
+  const source = prefix + documentBlock(a, content);
+  const editor = new Editor({ extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Markdown] });
+  editors.push(editor);
+  const parse = vi.mocked(commonmark.fromMarkdown).mockClear();
+  const parsed = parseDocumentSource(source);
+  const boundaries = JSON.stringify(parsed.blocks.map(block => block.markdownRanges));
+  expect(parse).toHaveBeenCalledTimes(1);
+  const converted = parseDocumentEditorSource(source, body => editor.markdown!.parse(body), { body: source, parsed });
+  expect(parse).toHaveBeenCalledTimes(1);
+  editor.commands.setContent(converted, { emitUpdate: false });
+  expect(JSON.stringify(parsed.blocks.map(block => block.markdownRanges))).toBe(boundaries);
+  expect(editor.getMarkdown()).toBe(source);
+  expect(editor.view.dom.querySelectorAll("strong")).toHaveLength(100);
+  expect(editor.view.dom.querySelectorAll("a")).toHaveLength(100);
+});
 
 it("reuses the exact body parse but reparses changed or malformed incoming content", () => {
   const source = prefix + documentBlock(a, "# Original\n\nOriginal body");

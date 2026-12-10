@@ -60,7 +60,7 @@ function parseDocumentEditorSourceMeasured(source: string, parseMarkdown: (body:
     const children = sheet ? [sheet] : block.kind.startsWith("multica-")
       ? [{ type: opaqueName, attrs: { raw: block.content } }]
       : (block.content.length > MARKDOWN_CHUNK_THRESHOLD
-          ? parseMarkdownChunked({ parse: parseMarkdown }, block.content)
+          ? parseMarkdownChunked({ parse: parseMarkdown }, block.content, undefined, block.markdownRanges)
           : parseMarkdown(block.content)).content ?? [];
     const headings = block.headings ?? markdownHeadings(block.content);
     let index = 0;
