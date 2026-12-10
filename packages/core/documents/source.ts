@@ -1,5 +1,4 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
-import type { RootContent } from "mdast";
 import { z } from "zod";
 import { markdownHeadings } from "./markdown-headings";
 import { applyEdits, modify } from "jsonc-parser";
@@ -141,7 +140,7 @@ export function documentSourceDiagrams(source: DocumentSource) {
   const diagrams: { blockId: string; language: "mermaid" | "plantuml"; source: string }[] = [];
   function markdown(body: string, blockId: string) {
     if (!body.includes("```") && !body.includes("~~~")) return;
-    function visit(node: RootContent) {
+    function visit(node: ReturnType<typeof fromMarkdown>["children"][number]) {
       if (node.type === "code" && (node.lang === "mermaid" || node.lang === "plantuml")) {
         diagrams.push({ blockId, language: node.lang, source: node.value });
       } else if ("children" in node) node.children.forEach(visit);
