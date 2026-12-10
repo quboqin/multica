@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { useDocumentSession } from "@multica/core/documents/session";
-import { parseDocumentSource } from "@multica/core/documents/source";
+import { DocumentSourceError, parseDocumentSource } from "@multica/core/documents/source";
 import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { ContentEditor, type ContentEditorRef } from "../editor";
@@ -85,7 +85,16 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   const needsHeadingIds = headings.some((heading) => !heading.id);
   if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
   const baseline = { body: remote.body, version: remote.version, documentRevision: remote.document_revision };
-  const referencedAttachments = (body: string) => [...new Set([...attachmentIds(body), ...documentSceneAttachmentIds(body)])];
+  const referencedAttachments = (body: string) => {
+    const uploaded = attachmentIds(body);
+    try { return [...new Set([...uploaded, ...documentSceneAttachmentIds(body)])]; }
+    catch (error) {
+      if (!(error instanceof DocumentSourceError)) throw error;
+      // Invalid intermediate source must still reach durable draft storage.
+      // Preflight rejects these bytes before any new write or private copy.
+      return [...new Set([...uploaded, ...(session.store.getState().draft?.attachmentIds ?? [])])];
+    }
+  };
   const edit = (body: string) => session.edit(body, adopted.current ?? baseline, referencedAttachments(body));
   const uploadImage = editorProps.onUploadFile ? async (sceneId: string, file: File, element: Parameters<typeof appendExcalidrawImage>[2]) => {
     const uploaded = await editorProps.onUploadFile!(file, crypto.randomUUID());

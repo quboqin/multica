@@ -10,7 +10,7 @@ import { renderWithI18n } from "../test/i18n";
 import { DocumentBodyEditor } from "./document-body-editor";
 import { useContext } from "react";
 import { DocumentImageContext } from "./document-image-context";
-import { createExcalidrawSource } from "@multica/core/documents/excalidraw";
+import { createExcalidrawSource, updateExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
@@ -43,6 +43,38 @@ beforeEach(() => {
   api.commitDocumentContent.mockImplementation(async (_id, input) => snapshot(input.body, 5, 2));
 });
 afterEach(cleanup);
+it.each(["oversized", "duplicate-block"])("retains the complete draft when attachment discovery cannot parse it: %s", async (kind) => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const body = kind === "oversized" ? "x".repeat(2 * 1024 * 1024 + 1)
+    : documentSourceHeader + "\n\n" + documentBlock(id, "first") + documentBlock(id, "latest typing");
+  const view = await mount();
+  const attachmentId = "00000000-0000-4000-8000-000000000002";
+  const scene = updateExcalidrawSource(createExcalidrawSource(id), [{ id: "picture", type: "image", fileId: "file", x: 0, y: 0, width: 10, height: 10 }], {}, { file: { attachmentId } });
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", scene)) } });
+  expect(repository.list(scope).drafts[0]!.attachmentIds).toEqual([attachmentId]);
+  const errors: unknown[] = [];
+  const onError = (event: ErrorEvent) => { errors.push(event.error); event.preventDefault(); };
+  window.addEventListener("error", onError);
+  try { fireEvent.change(screen.getByLabelText("Body"), { target: { value: body } }); }
+  finally { window.removeEventListener("error", onError); }
+  const retained = repository.list(scope).drafts;
+  expect(retained).toHaveLength(1);
+  expect(retained[0]!.body === body).toBe(true);
+  expect(retained[0]!.attachmentIds).toEqual([attachmentId]);
+  expect(errors).toEqual([]);
+  expect(retained[0]!.base).toMatchObject({ body: "Original", version: 4, documentRevision: 1 });
+  expect(api.commitDocumentContent).not.toHaveBeenCalled();
+  view.unmount();
+  await mount(original, undefined, undefined, true);
+  expect(repository.list(scope).drafts[0]!.body === body).toBe(true);
+  expect(screen.getAllByRole("button", { name: "Download source" }).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: /^Recover local drafts / }));
+  fireEvent.click(screen.getByRole("button", { name: "Save private copy" }));
+  await screen.findByText("Copy failed. Your draft is preserved. Retry the same copy.");
+  expect(api.copyDocument).not.toHaveBeenCalled();
+  expect(repository.list(scope).drafts[0]!.body === body).toBe(true);
+  expect(api.commitDocumentContent).not.toHaveBeenCalled();
+});
 it("checks the retained PlantUML draft through the scoped API before committing and permits repair", async () => {
   api.analyzeDocumentPlantUML.mockRejectedValueOnce(Object.assign(new Error("unknown model; draft retained"), { status: 422 })).mockResolvedValue({ count: 3 });
   await mount();
