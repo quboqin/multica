@@ -12,7 +12,7 @@ import (
 )
 
 func TestPlantUMLProtocolKind(t *testing.T) {
-	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "mixed", "unknown"} {
+	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "mixed", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count := int64(0)
@@ -50,7 +50,8 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"@startjson\n{broken\n@endjson", "", "invalid", 0},
 		{"@starthcl\na { x = }\n@endhcl", "", "invalid", 0},
 		{"\uFEFF@startuml\r\nrobust A\r\n@0\r\nA is 空闲\r\n@enduml", "timing", "counted", 2},
-		{"@startgantt\n[A] lasts 1 day\n@endgantt", "", "unsupported", 0},
+		{"\uFEFF@startgantt\r\n[中文] on {R} lasts 1 day\r\n@endgantt", "gantt", "counted", 3},
+		{"@startsalt\n{Hello}\n@endsalt", "", "unsupported", 0},
 		{"@startuml\n!include /etc/passwd\n@enduml", "", "invalid", 0},
 	} {
 		result, err := AnalyzePlantUML(context.Background(), endpoint, []byte(tc.source))

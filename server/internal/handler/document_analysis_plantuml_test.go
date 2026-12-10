@@ -368,3 +368,64 @@ func TestDocumentPlantUMLPrivateTiming(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentPlantUMLPrivateGantt(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	for _, family := range []string{"tasks", "constraints", "assignments"} {
+		t.Run(family, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			for _, count := range []int{1000, 1001} {
+				t.Run(strconv.Itoa(count), func(t *testing.T) {
+					var source strings.Builder
+					source.WriteString("@startgantt\n")
+					switch family {
+					case "tasks":
+						for i := 0; i < count; i++ {
+							source.WriteString("[T" + strconv.Itoa(i) + "] lasts 1 day\n")
+						}
+					case "constraints":
+						source.WriteString("[A] lasts 1 day\n[B] lasts 1 day\n")
+						source.WriteString(strings.Repeat("[A] -> [B]\n", count-2))
+					case "assignments":
+						// One resource, 499 tasks and 499 assignments; one/two extra tasks.
+						for i := 0; i < 499; i++ {
+							source.WriteString("[T" + strconv.Itoa(i) + "] on {R} lasts 1 day\n")
+						}
+						for i := 999; i < count; i++ {
+							source.WriteString("[Extra" + strconv.Itoa(i) + "] lasts 1 day\n")
+						}
+					}
+					source.WriteString("@endgantt")
+					body := "```plantuml\n" + source.String() + "\n```"
+					base := readContent(t, doc.ID)
+					want := http.StatusOK
+					if count > 1000 {
+						want = http.StatusRequestEntityTooLarge
+					}
+					started := time.Now()
+					commitContent(t, doc.ID, contentInput(base, body), want)
+					t.Logf("actual gantt %s %d complete commit: %s", family, count, time.Since(started))
+					got := readContent(t, doc.ID)
+					if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+						t.Fatal("accepted Gantt source was not persisted exactly")
+					}
+					if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+						t.Fatal("rejected Gantt source changed saved content")
+					}
+				})
+			}
+			base := readContent(t, doc.ID)
+			commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startgantt\n[A] lasts nonsense\n@endgantt\n```"), 422)
+			if got := readContent(t, doc.ID); got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+				t.Fatal("invalid Gantt source changed saved content")
+			}
+		})
+	}
+}

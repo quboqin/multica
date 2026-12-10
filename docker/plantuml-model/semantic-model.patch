@@ -381,3 +381,43 @@
 +		for (TimeConstraint constraint : constraints) accept.accept("edges", constraint);
 +	}
 +
+--- a/net/sourceforge/plantuml/gantt/GanttDiagram.java
++++ b/net/sourceforge/plantuml/gantt/GanttDiagram.java
+@@ -112,0 +113,14 @@
++
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		for (Task task : modelData.getTasks()) {
++			if (task instanceof TaskGroup) accept.accept("containers", task);
++			else if (task instanceof TaskSeparator) accept.accept("events", task);
++			else if (task instanceof TaskImpl concrete) {
++				accept.accept("nodes", task);
++				concrete.semanticDetails(accept);
++			} else return false;
++		}
++		for (Resource resource : modelData.getResources()) accept.accept("nodes", resource);
++		for (GanttConstraint constraint : modelData.getConstraints()) accept.accept("edges", constraint);
++		return true;
++	}
+--- a/net/sourceforge/plantuml/gantt/core/TaskImpl.java
++++ b/net/sourceforge/plantuml/gantt/core/TaskImpl.java
+@@ -84,0 +85,13 @@
++	private final Object semanticNoteIdentity = new Object();
++	private TaskInstant semanticMilestoneDependency;
++
++	public void setSemanticMilestoneDependency(TaskInstant dependency) {
++		this.semanticMilestoneDependency = dependency;
++	}
++
++	public void semanticDetails(java.util.function.BiConsumer<String, Object> accept) {
++		// Percentages update one task-resource assignment; repeated notes replace one attached note.
++		for (var assignment : resources.entrySet()) accept.accept("edges", assignment);
++		if (note != null) accept.accept("notes", semanticNoteIdentity);
++		if (semanticMilestoneDependency != null) accept.accept("edges", semanticMilestoneDependency);
++	}
+@@ -277,0 +291 @@
++		semanticMilestoneDependency = null;
+--- a/net/sourceforge/plantuml/gantt/lang/SubjectTask.java
++++ b/net/sourceforge/plantuml/gantt/lang/SubjectTask.java
+@@ -227,0 +228,2 @@
++				if (task instanceof net.sourceforge.plantuml.gantt.core.TaskImpl concrete && when.isTask())
++					concrete.setSemanticMilestoneDependency(when);

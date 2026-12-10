@@ -18,6 +18,7 @@ import net.sourceforge.plantuml.mindmap.MindMapDiagram;
 import net.sourceforge.plantuml.wbs.WBSDiagram;
 import net.sourceforge.plantuml.jsondiagram.JsonDiagram;
 import net.sourceforge.plantuml.timingdiagram.TimingDiagram;
+import net.sourceforge.plantuml.gantt.GanttDiagram;
 import net.sourceforge.plantuml.core.DiagramType;
 import net.sourceforge.plantuml.error.PSystemError;
 import net.sourceforge.plantuml.sequencediagram.*;
@@ -27,7 +28,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.8";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.9";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -85,6 +86,9 @@ public final class PlantUMLElements {
                     mindmap.semanticElements(counts::add); kinds.add("mindmap");
                 } else if (diagram instanceof WBSDiagram wbs) {
                     wbs.semanticElements(counts::add); kinds.add("wbs");
+                } else if (diagram instanceof GanttDiagram gantt) {
+                    if (!gantt.semanticElements(counts::add)) throw new Unsupported();
+                    kinds.add("gantt");
                 } else if (diagram instanceof TimingDiagram timing) {
                     if (!timing.semanticElements(counts::add)) throw new Unsupported();
                     kinds.add("timing");

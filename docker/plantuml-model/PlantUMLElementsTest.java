@@ -10,8 +10,12 @@ public final class PlantUMLElementsTest {
     static String uml(String body) { return "@startuml\n" + body + "\n@enduml"; }
     static void check(String name, String source, long count, String... categories) throws Exception {
         var result = PlantUMLElements.analyze(bytes(source));
-        if (!result.status().equals("counted") || result.counts().total() != count)
+        if (!result.status().equals("counted") || result.counts().total() != count) {
+            for (var block : new net.sourceforge.plantuml.SourceStringReader(source).getBlocks())
+                if (block.getDiagram() instanceof net.sourceforge.plantuml.error.PSystemError error)
+                    System.err.println(error.getErrorsUml());
             throw new AssertionError(name + ": " + result.json());
+        }
         for (int i = 0; i < categories.length; i += 2)
             if (result.counts().values.get(categories[i]) != Long.parseLong(categories[i + 1]))
                 throw new AssertionError(name + ": " + result.json());
@@ -26,6 +30,37 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("gantt same task update is not another node", "@startgantt\n[A] lasts 1 day\n[A] lasts 2 days\n[A] is colored in red\n@endgantt", 1, "nodes", "1");
+        check("gantt same display different aliases", "@startgantt\n[same] as [A] lasts 1 day\n[same] as [B] lasts 1 day\n@endgantt", 2);
+        check("gantt explicit dependency", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n[A] -> [B]\n@endgantt", 3, "edges", "1");
+        check("gantt duplicate dependency identities", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n[A] -> [B]\n[A] -> [B]\n@endgantt", 4, "edges", "2");
+        check("gantt implicit then dependency", "@startgantt\n[A] lasts 1 day\nthen [B] lasts 1 day\n@endgantt", 3, "edges", "1");
+        check("gantt relative start dependency", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n[B] starts at [A]'s end\n@endgantt", 3);
+        check("gantt milestone relation", "@startgantt\n[A] lasts 1 day\n[Ready] happens at [A]'s end\n@endgantt", 3);
+        check("gantt milestone dependency replaced", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n[Ready] happens at [A]'s end\n[Ready] happens at [B]'s end\n@endgantt", 4, "edges", "1");
+        check("gantt milestone absolute date replaces relation", "@startgantt\nProject starts 2026-01-01\n[A] lasts 1 day\n[Ready] happens at [A]'s end\n[Ready] happens 2026-01-03\n@endgantt", 2, "edges", "0");
+        check("gantt calendar is properties", "@startgantt\nProject starts 2026-01-01\nsaturday are closed\nsunday are closed\n[A] lasts 5 days\n[A] is 50% completed\ntoday is 2026-01-03\n@endgantt", 1);
+        check("gantt same row is layout not dependency", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n[B] displays on same row as [A]\n@endgantt", 2, "edges", "0");
+        check("gantt empty author group", "@startgantt\n[A] lasts 1 day\ngroup [empty]\nend group\n@endgantt", 2, "containers", "1");
+        check("gantt nested author groups", "@startgantt\ngroup [outer]\ngroup [inner]\n[A] lasts 1 day\nend group\nend group\n@endgantt", 3, "nodes", "1", "containers", "2", "edges", "0");
+        check("gantt separator is author event", "@startgantt\n[A] lasts 1 day\n-- phase --\n[B] lasts 1 day\n@endgantt", 3, "events", "1");
+        check("gantt same separator labels distinct identities", "@startgantt\n-- phase --\n-- phase --\n[A] lasts 1 day\n@endgantt", 3, "events", "2");
+        check("gantt resource assignment", "@startgantt\n[A] on {Bob} lasts 1 day\n@endgantt", 3, "nodes", "2", "edges", "1");
+        check("gantt resource assignment update", "@startgantt\n[A] on {Bob} lasts 1 day\n[A] on {Bob:50%} lasts 1 day\n@endgantt", 3, "nodes", "2", "edges", "1");
+        check("gantt shared resource distinct assignments", "@startgantt\n[A] on {Bob} lasts 1 day\n[B] on {Bob} lasts 1 day\n@endgantt", 5, "nodes", "3", "edges", "2");
+        check("gantt two resources assigned to one task", "@startgantt\n[A] on {Bob} {Alice} lasts 1 day\n@endgantt", 5, "nodes", "3", "edges", "2");
+        check("gantt note attachment not another edge", "@startgantt\n[A] lasts 1 day\nnote bottom\nhello\nend note\n@endgantt", 2, "notes", "1", "edges", "0");
+        check("gantt repeated note replaces final note", "@startgantt\n[A] lasts 1 day\nnote bottom\nfirst\nend note\nnote bottom\nsecond\nend note\n@endgantt", 2, "notes", "1");
+        check("gantt same note text on separate tasks", "@startgantt\n[A] lasts 1 day\nnote bottom\nsame\nend note\n[B] lasts 1 day\nnote bottom\nsame\nend note\n@endgantt", 4, "notes", "2");
+        check("gantt preprocessed objects not definitions", "@startgantt\n!procedure $t($n)\n[$n] lasts 1 day\n!endprocedure\n$t(\"A\")\n$t(\"B\")\n@endgantt", 2);
+        check("gantt BOM CRLF Unicode", "\uFEFF@startgantt\r\n[中文] lasts 1 day\r\n@endgantt", 1);
+        StringBuilder ganttBoundary = new StringBuilder("@startgantt\n");
+        for (int i = 0; i < 1000; i++) ganttBoundary.append("[T").append(i).append("] lasts 1 day\n");
+        check("gantt 1000 task nodes", ganttBoundary + "@endgantt", 1000);
+        check("gantt 1001 task nodes", ganttBoundary + "[extra] lasts 1 day\n@endgantt", 1001);
+        check("gantt 1000 duplicate constraints", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n" + "[A] -> [B]\n".repeat(998) + "@endgantt", 1000, "edges", "998");
+        check("gantt 1001 duplicate constraints", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n" + "[A] -> [B]\n".repeat(999) + "@endgantt", 1001);
+        check("gantt author tasks", "@startgantt\n[A] lasts 1 day\n@endgantt", 1, "nodes", "1");
         for (String type : new String[]{"robust", "concise", "rectangle"}) {
             check("timing " + type + " track and initial change", uml(type + " A\nA is idle\n@10\nA is busy"), 3, "nodes", "1", "events", "2");
             check("timing " + type + " same timestamp is final parser identity", uml(type + " A\n@0\nA is idle\nA is busy"), 2);
@@ -132,7 +167,7 @@ public final class PlantUMLElementsTest {
         check("wbs capacity 1001", wbsTree + "a --> a\na --> a\n@endwbs", 1001);
         check("mindmap macro expanded children", "@startmindmap\n* Root\n!$i=0\n!while $i < 4\n** Child\n!$i=$i+1\n!endwhile\n@endmindmap", 9);
         status("wbs unresolved code remains invalid", bytes("@startwbs\n* Root\n**(a) A\na --> missing\n@endwbs"), "invalid");
-        status("unadapted mixed block cannot partially pass", bytes("@startmindmap\n* Root\n@endmindmap\n@startgantt\n[A] lasts 1 day\n@endgantt"), "unsupported");
+        check("mixed tree and gantt retain identities", "@startmindmap\n* Root\n@endmindmap\n@startgantt\n[A] lasts 1 day\n@endgantt", 2);
         check("sequence implicit aliases and repeated messages", uml("Alice -> Bob: hi\nAlice -> Bob: hi"), 4,
             "nodes", "2", "edges", "2");
         check("same label distinct identities", uml("participant \"same\" as A\nparticipant \"same\" as B\nA -> B"), 3);
@@ -273,8 +308,8 @@ public final class PlantUMLElementsTest {
         check("activity all terminated split has no exit", uml("start\nsplit\nstop\nsplit again\nend\nend split\n:separate;"), 8, "nodes", "5", "edges", "3");
         check("activity partial terminated split", uml("start\nsplit\nstop\nsplit again\n:work;\nend split\nstop"), 11);
         check("activity repeat terminated body does not connect stop to decision", uml("start\nrepeat\nstop\nrepeat while (again)\n:after;"), 9, "nodes", "5", "edges", "4");
-        status("unadapted gantt never returns zero", bytes("@startgantt\n[A] lasts 1 day\n@endgantt"), "unsupported");
-        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startgantt\n[A] lasts 1 day\n@endgantt"), "unsupported");
+        status("unadapted wireframe never returns zero", bytes("@startsalt\n{Hello}\n@endsalt"), "unsupported");
+        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startsalt\n{Hello}\n@endsalt"), "unsupported");
         check("association class retains original relation", uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C"), 5,
             "nodes", "3", "edges", "2");
         check("association class implicit relation", uml("class A\nclass B\nclass C\n(A, B) .. C"), 5);

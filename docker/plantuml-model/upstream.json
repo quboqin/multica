@@ -161,6 +161,21 @@
       "upstreamSha256": "37d7af02263e8f31d0ea17a2c30187bcd88d092fc855dfce1baec520d2c2ea49",
       "normalizedUpstreamSha256": "d494f4cb04245b70bb039ec47fb3ec6dfe8ef0c9779477addfd8e9fbe1b87b2e",
       "patchedSha256": "88ecd6f8e69ae7f7471d4f0ad43e0faf8a78bc8fc6435a69f4d7c3abdc59e121"
+    },
+    "net/sourceforge/plantuml/gantt/GanttDiagram.java": {
+      "upstreamSha256": "bf5ca1454fa42802fbd7b1176e94e5b088670669e677a60bd9b99535ba997a28",
+      "normalizedUpstreamSha256": "bf5ca1454fa42802fbd7b1176e94e5b088670669e677a60bd9b99535ba997a28",
+      "patchedSha256": "bce59cff7a95740b7efeab43ea07e6a01af215eb351cd421c0756a1dc16a5099"
+    },
+    "net/sourceforge/plantuml/gantt/core/TaskImpl.java": {
+      "upstreamSha256": "8a1bf331f2f4b9db82675881154c838c042de2d66f77ee044a15326954d413ae",
+      "normalizedUpstreamSha256": "0530d4fee5d66d4dacd26260619c5bb27be527892a3d8b6238ce7b9431143cc9",
+      "patchedSha256": "4ac27bb5f80daa5073dbf65b96845c370157673d4d9710e8c901e82b58664b78"
+    },
+    "net/sourceforge/plantuml/gantt/lang/SubjectTask.java": {
+      "upstreamSha256": "f6af195bd7e84bed939ef93ea31f77533def2ba61c14144eedfb82116d8a1aa9",
+      "normalizedUpstreamSha256": "5d224ff43761492c2b847a2445faea8a0dd5c984a56ffd6aafe046bee997fc2e",
+      "patchedSha256": "9e56654d8a7fb293a832e99a9ab77d82e6165b3eb4a8bdac42f431ebc267b529"
     }
   }
 }

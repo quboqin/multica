@@ -12,7 +12,7 @@ preview syntax support is unchanged. Unsupported models return a null count, nev
 
 The adapters cover sequence events, Cuca UML models and structured activity
 control flow, including association-class provenance and loop-local break targets,
-plus MindMap/WBS trees, JSON/YAML/HCL data diagrams and Timing tracks.
+plus MindMap/WBS trees, JSON/YAML/HCL data diagrams, Timing tracks and Gantt schedules.
 Linear backward goto targets use previously encountered labels; a repeated label
 replaces its previous target. Forward or nested goto/label targets, breaks combined with killed loops or special while
 exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
@@ -88,7 +88,18 @@ axis formatting, clock-generated pulses and ruler ticks are not additional objec
 The clock lookup aliases the track map and is not traversed a second time. No panels
 or waveform layout objects are instantiated by the visitor.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.8`.
+Gantt counts final task and resource identities, author groups/separators, task
+notes, resource assignments and explicit/implicit dependency constraints. Repeated
+task declarations update one object; repeated explicit dependency objects remain
+separate. A task-resource percentage update retains one assignment, and a later
+attached note replaces the earlier note. Relative milestone dates retain their
+otherwise discarded dependency; a later absolute date clears that dependency.
+Calendar ticks, date/completion/style properties and same-row layout aliases add
+no elements. Empty groups count as containers in a valid schedule; the pinned
+parser rejects a schedule with no dated tasks during its date validation. Group
+membership does not invent dependency arrows. No Gantt layout objects are built.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.9`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

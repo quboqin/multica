@@ -52,7 +52,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     const result = await response.json();
     const simpleMs = performance.now() - simpleStarted;
     assert.equal(result.contract, "diagram-elements-v1");
-    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.8");
+    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.9");
     assert.equal(result.sourceHash, sha(source));
     assert.equal(result.status, "counted");
     assert.equal(result.count, 3);
@@ -75,6 +75,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       ["json", '@startjson\n{"a":[{}, {}]}\n@endjson', 7],
       ["yaml", "@startyaml\na:\n  b: value\n@endyaml", 3],
       ["hcl", '@starthcl\na { call = fn({ x = "value" }) }\nb {}\n@endhcl', 4],
+      ["gantt", "@startgantt\n[A] on {R} lasts 1 day\nthen [B] lasts 1 day\n@endgantt", 5],
       ["timing", "@startuml\nclock C with period 1\nanalog A\n@0\nA is 5\n@10\nA is 6\n@enduml", 4],
     ]) {
       const analyzed = await (await request("/analyze", body)).json();
@@ -86,7 +87,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       ["@startuml\nnot a valid diagram !\n@enduml", "invalid"],
       ["@startuml\n!include /etc/passwd\n@enduml", "invalid"],
       ["@startuml\n!includeurl http://127.0.0.1:8080/health\n@enduml", "invalid"],
-      ["@startgantt\n[A] lasts 1 day\n@endgantt", "unsupported"],
+      ["@startsalt\n{Hello}\n@endsalt", "unsupported"],
     ]) {
       const analyzed = await (await request("/analyze", body)).json();
       assert.equal(analyzed.status, expected);
