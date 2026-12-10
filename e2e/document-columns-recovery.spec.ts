@@ -39,20 +39,19 @@ test("recovers reordered nested columns after offline editing and leaving the ed
     await nestedParagraph.click();
     await page.keyboard.press("End");
     await page.keyboard.insertText(" 最新离线稿");
-    await page.getByRole("tab", { name: /Versions/ }).click();
+    await page.goto("about:blank");
     await expect(page.locator('[data-document-body] .tiptap[contenteditable="true"]')).toHaveCount(0);
     const unchanged = (await api.cortexRequest(contentURL)).body;
     expect(unchanged.body).toBe(original.body);
     expect(unchanged.version).toBe(original.version);
     expect(unchanged.document_revision).toBe(original.document_revision);
 
-    await page.goto("about:blank");
     await context.setOffline(false);
     await page.goto(`/${slug}/documents/${doc.id}`);
     await page.getByRole("button", { name: /^Recover local drafts / }).first().click();
     await expect(nestedParagraph).toHaveText("Nested original 最新离线稿");
     const committed = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(`${contentURL}/commit`));
-    await page.getByRole("button", { name: "Retry save", exact: true }).click();
+    await page.getByRole("button", { name: "Save draft", exact: true }).click();
     expect((await committed).status()).toBe(200);
     const saved = (await api.cortexRequest(contentURL)).body;
     expect(saved.version).toBe(original.version + 1);
