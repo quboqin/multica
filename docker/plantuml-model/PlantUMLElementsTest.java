@@ -60,6 +60,40 @@ public final class PlantUMLElementsTest {
     static String files(String body) { return "@startfiles\n" + body + "\n@endfiles"; }
     static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
     public static void main(String[] args) throws Exception {
+        check("activity while publishes body label", uml("while (again)\nlabel target\n:work;\nendwhile\n:after;\ngoto target"), 7, "nodes", "3", "edges", "4");
+        check("activity repeat publishes body label", uml("repeat\nlabel target\n:work;\nrepeat while (again)\n:after;\ngoto target"), 9, "nodes", "4", "edges", "5");
+        check("activity while bare label target", uml("while (again)\nlabel target\nendwhile\n:after;\ngoto target"), 5);
+        check("activity killed while bare label target", uml("while (again)\nlabel target\nendwhile\nkill\n:after;\ngoto target"), 4);
+        check("activity while bare enclosing goto", uml("label target\n:before;\nwhile (again)\ngoto target\nendwhile\n:after;"), 6);
+        check("activity killed while bare enclosing goto", uml("label target\n:before;\nwhile (again)\ngoto target\nendwhile\nkill\n:after;"), 5);
+        for (boolean repeat : new boolean[]{false, true}) {
+            String name = repeat ? "repeat" : "while";
+            String begin = repeat ? "repeat\n" : "while (again)\n";
+            String end = repeat ? "repeat while (again)\n" : "endwhile\n";
+            long extra = repeat ? 2 : 0;
+            check(name + " repeated target", uml(begin + "label target\n:first;\nlabel target\n:second;\n" + end + ":after;\ngoto target"), 9 + extra);
+            check(name + " killed target", uml(begin + "label target\n:work;\n" + end + "kill\n:after;\ngoto target"), 6 + extra);
+            check(name + " group target", uml(begin + "group G\nlabel target\n:work;\nend group\n" + end + ":after;\ngoto target"), 8 + extra);
+            check(name + " backward target", uml(begin + "label target\n:work;\nbackward :back;\n" + end + ":after;\ngoto target"), 9 + extra);
+            check(name + " note target", uml(begin + "label target\n:work;\nnote right: N\n" + end + ":after;\ngoto target"), 8 + extra);
+            check(name + " terminal body target", uml(begin + "label target\n:work;\nstop\n" + end + ":after;\ngoto target"), 8 + extra);
+            check(name + " body break target", uml(begin + "label target\n:work;\nbreak\n" + end + ":after;\ngoto target"), repeat ? 11 : 7);
+            check(name + " killed body break target", uml(begin + "label target\n:work;\nbreak\n" + end + "kill\n:after;\ngoto target"), repeat ? 10 : 6);
+            check(name + " final label", uml(begin + ":work;\nlabel target\n" + end + ":after;\ngoto target"), 7 + extra);
+            check(name + " enclosing target replaced", uml("label target\n:before;\n" + begin + "label target\n:work;\n" + end + ":after;\ngoto target"), 9 + extra);
+            check(name + " nested while target", uml(begin + "while (inner)\nlabel target\n:work;\nendwhile\n" + end + ":after;\ngoto target"), 10 + extra);
+            check(name + " nested repeat target", uml(begin + "repeat\nlabel target\n:work;\nrepeat while (inner)\n" + end + ":after;\ngoto target"), 12 + extra);
+            for (int capacity : new int[]{1000, 1001}) {
+                String body = begin + "label target\n" + ":work;\n".repeat(repeat ? 497 : 498) + "note right: boundary\n" + end + "goto target";
+                if (capacity == 1001) body = "group extra\n" + body + "\nend group";
+                check(name + " published capacity " + capacity, uml(body), capacity);
+            }
+            status(name + " forward target unknown", bytes(uml(begin + ":work;\ngoto target\n" + end + "label target\n:after;")), "unsupported");
+            status(name + " swimlane target unknown", bytes(uml("|Lane|\n" + begin + "label target\n:work;\n" + end + ":after;\ngoto target")), "unsupported");
+        }
+        status("repeat bare label unknown", bytes(uml("repeat\nlabel target\nrepeat while (again)\n:after;\ngoto target")), "unsupported");
+        status("repeat bare goto unknown", bytes(uml("label target\n:before;\nrepeat\ngoto target\nrepeat while (again)\n:after;")), "unsupported");
+        status("repeat bare label shadow does not fallback", bytes(uml("label target\n:before;\nrepeat\nlabel target\nrepeat while (again)\ngoto target")), "unsupported");
         check("activity fork sibling label", uml("fork\nlabel target\n:left;\nfork again\n:right;\ngoto target\nend fork"), 8, "nodes", "4", "edges", "4");
         check("activity fork following final label", uml("fork\n:first;\nfork again\nlabel target\n:second;\nend fork\ngoto target"), 9);
         check("activity fork repeated label", uml("fork\nlabel target\n:first;\nfork again\nlabel target\n:second;\nend fork\ngoto target"), 9);
@@ -75,7 +109,7 @@ public final class PlantUMLElementsTest {
         check("activity fork capacity 1001", uml("fork\nlabel target\n" + ":work;\n".repeat(497) + "note right: extra\nfork again\n:right;\ngoto target\nend fork"), 1001);
         status("activity fork forward unknown", bytes(uml("fork\n:first;\ngoto later\nfork again\nlabel later\n:second;\nend fork")), "unsupported");
         status("activity fork lane unknown", bytes(uml("|Lane|\nfork\nlabel target\n:first;\nfork again\n:second;\ngoto target\nend fork")), "unsupported");
-        status("activity fork loop shadow unknown", bytes(uml("label target\n:before;\nfork\nwhile (again)\nlabel target\n:inside;\nendwhile\nfork again\n:second;\nend fork\ngoto target")), "unsupported");
+        check("activity fork loop target published", uml("label target\n:before;\nfork\nwhile (again)\nlabel target\n:inside;\nendwhile\nfork again\n:second;\nend fork\ngoto target"), 14);
         status("activity fork bare label unknown", bytes(uml("fork\nlabel target\nfork again\n:second;\ngoto target\nend fork")), "unsupported");
         status("activity fork bare goto unknown", bytes(uml("label target\n:before;\nfork\ngoto target\nfork again\n:second;\nend fork")), "unsupported");
         check("activity merge sibling label", uml("fork\nlabel target\n:left;\nfork again\n:right;\ngoto target\nend merge"), 8);
@@ -93,7 +127,7 @@ public final class PlantUMLElementsTest {
         check("activity merge capacity 1001", uml("fork\nlabel target\n" + ":work;\n".repeat(497) + "note right: extra\nfork again\n:right;\ngoto target\nend merge"), 1001);
         status("activity merge forward unknown", bytes(uml("fork\n:first;\ngoto later\nfork again\nlabel later\n:second;\nend merge")), "unsupported");
         status("activity merge lane unknown", bytes(uml("|Lane|\nfork\nlabel target\n:first;\nfork again\n:second;\ngoto target\nend merge")), "unsupported");
-        status("activity merge loop shadow unknown", bytes(uml("label target\n:before;\nfork\nwhile (again)\nlabel target\n:inside;\nendwhile\nfork again\n:second;\nend merge\ngoto target")), "unsupported");
+        check("activity merge loop target published", uml("label target\n:before;\nfork\nwhile (again)\nlabel target\n:inside;\nendwhile\nfork again\n:second;\nend merge\ngoto target"), 14);
         status("activity merge bare label unknown", bytes(uml("fork\nlabel target\nfork again\n:second;\ngoto target\nend merge")), "unsupported");
         status("activity merge bare goto unknown", bytes(uml("label target\n:before;\nfork\ngoto target\nfork again\n:second;\nend merge")), "unsupported");
         check("activity split sibling label", uml("split\nlabel target\n:left;\nsplit again\n:right;\ngoto target\nend split"), 8);
@@ -111,7 +145,7 @@ public final class PlantUMLElementsTest {
         check("activity split capacity 1001", uml("split\nlabel target\n" + ":work;\n".repeat(497) + "note right: extra\nsplit again\n:right;\ngoto target\nend split"), 1001);
         status("activity split forward unknown", bytes(uml("split\n:first;\ngoto later\nsplit again\nlabel later\n:second;\nend split")), "unsupported");
         status("activity split lane unknown", bytes(uml("|Lane|\nsplit\nlabel target\n:first;\nsplit again\n:second;\ngoto target\nend split")), "unsupported");
-        status("activity split loop shadow unknown", bytes(uml("label target\n:before;\nsplit\nwhile (again)\nlabel target\n:inside;\nendwhile\nsplit again\n:second;\nend split\ngoto target")), "unsupported");
+        check("activity split loop target published", uml("label target\n:before;\nsplit\nwhile (again)\nlabel target\n:inside;\nendwhile\nsplit again\n:second;\nend split\ngoto target"), 14);
         status("activity split bare label unknown", bytes(uml("split\nlabel target\nsplit again\n:second;\ngoto target\nend split")), "unsupported");
         status("activity split bare goto unknown", bytes(uml("label target\n:before;\nsplit\ngoto target\nsplit again\n:second;\nend split")), "unsupported");
         check("activity switch later case uses first label", uml("switch (test)\ncase (a)\nlabel target\n:left;\ncase (b)\n:right;\ngoto target\nendswitch"), 6, "nodes", "3", "edges", "3");
@@ -131,7 +165,7 @@ public final class PlantUMLElementsTest {
         check("activity switch capacity 1001 75", uml("switch (A very very very very very very very very very very very very long decision)\ncase (a)\nlabel target\n" + ":work;\n".repeat(498) + "note right: extra\ncase (b)\n:right;\ngoto target\nendswitch"), 1001);
         status("activity switch forward stays unknown", bytes(uml("switch (x)\ncase (a)\n:first;\ngoto later\ncase (b)\nlabel later\n:second;\nendswitch")), "unsupported");
         status("activity switch lane stays unknown", bytes(uml("|Lane|\nswitch (x)\ncase (a)\nlabel target\n:first;\ncase (b)\n:second;\ngoto target\nendswitch")), "unsupported");
-        status("activity switch loop shadow stays unknown", bytes(uml("label target\n:before;\nswitch (x)\ncase (a)\nwhile (again)\nlabel target\n:inside;\nendwhile\ncase (b)\n:second;\nendswitch\ngoto target")), "unsupported");
+        check("activity switch loop target published", uml("label target\n:before;\nswitch (x)\ncase (a)\nwhile (again)\nlabel target\n:inside;\nendwhile\ncase (b)\n:second;\nendswitch\ngoto target"), 14);
         status("activity switch bare label stays unknown", bytes(uml("switch (x)\ncase (a)\nlabel target\ncase (b)\n:second;\ngoto target\nendswitch")), "unsupported");
         status("activity switch bare goto stays unknown", bytes(uml("label target\n:before;\nswitch (x)\ncase (a)\ngoto target\ncase (b)\n:second;\nendswitch")), "unsupported");
         check("activity else jumps to prior then label", uml("if (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif"), 6);
@@ -150,7 +184,7 @@ public final class PlantUMLElementsTest {
         status("activity explicit swimlane sibling remains unknown", bytes(uml("|Lane|\nif (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif")), "unsupported");
         check("activity multi-branch sibling target resolves", uml("if (a) then\nlabel target\n:left;\nelseif (b) then\n:right;\ngoto target\nelse\n:other;\nendif"), 13);
         status("activity then cannot see forward else label", bytes(uml("if (test) then\n:left;\ngoto target\nelse\nlabel target\n:right;\nendif")), "unsupported");
-        status("activity loop shadow stays unknown after binary conditional", bytes(uml("label target\n:first;\nif (test) then\nwhile (again)\nlabel target\n:work;\nendwhile\nelse\n:other;\nendif\ngoto target")), "unsupported");
+        check("activity loop target published after binary conditional", uml("label target\n:first;\nif (test) then\nwhile (again)\nlabel target\n:work;\nendwhile\nelse\n:other;\nendif\ngoto target"), 14);
         check("activity if jumps to preceding enclosing label", uml("label target\n:before;\nif (test) then\n:left;\ngoto target\nelse\n:right;\nendif\nstop"), 10);
         check("activity else jumps to preceding enclosing label", uml("label target\n:before;\nif (test) then\n:left;\nelse\n:right;\ngoto target\nendif\nstop"), 10);
         check("activity while jumps to preceding enclosing label", uml("label target\n:before;\nwhile (test)\n:work;\ngoto target\nendwhile\nstop"), 8);

@@ -39,6 +39,8 @@ func TestPrivatePlantUML(t *testing.T) {
 	}{
 		{"\uFEFF@startuml\r\nAlice -> Bob: 中文\r\n@enduml", "sequence", "counted", 3},
 		{"@startuml\nclass A\nA --> B\n@enduml", "cuca", "counted", 3},
+		{"\uFEFF@startuml\r\nwhile (again)\r\nlabel target\r\n:中文;\r\nendwhile\r\n:after;\r\ngoto target\r\n@enduml", "activity", "counted", 7},
+		{"\uFEFF@startuml\r\nrepeat\r\nlabel target\r\n:中文;\r\nrepeat while (again)\r\n:after;\r\ngoto target\r\n@enduml", "activity", "counted", 9},
 		{"\uFEFF@startuml\r\nfork\r\nlabel target\r\n:第一;\r\nfork again\r\n:第二;\r\ngoto target\r\nend fork\r\n@enduml", "activity", "counted", 8},
 		{"\uFEFF@startuml\r\nfork\r\nlabel target\r\n:第一;\r\nfork again\r\n:第二;\r\ngoto target\r\nend merge\r\n@enduml", "activity", "counted", 8},
 		{"\uFEFF@startuml\r\nsplit\r\nlabel target\r\n:第一;\r\nsplit again\r\n:第二;\r\ngoto target\r\nend split\r\n@enduml", "activity", "counted", 8},

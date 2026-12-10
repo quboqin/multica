@@ -100,7 +100,7 @@ public final class ActivityElements {
     private Flow loopBody(Instruction body, LoopExit exit) {
         LoopExit parent = loopExit;
         loopExit = exit;
-        try { return nested(body); }
+        try { return nested(body, sequentialDrawing); }
         finally { loopExit = parent; }
     }
 
@@ -251,6 +251,11 @@ public final class ActivityElements {
             return new Flow(decision, List.of(target.port));
         }
         if (instruction instanceof InstructionRepeat loop) {
+            // Repeat always decorates its body's output; a bare label/goto
+            // bypasses dispatcher registration, unlike the while body.
+            var children = loop.semanticBody().semanticChildren();
+            if (children.size() == 1 && (children.get(0) instanceof InstructionLabel
+                    || children.get(0) instanceof InstructionGoto)) throw new UnsupportedModel();
             Object entry = node();
             LoopExit target = new LoopExit();
             Flow body = loopBody(loop.semanticBody(), target);

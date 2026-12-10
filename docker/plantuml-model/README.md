@@ -40,13 +40,15 @@ including the final target after the switch. Fork, merge and split bodies withou
 explicit swimlanes publish in the same author-list order. Their existing join and
 termination semantics remain unchanged. Bare single-instruction label/goto bodies
 in these structures still need an adapter for the output decorator registration bypass.
-Other nested structures do not publish new targets
-until their registration order has an explicit adapter.
+While/repeat bodies without explicit swimlanes also publish their final targets
+before following instructions, including killed loops. While dispatches bare
+label/goto bodies; repeat's output decorator bypasses them, so those repeat forms
+still require an adapter. Other registration orders require explicit adapters.
 Killed repeat loops retain their internal break merge and relations but expose no
 exit to following instructions. Killed while loops retain each break relation
 to the internal loop boundary without inventing a boundary or merge node; later
 instructions form a separate sequence. Forward targets and new targets crossing
-swimlane or loop bodies,
+swimlane bodies,
 breaks combined with special while exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
 Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
@@ -185,7 +187,7 @@ properties. Actual repeated links remain separate, while invalid duplicate attri
 or specialization identities follow the parser's rejection. Public model interfaces
 suffice here; no additional upstream patch or layout execution is needed.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.30`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.31`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

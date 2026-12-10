@@ -466,7 +466,7 @@ func TestDocumentPlantUMLPrivateLocalRouting(t *testing.T) {
 	}
 	for _, source := range []string{
 		"|Lane|\nif (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif",
-		"label target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
+		"|Lane|\nlabel target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
 		"group Group\n:work;\ngoto later\nlabel later\n:next;\nend group",
 	} {
 		base := readContent(t, doc.ID)
@@ -637,7 +637,7 @@ func TestDocumentPlantUMLPrivateEnclosingRouting(t *testing.T) {
 	}
 	for _, source := range []string{
 		":work;\ngoto later\nlabel later\n:next;",
-		"label target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
+		"|Lane|\nlabel target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
 		"|Lane|\nif (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif",
 	} {
 		base := readContent(t, doc.ID)
@@ -685,7 +685,7 @@ func TestDocumentPlantUMLPrivateBinaryRouting(t *testing.T) {
 	}
 	for _, source := range []string{
 		":work;\ngoto later\nlabel later\n:next;",
-		"label target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
+		"|Lane|\nlabel target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
 		"|Lane|\nif (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif",
 	} {
 		base := readContent(t, doc.ID)
@@ -694,6 +694,63 @@ func TestDocumentPlantUMLPrivateBinaryRouting(t *testing.T) {
 		if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
 			t.Fatal("unknown routing changed saved content")
 		}
+	}
+}
+
+func TestDocumentPlantUMLPrivateLoopRouting(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	doc := createTestDocument(t, "")
+	for _, repeat := range []bool{false, true} {
+		name, begin, end, activities := "while", "while (again)\n", "endwhile\n", 498
+		if repeat {
+			name, begin, end, activities = "repeat", "repeat\n", "repeat while (again)\n", 497
+		}
+		t.Run(name, func(t *testing.T) {
+			for _, count := range []int{1000, 1001} {
+				t.Run(strconv.Itoa(count), func(t *testing.T) {
+					source := begin + "label target\n" + strings.Repeat(":work;\n", activities) + "note right: boundary\n" + end + "goto target"
+					if count == 1001 {
+						source = "group extra\n" + source + "\nend group"
+					}
+					body := "```plantuml\n@startuml\n" + source + "\n@enduml\n```"
+					base := readContent(t, doc.ID)
+					want := http.StatusOK
+					if count > 1000 {
+						want = http.StatusRequestEntityTooLarge
+					}
+					began := time.Now()
+					commitContent(t, doc.ID, contentInput(base, body), want)
+					t.Logf("actual loop %s %d complete commit: %s", name, count, time.Since(began))
+					got := readContent(t, doc.ID)
+					if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+						t.Fatal("accepted loop routing was not persisted exactly")
+					}
+					if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+						t.Fatal("rejected loop routing changed saved content")
+					}
+				})
+			}
+			for _, source := range []string{
+				begin + ":work;\ngoto target\n" + end + "label target\n:after;",
+				"|Lane|\n" + begin + "label target\n:work;\n" + end + ":after;\ngoto target",
+				"repeat\nlabel target\nrepeat while (again)\n:after;\ngoto target",
+				"label target\n:before;\nrepeat\ngoto target\nrepeat while (again)\n:after;",
+			} {
+				base := readContent(t, doc.ID)
+				commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startuml\n"+source+"\n@enduml\n```"), http.StatusUnprocessableEntity)
+				got := readContent(t, doc.ID)
+				if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+					t.Fatal("unknown loop routing changed saved content")
+				}
+			}
+		})
 	}
 }
 
@@ -796,7 +853,7 @@ func TestDocumentPlantUMLPrivateSwitchRouting(t *testing.T) {
 		":work;\ngoto later\nlabel later\n:next;",
 		"switch (x)\ncase (a)\nlabel target\ncase (b)\n:work;\ngoto target\nendswitch",
 		"label target\n:before;\nswitch (x)\ncase (a)\ngoto target\ncase (b)\n:work;\nendswitch",
-		"label target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
+		"|Lane|\nlabel target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
 		"|Lane|\nswitch (test)\ncase (a)\nlabel target\n:left;\ncase (b)\n:right;\ngoto target\nendswitch",
 	} {
 		base := readContent(t, doc.ID)
@@ -848,7 +905,7 @@ func TestDocumentPlantUMLPrivateElseifRouting(t *testing.T) {
 	}
 	for _, source := range []string{
 		":work;\ngoto later\nlabel later\n:next;",
-		"label target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
+		"|Lane|\nlabel target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
 		"|Lane|\nif (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif",
 	} {
 		base := readContent(t, doc.ID)
