@@ -9,7 +9,7 @@ preview syntax support is unchanged. Unsupported models return a null count, nev
 
 The adapters cover sequence events, Cuca UML models and structured activity
 control flow, including association-class provenance and loop-local break targets,
-plus MindMap/WBS trees and JSON/YAML/HCL data diagrams.
+plus MindMap/WBS trees, JSON/YAML/HCL data diagrams and Timing tracks.
 Linear backward goto targets use previously encountered labels; a repeated label
 replaces its previous target. Forward or nested goto/label targets, breaks combined with killed loops or special while
 exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
@@ -76,7 +76,16 @@ last-value resolution. Scalar arguments and function labels are attributes. The
 adapter preserves the pinned grammar rather than interpreting arbitrary Terraform
 or executing function calls.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.7`.
+Timing counts final author tracks, state-change events, numeric samples, messages,
+time constraints and independent notes/highlight annotations. Untimed author initial
+values count once; a numeric track's automatically copied first sample does not
+count twice. Events at the same timestamp follow the pinned set/map's final object
+identity; separate messages and constraints retain separate identities. State labels,
+axis formatting, clock-generated pulses and ruler ticks are not additional objects.
+The clock lookup aliases the track map and is not traversed a second time. No panels
+or waveform layout objects are instantiated by the visitor.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.8`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

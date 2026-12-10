@@ -316,3 +316,55 @@ func TestDocumentPlantUMLPrivateData(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentPlantUMLPrivateTiming(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	for _, family := range []string{"robust", "analog", "messages"} {
+		t.Run(family, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			for _, count := range []int{1000, 1001} {
+				t.Run(strconv.Itoa(count), func(t *testing.T) {
+					var source strings.Builder
+					source.WriteString("@startuml\n")
+					if family == "messages" {
+						source.WriteString("robust A\nrobust B\n@0\n")
+						source.WriteString(strings.Repeat("A -> B : same\n", count-2))
+					} else {
+						source.WriteString(family + " A\n")
+						value := "idle"
+						if family == "analog" {
+							value = "5"
+						}
+						for i := 0; i < count-1; i++ {
+							source.WriteString("@" + strconv.Itoa(i) + "\nA is " + value + "\n")
+						}
+					}
+					source.WriteString("@enduml")
+					body := "```plantuml\n" + source.String() + "\n```"
+					base := readContent(t, doc.ID)
+					want := http.StatusOK
+					if count > 1000 {
+						want = http.StatusRequestEntityTooLarge
+					}
+					started := time.Now()
+					commitContent(t, doc.ID, contentInput(base, body), want)
+					t.Logf("actual timing %s %d complete commit: %s", family, count, time.Since(started))
+					got := readContent(t, doc.ID)
+					if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+						t.Fatal("accepted timing source was not persisted exactly")
+					}
+					if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version) {
+						t.Fatal("rejected timing source changed saved content")
+					}
+				})
+			}
+		})
+	}
+}

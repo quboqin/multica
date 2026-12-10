@@ -325,3 +325,59 @@
 +			parser = new HclParser(list);
 @@ -85,0 +87 @@
 +		if (data != null) result.setHclSemanticData(parser.semanticRoots(), parser.semanticAuxiliaries());
+--- a/net/sourceforge/plantuml/timingdiagram/TimingDiagram.java
++++ b/net/sourceforge/plantuml/timingdiagram/TimingDiagram.java
+@@ -90,0 +91,16 @@
++
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		for (Player player : players.values()) {
++			accept.accept("nodes", player);
++			for (TimingNote note : player.getNotes()) accept.accept("notes", note);
++			if (player instanceof AbstractStatePlayer state) state.semanticEvents(accept);
++			else if (player instanceof AbstractNumericPlayer numeric) numeric.semanticEvents(accept);
++			else if (player instanceof PlayerBinary binary) binary.semanticEvents(accept);
++			else if (!(player instanceof PlayerClock)) return false;
++		}
++		// The clock index aliases players; its generated pulses and the ruler are not author events.
++		for (TimeMessage message : messages) accept.accept("edges", message);
++		for (Highlight highlight : highlights) accept.accept("notes", highlight);
++		return true;
++	}
++
+--- a/net/sourceforge/plantuml/timingdiagram/AbstractStatePlayer.java
++++ b/net/sourceforge/plantuml/timingdiagram/AbstractStatePlayer.java
+@@ -97,0 +98,6 @@
++	public final void semanticEvents(java.util.function.BiConsumer<String, Object> accept) {
++		if (initialState != null) accept.accept("events", new Object());
++		for (ChangeState change : changes) accept.accept("events", change);
++		for (TimeConstraint constraint : constraints) accept.accept("edges", constraint);
++	}
++
+--- a/net/sourceforge/plantuml/timingdiagram/AbstractNumericPlayer.java
++++ b/net/sourceforge/plantuml/timingdiagram/AbstractNumericPlayer.java
+@@ -61,0 +62 @@
++	private boolean semanticExplicitInitial;
+@@ -77 +78 @@
+-		if (now == null)
++		if (now == null) {
+@@ -79 +80,2 @@
+-		else
++			this.semanticExplicitInitial = true;
++		} else
+@@ -107,0 +110,7 @@
++	public final void semanticEvents(java.util.function.BiConsumer<String, Object> accept) {
++		// The first timed sample also initializes rendering; only an authored untimed value adds a datum.
++		if (semanticExplicitInitial) accept.accept("dataItems", new Object());
++		for (var sample : timeSeries.entrySet()) accept.accept("dataItems", sample);
++		for (TimeConstraint constraint : constraints) accept.accept("edges", constraint);
++	}
++
+--- a/net/sourceforge/plantuml/timingdiagram/PlayerBinary.java
++++ b/net/sourceforge/plantuml/timingdiagram/PlayerBinary.java
+@@ -62,0 +63,6 @@
++	public final void semanticEvents(java.util.function.BiConsumer<String, Object> accept) {
++		accept.accept("events", initialState);
++		for (ChangeState change : values.values()) accept.accept("events", change);
++		for (TimeConstraint constraint : constraints) accept.accept("edges", constraint);
++	}
++

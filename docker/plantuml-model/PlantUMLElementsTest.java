@@ -26,6 +26,40 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        for (String type : new String[]{"robust", "concise", "rectangle"}) {
+            check("timing " + type + " track and initial change", uml(type + " A\nA is idle\n@10\nA is busy"), 3, "nodes", "1", "events", "2");
+            check("timing " + type + " same timestamp is final parser identity", uml(type + " A\n@0\nA is idle\nA is busy"), 2);
+        }
+        check("timing initial string identity is per track", uml("robust A\nrobust B\nA is idle\nB is idle"), 4);
+        check("timing same label distinct tracks", uml("robust \"same\" as A\nrobust \"same\" as B"), 2);
+        check("timing state aliases are properties", uml("robust A\nA has \"idle label\" as I\nA has \"busy label\" as B\n@0\nA is I\n@10\nA is B"), 3);
+        check("timing repeated initial assignment updates one object", uml("concise A\nA is idle\nA is busy"), 2);
+        check("timing multiple simultaneous states are one event", uml("robust A\n@0\nA is {idle,busy}"), 2);
+        check("timing binary explicit initial and samples", uml("binary B\nB is low\n@0\nB is high\n@10\nB is low"), 4, "events", "3");
+        check("timing binary same timestamp replacement", uml("binary B\n@0\nB is high\nB is low"), 2);
+        for (String type : new String[]{"analog", "digital"}) {
+            check("timing " + type + " generated initial is not extra", uml(type + " N\n@0\nN is 5\n@10\nN is 5"), 3, "dataItems", "2");
+            check("timing " + type + " authored initial remains", uml(type + " N\nN is 5\n@0\nN is 5\n@10\nN is 7"), 4, "dataItems", "3");
+            check("timing " + type + " same timestamp replacement", uml(type + " N\n@0\nN is 1\nN is 2"), 2);
+        }
+        check("timing clock index and generated cycles not extra", uml("clock C with period 1 pulse 0.5\n@1000000"), 1, "nodes", "1", "events", "0");
+        check("timing clock reference defines only author event", uml("clock C with period 10\nrobust A\n@C*3\nA is idle"), 3);
+        check("timing messages preserve duplicate and self identities", uml("robust A\nrobust B\n@0\nA -> B : same\nA -> B : same\nA -> A : self"), 5, "edges", "3");
+        check("timing constraints not ticks or messages", uml("robust A\n@A\n@0 <-> @10 : delay\n@0 <-> @10 : delay"), 3, "edges", "2");
+        check("timing notes have no attachment edges", uml("robust A\n@0\nnote top of A : same\nnote bottom of A : same"), 3, "notes", "2", "edges", "0");
+        check("timing highlight is one author annotation", uml("robust A\n@0\nhighlight 0 to 10 #yellow : span"), 2, "notes", "1");
+        check("timing ticks labels and scale do not add objects", uml("title Signals\nrobust A\n@0 as :begin\n@10 as :end\nscale 1 as 50 pixels"), 1);
+        check("timing BOM CRLF Unicode", "\uFEFF@startuml\r\nrobust \"中文\" as A\r\n@0\r\nA is 空闲\r\n@enduml", 2);
+        check("timing mixed blocks each retain identity", uml("robust A\n@0\nA is idle") + "\n" + uml("robust A\n@0\nA is idle"), 4);
+        StringBuilder timingBoundary = new StringBuilder("robust A\n");
+        for (int i = 0; i < 999; i++) timingBoundary.append("@").append(i).append("\nA is idle\n");
+        check("timing 1000 author track and events", uml(timingBoundary.toString()), 1000, "nodes", "1", "events", "999");
+        check("timing 1001 author track and events", uml(timingBoundary + "@999\nA is idle"), 1001);
+        StringBuilder timingMessages = new StringBuilder("robust A\nrobust B\n@0\n");
+        timingMessages.append("A -> B : same\n".repeat(998));
+        check("timing 1000 repeated messages", uml(timingMessages.toString()), 1000, "edges", "998");
+        check("timing 1001 repeated messages", uml(timingMessages + "A -> B : same"), 1001);
+        check("timing explicit events are not waveform fragments", uml("robust A\nA is idle\n@10\nA is busy\n@20\nA is idle"), 4, "nodes", "1", "events", "3");
         check("hcl same shape author data is not a helper", "@starthcl\na { call = fn(\"x\") literal = { \"fn()\" = [\"x\"] } }\n@endhcl", 5);
         check("hcl two authored object arguments", "@starthcl\na { call = fn({}, {}) }\n@endhcl", 5);
         check("hcl helper under an author nested object", "@starthcl\na { nested = { call = fn({ x = {} }) } }\n@endhcl", 7);
@@ -98,7 +132,7 @@ public final class PlantUMLElementsTest {
         check("wbs capacity 1001", wbsTree + "a --> a\na --> a\n@endwbs", 1001);
         check("mindmap macro expanded children", "@startmindmap\n* Root\n!$i=0\n!while $i < 4\n** Child\n!$i=$i+1\n!endwhile\n@endmindmap", 9);
         status("wbs unresolved code remains invalid", bytes("@startwbs\n* Root\n**(a) A\na --> missing\n@endwbs"), "invalid");
-        status("unadapted mixed block cannot partially pass", bytes("@startmindmap\n* Root\n@endmindmap\n@startuml\nrobust A\n@0\nA is idle\n@enduml"), "unsupported");
+        status("unadapted mixed block cannot partially pass", bytes("@startmindmap\n* Root\n@endmindmap\n@startgantt\n[A] lasts 1 day\n@endgantt"), "unsupported");
         check("sequence implicit aliases and repeated messages", uml("Alice -> Bob: hi\nAlice -> Bob: hi"), 4,
             "nodes", "2", "edges", "2");
         check("same label distinct identities", uml("participant \"same\" as A\nparticipant \"same\" as B\nA -> B"), 3);
@@ -239,8 +273,8 @@ public final class PlantUMLElementsTest {
         check("activity all terminated split has no exit", uml("start\nsplit\nstop\nsplit again\nend\nend split\n:separate;"), 8, "nodes", "5", "edges", "3");
         check("activity partial terminated split", uml("start\nsplit\nstop\nsplit again\n:work;\nend split\nstop"), 11);
         check("activity repeat terminated body does not connect stop to decision", uml("start\nrepeat\nstop\nrepeat while (again)\n:after;"), 9, "nodes", "5", "edges", "4");
-        status("unadapted timing never returns zero", bytes("@startuml\nrobust A\n@0\nA is idle\n@enduml"), "unsupported");
-        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startuml\nrobust A\n@0\nA is idle\n@enduml"), "unsupported");
+        status("unadapted gantt never returns zero", bytes("@startgantt\n[A] lasts 1 day\n@endgantt"), "unsupported");
+        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startgantt\n[A] lasts 1 day\n@endgantt"), "unsupported");
         check("association class retains original relation", uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C"), 5,
             "nodes", "3", "edges", "2");
         check("association class implicit relation", uml("class A\nclass B\nclass C\n(A, B) .. C"), 5);

@@ -17,7 +17,7 @@ import (
 
 const Contract = "diagram-elements-v1"
 const MermaidParser = "mermaid@11.14.0"
-const PlantUMLParser = "plantuml@1.2026.10+semantic-model.7"
+const PlantUMLParser = "plantuml@1.2026.10+semantic-model.8"
 
 var (
 	ErrSource      = errors.New("invalid diagram input")
@@ -103,7 +103,7 @@ func analyze(ctx context.Context, endpoint string, source []byte, parser string)
 				return Result{}, ErrProtocol
 			}
 			switch *result.Kind {
-			case "sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "mixed":
+			case "sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "mixed":
 			default:
 				return Result{}, ErrProtocol
 			}
