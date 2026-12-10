@@ -712,3 +712,5 @@ Code fences indented by one to three spaces retain their code and language when 
 Paragraph text beginning with literal `$$` is escaped when saved, so it cannot turn into a formula and absorb a following code block on reload. Existing formula blocks keep their expression.
 
 Column content with CRLF line endings parses code blocks the same way as LF content, including code in numbered lists. Opening a document without editing preserves the original source bytes.
+
+When a paragraph starts with inline code whose text begins with `$$`, saving uses a longer backtick delimiter to preserve the code text and any following formula. Existing formula expressions are unchanged.

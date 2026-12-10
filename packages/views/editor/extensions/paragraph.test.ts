@@ -67,3 +67,54 @@ it("keeps inline code, actual formulas and currency serialization unchanged", ()
   expect(editor.getMarkdown()).toBe(source);
   expect(load(editor.getMarkdown()).getJSON()).toEqual(editor.getJSON());
 });
+
+it.each(["$$ literal $$", "$$ with ` tick", "$$ with `` ticks", "$$ ends`", "$$ 中文 😀"])("preserves authored leading code %j beside a formula", text => {
+  const editor = load("Seed\n\nTail");
+  editor.commands.setTextSelection({ from: 1, to: 5 });
+  editor.commands.setCode();
+  editor.commands.insertContent(text);
+  editor.commands.unsetCode();
+  editor.commands.insertContentAt(editor.state.doc.firstChild!.nodeSize, { type: "blockMath", attrs: { expression: "x + y" } });
+  editor.commands.insertContentAt(editor.state.doc.content.size - 1, " edited");
+  expect(editor.state.doc.firstChild!.firstChild!.marks.map(mark => mark.type.name)).toEqual(["code"]);
+  expect(editor.state.doc.firstChild!.textContent).toBe(text);
+  const saved = editor.getMarkdown();
+  const reloaded = load(saved);
+  expect(reloaded.getJSON()).toEqual(editor.getJSON());
+  expect(reloaded.getMarkdown()).toBe(saved);
+});
+
+it.each(["\n", "\r\n"])("keeps authored code and an adjacent formula inside columns (%j)", newline => {
+  const id = (n: number) => `019abcde-5555-7111-8111-${String(n).padStart(12, "0")}`;
+  const child = (documentSourceHeader + "\n\n" + documentBlock(id(1), "Seed\n\n$$\nx + y\n$$\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nTail")).replaceAll("\n", newline);
+  const opaque = documentBlock(id(4), documentFence("multica-future", "opaque 9007199254740993123"));
+  const source = documentSourceHeader + "\n\n" + documentBlock(id(2), documentFence("multica-columns",
+    `{"schemaVersion":1,"id":"${id(2)}","future":9007199254740993123,"columns":[{"id":"${id(3)}","body":${JSON.stringify(child)}}]}`)) + opaque;
+  const editor = load(source, true);
+  expect(editor.getMarkdown()).toBe(source);
+  let seed = -1;
+  editor.state.doc.descendants((node, pos) => { if (node.isText && node.text === "Seed") seed = pos; });
+  expect(seed).toBeGreaterThan(-1);
+  editor.commands.setTextSelection({ from: seed, to: seed + 4 });
+  editor.commands.setCode();
+  editor.commands.insertContent("$$ 中文 `code`");
+  editor.commands.unsetCode();
+  const saved = editor.getMarkdown();
+  const reloaded = load(saved, true);
+  const values = (instance: Editor) => {
+    const result: unknown[] = [];
+    instance.state.doc.descendants(node => {
+      if (node.type.name === "blockMath") result.push(node.toJSON());
+      if (node.isText && node.marks.some(mark => mark.type.name === "code")) result.push(node.toJSON());
+    });
+    return result;
+  };
+  expect(values(editor)).toHaveLength(2);
+  expect(values(reloaded)).toEqual(values(editor));
+  const parsed = parseDocumentSource(saved);
+  expect(parsed.blocks[0]!.columns![0]!.source.blocks[0]!.id).toBe(id(1));
+  expect(parsed.blocks[1]!.raw).toBe(opaque);
+  expect(saved).toContain("9007199254740993123");
+  expect(documentSourceDiagrams(parsed)).toHaveLength(1);
+  expect(reloaded.getMarkdown()).toBe(saved);
+});
