@@ -31,7 +31,7 @@ func SourceDiagrams(source Source) []SourceDiagram {
 	markdown := func(id, body string) {
 		raw := []byte(body)
 		root := goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser().Parse(text.NewReader(raw))
-		mathRanges := rootBlockMathRanges(raw, root)
+		mathRanges := diagramBlockMathRanges(raw, root)
 		mathIndex := 0
 		_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 			if fence, ok := node.(*ast.FencedCodeBlock); ok && entering {

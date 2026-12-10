@@ -22,3 +22,82 @@ export function rootBlockMathRanges(body: string, nodes: readonly {
   }
   return ranges;
 }
+
+type MathNode = {
+  type: string;
+  position?: { start: { offset?: number }; end: { offset?: number } };
+  children?: readonly MathNode[];
+};
+
+/** Each quote/list item has its own delimiter scope, including lazy continuation. */
+export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[]) {
+  const ranges = rootBlockMathRanges(body, nodes);
+  const visit = (node: MathNode) => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined || ranges.some(range => start >= range.start && start < range.end)) return;
+    if (node.type !== "blockquote" && node.type !== "listItem") {
+      node.children?.forEach(visit);
+      return;
+    }
+    const raw = body.slice(start, end);
+    if (/^[ >]*\t/m.test(raw)) return;
+    const marker = node.type === "listItem" ? /^[*+-]([ ]+|(?=\r?\n|$))/.exec(raw) : null;
+    // Ordered-list tokenization and tab-expanded indentation need their own mapping.
+    if (node.type === "listItem" && !marker) return;
+    const padding = marker ? Math.max(1, marker[1]!.length > 4 ? 1 : marker[1]!.length) : 0;
+    const markerWidth = marker ? marker[0].length - marker[1]!.length + padding : 0;
+    const leading = body.slice(body.lastIndexOf("\n", start - 1) + 1, start);
+    const indent = markerWidth + (/^ *$/.test(leading) ? leading.length : 0);
+    const spans: { local: number; source: number; length: number }[] = [];
+    const parts: string[] = [];
+    let local = 0;
+    let source = start;
+    for (const [index, line] of Array.from(raw.matchAll(/[^\n]*(?:\n|$)/g)).entries()) {
+      if (!line[0]) continue;
+      const text = line[0];
+      const spaces = /^ */.exec(text)![0].length;
+      const prefix = node.type === "blockquote"
+        ? (/^ {0,3}>[ \t]?/.exec(text)?.[0].length ?? 0)
+        : index === 0 ? markerWidth : spaces >= indent ? indent : text.trim() ? 0 : spaces;
+      const part = text.slice(prefix);
+      spans.push({ local, source: source + prefix, length: part.length });
+      parts.push(part);
+      local += part.length;
+      source += text.length;
+    }
+    const findSpan = (offset: number, original: boolean, endBoundary = false) => {
+      let low = 0;
+      let high = spans.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        const value = original ? spans[middle]!.source : spans[middle]!.local;
+        if (value < offset || (!endBoundary && value === offset)) low = middle + 1;
+        else high = middle;
+      }
+      return spans[Math.max(0, low - 1)]!;
+    };
+    const toLocal = (offset: number) => {
+      const span = findSpan(offset, true);
+      return span.local + Math.max(0, Math.min(span.length, offset - span.source));
+    };
+    const toSource = (offset: number, endBoundary = false) => {
+      const span = findSpan(offset, false, endBoundary);
+      return span.source + Math.max(0, Math.min(span.length, offset - span.local));
+    };
+    const mapNode = (child: MathNode): MathNode => ({
+      type: child.type,
+      position: child.position && {
+        start: { offset: toLocal(child.position.start.offset ?? start) },
+        end: { offset: toLocal(child.position.end.offset ?? end) },
+      },
+      children: child.children?.map(mapNode),
+    });
+    if (!spans.length) return;
+    for (const range of diagramBlockMathRanges(parts.join(""), node.children?.map(mapNode) ?? [])) {
+      ranges.push({ start: toSource(range.start), end: toSource(range.end, true) });
+    }
+  };
+  nodes.forEach(visit);
+  return ranges.sort((a, b) => a.start - b.start);
+}

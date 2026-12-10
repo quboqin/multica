@@ -47,6 +47,18 @@ func TestRootMathDiagramContract(t *testing.T) {
 	if err := json.Unmarshal(data, &fixtures); err != nil {
 		t.Fatal(err)
 	}
+	additional, err := os.ReadFile("../../../packages/core/documents/testdata/container-math-diagrams.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var containers []struct {
+		Name, Body string
+		Languages  []string
+	}
+	if err := json.Unmarshal(additional, &containers); err != nil {
+		t.Fatal(err)
+	}
+	fixtures = append(fixtures, containers...)
 	for _, fixture := range fixtures {
 		t.Run(fixture.Name, func(t *testing.T) {
 			child := childFixture(fixture.Body, "")

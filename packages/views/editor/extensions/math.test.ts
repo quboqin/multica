@@ -1,3 +1,4 @@
+import containerMathDiagrams from "../../../core/documents/testdata/container-math-diagrams.json";
 import mathDiagrams from "../../../core/documents/testdata/math-diagrams.json";
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
@@ -61,7 +62,7 @@ afterEach(() => {
 });
 
 describe("math editor extension", () => {
-  it.each(mathDiagrams)("renders the shared root formula contract: $name", fixture => {
+  it.each([...mathDiagrams, ...containerMathDiagrams])("renders the shared root formula contract: $name", fixture => {
     editor = makeEditor();
     const rendered = editor.markdown!.parse(fixture.body);
     expect(findAll(rendered, "blockMath")).toHaveLength(fixture.math);

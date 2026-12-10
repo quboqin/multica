@@ -5,7 +5,7 @@ import { markdownHeadings } from "./markdown-headings";
 import { markdownSourceRanges } from "./markdown-ranges";
 import { applyEdits, modify } from "jsonc-parser";
 import { attachmentReferences } from "../attachments/image-sequence";
-import { rootBlockMathRanges } from "./block-math";
+import { diagramBlockMathRanges, rootBlockMathRanges } from "./block-math";
 
 export const documentSourceHeader = "<!-- multica-document:1 -->";
 export const maxDocumentSourceBytes = 2 * 1024 * 1024;
@@ -76,6 +76,7 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
   try { tree = fromMarkdown(body); } finally { finishCommonMark(); }
   const children = tree.children;
   const mathRanges = rootBlockMathRanges(body, children);
+  const diagramMathRanges = hasCodeFence(body) ? diagramBlockMathRanges(body, children) : [];
   let mathIndex = 0;
   const seen = identities;
   for (const [nodeIndex, node] of children.entries()) {
@@ -110,7 +111,7 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
     // Root marker boundaries already delimit these nodes in the parsed document.
     const nodes = children.slice(marker.nodeIndex + 1, markers[index + 1]?.nodeIndex);
     block.markdownRanges = markdownSourceRanges(content, { nodes, offset: end - content.length });
-    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(nodes, mathRanges) : [] };
+    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(nodes, diagramMathRanges) : [] };
     const fence = nodes[0];
     if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) {
       block.headings = markdownHeadings(content, { nodes, offset: end - content.length });
@@ -179,7 +180,7 @@ export function documentSourceDiagrams(source: DocumentSource) {
     let fences = derived?.body === body ? derived.fences : undefined;
     if (!fences) {
       const nodes = fromMarkdown(body).children;
-      fences = renderedDiagramFences(nodes, rootBlockMathRanges(body, nodes));
+      fences = renderedDiagramFences(nodes, diagramBlockMathRanges(body, nodes));
     }
     for (const fence of fences) diagrams.push({ blockId, ...fence });
   }
