@@ -650,3 +650,5 @@ Dans les listes numérotées indentées avec des espaces, les formules complète
 Les blocs de code délimités indentés de un à trois espaces conservent leur contenu et leur langage après modification et enregistrement, y compris les blocs de code effectivement analysés dans les listes numérotées.
 
 Le texte littéral `$$` en début de paragraphe est échappé à l’enregistrement pour éviter qu’il ne devienne une formule absorbant le bloc de code suivant à la réouverture. Les blocs de formule existants conservent leur expression.
+
+Le contenu des colonnes utilisant des fins de ligne CRLF interprète les blocs de code comme avec LF, y compris dans les listes numérotées. Ouvrir un document sans le modifier conserve les octets de la source originale.

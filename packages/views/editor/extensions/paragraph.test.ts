@@ -30,20 +30,14 @@ it.each(["", "中", " ", "\\"])("keeps a literal paragraph with %j before dollar
   expect(reloaded.getMarkdown()).toBe(saved);
 });
 
-it("keeps an HTML-origin literal and its code inside a typed column", () => {
+it.each(["\n", "\r\n"])("keeps an HTML-origin literal and its code inside a typed column (%j)", newline => {
   const id = (n: number) => `019abcde-4444-7111-8111-${String(n).padStart(12, "0")}`;
-  const child = (documentSourceHeader + "\n\n" + documentBlock(id(1), fixtures.find(f => f.name === "html")!.body));
+  const child = (documentSourceHeader + "\n\n" + documentBlock(id(1), fixtures.find(f => f.name === "html")!.body)).replaceAll("\n", newline);
   const source = documentSourceHeader + "\n\n" + documentBlock(id(2), documentFence("multica-columns", JSON.stringify({
     schemaVersion: 1, id: id(2), columns: [{ id: id(3), body: child }],
   })));
   const editor = load(source, true);
   expect(editor.getMarkdown()).toBe(source);
-  let before = -1;
-  editor.state.doc.descendants((node, pos) => { if (node.isText && node.text?.startsWith("Before")) before = pos; });
-  expect(before).toBeGreaterThan(-1);
-  editor.commands.insertContentAt(before, "编辑 ");
-  const saved = editor.getMarkdown();
-  const reloaded = load(saved, true);
   const code = (instance: Editor) => {
     const found: JSONContent[] = [];
     instance.state.doc.descendants(node => {
@@ -52,6 +46,13 @@ it("keeps an HTML-origin literal and its code inside a typed column", () => {
     });
     return found;
   };
+  expect(code(editor)).toHaveLength(1);
+  let before = -1;
+  editor.state.doc.descendants((node, pos) => { if (node.isText && node.text?.startsWith("Before")) before = pos; });
+  expect(before).toBeGreaterThan(-1);
+  editor.commands.insertContentAt(before, "编辑 ");
+  const saved = editor.getMarkdown();
+  const reloaded = load(saved, true);
   expect(code(editor)).toHaveLength(1);
   expect(code(reloaded)).toEqual(code(editor));
   expect(reloaded.state.doc.textContent).toContain("编辑 Before");

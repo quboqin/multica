@@ -33,8 +33,8 @@ function editorFor(source: string, scope?: string) {
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); vi.restoreAllMocks(); });
 
-it.each([false, true])("reuses the tokenizer's validated source when converting Markdown (nested=%s)", (nested) => {
-  const child = prefix + documentBlock(a, "# 中文 😀\n\n**Keep** [link](https://example.test)");
+it.each([false, true].flatMap(nested => ["\n", "\r\n"].map(newline => ({ nested, newline }))))("reuses the tokenizer's validated source when converting Markdown ($nested, $newline)", ({ nested, newline }) => {
+  const child = (prefix + documentBlock(a, "# 中文 😀\n\n**Keep** [link](https://example.test)\n\n```javascript\nconst 中文 = 1;\nconsole.log(中文);\n```")).replaceAll("\n", newline);
   const source = nested ? prefix + documentBlock(b, documentFence("multica-columns", JSON.stringify({
     schemaVersion: 1, id: b, columns: [{ id: "019abcde-3333-7111-8111-111111111111", body: child }],
   }))) : child;
@@ -44,12 +44,20 @@ it.each([false, true])("reuses the tokenizer's validated source when converting 
   const converted = editor.markdown!.parse(source);
   expect(parse).toHaveBeenCalledTimes(nested ? 2 : 1);
   editor.commands.setContent(converted, { emitUpdate: false });
-  expect(editor.getMarkdown()).toBe(source);
+  // The direct Markdown entry normalizes outer newlines, but JSON-encoded column bodies retain their bytes.
+  expect(editor.getMarkdown()).toBe(nested ? source : source.replace(/\r\n|\r/g, "\n"));
   const marks: string[] = [];
+  let codes = 0;
   editor.state.doc.descendants(node => {
+    if (node.type.name === "codeBlock") {
+      codes++;
+      expect(node.attrs.language).toBe("javascript");
+      expect(node.textContent).toBe("const 中文 = 1;\nconsole.log(中文);");
+    }
     if (node.text === "Keep") marks.push(...node.marks.map(mark => mark.type.name));
     if (node.text === "link") expect(node.marks.find(mark => mark.type.name === "link")?.attrs.href).toBe("https://example.test");
   });
+  expect(codes).toBe(1);
   expect(marks).toContain("bold");
   expect(editor.state.doc.textContent).toContain("link");
   expect(() => editor.markdown!.parse(prefix + documentBlock(a, "One") + documentBlock(a, "Duplicate"))).toThrow("duplicate block ID");

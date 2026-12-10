@@ -710,3 +710,5 @@ In space-indented numbered lists, complete formulas in a later block of an item 
 Code fences indented by one to three spaces retain their code and language when editing and saving, including actual code blocks inside numbered lists.
 
 Paragraph text beginning with literal `$$` is escaped when saved, so it cannot turn into a formula and absorb a following code block on reload. Existing formula blocks keep their expression.
+
+Column content with CRLF line endings parses code blocks the same way as LF content, including code in numbered lists. Opening a document without editing preserves the original source bytes.

@@ -156,7 +156,11 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
           type: headerName,
           raw: source,
           source: parsed,
-          markdownTokens: Object.fromEntries(documentBlocks(parsed).filter((block) => !block.kind.startsWith("multica-")).map((block) => [block.content, lexer.blockTokens(block.content)])),
+          markdownTokens: Object.fromEntries(documentBlocks(parsed).filter((block) => !block.kind.startsWith("multica-")).map((block) => [
+            block.content,
+            // blockTokens bypasses marked's lex newline normalization; keep the source key and raw baseline intact.
+            lexer.blockTokens(block.content.replace(/\r\n|\r/g, "\n")),
+          ])),
         };
       },
     },
