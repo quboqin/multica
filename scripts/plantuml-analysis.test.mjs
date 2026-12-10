@@ -24,6 +24,7 @@ test("analysis isolation has no published ports or host paths and bounds the who
   assert.equal(service.ports, undefined);
   assert.equal(service.volumes, undefined);
   assert.equal(service.configs, undefined);
+  assert.ok(service.tmpfs.some((mount) => mount.startsWith("/tmp/jetty:") && mount.includes("size=1m")));
   assert.ok(service.networks.every((name) => config.networks[name].internal));
 });
 
@@ -37,6 +38,8 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     compose("up", "-d", "--no-build", "--wait");
     container = compose("ps", "-q", "plantuml").trim();
     const inspection = JSON.parse(docker(["inspect", container]))[0];
+    assert.deepEqual(inspection.Mounts, [], "base image anonymous volumes must be overridden by bounded tmpfs");
+    assert.match(inspection.HostConfig.Tmpfs["/tmp/jetty"], /size=1m/);
     const network = Object.values(inspection.NetworkSettings.Networks)[0];
     const base = `http://${network.IPAddress}:8080`;
     const request = (path, body, signal = AbortSignal.timeout(12000)) =>

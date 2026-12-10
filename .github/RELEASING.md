@@ -103,7 +103,7 @@ tag to apply this policy retroactively.
 | Release assets | `https://github.com/quboqin/multica/releases` |
 | Install scripts | `https://raw.githubusercontent.com/quboqin/multica/qqb_main/scripts/` |
 | Homebrew CLI | `quboqin/tap/multica` |
-| Backend / web images | `ghcr.io/quboqin/multica-backend`, `ghcr.io/quboqin/multica-web` |
+| Application / analysis images | `ghcr.io/quboqin/multica-backend`, `ghcr.io/quboqin/multica-web`, `ghcr.io/quboqin/multica-mermaid`, `ghcr.io/quboqin/multica-plantuml` |
 | Helm | `oci://ghcr.io/quboqin/charts/multica` |
 | Desktop web origin | `https://multica.magicefire.xyz:18443` |
 | Desktop API origin | `https://multica-api.magicefire.xyz:18444` |
@@ -195,7 +195,7 @@ the public HTTPS ports are proxy ports, not a reason to expose raw containers.
 
 After `release-complete`, `deploy.yml` checks the tag again, transfers that tag's
 Compose file/script over host-verified SSH and executes `deploy-selfhost.sh`.
-It pulls both images, stops frontend/backend writers, backs up PostgreSQL and
+It pulls all four application/analysis images and Gotenberg, stops frontend/backend writers, backs up PostgreSQL and
 the local uploads volume, starts the new containers (including normal startup
 migrations), and checks internal web/API health plus the expected backend commit.
 Successful image selection is persisted to `.env`, the Compose file and
@@ -352,18 +352,32 @@ also discards writes made after that backup; plan recovery explicitly.
 
 ## Office preview service
 
-PlantUML uses its separate pinned private container and the read-only
-`docker/PlantUMLRenderer.java` Compose config. Keep both from the same candidate.
-The upgrade script stages an immutable copy under `.releases`, makes that source
-file readable to the container user, and records `MULTICA_PLANTUML_SOURCE` only
-after successful health checks. Preserve that file when restoring a prior
-release. It contains code, not application data or credentials. The wrapper
-extracts the pinned library into tmpfs and runs one Java/Graphviz process group
-at a time across all API instances. A 9-second hard process deadline precedes
-the API's 10-second deadline; 503 means busy and 504 means deadline exceeded.
-Reserve the configured 512 MiB in addition to Gotenberg. Verify timeout cleanup,
-recovery and two-API behavior using `e2e/renderers/README.md` before release.
-This is not satisfied by checking only a successful small preview.
+PlantUML and Mermaid use separate private images built from the same release
+commit as the backend. Pin all four application/analysis images with
+`MULTICA_IMAGE_TAG`; the release gate requires amd64 and arm64 manifests for
+both analyzers before deployment. For an unpublished candidate, use the build
+override with `Dockerfile.plantuml` and `Dockerfile.mermaid` rather than stock
+PlantUML, which lacks the required semantic model classes.
+
+Both analyzers are non-root, read-only, on internal networks without host mounts
+or published ports. Each has a shared admission slot and a 512 MiB memory/swap
+limit. PlantUML includes the compiled model, complete modified GPL source files,
+reversible patch, source hashes and license under `/opt/multica/plantuml-model/source`.
+Mermaid includes its locked dependency closure and licenses under `/runtime`.
+Preserve these artifacts when redistributing images. Backend startup waits for
+healthy analyzer services; confirm actual `/analyze` protocol/version/hash/count
+as well as real PNG/PDF conversion during acceptance, not just readiness health.
+
+The upgrade script pulls images before stopping writers and backs up quiesced
+data before starting the new stack. A successful upgrade persists all image
+repositories and the same release tag. It no longer mounts an external Java
+wrapper; old `.releases` directories and environment backups are retained for
+operator-directed recovery, including older wrapper-based releases. A failed
+upgrade does not record success or automatically downgrade the database.
+PlantUML analysis and PNG rendering share one process slot, with a 9-second
+computation deadline and the existing 10-second API deadline; 503 means busy,
+504 means deadline exceeded. Verify timeout cleanup, recovery and two-API
+behavior using `e2e/renderers/README.md` before release.
 
 Self-host Compose includes a private `office-preview` Gotenberg container for
 `.doc`, `.docx`, `.ppt`, and `.pptx` attachments. Deployment pulls it before

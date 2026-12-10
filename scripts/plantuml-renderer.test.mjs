@@ -5,17 +5,19 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { parse } from "yaml";
 
-test("Compose shares one bounded renderer and transfers its immutable source during upgrades", () => {
+test("Compose runs the compiled model renderer without a host source mount", () => {
   const compose = parse(readFileSync(new URL("../docker-compose.selfhost.yml", import.meta.url), "utf8"));
   const renderer = compose.services.plantuml;
   assert.equal(renderer.init, true);
-  assert.ok(renderer.entrypoint.includes("/renderer/PlantUMLRenderer.java"));
-  const mount = renderer.configs.find((item) => item.target === "/renderer/PlantUMLRenderer.java");
-  assert.ok(compose.configs[mount.source].file.includes("MULTICA_PLANTUML_SOURCE"));
+  assert.equal(renderer.entrypoint, undefined, "use the image's compiled entry point");
+  assert.equal(renderer.configs, undefined);
+  assert.equal(renderer.volumes, undefined);
   assert.equal(renderer.read_only, true);
-  const deploy = parse(readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8"));
-  const transfer = Object.values(deploy.jobs).flatMap((job) => job.steps ?? []).find((step) => step.run?.includes("scp "));
-  assert.ok(transfer.run.includes("docker/PlantUMLRenderer.java"));
+  const build = parse(readFileSync(new URL("../docker-compose.selfhost.build.yml", import.meta.url), "utf8"));
+  const file = readFileSync(new URL(`../${build.services.plantuml.build.dockerfile}`, import.meta.url), "utf8");
+  assert.match(file, /COPY docker\/plantuml-model\//);
+  assert.match(file, /javac.*PlantUMLRenderer/);
+  assert.ok(renderer.healthcheck.test.some(value => value.includes("PlantUMLElements.class")));
 });
 
 // Opt-in local/private renderer integration; no default test starts Docker.

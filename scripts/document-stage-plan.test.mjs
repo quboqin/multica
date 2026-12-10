@@ -117,6 +117,7 @@ function analysisFixtures() {
 
 test('Stage uses candidate analysis images and connects only authorized backend peers', () => {
   const original = parse(readFileSync('docker-compose.selfhost.yml', 'utf8'));
+  const before = structuredClone(original);
   const analyses = analysisFixtures();
   const config = stageCompose(original, 'sha256:backend', 'synthetic-jwt', undefined, analyses);
   for (const name of ['mermaid', 'plantuml']) {
@@ -144,7 +145,7 @@ test('Stage uses candidate analysis images and connects only authorized backend 
     exposed.mermaid.service[field] = ['outside'];
     assert.throws(() => stageCompose(original, 'backend', 'jwt', undefined, exposed), /must not publish/);
   }
-  assert.ok(original.services.plantuml.configs);
+  assert.deepEqual(original, before);
 });
 
 

@@ -3,8 +3,11 @@
 This is the model layer for `diagram-elements-v1`, using PlantUML **1.2026.10**.
 The dedicated private image exposes the compiled model over HTTP. Document commit,
 copy, restore, creation, legacy updates and channel materialization validate their
-final candidates through it. Browser preflight and self-hosted deployment wiring
-remain incomplete. Existing
+final candidates through it. Self-hosted Compose uses the model image and a private
+Mermaid image pinned to the same release tag; backend startup waits for their
+health checks. The release gate requires both architectures, and upgrades retain
+the previous environment and data backups for operator-directed recovery.
+Browser preflight remains incomplete. Existing
 preview syntax support is unchanged. Unsupported models return a null count, never zero.
 
 The adapters cover sequence events, Cuca UML models and structured activity

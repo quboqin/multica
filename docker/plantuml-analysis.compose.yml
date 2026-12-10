@@ -15,6 +15,8 @@ services:
     pids_limit: 128
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700
+      # Override the base image anonymous Jetty volume with bounded memory.
+      - /tmp/jetty:rw,noexec,nosuid,nodev,size=1m,uid=1000,gid=1000,mode=0700
     networks: [private]
     healthcheck:
       test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/health]

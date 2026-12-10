@@ -74,29 +74,51 @@ services:
     restart: unless-stopped
 
   plantuml:
-    # GPL-3.0-or-later; retain matching source and license when redistributing.
-    # https://github.com/plantuml/plantuml-server/tree/v1.2026.10
-    image: plantuml/plantuml-server:jetty-v1.2026.10@sha256:3719f4a9b0b061f1aa42d14d130388f831954ca65685d521b6c5b72301e993e6
-    entrypoint: ["java", "-Xmx96m", "/renderer/PlantUMLRenderer.java"]
+    # Contains the pinned renderer, semantic adapter and corresponding GPL source.
+    image: ${MULTICA_PLANTUML_IMAGE:-ghcr.io/quboqin/multica-plantuml}:${MULTICA_IMAGE_TAG:-latest}
     init: true
-    configs:
-      - source: plantuml-renderer
-        target: /renderer/PlantUMLRenderer.java
+    user: "1000:1000"
     environment:
       PLANTUML_SECURITY_PROFILE: SANDBOX
-      JAVA_TOOL_OPTIONS: "-Xmx256m -Djava.awt.headless=true"
-    networks:
-      - plantuml
+    networks: [plantuml]
     read_only: true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=128m
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700
+      # Override the base image anonymous Jetty volume with bounded memory.
+      - /tmp/jetty:rw,noexec,nosuid,nodev,size=1m,uid=1000,gid=1000,mode=0700
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     mem_limit: 512m
+    memswap_limit: 512m
     pids_limit: 128
     cpus: 1.0
+    healthcheck:
+      test: [CMD-SHELL, "test -f /opt/multica/plantuml-model/classes/PlantUMLElements.class && curl --fail --silent http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 12
+    restart: unless-stopped
+
+  mermaid:
+    # Locked parser dependencies and their licenses are included in the image.
+    image: ${MULTICA_MERMAID_IMAGE:-ghcr.io/quboqin/multica-mermaid}:${MULTICA_IMAGE_TAG:-latest}
+    init: true
+    user: "1000:1000"
+    networks: [mermaid]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 32
+    cpus: 1.0
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 2s
+      retries: 12
     restart: unless-stopped
 
   backend:
@@ -105,9 +127,12 @@ services:
       - default
       - office-preview
       - plantuml
+      - mermaid
     depends_on:
       plantuml:
-        condition: service_started
+        condition: service_healthy
+      mermaid:
+        condition: service_healthy
       office-preview:
         condition: service_started
       postgres:
@@ -151,6 +176,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       OFFICE_PREVIEW_URL: http://office-preview:3000
       PLANTUML_URL: http://plantuml:8080
+      MERMAID_ANALYSIS_URL: http://mermaid:8080
       ATTACHMENT_DOWNLOAD_MODE: ${ATTACHMENT_DOWNLOAD_MODE:-auto}
       ATTACHMENT_DOWNLOAD_URL_TTL: ${ATTACHMENT_DOWNLOAD_URL_TTL:-30m}
       MULTICA_MAX_PREVIEW_SIZE: ${MULTICA_MAX_PREVIEW_SIZE:-2MiB}
@@ -318,11 +344,9 @@ volumes:
   pgdata:
   backend_uploads:
 
-configs:
-  plantuml-renderer:
-    file: ${MULTICA_PLANTUML_SOURCE:-./docker/PlantUMLRenderer.java}
-
 networks:
+  mermaid:
+    internal: true
   plantuml:
     internal: true
   office-preview:
