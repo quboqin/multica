@@ -22,8 +22,9 @@ including a branch or loop body. Groups decorate that sequence without introduci
 a label scope. Repeated names replace their preceding target; labels encountered
 inside a nested control-flow body invalidate older enclosing targets with the same
 name, rather than incorrectly resolving a later jump to that older target.
-Forward or cross-control-flow goto targets, breaks combined with killed loops or special while
-exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
+Killed repeat loops retain their internal break merge and relations but expose no
+exit to following instructions. Forward or cross-control-flow goto targets, breaks
+combined with killed while loops or special while exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
 Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
 
@@ -107,7 +108,7 @@ no elements. Empty groups count as containers in a valid schedule; the pinned
 parser rejects a schedule with no dated tasks during its date validation. Group
 membership does not invent dependency arrows. No Gantt layout objects are built.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.10`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.11`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

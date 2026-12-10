@@ -28,7 +28,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.10";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.11";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 

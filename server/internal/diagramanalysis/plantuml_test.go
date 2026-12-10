@@ -40,6 +40,8 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"\uFEFF@startuml\r\nAlice -> Bob: 中文\r\n@enduml", "sequence", "counted", 3},
 		{"@startuml\nclass A\nA --> B\n@enduml", "cuca", "counted", 3},
 		{"@startuml\nstart\n:work;\nstop\n@enduml", "activity", "counted", 5},
+		{"@startuml\nstart\nrepeat\n:work;\nbreak\nrepeat while (again)\nkill\n@enduml", "activity", "counted", 10},
+		{"@startuml\nstart\nrepeat\n:work;\nbreak\nrepeat while (again)\nkill\n:separate;\n@enduml", "activity", "counted", 11},
 		{"@startuml\ngroup Scope\nlabel target\n:work;\ngoto target\nend group\n@enduml", "activity", "counted", 3},
 		{"@startuml\nstart\nif (test) then\nlabel target\n:work;\ngoto target\nelse\n:other;\nendif\nstop\n@enduml", "activity", "counted", 10},
 		{"@startuml\nif (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif\n@enduml", "", "unsupported", 0},

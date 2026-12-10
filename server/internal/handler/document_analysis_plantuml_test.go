@@ -476,3 +476,39 @@ func TestDocumentPlantUMLPrivateLocalRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentPlantUMLPrivateKilledRepeat(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	doc := createTestDocument(t, "")
+	for _, count := range []int{1000, 1001} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			source := "@startuml\nstart\nrepeat\n" + strings.Repeat(":work;\n", 496)
+			if count == 1001 {
+				source += "note right: note\n"
+			}
+			body := "```plantuml\n" + source + "break\nrepeat while (again)\nkill\n@enduml\n```"
+			base := readContent(t, doc.ID)
+			want := http.StatusOK
+			if count > 1000 {
+				want = http.StatusRequestEntityTooLarge
+			}
+			started := time.Now()
+			commitContent(t, doc.ID, contentInput(base, body), want)
+			t.Logf("actual killed repeat %d complete commit: %s", count, time.Since(started))
+			got := readContent(t, doc.ID)
+			if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+				t.Fatal("accepted killed repeat source was not persisted exactly")
+			}
+			if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+				t.Fatal("rejected killed repeat source changed saved content")
+			}
+		})
+	}
+}

@@ -319,6 +319,17 @@ public final class PlantUMLElementsTest {
         check("activity grouped local routing capacity 1000", uml("group Group\nlabel target\n" + ":work;\n".repeat(499) + "note right: first\ngoto target\nend group"), 1000, "nodes", "499", "edges", "499", "containers", "1", "notes", "1");
         check("activity grouped local routing capacity 1001", uml("group Group\nlabel target\n" + ":work;\n".repeat(499) + "note right: first\nnote left: second\ngoto target\nend group"), 1001, "nodes", "499", "edges", "499", "containers", "1", "notes", "2");
         check("activity repeat break reaches merge without fake activity", uml("start\nrepeat\n:work;\nbreak\nrepeat while (again)\nstop"), 12, "nodes", "6", "edges", "6");
+        check("activity killed repeat retains internal break merge", uml("start\nrepeat\n:work;\nbreak\nrepeat while (again)\nkill"), 10, "nodes", "5", "edges", "5");
+        check("activity killed repeat does not connect later activity", uml("start\nrepeat\n:work;\nbreak\nrepeat while (again)\nkill\n:separate;"), 11, "nodes", "6", "edges", "5");
+        check("activity killed repeat preserves separate following sequence", uml("start\nrepeat\n:work;\nbreak\nrepeat while (again)\nkill\n:separate;\nstop"), 13, "nodes", "7", "edges", "6");
+        check("activity killed repeat immediate break retains merge", uml("start\nrepeat\nbreak\nrepeat while (again)\nkill"), 8, "nodes", "4", "edges", "4");
+        check("activity killed repeat multiple breaks retain individual edges", uml("start\nrepeat\nif (test) then\n:left;\nbreak\nelse\n:right;\nbreak\nendif\nrepeat while (again)\nkill"), 15, "nodes", "7", "edges", "8");
+        check("activity killed repeat group retains container", uml("start\nrepeat\ngroup Work\n:work;\nbreak\nend group\nrepeat while (again)\nkill"), 11, "nodes", "5", "edges", "5", "containers", "1");
+        check("activity killed repeat backward relation remains internal", uml("start\nrepeat\n:work;\nbreak\nbackward :back;\nrepeat while (again)\nkill"), 12, "nodes", "6", "edges", "6");
+        check("activity killed repeat without break keeps no synthetic merge", uml("start\nrepeat\n:work;\nrepeat while (again)\nkill"), 8, "nodes", "4", "edges", "4");
+        check("activity nested killed repeats keep separate break targets", uml("start\nrepeat\nrepeat\n:work;\nbreak\nrepeat while (inner)\nkill\n:after inner;\nbreak\nrepeat while (outer)\nkill"), 18, "nodes", "9", "edges", "9");
+        check("activity killed repeat capacity 1000", uml("start\nrepeat\n" + ":work;\n".repeat(496) + "break\nrepeat while (again)\nkill"), 1000, "nodes", "500", "edges", "500");
+        check("activity killed repeat capacity 1001", uml("start\nrepeat\n" + ":work;\n".repeat(496) + "note right: note\nbreak\nrepeat while (again)\nkill"), 1001, "nodes", "500", "edges", "500", "notes", "1");
         check("activity while break bypasses condition", uml("start\nwhile (again)\n:work;\nbreak\nendwhile\nstop"), 8, "nodes", "4", "edges", "4");
         check("activity immediate while break retains two distinct paths", uml("start\nwhile (again)\nbreak\nendwhile\nstop"), 6, "nodes", "3", "edges", "3");
         check("activity conditional while break", uml("start\nwhile (again)\nif (done) then\nbreak\nelse\n:work;\nendif\nendwhile\nstop"), 11, "nodes", "5", "edges", "6");

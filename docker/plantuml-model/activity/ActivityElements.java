@@ -222,7 +222,6 @@ public final class ActivityElements {
             Object entry = node();
             LoopExit target = new LoopExit();
             Flow body = loopBody(loop.semanticBody(), target);
-            if (target.breaks > 0 && loop.semanticKilled()) throw new UnsupportedModel();
             Object decision = node();
             if (body.entry == null) connect(entry, decision);
             else {
@@ -240,7 +239,8 @@ public final class ActivityElements {
                 Object merge = node();
                 connect(target.port, merge);
                 connect(decision, merge);
-                return new Flow(entry, List.of(merge));
+                // Kill removes the completed loop's outer exit, not its break merge.
+                return new Flow(entry, loop.semanticKilled() ? List.of() : List.of(merge));
             }
             return new Flow(entry, loop.semanticKilled() ? List.of() : List.of(decision));
         }
