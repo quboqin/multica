@@ -302,6 +302,26 @@ public final class PlantUMLElementsTest {
             "nodes", "3", "edges", "3");
         check("activity killed while", uml("start\nwhile (test)\n:work;\nendwhile\nkill"), 6,
             "nodes", "3", "edges", "3");
+        check("activity killed while retains break relation", uml("start\nwhile (test)\n:work;\nbreak\nendwhile\nkill"), 6,
+            "nodes", "3", "edges", "3");
+        check("activity killed while immediate break has no extra node", uml("start\nwhile (test)\nbreak\nendwhile\nkill"), 4,
+            "nodes", "2", "edges", "2");
+        check("activity killed while does not link following sequence", uml("start\nwhile (test)\n:work;\nbreak\nendwhile\nkill\n:separate;\nstop"), 9,
+            "nodes", "5", "edges", "4");
+        check("activity killed while conditional break keeps returning arm", uml("start\nwhile (test)\nif (done) then\nbreak\nelse\n:work;\nendif\nendwhile\nkill"), 9,
+            "nodes", "4", "edges", "5");
+        check("activity killed while distinct breaks remain distinct", uml("start\nwhile (test)\nif (done) then\n:left;\nbreak\nelse\n:right;\nbreak\nendif\nendwhile\nkill"), 11,
+            "nodes", "5", "edges", "6");
+        check("activity killed while group and note remain counted", uml("start\nwhile (test)\ngroup Work\n:work;\nnote right: note\nbreak\nend group\nendwhile\nkill"), 8,
+            "nodes", "3", "edges", "3", "containers", "1", "notes", "1");
+        check("activity nested killed whiles retain local break targets", uml("start\nwhile (outer)\nwhile (inner)\n:work;\nbreak\nendwhile\nkill\n:after inner;\nbreak\nendwhile\nkill"), 10,
+            "nodes", "5", "edges", "5");
+        check("activity killed while conditional backward path", uml("start\nwhile (test)\nif (done) then\nbreak\nelse\n:work;\nendif\nbackward :back;\nendwhile\nkill"), 11,
+            "nodes", "5", "edges", "6");
+        check("activity killed while capacity 1000", uml("start\nwhile (test)\n" + ":work;\n".repeat(498) + "break\nendwhile\nkill"), 1000,
+            "nodes", "500", "edges", "500");
+        check("activity killed while capacity 1001", uml("start\nwhile (test)\n" + ":work;\n".repeat(498) + "note right: note\nbreak\nendwhile\nkill"), 1001,
+            "nodes", "500", "edges", "500", "notes", "1");
         check("activity repeat", uml("start\nrepeat\n:work;\nrepeat while (again)\nstop"), 10,
             "nodes", "5", "edges", "5");
         check("activity repeat named entry and backward note", uml("start\nrepeat :entry;\n:work;\nbackward :back;\nnote right: back note\nrepeat while (again)\nstop"), 13,

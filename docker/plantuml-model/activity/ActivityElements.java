@@ -198,7 +198,7 @@ public final class ActivityElements {
             Object decision = node();
             LoopExit target = new LoopExit();
             Flow body = loopBody(loop.semanticBody(), target);
-            if (target.breaks > 0 && (loop.semanticKilled() || loop.semanticSpecialOut() != null))
+            if (target.breaks > 0 && loop.semanticSpecialOut() != null)
                 throw new UnsupportedModel();
             List<Object> back = new ArrayList<>();
             branch(decision, body, back);
@@ -214,7 +214,13 @@ public final class ActivityElements {
                 connect(decision, out.entry);
                 return new Flow(decision, out.exits);
             }
-            if (loop.semanticKilled()) return new Flow(decision, List.of());
+            if (loop.semanticKilled()) {
+                // The pinned while factory retains break relations to the loop
+                // boundary inside FtileKilled. The boundary is not an activity
+                // or merge node, and cannot lead to the following instruction.
+                if (target.breaks > 0) connect(target.port, new Object());
+                return new Flow(decision, List.of());
+            }
             connect(decision, target.port);
             return new Flow(decision, List.of(target.port));
         }
