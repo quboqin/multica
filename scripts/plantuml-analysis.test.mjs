@@ -52,7 +52,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     const result = await response.json();
     const simpleMs = performance.now() - simpleStarted;
     assert.equal(result.contract, "diagram-elements-v1");
-    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.16");
+    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.17");
     assert.equal(result.sourceHash, sha(source));
     assert.equal(result.status, "counted");
     assert.equal(result.count, 3);
@@ -72,6 +72,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       assert.equal(analyzed.sourceHash, sha(body));
     }
     for (const [kind, body, count] of [
+      ["salt", "\uFEFF@startsalt\r\n{T\r\n根 | 属性\r\n+子 | [按钮]\r\n}\r\n@endsalt", 5],
       ["salt", "@startsalt\n{ {* File\nFile | Open | - | Close\n} | {/ A | A } }\n@endsalt", 8],
       ["salt", "\uFEFF@startsalt\r\n{ [OK] | 中文 }\r\n@endsalt", 3],
       ["json", '@startjson\n{"a":[{}, {}]}\n@endjson', 7],
@@ -89,7 +90,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       ["@startuml\nnot a valid diagram !\n@enduml", "invalid"],
       ["@startuml\n!include /etc/passwd\n@enduml", "invalid"],
       ["@startuml\n!includeurl http://127.0.0.1:8080/health\n@enduml", "invalid"],
-      ["@startsalt\n{T\nRoot\n+Child\n}\n@endsalt", "unsupported"],
+      ["@startuml\n:work;\ngoto later\nlabel later\n:next;\n@enduml", "unsupported"],
       ["@startsalt\n{ <<missing>> }\n@endsalt", "invalid"],
     ]) {
       const analyzed = await (await request("/analyze", body)).json();

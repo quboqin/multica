@@ -216,6 +216,16 @@
       "upstreamSha256": "723998f6a54690bfa2566355dadf16269ec5a36d2b9e47b8687d174470b873fa",
       "normalizedUpstreamSha256": "02bf6178bac2477c9dcc87e77b56c2c55e2421fd1bc7ac7929e157467fce02de",
       "patchedSha256": "6e479039eb11406568961f0c4a64201adf153bbb7c4e2bfa56603a3672e14982"
+    },
+    "net/sourceforge/plantuml/salt/element/ElementTree.java": {
+      "upstreamSha256": "81911be51d9eb4275a574ed2ecfc58d0afd53e9da39cdbc355353b7957cd660d",
+      "normalizedUpstreamSha256": "24892a0121ccc3ceeabb170012575cc3e55a7c6b4f0aa4cea476198199a472cc",
+      "patchedSha256": "b28ce1a95e4f4304b49b403c2f87ad0b592470933f4ebf751ab09f1f74233b22"
+    },
+    "net/sourceforge/plantuml/salt/element/ElementTreeEntry.java": {
+      "upstreamSha256": "c25a71b6dc097419d43b7796d80069e1c40fc2cd81d9e1ed50edd2cb299dcd71",
+      "normalizedUpstreamSha256": "185aad5b1237c5b209baffbeb4031242a0777548e7ce51eb0bec9d45246c7b2e",
+      "patchedSha256": "1c1d2d734ca798a06b307008ec7efb83f6c5a7e9ab23e3d54800bc79f366d9f6"
     }
   }
 }

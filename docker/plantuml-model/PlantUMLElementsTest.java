@@ -32,6 +32,28 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("salt tree explicit empty container", salt("{T\n}"), 1, "containers", "1");
+        check("salt tree root and child", salt("{T\nRoot\n+Child\n}"), 4, "nodes", "2", "edges", "1", "containers", "1");
+        check("salt tree repeated labels preserve identities", salt("{T\nSame\n+Same\n+Same\n}"), 6);
+        check("salt tree multiple roots have no invented parent", salt("{T\nOne\nTwo\n+Child\n}"), 5, "edges", "1");
+        check("salt tree skipped level is one relation", salt("{T\nRoot\n+++Deep\n}"), 4, "edges", "1");
+        check("salt tree unparented deep entries", salt("{T\n+++First\n++Second\n+Third\n}"), 4, "edges", "0");
+        check("salt tree return to root resets nearest parent", salt("{T\nRoot\n+++Deep\nOther\n++++Last\n}"), 7, "edges", "2");
+        check("salt tree empty label still authors tree item", salt("{T\nRoot\n+\n}"), 4);
+        check("salt tree hidden label retains item and relationship", salt("{T\n.\n+.\n}"), 4);
+        check("salt tree first cell is label not widget syntax", salt("{T\n[Button]\n+() radio\n}"), 4);
+        check("salt tree text columns are item properties", salt("{T\nRoot | description | value\n+Child | description\n}"), 4);
+        check("salt tree independent widget columns", salt("{T\nRoot | [Action] | [X] toggle\n+Child | ^choice^\n}"), 7, "nodes", "5");
+        check("salt tree nested grid retains its widgets", salt("{T\nRoot | { [A] | [B] }\n+Child | detail\n}"), 7, "containers", "2", "nodes", "4", "edges", "1");
+        check("salt tree nested menu and tabs", salt("{T\nRoot | {* File | Edit }\n+Child | {/ A | B }\n}"), 10, "containers", "3");
+        check("salt tree table rules are decoration", salt("{T#\nRoot | text\n+Child | text\n}"), 4);
+        check("salt tree dictionary image placements", salt("{T\nRoot | <<icon\nXX\n>>\n+Child | <<icon>>\n}"), 6);
+        check("salt nested trees retain separate roots", salt("{T\nRoot | {T\nInner\n+Child\n}\n+Outer\n}"), 8, "edges", "2", "containers", "2");
+        check("salt tree merged spacer not an extra item", salt("{T\nRoot | .\n+Child | ----\n}"), 4);
+        check("salt tree roots exact thousand", salt("{T\n" + "Root\n".repeat(999) + "}"), 1000);
+        check("salt tree roots thousand and one", salt("{T\n" + "Root\n".repeat(1000) + "}"), 1001);
+        check("salt tree relations exact thousand", salt("{T\nRoot\n" + "+Child\n".repeat(499) + "}"), 1000, "edges", "499");
+        check("salt tree relations thousand and one", salt("{T\nRoot | [Action]\n" + "+Child\n".repeat(499) + "}"), 1001);
         check("salt menu author container and entries", salt("{ {* File | Edit } }"), 4, "containers", "2", "nodes", "2", "edges", "0");
         check("salt empty menu remains explicit", salt("{ {* } }"), 2);
         check("salt duplicate menu labels keep identity", salt("{ {* File | File } }"), 4);
@@ -82,7 +104,7 @@ public final class PlantUMLElementsTest {
         check("salt thousand and one", salt("{\n" + "[Button]\n".repeat(1000) + "}"), 1001);
         status("salt unfinished group is invalid", bytes(salt("{ [Button]")), "invalid");
         status("salt missing dictionary entry is invalid", bytes(salt("{ <<missing>> }")), "invalid");
-        status("salt tree pending semantic adapter is unknown", bytes(salt("{T\nRoot\n+Child\n}")), "unsupported");
+        check("salt tree BOM CRLF", "\uFEFF@startsalt\r\n{T\r\n根\r\n+子\r\n}\r\n@endsalt", 4);
         check("network standalone server excludes automatic hidden bus", nw("nwdiag {\n A;\n}"), 1, "nodes", "1", "edges", "0");
         check("network empty author bus", nw("nwdiag {\n network N {\n }\n}"), 1, "nodes", "1");
         check("network author attachment", nw("nwdiag {\n network N {\n A;\n }\n}"), 3, "nodes", "2", "edges", "1");
@@ -128,7 +150,7 @@ public final class PlantUMLElementsTest {
         check("network BOM CRLF exact model", "\uFEFF@startnwdiag\r\nnwdiag {\r\n A;\r\n}\r\n@endnwdiag", 1);
         check("network preprocessor selected objects", nw("nwdiag {\n!if 1\n A;\n!else\n B;\n C;\n!endif\n}"), 1);
         status("network invalid nested network", bytes(nw("nwdiag {\n network N {\n network M {\n }\n }\n}")), "invalid");
-        status("network mixed unadapted diagram never returns partial count", bytes(nw("nwdiag {\n A -- B;\n}") + "\n@startsalt\n{T\nRoot\n+Child\n}\n@endsalt"), "unsupported");
+        status("network mixed unadapted diagram never returns partial count", bytes(nw("nwdiag {\n A -- B;\n}") + "\n@startuml\n:work;\ngoto later\nlabel later\n:next;\n@enduml"), "unsupported");
         check("gantt same task update is not another node", "@startgantt\n[A] lasts 1 day\n[A] lasts 2 days\n[A] is colored in red\n@endgantt", 1, "nodes", "1");
         check("gantt same display different aliases", "@startgantt\n[same] as [A] lasts 1 day\n[same] as [B] lasts 1 day\n@endgantt", 2);
         check("gantt explicit dependency", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n[A] -> [B]\n@endgantt", 3, "edges", "1");
@@ -460,8 +482,8 @@ public final class PlantUMLElementsTest {
         check("activity all terminated split has no exit", uml("start\nsplit\nstop\nsplit again\nend\nend split\n:separate;"), 8, "nodes", "5", "edges", "3");
         check("activity partial terminated split", uml("start\nsplit\nstop\nsplit again\n:work;\nend split\nstop"), 11);
         check("activity repeat terminated body does not connect stop to decision", uml("start\nrepeat\nstop\nrepeat while (again)\n:after;"), 9, "nodes", "5", "edges", "4");
-        status("unadapted wireframe never returns zero", bytes("@startsalt\n{T\nRoot\n+Child\n}\n@endsalt"), "unsupported");
-        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startsalt\n{T\nRoot\n+Child\n}\n@endsalt"), "unsupported");
+        status("unadapted routing never returns zero", bytes("@startuml\n:work;\ngoto later\nlabel later\n:next;\n@enduml"), "unsupported");
+        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startuml\n:work;\ngoto later\nlabel later\n:next;\n@enduml"), "unsupported");
         check("association class retains original relation", uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C"), 5,
             "nodes", "3", "edges", "2");
         check("association class implicit relation", uml("class A\nclass B\nclass C\n(A, B) .. C"), 5);

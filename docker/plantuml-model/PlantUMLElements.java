@@ -31,7 +31,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.16";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.17";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -116,6 +116,8 @@ public final class PlantUMLElements {
         return new Result(hash, "counted", kinds.size() == 1 ? kinds.iterator().next() : "mixed", counts);
     }
 
+    record SaltTreeRelation(ElementTreeEntry parent, ElementTreeEntry child) {}
+
     static void salt(Element element, Counts counts) {
         if (element instanceof ElementPyramid grid) {
             counts.add("containers", grid);
@@ -133,6 +135,20 @@ public final class PlantUMLElements {
         } else if (element instanceof ElementTabBar tabs) {
             counts.add("containers", tabs);
             for (Element tab : tabs.semanticTabs()) salt(tab, counts);
+        } else if (element instanceof ElementTree tree) {
+            counts.add("containers", tree);
+            Deque<ElementTreeEntry> ancestors = new ArrayDeque<>();
+            for (ElementTreeEntry entry : tree.semanticEntries()) {
+                counts.add("nodes", entry);
+                // Skeleton connects to the last earlier item at a lower author level.
+                while (!ancestors.isEmpty() && ancestors.peek().semanticLevel() >= entry.semanticLevel())
+                    ancestors.pop();
+                if (!ancestors.isEmpty()) counts.add("edges", new SaltTreeRelation(ancestors.peek(), entry));
+                ancestors.push(entry);
+                // Plain text columns describe this item; nested controls have their own identity.
+                for (Element cell : entry.semanticOtherCells())
+                    if (!(cell instanceof ElementText)) salt(cell, counts);
+            }
         } else if (element instanceof WrappedElement placement) {
             // The dictionary currently stores images. Each wrapper is a separate placement.
             if (!(placement.semanticTarget() instanceof ElementImage)) throw new Unsupported();

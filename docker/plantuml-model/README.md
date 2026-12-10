@@ -129,12 +129,15 @@ Dictionary image references each have their own placement identity. Menu and tab
 bars are explicit containers; each authored entry retains its object identity.
 Popup wrappers are automatic, popup separators are decoration, and repeated
 popup items remain distinct. Horizontal and vertical tabs use the same count.
-Tree child/relationship adaptation remains an implementation gap, not a product
-syntax whitelist.
+A tree is an explicit container. Each author item counts once even with an empty
+or hidden label; text columns are item properties, while extra controls and
+nested containers retain their own identities. Parent relations connect to the
+last earlier item at a lower author level, including skipped levels; table rules
+and the two drawn segments of each relation add nothing.
 Malformed factory input is invalid, not a zero count. Model construction and
 all analysis still run inside the existing bounded private process.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.16`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.17`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

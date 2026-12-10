@@ -601,6 +601,48 @@ func TestDocumentPlantUMLPrivateNetwork(t *testing.T) {
 	}
 }
 
+func TestDocumentPlantUMLPrivateSaltTree(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	for _, kind := range []string{"roots", "relations"} {
+		t.Run(kind, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			for _, count := range []int{1000, 1001} {
+				rows := strings.Repeat("Root | property\n", count-1)
+				if kind == "relations" {
+					root := "Root | property\n"
+					if count == 1001 {
+						root = "Root | [Action]\n"
+					}
+					rows = root + strings.Repeat("+Child | property\n", 499)
+				}
+				body := "```plantuml\n@startsalt\n{T\n" + rows + "}\n@endsalt\n```"
+				base := readContent(t, doc.ID)
+				want := http.StatusOK
+				if count > 1000 {
+					want = http.StatusRequestEntityTooLarge
+				}
+				started := time.Now()
+				commitContent(t, doc.ID, contentInput(base, body), want)
+				t.Logf("actual salt tree %s %d complete commit: %s", kind, count, time.Since(started))
+				got := readContent(t, doc.ID)
+				if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+					t.Fatal("accepted tree source was not persisted exactly")
+				}
+				if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+					t.Fatal("rejected tree source changed saved content")
+				}
+			}
+		})
+	}
+}
+
 func TestDocumentPlantUMLPrivateSaltCompound(t *testing.T) {
 	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
 	if endpoint == "" {
@@ -673,7 +715,7 @@ func TestDocumentPlantUMLPrivateSalt(t *testing.T) {
 	}
 	for _, source := range []string{
 		"@startsalt\n{ <<missing>> }\n@endsalt",
-		"@startsalt\n{T\nRoot\n+Child\n}\n@endsalt",
+		"@startuml\n:work;\ngoto later\nlabel later\n:next;\n@enduml",
 	} {
 		base := readContent(t, doc.ID)
 		commitContent(t, doc.ID, contentInput(base, "```plantuml\n"+source+"\n```"), http.StatusUnprocessableEntity)
