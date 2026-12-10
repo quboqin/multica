@@ -16,9 +16,16 @@ test("keeps pending document saves scoped across sidebar navigation", async ({ p
   try {
     const slug = await loginAsDefault(page);
     const firstID = crypto.randomUUID(), secondID = crypto.randomUUID();
-    const first = await api.createIssue("Pending navigation A", { kind: "doc", description: documentSourceHeader + "\n\n" + documentBlock(firstID, "First document") });
-    const second = await api.createIssue("Independent navigation B", { kind: "doc", description: documentSourceHeader + "\n\n" + documentBlock(secondID, "Second document") });
+    const first = await api.createIssue("Pending navigation A", { kind: "doc", description: "Initial A" });
+    const second = await api.createIssue("Independent navigation B", { kind: "doc", description: "Initial B" });
     const urlA = `/api/documents/${first.id}/content`, urlB = `/api/documents/${second.id}/content`;
+    for (const [url, id, text] of [[urlA, firstID, "First document"], [urlB, secondID, "Second document"]] as const) {
+      const base = (await api.cortexRequest(url)).body;
+      expect((await api.cortexRequest(`${url}/commit`, "POST", {
+        mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+        body: documentSourceHeader + "\n\n" + documentBlock(id, text), document_format: 1,
+      })).status).toBe(200);
+    }
     const beforeA = (await api.cortexRequest(urlA)).body;
     const beforeB = (await api.cortexRequest(urlB)).body;
     await page.goto(`/${slug}/documents/${first.id}`);
