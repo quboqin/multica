@@ -17,7 +17,7 @@ import (
 
 const Contract = "diagram-elements-v1"
 const MermaidParser = "mermaid@11.14.0"
-const PlantUMLParser = "plantuml@1.2026.10+semantic-model.31"
+const PlantUMLParser = "plantuml@1.2026.10+semantic-model.32"
 
 var (
 	ErrSource      = errors.New("invalid diagram input")

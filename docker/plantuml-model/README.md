@@ -32,18 +32,21 @@ entire control-flow structure. Groups decorate that sequence without introducing
 a label scope. Repeated names replace their preceding target; labels encountered
 inside a nested control-flow body invalidate older enclosing targets with the same
 name, rather than incorrectly resolving a later jump to that older target.
-Conditionals without explicit swimlanes register then/elseif-body labels in author
+Conditionals with zero or one distinct swimlane register then/elseif-body labels in author
 order before the else body and retain their final targets for following instructions.
 This includes nested conditionals, transparent groups and both horizontal/vertical
-elseif layouts; repeated labels use the last registered target. Switch cases without explicit swimlanes likewise publish targets in case order,
-including the final target after the switch. Fork, merge and split bodies without
-explicit swimlanes publish in the same author-list order. Their existing join and
+elseif layouts; repeated labels use the last registered target. Switch cases with zero or one distinct swimlane likewise publish targets in case order,
+including the final target after the switch. Fork, merge and split bodies with zero or one distinct
+swimlane publish in the same author-list order. Their existing join and
 termination semantics remain unchanged. Bare single-instruction label/goto bodies
 in these structures still need an adapter for the output decorator registration bypass.
-While/repeat bodies without explicit swimlanes also publish their final targets
+While/repeat bodies with zero or one distinct swimlane also publish their final targets
 before following instructions, including killed loops. While dispatches bare
 label/goto bodies; repeat's output decorator bypasses them, so those repeat forms
-still require an adapter. Other registration orders require explicit adapters.
+still require an adapter. Repeated declarations of the same lane reuse its
+container identity. Multiple distinct lanes use separate drawing passes; their
+goto relationships remain unknown, including local jumps, until adapted.
+Other registration orders require explicit adapters.
 Killed repeat loops retain their internal break merge and relations but expose no
 exit to following instructions. Killed while loops retain each break relation
 to the internal loop boundary without inventing a boundary or merge node; later
@@ -187,7 +190,7 @@ properties. Actual repeated links remain separate, while invalid duplicate attri
 or specialization identities follow the parser's rejection. Public model interfaces
 suffice here; no additional upstream patch or layout execution is needed.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.31`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.32`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

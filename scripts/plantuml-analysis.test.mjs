@@ -52,7 +52,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     const result = await response.json();
     const simpleMs = performance.now() - simpleStarted;
     assert.equal(result.contract, "diagram-elements-v1");
-    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.31");
+    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.32");
     assert.equal(result.sourceHash, sha(source));
     assert.equal(result.status, "counted");
     assert.equal(result.count, 3);
@@ -101,6 +101,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       ["@startuml\n!include /etc/passwd\n@enduml", "invalid"],
       ["@startuml\n!includeurl http://127.0.0.1:8080/health\n@enduml", "invalid"],
       ["@startuml\n:work;\ngoto later\nlabel later\n:next;\n@enduml", "unsupported"],
+      ["@startuml\n|A|\n|B|\nlabel target\n:work;\ngoto target\n@enduml", "unsupported"],
       ["@startsalt\n{ <<missing>> }\n@endsalt", "invalid"],
     ]) {
       const analyzed = await (await request("/analyze", body)).json();
@@ -144,6 +145,18 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       const analyzed = await (await request("/analyze", body)).json();
       assert.equal(analyzed.kind, "activity");
       assert.equal(analyzed.count, repeat ? 9 : 7);
+      assert.equal(analyzed.sourceHash, sha(body));
+      const rendered = await request("/png", body);
+      assert.equal(rendered.status, 200);
+      assert.deepEqual(Buffer.from(await rendered.arrayBuffer()).subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    }
+    for (const prefix of ["|Lane|", "|Lane|\r\n|Lane|"]) {
+      const body = "\uFEFF@startuml\r\n" + prefix + "\r\nwhile (again)\r\nlabel target\r\n:中文;\r\nendwhile\r\n:after;\r\ngoto target\r\n@enduml";
+      const analyzed = await (await request("/analyze", body)).json();
+      assert.equal(analyzed.status, "counted");
+      assert.equal(analyzed.kind, "activity");
+      assert.equal(analyzed.count, 8);
+      assert.equal(analyzed.categories.containers, 1);
       assert.equal(analyzed.sourceHash, sha(body));
       const rendered = await request("/png", body);
       assert.equal(rendered.status, 200);

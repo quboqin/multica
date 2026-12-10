@@ -36,7 +36,9 @@ public final class ActivityElements {
 
     public static void analyze(ActivityDiagram3 diagram, BiConsumer<String, Object> count) {
         for (var lane : diagram.semanticSwimlanes()) count.accept("containers", lane);
-        ActivityElements visitor = new ActivityElements(count, diagram.semanticSwimlanes().isEmpty());
+        // The pinned renderer uses the shared label dispatcher for zero or one
+        // lane; multiple distinct lanes use separate lane/cross-lane passes.
+        ActivityElements visitor = new ActivityElements(count, diagram.semanticSwimlanes().size() <= 1);
         visitor.visit(diagram.semanticRoot());
         for (Port port : visitor.routes.keySet())
             visitor.validateRoute(port, Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -173,6 +175,7 @@ public final class ActivityElements {
             return new Flow(target, List.of(target));
         }
         if (instruction instanceof InstructionGoto jump) {
+            if (!sequentialDrawing) throw new UnsupportedModel();
             Port target = labels.get(jump.semanticName());
             if (target == null) throw new UnsupportedModel();
             return new Flow(target, List.of());
