@@ -1,3 +1,4 @@
+import { startDocumentMeasure } from "../documents/performance";
 import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
 import { DocumentTranslationStartSchema, DocumentTranslationSchema, type DocumentTranslationInput, type DocumentTranslationStart, type DocumentTranslation } from "../documents/schema";
 import {
@@ -2217,14 +2218,20 @@ export class ApiClient {
     return result;
   }
   async getDocumentContent(id: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<DocumentContent> {
-    const raw = await this.fetch<unknown>(`/api/documents/${id}/content`, {
-      signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId },
-    });
-    const result = parseWithFallback<DocumentContent | null>(raw, DocumentContentSchema, null, {
-      endpoint: "GET /api/documents/:id/content",
-    });
-    if (!result) throw new Error("Invalid document content response");
-    return result;
+    const finish = startDocumentMeasure("content-fetch-decode");
+    try {
+      const response = await this.fetchRaw(`/api/documents/${id}/content`, {
+        signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId }, extraHeaders: { "Content-Type": "application/json" },
+      });
+      const finishRead = startDocumentMeasure("body-read-json");
+      let raw: unknown;
+      try { raw = response.status === 204 ? undefined : await response.json(); } finally { finishRead(); }
+      const result = parseWithFallback<DocumentContent | null>(raw, DocumentContentSchema, null, {
+        endpoint: "GET /api/documents/:id/content",
+      });
+      if (!result) throw new Error("Invalid document content response");
+      return result;
+    } finally { finish(); }
   }
   async createDocumentTranslation(id: string, input: DocumentTranslationInput, workspaceId: string): Promise<DocumentTranslationStart> {
     const raw = await this.fetch<unknown>(`/api/documents/${id}/translations`, { method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input) });

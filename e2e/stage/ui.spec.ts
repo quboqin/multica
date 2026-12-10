@@ -1,3 +1,4 @@
+import { installDocumentTiming, documentTiming } from "./page-timing";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -111,6 +112,9 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
   expect(process.env.OFFICE_PREVIEW_URL).toBeTruthy();
   const { api, slug } = await owner();
   const context = await browser.newContext();
+  let page: Page | undefined;
+  let criticalPath: Awaited<ReturnType<typeof documentTiming>> | undefined;
+  await installDocumentTiming(context);
   let started = 0, elapsedMs: number | undefined, bytes = 0;
   const milestones: { observed: string; elapsedMs: number }[] = [];
   const milestone = (observed: string) => milestones.push({ observed, elapsedMs: performance.now() - started });
@@ -128,7 +132,7 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
     expect(bytes).toBe(size);
     await commit(api, fixture.doc.id, source);
     await authenticate(context, api);
-    const page = await context.newPage();
+    page = await context.newPage();
     started = performance.now();
     await page.goto(`/${slug}/documents/${fixture.doc.id}`, { waitUntil: "domcontentloaded" });
     milestone("navigation-domcontentloaded");
@@ -151,10 +155,15 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
     await paint(page);
     milestone("caret-interaction-and-paint");
     elapsedMs = performance.now() - started;
+    criticalPath = await documentTiming(page);
+    for (const phase of ["source-parse", "editor-convert", "editor-set-content"]) expect(criticalPath.phases.some(entry => entry.phase === `multica-document:${phase}`)).toBe(true);
     await page.screenshot({ path: test.info().outputPath("mixed-editable.png") });
     expect(elapsedMs).toBeLessThanOrEqual(3000);
   } finally {
-    record("mixed", { bytes, elapsedMs, milestones, milestoneScope: "Sequential readiness observations, not isolated CPU parsing or rendering durations; all costs remain in the original window", failedAfterMs: elapsedMs === undefined && started ? performance.now() - started : undefined,
+    if (!criticalPath && page && !page.isClosed()) {
+      try { criticalPath = await documentTiming(page); } catch { /* Preserve the workload failure and still clean its fixture. */ }
+    }
+    record("mixed", { criticalPath, bytes, elapsedMs, milestones, milestoneScope: "Sequential readiness observations, not isolated CPU parsing or rendering durations; all costs remain in the original window", failedAfterMs: elapsedMs === undefined && started ? performance.now() - started : undefined,
       limitMs: 3000, timing: "New browser context, route navigation to full mixed content/confirmed sheet/five diagrams and caret interaction; no route warmup" });
     await context.close();
     await api.deleteWorkspace();

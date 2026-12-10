@@ -1,3 +1,4 @@
+import { startDocumentMeasure } from "./performance";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
 import { markdownHeadings } from "./markdown-headings";
@@ -55,6 +56,11 @@ export function documentFormat(body: string): number {
 
 /** Only root HTML nodes can be block markers; quoted and fenced examples stay content. */
 export function parseDocumentSource(body: string, identities = new Set<string>()): DocumentSource {
+  const finish = startDocumentMeasure("source-parse");
+  try { return parseDocumentSourceMeasured(body, identities); } finally { finish(); }
+}
+
+function parseDocumentSourceMeasured(body: string, identities: Set<string>): DocumentSource {
   if (new TextEncoder().encode(body).length > maxDocumentSourceBytes) {
     throw new DocumentSourceError("source exceeds 2 MiB");
   }

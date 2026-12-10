@@ -1,0 +1,27 @@
+import { expect, test } from "@playwright/test";
+import { documentTiming, installDocumentTiming } from "./page-timing";
+
+test("Stage timing retains safe numeric intervals and real long tasks without payloads", async ({ browser }) => {
+  const context = await browser.newContext();
+  try {
+    await installDocumentTiming(context);
+    const page = await context.newPage();
+    await page.route("http://timing.test/**", route => route.fulfill({ contentType: "text/html", body: "<p>Timing probe</p>" }));
+    await page.goto("http://timing.test/");
+    await page.evaluate(() => {
+      performance.measure("secret-document-body", { start: 0, duration: 1 });
+      performance.measure("multica-document:source-parse", { start: 0, duration: 2 });
+      setTimeout(() => {
+        const end = performance.now() + 60;
+        while (performance.now() < end) { /* Synthetic page task, not a product benchmark. */ }
+      }, 0);
+    });
+    await expect.poll(() => page.evaluate(() => window.stageDocumentTiming?.totalTasks ?? 0)).toBeGreaterThan(0);
+    const result = await documentTiming(page);
+    expect(result.phases).toEqual([{ phase: "multica-document:source-parse", startTime: 0, duration: 2 }]);
+    expect(result.longTasks.supported).toBe(true);
+    expect(result.longTasks.retained.some(task => task.duration >= 50)).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("secret-document-body");
+    expect(JSON.stringify(result)).not.toContain("timing.test");
+  } finally { await context.close(); }
+});

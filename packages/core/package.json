@@ -216,6 +216,7 @@
     "./documents": "./documents/index.ts",
     "./documents/anchor-draft": "./documents/anchor-draft.ts",
     "./documents/anchors": "./documents/anchors.ts",
+    "./documents/performance": "./documents/performance.ts",
     "./documents/source": "./documents/source.ts",
     "./documents/columns": "./documents/columns.ts",
     "./documents/headings": "./documents/headings.ts",

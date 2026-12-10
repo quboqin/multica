@@ -10,6 +10,9 @@ import { verifyCandidate, runCommand, redact } from './native-desktop-diagnostic
 import { stageCompose, stageImages, stagePhase } from './document-stage-plan.mjs';
 import { createLoopbackRelay } from './go-diagnostic-converter.mjs';
 
+import { nativeHostResources } from './native-host-resources.mjs';
+import { nextIdentityCommand } from './stage-runtime-identity.mjs';
+
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const capture = (cmd, args, cwd, env) => execFileSync(cmd, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
@@ -85,6 +88,7 @@ export async function diagnoseStage(candidate, output, env = process.env) {
   const report = { phase: env.DIAGNOSTIC_STAGE_PHASE, parameters: phase, project,
     requestedCandidate: env.DIAGNOSTIC_TARGET_SHA, workflowSHA: env.DIAGNOSTIC_WORKFLOW_SHA,
     runner: { kernel: release(), arch: process.arch, cpuCount: cpus().length, memoryBytes: totalmem(), image: env.ImageOS, version: env.ImageVersion },
+    resources: [{ phase: 'start', ...nativeHostResources(candidate) }],
     images: stageImages, stages: [], exitCode: 1,
     scope: 'API save latency and version growth in disposable production-image topology; not UI visibility, mixed-page readiness, real S3 or full Stage acceptance' };
   const jwt = randomBytes(32).toString('hex');
@@ -165,6 +169,13 @@ export async function diagnoseStage(candidate, output, env = process.env) {
       }
       if (!ready) throw new Error(`Private readiness failed: ${new URL(url).pathname}`);
     }
+    if (report.frontendImage) {
+      const reference = JSON.parse(capture('docker', ['run', '--rm', '--label', `com.docker.compose.project=${project}`, '--network', 'none', '--read-only', '--entrypoint', 'node', report.frontendImage, '-e', nextIdentityCommand], candidate, runtimeEnv));
+      const running = JSON.parse(capture('docker', [...compose, 'exec', '-T', 'frontend', 'node', '-e', nextIdentityCommand], candidate, runtimeEnv));
+      report.nextRuntime = { reference, running, matches: reference.commit === report.candidate && running.commit === report.candidate && reference.sha256 === running.sha256 && reference.files === running.files };
+      if (!report.nextRuntime.matches) throw new Error('Next runtime artifact identity mismatch');
+    }
+    report.resources.push({ phase: 'before-workload', ...nativeHostResources(candidate) });
     report.migrations = capture('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'multica', '-d', 'stage_documents', '-Atc', 'SELECT max(version) FROM schema_migrations'], candidate, runtimeEnv);
     report.postgres = capture('docker', [...compose, 'exec', '-T', 'postgres', 'postgres', '--version'], candidate, runtimeEnv);
     report.actualImages = Object.fromEntries(['postgres', 'redis', 'office-preview', 'plantuml', 'mermaid', 'backend', ...(frontendURL ? ['frontend'] : [])].map((name) =>
@@ -187,6 +198,7 @@ export async function diagnoseStage(candidate, output, env = process.env) {
     report.exitCode = 0;
   } catch (error) { report.error = redact(error.message); }
   finally {
+    report.resources.push({ phase: 'after-workload-or-failure', ...nativeHostResources(candidate) });
     try {
       if (relay) await relay.close();
       const browserOutput = join(privateDir, 'browser');

@@ -1,3 +1,4 @@
+import { startDocumentMeasure } from "@multica/core/documents/performance";
 import { Node, type AnyExtension, type JSONContent, type MarkdownToken } from "@tiptap/core";
 import { columnsWithId } from "@multica/core/documents/columns";
 import { DocumentColumnsNode, DocumentColumnNode, documentColumnsName, documentColumnName, columnsJSON } from "./document-columns";
@@ -46,6 +47,11 @@ function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: stri
 
 /** Bypass marked's newline normalization for the enclosing, authoritative source. */
 export function parseDocumentEditorSource(source: string, parseMarkdown: (body: string) => JSONContent, parsedBody?: ParsedDocumentBody): JSONContent {
+  const finish = startDocumentMeasure("editor-convert");
+  try { return parseDocumentEditorSourceMeasured(source, parseMarkdown, parsedBody); } finally { finish(); }
+}
+
+function parseDocumentEditorSourceMeasured(source: string, parseMarkdown: (body: string) => JSONContent, parsedBody?: ParsedDocumentBody): JSONContent {
   const parsed = parsedBody?.body === source ? parsedBody.parsed : parseDocumentSource(source);
   if (parsed.format === 0) return parseMarkdown(source);
   if (parsed.format !== 1) return { type: "doc", content: [{ type: wholeName, attrs: { raw: source } }] };

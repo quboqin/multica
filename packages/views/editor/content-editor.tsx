@@ -30,6 +30,7 @@
  * bidirectional Markdown ↔ ProseMirror JSON conversion.
  */
 
+import { startDocumentMeasure } from "@multica/core/documents/performance";
 import {
   forwardRef,
   useCallback,
@@ -627,7 +628,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // For large docs we mount empty (below) and parse in chunks here, so the
         // O(n²) marked tokenizer never sees the whole document at once.
         if (mountStructured && ed.markdown) {
-          ed.commands.setContent(parseDocumentEditorSource(initialContent, (body) => ed.markdown!.parse(body), documentSourceRef.current), { emitUpdate: false });
+          const parsed = parseDocumentEditorSource(initialContent, (body) => ed.markdown!.parse(body), documentSourceRef.current);
+          const finish = startDocumentMeasure("editor-set-content");
+          try { ed.commands.setContent(parsed, { emitUpdate: false }); } finally { finish(); }
         } else if (mountChunked) {
           const manager = (
             ed.storage as { markdown?: { manager?: MarkdownManagerLike } }
