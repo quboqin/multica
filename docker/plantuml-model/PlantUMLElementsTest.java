@@ -60,6 +60,26 @@ public final class PlantUMLElementsTest {
     static String files(String body) { return "@startfiles\n" + body + "\n@endfiles"; }
     static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
     public static void main(String[] args) throws Exception {
+        check("activity switch later case uses first label", uml("switch (test)\ncase (a)\nlabel target\n:left;\ncase (b)\n:right;\ngoto target\nendswitch"), 6, "nodes", "3", "edges", "3");
+        check("activity switch third case preceding label", uml("switch (x)\ncase (a)\n:first;\ncase (b)\nlabel target\n:second;\ncase (c)\n:third;\ngoto target\nendswitch"), 11);
+        check("activity switch following final label", uml("switch (x)\ncase (a)\n:first;\ncase (b)\nlabel target\n:second;\nendswitch\ngoto target"), 9);
+        check("activity switch following repeated label", uml("switch (x)\ncase (a)\nlabel target\n:first;\ncase (b)\nlabel target\n:second;\nendswitch\ngoto target"), 9);
+        check("activity switch empty preceding case", uml("switch (x)\ncase (a)\ncase (b)\nlabel target\n:second;\nendswitch\ngoto target"), 7);
+        check("activity switch empty following case", uml("switch (x)\ncase (a)\nlabel target\n:first;\ncase (b)\nendswitch\ngoto target"), 7);
+        check("activity switch terminal preceding case", uml("switch (x)\ncase (a)\nstop\ncase (b)\nlabel target\n:second;\nendswitch\ngoto target"), 6);
+        check("activity switch terminal following case", uml("switch (x)\ncase (a)\nlabel target\n:first;\ncase (b)\nstop\nendswitch\ngoto target"), 6);
+        check("activity switch transparent group", uml("switch (x)\ncase (a)\ngroup G\nlabel target\n:first;\nend group\ncase (b)\n:second;\ngoto target\nendswitch"), 7);
+        check("activity switch single case publishes", uml("switch (x)\ncase (a)\nlabel target\n:first;\nendswitch\ngoto target"), 4);
+        check("activity switch end label reaches following", uml("switch (x)\ncase (a)\n:first;\nlabel target\ncase (b)\n:second;\ngoto target\nendswitch\nstop"), 8);
+        check("activity switch capacity 1000 1", uml("switch (x)\ncase (a)\nlabel target\n" + ":work;\n".repeat(498) + "case (b)\n:right;\ngoto target\nendswitch"), 1000);
+        check("activity switch capacity 1001 1", uml("switch (x)\ncase (a)\nlabel target\n" + ":work;\n".repeat(498) + "note right: extra\ncase (b)\n:right;\ngoto target\nendswitch"), 1001);
+        check("activity switch capacity 1000 75", uml("switch (A very very very very very very very very very very very very long decision)\ncase (a)\nlabel target\n" + ":work;\n".repeat(498) + "case (b)\n:right;\ngoto target\nendswitch"), 1000);
+        check("activity switch capacity 1001 75", uml("switch (A very very very very very very very very very very very very long decision)\ncase (a)\nlabel target\n" + ":work;\n".repeat(498) + "note right: extra\ncase (b)\n:right;\ngoto target\nendswitch"), 1001);
+        status("activity switch forward stays unknown", bytes(uml("switch (x)\ncase (a)\n:first;\ngoto later\ncase (b)\nlabel later\n:second;\nendswitch")), "unsupported");
+        status("activity switch lane stays unknown", bytes(uml("|Lane|\nswitch (x)\ncase (a)\nlabel target\n:first;\ncase (b)\n:second;\ngoto target\nendswitch")), "unsupported");
+        status("activity switch loop shadow stays unknown", bytes(uml("label target\n:before;\nswitch (x)\ncase (a)\nwhile (again)\nlabel target\n:inside;\nendwhile\ncase (b)\n:second;\nendswitch\ngoto target")), "unsupported");
+        status("activity switch bare label stays unknown", bytes(uml("switch (x)\ncase (a)\nlabel target\ncase (b)\n:second;\ngoto target\nendswitch")), "unsupported");
+        status("activity switch bare goto stays unknown", bytes(uml("label target\n:before;\nswitch (x)\ncase (a)\ngoto target\ncase (b)\n:second;\nendswitch")), "unsupported");
         check("activity else jumps to prior then label", uml("if (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif"), 6);
         check("activity following goto reaches then label", uml("if (test) then\nlabel target\n:left;\nelse\n:right;\nendif\ngoto target"), 9);
         check("activity following goto reaches else label", uml("if (test) then\n:left;\nelse\nlabel target\n:right;\nendif\ngoto target"), 9);

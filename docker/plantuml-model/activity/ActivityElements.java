@@ -139,12 +139,13 @@ public final class ActivityElements {
         return new Flow(entry, List.of(merge));
     }
 
-    private Flow alternatives(List<InstructionList> branches, boolean parallel, boolean retainsJoin) {
+    private Flow alternatives(List<InstructionList> branches, boolean parallel, boolean retainsJoin,
+                              boolean publishLabels) {
         if (branches.isEmpty()) throw new UnsupportedModel();
         Object entry = node();
         List<Object> exits = new ArrayList<>();
         for (var body : branches) {
-            Flow flow = nested(body);
+            Flow flow = nested(body, publishLabels);
             branch(entry, flow, exits);
         }
         if (parallel) {
@@ -206,10 +207,19 @@ public final class ActivityElements {
             branch(previous, nested(conditional.semanticElseBranch().semanticBody(), publishLabels), exits);
             return merge(first, exits);
         }
-        if (instruction instanceof InstructionFork fork) return alternatives(fork.semanticBranches(), true, true);
-        if (instruction instanceof InstructionSplit split) return alternatives(split.semanticBranches(), true, false);
-        if (instruction instanceof InstructionSwitch selection)
-            return alternatives(selection.semanticBranches().stream().map(Branch::semanticBody).toList(), false, false);
+        if (instruction instanceof InstructionFork fork) return alternatives(fork.semanticBranches(), true, true, false);
+        if (instruction instanceof InstructionSplit split) return alternatives(split.semanticBranches(), true, false, false);
+        if (instruction instanceof InstructionSwitch selection) {
+            var branches = selection.semanticBranches().stream().map(Branch::semanticBody).toList();
+            for (var body : branches) {
+                var children = body.semanticChildren();
+                // Switch decorators call drawU directly. A bare label/goto can
+                // bypass registration, unlike instructions in an assembly.
+                if (children.size() == 1 && (children.get(0) instanceof InstructionLabel
+                        || children.get(0) instanceof InstructionGoto)) throw new UnsupportedModel();
+            }
+            return alternatives(branches, false, false, sequentialDrawing);
+        }
         if (instruction instanceof InstructionWhile loop) {
             Object decision = node();
             LoopExit target = new LoopExit();

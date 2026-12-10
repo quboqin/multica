@@ -697,6 +697,60 @@ func TestDocumentPlantUMLPrivateBinaryRouting(t *testing.T) {
 	}
 }
 
+func TestDocumentPlantUMLPrivateSwitchRouting(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	doc := createTestDocument(t, "")
+	for _, title := range []string{"short", "A very very very very very very very very very very very very long decision"} {
+		t.Run(title, func(t *testing.T) {
+			for _, count := range []int{1000, 1001} {
+				t.Run(strconv.Itoa(count), func(t *testing.T) {
+					source := "@startuml\nswitch (" + title + ")\ncase (a)\nlabel target\n" + strings.Repeat(":work;\n", 498)
+					if count == 1001 {
+						source += "note left: extra\n"
+					}
+					body := "```plantuml\n" + source + "case (b)\n:second;\ngoto target\nendswitch\n@enduml\n```"
+					base := readContent(t, doc.ID)
+					want := http.StatusOK
+					if count > 1000 {
+						want = http.StatusRequestEntityTooLarge
+					}
+					started := time.Now()
+					commitContent(t, doc.ID, contentInput(base, body), want)
+					t.Logf("actual switch routing %d complete commit: %s", count, time.Since(started))
+					got := readContent(t, doc.ID)
+					if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+						t.Fatal("accepted switch routing was not persisted exactly")
+					}
+					if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+						t.Fatal("rejected switch routing changed saved content")
+					}
+				})
+			}
+		})
+	}
+	for _, source := range []string{
+		":work;\ngoto later\nlabel later\n:next;",
+		"switch (x)\ncase (a)\nlabel target\ncase (b)\n:work;\ngoto target\nendswitch",
+		"label target\n:before;\nswitch (x)\ncase (a)\ngoto target\ncase (b)\n:work;\nendswitch",
+		"label target\n:first;\nwhile (again)\nlabel target\n:second;\nendwhile\ngoto target",
+		"|Lane|\nswitch (test)\ncase (a)\nlabel target\n:left;\ncase (b)\n:right;\ngoto target\nendswitch",
+	} {
+		base := readContent(t, doc.ID)
+		commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startuml\n"+source+"\n@enduml\n```"), http.StatusUnprocessableEntity)
+		got := readContent(t, doc.ID)
+		if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+			t.Fatal("unknown routing changed saved content")
+		}
+	}
+}
+
 func TestDocumentPlantUMLPrivateElseifRouting(t *testing.T) {
 	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
 	if endpoint == "" {

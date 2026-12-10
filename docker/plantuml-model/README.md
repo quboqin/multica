@@ -35,13 +35,16 @@ name, rather than incorrectly resolving a later jump to that older target.
 Conditionals without explicit swimlanes register then/elseif-body labels in author
 order before the else body and retain their final targets for following instructions.
 This includes nested conditionals, transparent groups and both horizontal/vertical
-elseif layouts; repeated labels use the last registered target. Other nested structures do not publish new targets
+elseif layouts; repeated labels use the last registered target. Switch cases without explicit swimlanes likewise publish targets in case order,
+including the final target after the switch. Bare single-instruction label/goto
+cases still need an adapter for the upstream decorator registration bypass.
+Other nested structures do not publish new targets
 until their registration order has an explicit adapter.
 Killed repeat loops retain their internal break merge and relations but expose no
 exit to following instructions. Killed while loops retain each break relation
 to the internal loop boundary without inventing a boundary or merge node; later
 instructions form a separate sequence. Forward targets and new targets crossing
-swimlane, loop, fork or switch bodies,
+swimlane, loop or fork bodies,
 breaks combined with special while exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
 Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
@@ -180,7 +183,7 @@ properties. Actual repeated links remain separate, while invalid duplicate attri
 or specialization identities follow the parser's rejection. Public model interfaces
 suffice here; no additional upstream patch or layout execution is needed.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.28`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.29`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records
