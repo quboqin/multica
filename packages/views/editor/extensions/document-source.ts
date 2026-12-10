@@ -30,10 +30,8 @@ const opaqueName = "documentSourceOpaque";
 const wholeName = "documentSourceUnrecognized";
 
 function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: string) => JSONContent): JSONContent | null {
-  if (block.columns && block.payload && parseMarkdown) return columnsJSON(block.payload, (body) => {
-    const column = block.columns!.find((item) => item.body === body);
-    return parseDocumentEditorSource(body, parseMarkdown, column ? { body, parsed: column.source } : undefined);
-  });
+  if (block.columns && block.payload && parseMarkdown) return columnsJSON(block.payload, block.columns, (column) =>
+    parseDocumentEditorSource(column.body, parseMarkdown, { body: column.body, parsed: column.source }));
   if(block.kind === "multica-diagram" && !block.readOnly && block.payload) {
     try { readDiagram(block.payload); return {type:documentDiagramName,attrs:{raw:block.payload}}; }
     catch {
@@ -166,7 +164,8 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
       const source = token.source as ReturnType<typeof parseDocumentSource>;
       if (source.format !== 1) return helpers.createNode(wholeName, { raw: token.raw });
       const markdownTokens = token.markdownTokens as Record<string, MarkdownToken[]>;
-      return parseDocumentEditorSource(source.preamble + source.blocks.map((block) => block.raw).join(""), (body) => ({ type: "doc", content: helpers.parseChildren(markdownTokens[body] ?? []) })).content!;
+      const body = source.preamble + source.blocks.map((block) => block.raw).join("");
+      return parseDocumentEditorSource(body, (body) => ({ type: "doc", content: helpers.parseChildren(markdownTokens[body] ?? []) }), { body, parsed: source }).content!;
 
     },
   });

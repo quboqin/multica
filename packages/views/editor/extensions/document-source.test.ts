@@ -33,6 +33,64 @@ function editorFor(source: string, scope?: string) {
 }
 afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); vi.restoreAllMocks(); });
 
+it.each([false, true])("reuses the tokenizer's validated source when converting Markdown (nested=%s)", (nested) => {
+  const child = prefix + documentBlock(a, "# 中文 😀\n\n**Keep** [link](https://example.test)");
+  const source = nested ? prefix + documentBlock(b, documentFence("multica-columns", JSON.stringify({
+    schemaVersion: 1, id: b, columns: [{ id: "019abcde-3333-7111-8111-111111111111", body: child }],
+  }))) : child;
+  const editor = new Editor({ extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Markdown] });
+  editors.push(editor);
+  const parse = vi.mocked(commonmark.fromMarkdown).mockClear();
+  const converted = editor.markdown!.parse(source);
+  expect(parse).toHaveBeenCalledTimes(nested ? 2 : 1);
+  editor.commands.setContent(converted, { emitUpdate: false });
+  expect(editor.getMarkdown()).toBe(source);
+  const marks: string[] = [];
+  editor.state.doc.descendants(node => {
+    if (node.text === "Keep") marks.push(...node.marks.map(mark => mark.type.name));
+    if (node.text === "link") expect(node.marks.find(mark => mark.type.name === "link")?.attrs.href).toBe("https://example.test");
+  });
+  expect(marks).toContain("bold");
+  expect(editor.state.doc.textContent).toContain("link");
+  expect(() => editor.markdown!.parse(prefix + documentBlock(a, "One") + documentBlock(a, "Duplicate"))).toThrow("duplicate block ID");
+});
+
+it.each(["\n", "\r\n"])("converts validated nested columns without rebuilding their unchanged source (%j)", (newline) => {
+  const id = (n: number) => `019abcde-4444-7111-8111-${String(n).padStart(12, "0")}`;
+  const leaf = (prefix + documentBlock(a, "# 中文 😀\n\n**Keep** [link](https://example.test)\n\nTail\n\n")).replaceAll("\n", newline);
+  const wrap = (n: number, child: string) => prefix + documentBlock(id(n), documentFence("multica-columns",
+    `{"schemaVersion":1,"id":"${id(n)}","future":9007199254740993123,"columns":[{"id":"${id(n + 1)}","body":${JSON.stringify(child)}}]}`));
+  const opaque = documentBlock(b, documentFence("multica-future", "opaque 9007199254740993123"));
+  const source = wrap(1, wrap(3, leaf)) + opaque;
+  const parsed = parseDocumentSource(source);
+  const snapshot = JSON.stringify(parsed);
+  const editor = new Editor({ extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Markdown] });
+  editors.push(editor);
+  const parse = vi.mocked(commonmark.fromMarkdown).mockClear();
+  const converted = parseDocumentEditorSource(source, body => editor.markdown!.parse(body), { body: source, parsed });
+  expect(parse).not.toHaveBeenCalled();
+  editor.commands.setContent(converted, { emitUpdate: false });
+  expect(editor.getMarkdown()).toBe(source);
+  expect(JSON.stringify(parsed)).toBe(snapshot);
+  const changed = source.replace("Tail", "Changed");
+  const next = parseDocumentEditorSource(changed, body => editor.markdown!.parse(body), { body: source, parsed });
+  expect(parse).toHaveBeenCalledTimes(3);
+  editor.commands.setContent(next, { emitUpdate: false });
+  expect(editor.getMarkdown()).toBe(changed);
+  expect(editor.state.doc.textContent).toContain("Changed");
+  expect(editor.getMarkdown()).toContain("9007199254740993123");
+});
+
+it("rejects conflicting column identities before converting any Markdown nodes", () => {
+  const child = prefix + documentBlock(a, "Child");
+  const source = prefix + documentBlock(b, documentFence("multica-columns", JSON.stringify({
+    schemaVersion: 1, id: b, columns: [{ id: "019abcde-3333-7111-8111-111111111111", body: child }],
+  }))) + documentBlock(a, "Conflicting sibling");
+  const parse = vi.fn(() => ({ type: "doc", content: [] }));
+  expect(() => parseDocumentEditorSource(source, parse)).toThrow("duplicate block ID");
+  expect(parse).not.toHaveBeenCalled();
+});
+
 it("reuses exact source block boundaries without a second CommonMark parse", () => {
   const content = Array.from({ length: 100 }, () => "**Formatted** [link](https://example.com) " + "text ".repeat(25)).join("\n\n");
   const source = prefix + documentBlock(a, content);

@@ -1,7 +1,7 @@
 import { Node, type Editor, type JSONContent } from "@tiptap/core";
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { createColumns, readColumns, writeColumns } from "@multica/core/documents/columns";
-import { documentFence } from "@multica/core/documents/source";
+import { documentFence, type DocumentSourceBlock } from "@multica/core/documents/source";
 import { Button } from "@multica/ui/components/ui/button";
 import { ChevronLeft, ChevronRight } from "@multica/ui/icons";
 import { useT } from "../../i18n";
@@ -55,11 +55,12 @@ export const DocumentColumnNode = Node.create({
   renderHTML: ({ node }) => ["div", { "data-document-column": node.attrs.id, class: "document-column" }, 0],
 });
 
-export function columnsJSON(raw: string, parse: (body: string) => JSONContent): JSONContent {
-  const model = readColumns(raw);
-  return { type: documentColumnsName, attrs: { raw }, content: model.columns.map((column) => ({
+type ParsedColumn = NonNullable<DocumentSourceBlock["columns"]>[number];
+
+export function columnsJSON(raw: string, columns: ParsedColumn[], parse: (column: ParsedColumn) => JSONContent): JSONContent {
+  return { type: documentColumnsName, attrs: { raw }, content: columns.map((column) => ({
     type: documentColumnName, attrs: { id: column.id, originalId: column.id, preamble: column.source.preamble },
-    content: parse(column.body).content?.filter((child) => child.type !== "documentSourceHeader"),
+    content: parse(column).content?.filter((child) => child.type !== "documentSourceHeader"),
   })) };
 }
 
@@ -69,7 +70,8 @@ export function insertDocumentColumns(editor: Editor, parse: (body: string) => J
   const header = editor.schema.nodes.documentSourceHeader;
   if (!wrapper || !header || editor.state.doc.firstChild?.type.name === "documentSourceUnrecognized") return false;
   const tr = editor.state.tr;
-  const next = wrapper.create({ id: readColumns(raw).id }, editor.schema.nodeFromJSON(columnsJSON(raw,parse)));
+  const model = readColumns(raw);
+  const next = wrapper.create({ id: model.id }, editor.schema.nodeFromJSON(columnsJSON(raw, model.columns, column => parse(column.body))));
   if (tr.doc.firstChild?.type.name !== "documentSourceHeader") {
     const children = [header.create()];
     tr.doc.forEach((child) => children.push(wrapper.create({ id: crypto.randomUUID() }, child)));
