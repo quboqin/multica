@@ -61,7 +61,13 @@ func TestDocumentPlantUMLPreflightAccessAndProtocol(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			count, status, response = tc.count, tc.status, tc.response
-			testutil.Call(t, testHandler.AnalyzeDocumentPlantUML, request()).Want(tc.want)
+			var failure struct {
+				Error string `json:"error"`
+			}
+			testutil.Call(t, testHandler.AnalyzeDocumentPlantUML, request()).Want(tc.want).JSON(&failure)
+			if strings.Contains(failure.Error, "block :") || strings.Contains(failure.Error, "diagram  has") {
+				t.Fatal("single-source analysis invented an empty block identity")
+			}
 		})
 	}
 	previousCalls := calls

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -57,14 +58,18 @@ func (h *Handler) AnalyzeDocumentPlantUML(w http.ResponseWriter, r *http.Request
 	}
 	if err == nil && result.Status != "counted" {
 		category = result.Status
-		err = &documentcontent.SourceError{Message: "PlantUML semantic analysis could not determine the diagram elements"}
+		err = errors.New("PlantUML semantic analysis could not determine the diagram elements")
 	}
 	if err == nil && *result.Count > documentcontent.MaxDiagramElements {
 		category = "capacity"
-		err = &documentcontent.DiagramCapacityError{Count: int(*result.Count)}
+		err = fmt.Errorf("PlantUML diagram has %d elements; limit is %d", *result.Count, documentcontent.MaxDiagramElements)
 	}
 	documentRequestLogger(r, doc.WorkspaceID, doc.ID).InfoContext(r.Context(), "document diagram preflight completed", "diagram_kind", "plantuml", "duration", time.Since(started), "success", err == nil, "category", category)
 	if err != nil {
+		if category == "capacity" {
+			writeErrorCode(w, 413, "document_capacity_exceeded", err.Error())
+			return
+		}
 		writeDocumentAnalysisError(w, err)
 		return
 	}
