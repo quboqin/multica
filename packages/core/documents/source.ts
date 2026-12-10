@@ -5,6 +5,7 @@ import { markdownHeadings } from "./markdown-headings";
 import { markdownSourceRanges } from "./markdown-ranges";
 import { applyEdits, modify } from "jsonc-parser";
 import { attachmentReferences } from "../attachments/image-sequence";
+import { rootBlockMathRanges } from "./block-math";
 
 export const documentSourceHeader = "<!-- multica-document:1 -->";
 export const maxDocumentSourceBytes = 2 * 1024 * 1024;
@@ -74,9 +75,14 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
   let tree: ReturnType<typeof fromMarkdown>;
   try { tree = fromMarkdown(body); } finally { finishCommonMark(); }
   const children = tree.children;
+  const mathRanges = rootBlockMathRanges(body, children);
+  let mathIndex = 0;
   const seen = identities;
   for (const [nodeIndex, node] of children.entries()) {
     if (node.type !== "html") continue;
+    const position = node.position?.start.offset ?? -1;
+    while (mathRanges[mathIndex] && mathRanges[mathIndex]!.end <= position) mathIndex++;
+    if (mathRanges[mathIndex] && position >= mathRanges[mathIndex]!.start) continue;
     const literal = node.value.trim();
     if (!literal.startsWith("<!-- multica:block ")) continue;
     const id = literal.slice("<!-- multica:block ".length, -" -->".length);

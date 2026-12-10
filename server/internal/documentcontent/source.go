@@ -119,6 +119,8 @@ func parseSource(body string, seen map[string]bool) (Source, error) {
 	}
 	raw := []byte(body)
 	root := goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser().Parse(text.NewReader(raw))
+	mathRanges := rootBlockMathRanges(raw, root)
+	mathIndex := 0
 	type marker struct {
 		id         string
 		start, end int
@@ -127,6 +129,12 @@ func parseSource(body string, seen map[string]bool) (Source, error) {
 	for node := root.FirstChild(); node != nil; node = node.NextSibling() {
 		html, ok := node.(*ast.HTMLBlock)
 		if !ok {
+			continue
+		}
+		for mathIndex < len(mathRanges) && mathRanges[mathIndex].end <= node.Pos() {
+			mathIndex++
+		}
+		if mathIndex < len(mathRanges) && node.Pos() >= mathRanges[mathIndex].start {
 			continue
 		}
 		literal := string(html.Lines().Value(raw))

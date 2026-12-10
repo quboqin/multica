@@ -5,7 +5,8 @@ import { Markdown } from "@tiptap/markdown";
 import { BlockMathExtension, InlineMathExtension } from "./math";
 import { parseMarkdownChunked } from "../utils/parse-markdown-chunked";
 import { documentHeadings, ensureDocumentHeadingIds } from "@multica/core/documents/headings";
-import { parseDocumentSource } from "@multica/core/documents/source";
+import { documentBlock, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
+import { createDocumentSourceExtensions, parseDocumentEditorSource } from "./document-source";
 
 const FINANCE_TEXT =
   "Revenue increased from $100~$120 in Q1 to $140~$160 in Q2.";
@@ -59,6 +60,29 @@ afterEach(() => {
 });
 
 describe("math editor extension", () => {
+  it.each(["\n", "\r\n"])("keeps marker-looking formula text through actual document editing (%j)", newline => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const tailId = "00000000-0000-4000-8000-000000000002";
+    editor = new Editor({ extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), BlockMathExtension, Markdown] });
+    const formula = ["$$", "x", "", `<!-- multica:block ${id} -->`, "", `<!-- multica:block ${tailId} -->`, "", "<!-- multica:block invalid -->", "", "z", "$$"].join(newline);
+    const body = documentSourceHeader + newline + newline + documentBlock(id, formula + newline + newline) + documentBlock(tailId, "Tail");
+    const wholeMath = findAll(editor.markdown!.parse(formula), "blockMath");
+    expect(wholeMath).toHaveLength(1);
+    editor.commands.setContent(parseDocumentEditorSource(body, text => editor!.markdown!.parse(text)), { emitUpdate: false });
+    expect(findAll(editor.getJSON(), "blockMath")).toEqual(wholeMath);
+    expect(editor.getMarkdown()).toBe(body);
+    let tail = -1;
+    editor.state.doc.descendants((node, position) => {
+      if (node.type.name === "paragraph" && node.textContent === "Tail") tail = position + node.nodeSize - 1;
+    });
+    expect(tail).toBeGreaterThan(0);
+    editor.commands.insertContentAt(tail, " 中文");
+    const edited = editor.getMarkdown();
+    expect(parseDocumentSource(edited).blocks.map(block => block.id)).toEqual([id, tailId]);
+    expect(edited).toContain("Tail 中文");
+    expect(findAll(parseDocumentEditorSource(edited, text => editor!.markdown!.parse(text)), "blockMath")).toEqual(wholeMath);
+  });
+
   it.each(["\n", "\r\n"])("keeps outline identities outside complete formulas (%j)", (newline) => {
     editor = makeEditor();
     const formula = "$$ x + y\n\n# formula text\n\nz $$".replaceAll("\n", newline);
