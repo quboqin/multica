@@ -654,3 +654,15 @@
 +		return type;
 +	}
 +
+--- a/net/sourceforge/plantuml/flowdiagram/FlowDiagram.java
++++ b/net/sourceforge/plantuml/flowdiagram/FlowDiagram.java
+@@ -92,0 +93,9 @@
++	public void semanticElements(java.util.function.BiConsumer<String, Object> consumer) {
++		// The first tile is a real authored activity, not an invisible canvas root.
++		for (ActivityBox box : tilesBoxes.values())
++			consumer.accept("nodes", box);
++		if (field != null)
++			for (Path path : field.getPaths())
++				consumer.accept("edges", path);
++	}
++

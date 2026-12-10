@@ -286,6 +286,11 @@
       "upstreamSha256": "d9a0303ea70cbe2f8ccbbd0b8eb482b3161b3ee86458a65a957161245a17b361",
       "normalizedUpstreamSha256": "aa12ce242c6eb5f23d5ba256fa3304ba58b96ee286d0d4328244fd45e268bf86",
       "patchedSha256": "7a1611c67c92e7736f328c3a82d49bb4acc1fd43582789eea2a49904d8dab06a"
+    },
+    "net/sourceforge/plantuml/flowdiagram/FlowDiagram.java": {
+      "upstreamSha256": "bedadff17f81dba4bac99f8c82915d98c5ef215a56ca56567e24ba76da57a838",
+      "normalizedUpstreamSha256": "5b2f9ec0cfcc1f265ecff87d16870fa7d8d98a0239c309d1abf7300fefb58556",
+      "patchedSha256": "cabe323b119e89b58ad6a9df2806c2e612c65961987f58e4f33d23c935370406"
     }
   }
 }

@@ -173,7 +173,7 @@ properties. Actual repeated links remain separate, while invalid duplicate attri
 or specialization identities follow the parser's rejection. Public model interfaces
 suffice here; no additional upstream patch or layout execution is needed.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.24`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.25`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records
@@ -263,3 +263,8 @@ layout; neither Grid cleaning nor drawing is needed to analyze the graph.
 Files models count actual folder containers, file entries and independent notes.
 Same-name folders reuse upstream identity; repeated files remain separate. The
 automatic root, indentation, icons and note text do not add nodes or relationships.
+
+Flow counts actual ActivityBox instances (including the first tile) and each Path
+relation. Repeated labels, repeated links and self-links retain model identity;
+positions and endpoint decorations do not add elements. The adapter does not run
+layout or drawing; position work already performed by parsing remains in the budget.

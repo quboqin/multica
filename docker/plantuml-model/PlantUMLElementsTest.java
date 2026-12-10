@@ -51,9 +51,51 @@ public final class PlantUMLElementsTest {
         for (int i = 0; i < count; i++) result.append("* c").append(i).append(disconnected ? "\n\n" : "\n");
         return result.toString();
     }
+    static String flow(String body) { return "@startflow\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endflow"; }
+    static String flowChain(int count) {
+        var result = new StringBuilder();
+        for (int i = 0; i < count; i++) result.append("A").append(i).append(" \"Activity\"\n");
+        return result.toString();
+    }
     static String files(String body) { return "@startfiles\n" + body + "\n@endfiles"; }
     static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
     public static void main(String[] args) throws Exception {
+        check("flow two sequential nodes", flow("A \"One\"\nB \"Two\""), 3, "nodes", "2", "edges", "1");
+        check("flow three sequential nodes", flow("A \"One\"\nB \"Two\"\nC \"Three\""), 5);
+        check("flow repeated labels distinct", flow("A \"Same\"\nB \"Same\""), 3);
+        check("flow repeated IDs still distinct boxes", flow("A \"One\"\nA \"Two\""), 3);
+        check("flow ID case preserves identity", flow("A \"One\"\na \"Two\""), 3);
+        check("flow empty labels", flow("A \"\"\nB \"\""), 3);
+        check("flow label arrow is property", flow("A \"A --> B\""), 1);
+        check("flow east", flow("A \"One\"\ne B \"Two\""), 3);
+        check("flow west", flow("A \"One\"\nw B \"Two\""), 3);
+        check("flow north", flow("A \"One\"\nn B \"Two\""), 3);
+        check("flow south", flow("A \"One\"\ns B \"Two\""), 3);
+        check("flow first direction does not create root", flow("w A \"One\""), 1);
+        check("flow self edge", flow("A \"One\"\nA"), 2, "nodes", "1", "edges", "1");
+        check("flow repeated self edges", flow("A \"One\"\nA\nA\nw A"), 4, "edges", "3");
+        check("flow reverse relation", flow("A \"One\"\ne B \"Two\"\nw A"), 4);
+        check("flow repeated relations", flow("A \"One\"\ne B \"Two\"\nw A\nw A"), 5, "edges", "3");
+        check("flow link leaves current tile unchanged", flow("A \"One\"\ne B \"Two\"\nw A\ns C \"Three\""), 6);
+        check("flow horizontal nonadjacent backlink", flow("A \"One\"\ne B \"Two\"\ne C \"Three\"\nw A"), 6);
+        check("flow occupied position moves coordinates only", flow("A \"One\"\ne B \"Two\"\nw C \"Three\""), 5);
+        check("flow comment excluded", flow("A \"One\"\n' comment\nB \"Two\""), 3);
+        check("flow macro expanded nodes", flow("!$i = 0\n!while $i < 3\nA \"Same\"\n!$i = $i + 1\n!endwhile"), 5);
+        check("flow inactive branch", flow("A \"One\"\n!if 0\nB \"Hidden\"\n!endif"), 1);
+        check("flow multiple blocks independent root", flow("A \"Same\"") + "\n" + flow("A \"Same\""), 2);
+        check("flow BOM CRLF unicode", "\uFEFF@startflow\r\nA \"中文\"\r\nB \"后续\"\r\n@endflow", 3);
+        check("flow chain capacity 1000", flow(flowChain(500) + "A499"), 1000);
+        check("flow chain capacity 1001", flow(flowChain(501)), 1001);
+        check("flow relation capacity 1000", flow("A \"One\"\n" + "A\n".repeat(999)), 1000);
+        check("flow relation capacity 1001", flow("A \"One\"\n" + "A\n".repeat(1000)), 1001);
+        status("flow missing target invalid", bytes(flow("A \"One\"\nMissing")), "invalid");
+        status("flow forward target invalid", bytes(flow("B\nB \"Later\"")), "invalid");
+        status("flow nonadjacent diagonal invalid", bytes(flow("A \"One\"\ne B \"Two\"\ns C \"Three\"\nn A")), "invalid");
+        status("flow invalid direction", bytes(flow("q A \"One\"")), "invalid");
+        status("flow blank command invalid", bytes("@startflow\nA \"One\"\n\n@endflow"), "invalid");
+        status("flow syntax error", bytes(flow("invalid !!!")), "invalid");
+        status("flow mixed unknown null", bytes(flow("A \"One\"") + "\n" + uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
+        check("flow first root is authored activity", "@startflow\nA \"First\"\n@endflow", 1, "nodes", "1", "edges", "0");
         status("bpm empty source invalid", bytes(bpm("")), "invalid");
         check("bpm event", bpm(":Task;"), 3, "nodes", "2", "edges", "1");
         check("bpm repeated labels", bpm(":Task;\n:Task;"), 5, "nodes", "3", "edges", "2");

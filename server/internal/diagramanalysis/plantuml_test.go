@@ -12,7 +12,7 @@ import (
 )
 
 func TestPlantUMLProtocolKind(t *testing.T) {
-	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "board", "wire", "packet", "git", "chen", "bpm", "files", "mixed", "unknown"} {
+	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "board", "wire", "packet", "git", "chen", "bpm", "files", "flow", "mixed", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count := int64(0)
@@ -73,6 +73,8 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"\uFEFF@startbpm\r\n:中文;\r\n@endbpm", "bpm", "counted", 3},
 		{"@startbpm\nroot<+>\ngoto root\ngoto root\n@endbpm", "bpm", "counted", 5},
 		{"\uFEFF@startfiles\r\n/目录/文件\r\n/目录/文件\r\n<note>\r\n说明\r\n</note>\r\n@endfiles", "files", "counted", 4},
+		{"\uFEFF@startflow\r\nA \"中文\"\r\ne B \"后续\"\r\nw A\r\nw A\r\n@endflow", "flow", "counted", 5},
+		{"@startflow\nA \"One\"\nMissing\n@endflow", "", "invalid", 0},
 		{"@startbpm\ngoto missing\n@endbpm", "", "invalid", 0},
 		{"@startchen\nentity A {\nx\nx\n}\n@endchen", "", "invalid", 0},
 		{"@startgit\n* a\n|\n@endgit", "", "invalid", 0},

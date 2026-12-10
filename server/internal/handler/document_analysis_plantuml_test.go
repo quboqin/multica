@@ -601,6 +601,61 @@ func TestDocumentPlantUMLPrivateNetwork(t *testing.T) {
 	}
 }
 
+func TestDocumentPlantUMLPrivateFlow(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	for _, kind := range []string{"chain", "relations"} {
+		t.Run(kind, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			for _, count := range []int{1000, 1001} {
+				var rows strings.Builder
+				if kind == "chain" {
+					nodes := 500
+					if count == 1001 {
+						nodes = 501
+					}
+					for i := 0; i < nodes; i++ {
+						rows.WriteString("A" + strconv.Itoa(i) + " \"Activity\"\n")
+					}
+					if count == 1000 {
+						rows.WriteString("A499\n")
+					}
+				} else {
+					rows.WriteString("A \"One\"\n" + strings.Repeat("A\n", count-1))
+				}
+				body := "```plantuml\n@startflow\n" + rows.String() + "@endflow\n```"
+				base := readContent(t, doc.ID)
+				want := http.StatusOK
+				if count > 1000 {
+					want = http.StatusRequestEntityTooLarge
+				}
+				started := time.Now()
+				commitContent(t, doc.ID, contentInput(base, body), want)
+				t.Logf("actual flow %s %d complete commit: %s", kind, count, time.Since(started))
+				got := readContent(t, doc.ID)
+				if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+					t.Fatal("accepted flow source was not persisted exactly")
+				}
+				if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+					t.Fatal("rejected flow source changed saved content")
+				}
+			}
+			base := readContent(t, doc.ID)
+			commitContent(t, doc.ID, contentInput(base, "```plantuml\n@startflow\nA \"One\"\nMissing\n@endflow\n```"), http.StatusUnprocessableEntity)
+			got := readContent(t, doc.ID)
+			if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+				t.Fatal("invalid flow source changed saved content")
+			}
+		})
+	}
+}
+
 func TestDocumentPlantUMLPrivateFiles(t *testing.T) {
 	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
 	if endpoint == "" {
