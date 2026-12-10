@@ -3,6 +3,7 @@ import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { BlockMathExtension, InlineMathExtension } from "./math";
+import { parseMarkdownChunked } from "../utils/parse-markdown-chunked";
 
 const FINANCE_TEXT =
   "Revenue increased from $100~$120 in Q1 to $140~$160 in Q2.";
@@ -86,5 +87,41 @@ describe("math editor extension", () => {
     expect(blocks).toHaveLength(1);
     expect(blocks[0]?.attrs?.expression).toBe("x^2 + y^2 = z^2");
     expect(editor.getMarkdown().trim()).toBe(markdown);
+  });
+
+  it.each(["multiline", "inline close"])("preserves long display math with blank lines and %s delimiters across chunks", (style) => {
+    editor = makeEditor();
+    const expression = Array.from({ length: 100 }, (_, index) => `x_{${index}} + ${"y + ".repeat(24)}z`).join("\n\n");
+    const math = style === "multiline" ? `$$\n${expression}\n$$` : `$$ ${expression}$$`;
+    const padding = Array.from({ length: 100 }, () => "Ordinary text ".repeat(10)).join("\n\n");
+    const markdown = `${padding}\n\n${math}\n\n${padding}\n\nTail`;
+    const whole = editor.markdown!.parse(markdown);
+    expect(findAll(whole, "blockMath")).toHaveLength(1);
+    const chunks: string[] = [];
+    const parsed = parseMarkdownChunked({ parse(chunk) { chunks.push(chunk); return editor!.markdown!.parse(chunk); } }, markdown);
+    expect(findAll(parsed, "blockMath")).toEqual(findAll(whole, "blockMath"));
+    expect(parsed).toEqual(whole);
+    expect(chunks.length).toBeGreaterThan(4);
+    editor.commands.setContent(parsed, { emitUpdate: false });
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, " edited");
+    const reloaded = editor.markdown!.parse(editor.getMarkdown());
+    expect(findAll(reloaded, "blockMath")).toEqual(findAll(whole, "blockMath"));
+    expect(editor.getText()).toContain("Tail edited");
+  });
+
+  it.each([
+    ["consecutive formulas", "$$\na + b\n$$\n\n$$c + d$$"],
+    ["formula in a quote", "> $$\n> a + b\n>\n> c + d\n> $$"],
+    ["fenced literal", "```text\n$$\na + b\n\n$$\n```"],
+    ["indented literal", "    $$\n    a + b\n\n    $$"],
+    ["unclosed delimiter", "$$\na + b\n\nc + d"],
+    ["escaped delimiter", "\\$\\$\na + b\n\n\\$\\$"],
+    ["single dollar amounts", FINANCE_TEXT],
+  ])("keeps %s equivalent to the full editor parser", (_name, source) => {
+    editor = makeEditor();
+    const padding = Array.from({ length: 100 }, () => "Ordinary text ".repeat(10)).join("\n\n");
+    const markdown = `${padding}\n\n${source}\n\n${padding}\n\nTail`;
+    const whole = editor.markdown!.parse(markdown);
+    expect(parseMarkdownChunked(editor.markdown!, markdown)).toEqual(whole);
   });
 });

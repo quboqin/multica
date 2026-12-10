@@ -73,6 +73,41 @@ test.describe("Document source sessions", () => {
     await page.screenshot({ path: test.info().outputPath("reference-links-preserved.png") });
   });
 
+  test("keeps a long display formula through editing and reload", async ({ page }) => {
+    const doc = await api.createIssue("Display formula round trip", { kind: "doc", description: "Initial" });
+    const base = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    const id = crypto.randomUUID();
+    const expression = "\\begin{aligned}\n" + Array.from({ length: 100 }, (_, index) => `x_{${index}} &= ${"y + ".repeat(24)}z \\\\`).join("\n\n") + "\n\\end{aligned}";
+    const source = `<!-- multica-document:1 -->\n\n<!-- multica:block ${id} -->\n$$\n${expression}\n$$\n\nAfter the formula\n\n`;
+    expect(source.length).toBeGreaterThan(8000);
+    expect((await api.cortexRequest(`/api/documents/${doc.id}/content/commit`, "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+      body: source, document_format: 1,
+    })).status).toBe(200);
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const block = page.locator(`[data-document-body] .tiptap [data-document-block-id="${id}"]`).first();
+    const formula = block.locator('[data-type="block-math"]');
+    await expect(formula).toHaveCount(1);
+    await expect(formula).toHaveAttribute("data-expression", expression);
+    expect((await api.cortexRequest(`/api/documents/${doc.id}/content`)).body.body).toBe(source);
+    await block.getByText("After the formula", { exact: true }).click();
+    await page.keyboard.press("End");
+    const saved = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(`/api/documents/${doc.id}/content/commit`));
+    await page.keyboard.insertText(" edited");
+    await page.keyboard.press("Tab");
+    expect((await saved).status()).toBe(200);
+    const current = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    expect(current.version).toBeGreaterThan(base.version + 1);
+    expect(current.body).toContain(expression);
+    expect(current.body).toContain("After the formula edited");
+    await page.reload();
+    await expect(formula).toHaveCount(1);
+    await expect(formula).toHaveAttribute("data-expression", expression);
+    await expect(block.getByText("After the formula edited", { exact: true })).toBeVisible();
+    await formula.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath("display-formula-preserved.png") });
+  });
+
   test("edits a stable block without changing an opaque neighbor, then reopens it", async ({ page }) => {
     const doc = await api.createIssue("Document source round trip", { kind: "doc", description: "Initial" });
     expect(doc, "document creation response").toHaveProperty("id");

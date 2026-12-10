@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { visit } from "unist-util-visit";
+import { blockMathPattern } from "./block-math-source";
 
 /**
  * Above this source size, ContentEditor parses markdown in chunks instead of in
@@ -59,7 +60,14 @@ export function parseMarkdownChunked(
   // scope. Keep each definition and all its uses in the same parse, without
   // copying definitions into chunks or changing the source before parsing.
   const ranges: { start: number; end: number }[] = [];
-  for (const range of [...blockRanges, ...references.values()].sort((a, b) => a.start - b.start)) {
+  // CommonMark does not recognize the editor's display math. Conservatively
+  // protect matching source spans even inside code; the real parser still owns
+  // whether a match is math or literal text.
+  const mathRanges = Array.from(markdown.matchAll(new RegExp(blockMathPattern.source, "gm")), match => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  for (const range of [...blockRanges, ...references.values(), ...mathRanges].sort((a, b) => a.start - b.start)) {
     const previous = ranges.at(-1);
     if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
     else ranges.push({ ...range });
