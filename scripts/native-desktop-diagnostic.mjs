@@ -23,7 +23,7 @@ export function desktopExperiment(env) {
   if (!['page-first', 'no-page-probe'].includes(mode)) throw new Error('Invalid desktop probe mode');
   if (!['core', 'first'].includes(scope)) throw new Error('Invalid desktop diagnostic scope');
   return { mode, scope, specs: scope === 'first' ? [coreSpecs[0]] : coreSpecs,
-    args: scope === 'first' ? ['--grep', '^desktop sheet keeps offline edits, recalculates and restores a saved version$'] : [] };
+    args: scope === 'first' ? ['--grep', 'desktop sheet keeps offline edits, recalculates and restores a saved version$'] : [] };
 }
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const capture = (file, args, cwd) => execFileSync(file, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();

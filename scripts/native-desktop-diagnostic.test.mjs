@@ -65,6 +65,17 @@ test('A/B selection retains the existing first scenario and defaults to the full
   assert.throws(() => desktopExperiment({ DIAGNOSTIC_DESKTOP_SCOPE: 'invalid' }));
 });
 
+test('Playwright actually collects exactly the existing first scenario for the diagnostic plan', (t) => {
+  const resultFile = join(temp(t), 'collection.json');
+  const plan = desktopExperiment({ DIAGNOSTIC_DESKTOP_SCOPE: 'first' });
+  execFileSync(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.desktop.config.ts', ...plan.specs, ...plan.args, '--list', '--reporter=json'], {
+    env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: resultFile }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const collected = summarizeTests(JSON.parse(readFileSync(resultFile, 'utf8')));
+  assert.equal(collected.tests.length, 1);
+  assert.equal(collected.tests[0].title, 'desktop sheet keeps offline edits, recalculates and restores a saved version');
+});
+
 test('renderer observations distinguish loading, crashes and destruction without exporting URLs or messages', (t) => {
   const dir = temp(t), app = new EventEmitter(), contents = new EventEmitter();
   let destroyed = false;
