@@ -119,7 +119,19 @@ no elements. Empty groups count as containers in a valid schedule; the pinned
 parser rejects a schedule with no dated tasks during its date validation. Group
 membership does not invent dependency arrows. No Gantt layout objects are built.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.14`.
+Salt uses the renderer's actual factory tree without measuring or drawing it.
+Explicit grid, border and scroll groups count as containers. Text, buttons,
+fields, radio/checkboxes, dropdowns and bitmap placements count as nodes;
+labels/options are widget properties, not extra nodes. Merge placeholders,
+hidden dot spacers, empty border slots, grid rules and scrollbar decorations
+do not add elements. Overwritten border slots use the final retained object.
+Dictionary image references each have their own placement identity. Compound
+menus, tabs and trees remain unknown pending their semantic child/relationship
+adapters; this is an implementation gap, not a product syntax whitelist.
+Malformed factory input is invalid, not a zero count. Model construction and
+all analysis still run inside the existing bounded private process.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.15`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

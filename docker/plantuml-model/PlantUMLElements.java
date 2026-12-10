@@ -6,6 +6,8 @@ import java.security.MessageDigest;
 import java.util.*;
 import net.atmp.CucaDiagram;
 import net.sourceforge.plantuml.nwdiag.NwDiagram;
+import net.sourceforge.plantuml.salt.PSystemSalt;
+import net.sourceforge.plantuml.salt.element.*;
 import net.sourceforge.plantuml.SourceStringReader;
 import net.sourceforge.plantuml.abel.Entity;
 import net.sourceforge.plantuml.activitydiagram.ActivityDiagram;
@@ -29,7 +31,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.14";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.15";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -87,6 +89,13 @@ public final class PlantUMLElements {
                     mindmap.semanticElements(counts::add); kinds.add("mindmap");
                 } else if (diagram instanceof WBSDiagram wbs) {
                     wbs.semanticElements(counts::add); kinds.add("wbs");
+                } else if (diagram instanceof PSystemSalt wireframe) {
+                    Element root;
+                    try { root = wireframe.semanticElement(); }
+                    catch (IllegalArgumentException | IllegalStateException | NoSuchElementException | NullPointerException | IndexOutOfBoundsException malformed) {
+                        return new Result(hash, "invalid", null, null);
+                    }
+                    salt(root, counts); kinds.add("salt");
                 } else if (diagram instanceof NwDiagram network) {
                     if (!network.semanticElements(counts::add)) throw new Unsupported();
                     kinds.add("nwdiag");
@@ -105,6 +114,29 @@ public final class PlantUMLElements {
         }
         if (unsupported) return new Result(hash, "unsupported", null, null);
         return new Result(hash, "counted", kinds.size() == 1 ? kinds.iterator().next() : "mixed", counts);
+    }
+
+    static void salt(Element element, Counts counts) {
+        if (element instanceof ElementPyramid grid) {
+            counts.add("containers", grid);
+            for (Element child : grid.semanticChildren()) salt(child, counts);
+        } else if (element instanceof ElementBorder border) {
+            counts.add("containers", border);
+            for (Element child : border.semanticChildren()) salt(child, counts);
+        } else if (element instanceof WrappedElement placement) {
+            // The dictionary currently stores images. Each wrapper is a separate placement.
+            if (!(placement.semanticTarget() instanceof ElementImage)) throw new Unsupported();
+            counts.add("nodes", placement);
+        } else if (element instanceof ElementText text) {
+            if (!".".equals(text.getText())) counts.add("nodes", element);
+        } else if (element instanceof ElementButton || element instanceof ElementTextField
+            || element instanceof ElementRadioCheckbox || element instanceof ElementDroplist
+            || element instanceof ElementImage) {
+            counts.add("nodes", element);
+        } else if (!(element instanceof ElementEmpty || element instanceof ElementLine)) {
+            // Compound menu, tab and tree models need their own child/relationship adapters.
+            throw new Unsupported();
+        }
     }
 
     static void sequence(SequenceDiagram diagram, Counts counts) {

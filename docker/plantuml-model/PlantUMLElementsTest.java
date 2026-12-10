@@ -8,6 +8,7 @@ public final class PlantUMLElementsTest {
     static int passed;
     static byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
     static String uml(String body) { return "@startuml\n" + body + "\n@enduml"; }
+    static String salt(String body) { return "@startsalt\n" + body + "\n@endsalt"; }
     static String nw(String body) { return "@startnwdiag\n" + body + "\n@endnwdiag"; }
     static void check(String name, String source, long count, String... categories) throws Exception {
         var result = PlantUMLElements.analyze(bytes(source));
@@ -31,6 +32,34 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("salt empty explicit group", salt("{}"), 1, "containers", "1");
+        check("salt escaped delimiters remain one widget", salt("{ a\\|b\\{c\\} }"), 2);
+        check("salt author grid and text", salt("{Hello}"), 2, "nodes", "1", "containers", "1");
+        check("salt duplicate labels are different widgets", salt("{ Same | Same }"), 3);
+        check("salt widgets keep labels as properties", salt("{ [OK] | \"field\" | [X] check | [ ] off | (X) radio | () off | ^choose^ }"), 8, "nodes", "7");
+        check("salt nested explicit containers", salt("{ { [One] | [Two] } | Label }"), 5, "containers", "2", "nodes", "3");
+        check("salt merge marker is not a widget", salt("{ [Wide] | * }"), 2);
+        check("salt hidden dot is a spacer", salt("{ . | [Visible] }"), 2);
+        check("salt decorative separators are not business edges", salt("{ [One]\n----\n[Two] }"), 3, "edges", "0");
+        check("salt table border is a container property", salt("{# A | B }"), 3);
+        check("salt titled frame does not add a label node", salt("{^ \"Title\"\n [One] }"), 2);
+        check("salt scroller is one author container", salt("{S [One] | [Two] }"), 3);
+        check("salt horizontal scroller decorations excluded", salt("{S- [One] }"), 2);
+        check("salt vertical scroller decorations excluded", salt("{SI [One] }"), 2);
+        check("salt border empty slots are not widgets", salt("{ N= | [North]\n C= | [Center] }"), 3);
+        check("salt overwritten border slot keeps final widget", salt("{ N= | [Old]\n N= | [New] }"), 2);
+        check("salt border nested group", salt("{ N= | { [A] | [B] }\n C= | [C] }"), 5);
+        check("salt bitmap is one authored object", salt("{ <<\n XX\n XX\n >> }"), 2);
+        check("salt dictionary placements are independent objects", salt("{ <<icon\n XX\n XX\n >> | <<icon>> | <<icon>> }"), 4);
+        check("salt same bitmap content is not shared identity", salt("{ <<\n XX\n >> | <<\n XX\n >> }"), 3);
+        check("salt separate blocks retain author roots", salt("{Same}") + "\n" + salt("{Same}"), 4);
+        check("salt BOM CRLF exact hash", "\uFEFF@startsalt\r\n{ 中文 }\r\n@endsalt", 2);
+        check("salt macro selected widgets", salt("{\n!if 1\n[Yes]\n!else\n[No] | [No]\n!endif\n}"), 2);
+        check("salt exact thousand", salt("{\n" + "[Button]\n".repeat(999) + "}"), 1000);
+        check("salt thousand and one", salt("{\n" + "[Button]\n".repeat(1000) + "}"), 1001);
+        status("salt unfinished group is invalid", bytes(salt("{ [Button]")), "invalid");
+        status("salt missing dictionary entry is invalid", bytes(salt("{ <<missing>> }")), "invalid");
+        status("salt tree pending semantic adapter is unknown", bytes(salt("{T\nRoot\n+Child\n}")), "unsupported");
         check("network standalone server excludes automatic hidden bus", nw("nwdiag {\n A;\n}"), 1, "nodes", "1", "edges", "0");
         check("network empty author bus", nw("nwdiag {\n network N {\n }\n}"), 1, "nodes", "1");
         check("network author attachment", nw("nwdiag {\n network N {\n A;\n }\n}"), 3, "nodes", "2", "edges", "1");
@@ -76,7 +105,7 @@ public final class PlantUMLElementsTest {
         check("network BOM CRLF exact model", "\uFEFF@startnwdiag\r\nnwdiag {\r\n A;\r\n}\r\n@endnwdiag", 1);
         check("network preprocessor selected objects", nw("nwdiag {\n!if 1\n A;\n!else\n B;\n C;\n!endif\n}"), 1);
         status("network invalid nested network", bytes(nw("nwdiag {\n network N {\n network M {\n }\n }\n}")), "invalid");
-        status("network mixed unadapted diagram never returns partial count", bytes(nw("nwdiag {\n A -- B;\n}") + "\n@startsalt\n{Hello}\n@endsalt"), "unsupported");
+        status("network mixed unadapted diagram never returns partial count", bytes(nw("nwdiag {\n A -- B;\n}") + "\n@startsalt\n{T\nRoot\n+Child\n}\n@endsalt"), "unsupported");
         check("gantt same task update is not another node", "@startgantt\n[A] lasts 1 day\n[A] lasts 2 days\n[A] is colored in red\n@endgantt", 1, "nodes", "1");
         check("gantt same display different aliases", "@startgantt\n[same] as [A] lasts 1 day\n[same] as [B] lasts 1 day\n@endgantt", 2);
         check("gantt explicit dependency", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n[A] -> [B]\n@endgantt", 3, "edges", "1");
@@ -408,8 +437,8 @@ public final class PlantUMLElementsTest {
         check("activity all terminated split has no exit", uml("start\nsplit\nstop\nsplit again\nend\nend split\n:separate;"), 8, "nodes", "5", "edges", "3");
         check("activity partial terminated split", uml("start\nsplit\nstop\nsplit again\n:work;\nend split\nstop"), 11);
         check("activity repeat terminated body does not connect stop to decision", uml("start\nrepeat\nstop\nrepeat while (again)\n:after;"), 9, "nodes", "5", "edges", "4");
-        status("unadapted wireframe never returns zero", bytes("@startsalt\n{Hello}\n@endsalt"), "unsupported");
-        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startsalt\n{Hello}\n@endsalt"), "unsupported");
+        status("unadapted wireframe never returns zero", bytes("@startsalt\n{T\nRoot\n+Child\n}\n@endsalt"), "unsupported");
+        status("mixed unsupported never returns partial count", bytes(uml("A -> B") + "\n@startsalt\n{T\nRoot\n+Child\n}\n@endsalt"), "unsupported");
         check("association class retains original relation", uml("class A\nclass B\nclass C\nA -- B\n(A, B) .. C"), 5,
             "nodes", "3", "edges", "2");
         check("association class implicit relation", uml("class A\nclass B\nclass C\n(A, B) .. C"), 5);

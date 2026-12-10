@@ -468,3 +468,33 @@
 +		semanticNetworks.put(network, attachments);
 @@ -271,0 +311 @@
 +				semanticNetworks.get(currentNetwork()).computeIfAbsent(server, ignored -> new Object());
+--- a/net/sourceforge/plantuml/salt/PSystemSalt.java
++++ b/net/sourceforge/plantuml/salt/PSystemSalt.java
+@@ -113,0 +114,5 @@
++	// Use the same factory tree as rendering without measuring or drawing it.
++	public Element semanticElement() {
++		return createElement(manageSprite());
++	}
++
+--- a/net/sourceforge/plantuml/salt/element/ElementPyramid.java
++++ b/net/sourceforge/plantuml/salt/element/ElementPyramid.java
+@@ -68,0 +69,5 @@
++
++	// These are the authored elements retained after merge placeholders are consumed.
++	public java.util.Collection<Element> semanticChildren() {
++		return java.util.Collections.unmodifiableSet(positions1.keySet());
++	}
+--- a/net/sourceforge/plantuml/salt/element/ElementBorder.java
++++ b/net/sourceforge/plantuml/salt/element/ElementBorder.java
+@@ -51,0 +52,4 @@
++
++	public java.util.List<Element> semanticChildren() {
++		return java.util.List.of(north, south, east, west, center);
++	}
+--- a/net/sourceforge/plantuml/salt/element/WrappedElement.java
++++ b/net/sourceforge/plantuml/salt/element/WrappedElement.java
+@@ -45,0 +46,4 @@
++	public Element semanticTarget() {
++		return wrapped;
++	}
++

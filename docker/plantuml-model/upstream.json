@@ -181,6 +181,26 @@
       "upstreamSha256": "0533d357241b8a727f00d0ac3f3203ff4447ee0567c577269b0f70344159e931",
       "patchedSha256": "c0af5b931bf2a2d5541070115601a09870e0a0ba2b43111cb4f4efe8510d267c",
       "normalizedUpstreamSha256": "0533d357241b8a727f00d0ac3f3203ff4447ee0567c577269b0f70344159e931"
+    },
+    "net/sourceforge/plantuml/salt/PSystemSalt.java": {
+      "upstreamSha256": "1958e31c17c3836e60187ea527eeecc534e75ddc1218b991a35bce6126831d48",
+      "normalizedUpstreamSha256": "1958e31c17c3836e60187ea527eeecc534e75ddc1218b991a35bce6126831d48",
+      "patchedSha256": "92cd688feb269f2ea7bb3e7c363968085f6230fcbbf9575271d5315049e64cf5"
+    },
+    "net/sourceforge/plantuml/salt/element/ElementPyramid.java": {
+      "upstreamSha256": "d0640e02062b5ec2248904697cf21681f3fc458474cfdfbe6a917be20d903345",
+      "normalizedUpstreamSha256": "fe2a91451e8765377187cc800904dd34745abe1db8afea6e626dd4e0f1d1d25e",
+      "patchedSha256": "a8956d7152c8e26a873c41e29d6e1452094625d17c89eb687190f75e27163ea0"
+    },
+    "net/sourceforge/plantuml/salt/element/ElementBorder.java": {
+      "upstreamSha256": "88d9f618be70c8055b7a896bdba7b146c9e87eb10a0ab1d3939a2e6e94e56cb5",
+      "normalizedUpstreamSha256": "e1393b8d079511674cb8a015d35f68ada8a80722168b62bb714a48c36103ee77",
+      "patchedSha256": "f3850a48a0374b59db331cd0506a62cca29eee3c376293d72bbb755c683ebcf6"
+    },
+    "net/sourceforge/plantuml/salt/element/WrappedElement.java": {
+      "upstreamSha256": "87e441811ffcbbaf636bac49ddf18c8701f21f13480ec38563856b1a91f49117",
+      "normalizedUpstreamSha256": "6eff05dbad3dabbcbd4f7815fc0a43d8edec7881552525c1bca6f5dee6b270fa",
+      "patchedSha256": "57d837a7d40bdc0451ea3374b54cf802ee75353e354d946e4786832ee7c301a7"
     }
   }
 }
