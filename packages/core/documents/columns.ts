@@ -19,8 +19,9 @@ export function columnsWithId(raw: string, id: string): string {
 }
 
 /** Reorder or edit known columns without rounding unknown numeric fields. */
-export function writeColumns(raw: string, columns: { id: string; body: string; originalId?: string }[], id = readColumns(raw).id): string {
+export function writeColumns(raw: string, columns: { id: string; body: string; originalId?: string }[], id?: string): string {
   const previous = readColumns(raw);
+  if (id === undefined) id = previous.id;
   const tree = parseTree(raw)!;
   const entries = columns.map((column) => {
     const index = previous.columns.findIndex((item) => item.id === (column.originalId ?? column.id));
