@@ -1,6 +1,6 @@
 import { markdownHeadings, headingMarker } from "./markdown-headings";
 export { markdownHeadings, headingMarker, headingIdFromMarker } from "./markdown-headings";
-import { documentBlock, mapDocumentBlocks, documentSourceHeader, parseDocumentSource, type DocumentSource } from "./source";
+import { documentBlock, documentFormat, mapDocumentBlocks, documentSourceHeader, parseDocumentSource, type DocumentSource } from "./source";
 
 
 export function documentHeadings(body: string, source = parseDocumentSource(body)) {
@@ -20,12 +20,11 @@ export function documentHeadings(body: string, source = parseDocumentSource(body
 
 /** An explicit source upgrade adds identities without reserializing authored Markdown. */
 export function ensureDocumentHeadingIds(body: string, nextId = () => crypto.randomUUID()): string {
-  let source = parseDocumentSource(body);
-  if (source.format === 0) {
+  const format = documentFormat(body);
+  if (format === 0) {
     body = documentSourceHeader + "\n\n" + documentBlock(nextId(), body);
-    source = parseDocumentSource(body);
   }
-  if (source.format !== 1) throw new Error("Unsupported document format");
+  if (format !== 0 && format !== 1) throw new Error("Unsupported document format");
   const seen = new Set<string>();
   return mapDocumentBlocks(body, (block) => {
     if (block.kind !== "markdown") return block.raw;

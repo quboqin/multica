@@ -183,12 +183,15 @@ export function documentSourceDiagrams(source: DocumentSource) {
 
 /** Rewrite descendants first, preserving JSON fields and untouched block bytes. */
 export function mapDocumentBlocks(body: string, transform: (block: DocumentSourceBlock) => string): string {
-  const source = parseDocumentSource(body);
+  return mapParsedDocumentBlocks(parseDocumentSource(body), transform);
+}
+
+function mapParsedDocumentBlocks(source: DocumentSource, transform: (block: DocumentSourceBlock) => string): string {
   return source.preamble + source.blocks.map((block) => {
     if (block.columns && block.payload) {
       let payload = block.payload;
       block.columns.forEach((column, index) => {
-        const next = mapDocumentBlocks(column.body, transform);
+        const next = mapParsedDocumentBlocks(column.source, transform);
         if (next !== column.body) payload = applyEdits(payload, modify(payload, ["columns", index, "body"], next, {}));
       });
       if (payload !== block.payload) {
