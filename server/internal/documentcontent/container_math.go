@@ -42,7 +42,7 @@ var mathListPrefix = regexp.MustCompile(`^[*+-]( *)`)
 var mathOrderedPrefix = regexp.MustCompile(`^([0-9]{1,9})[.)] +`)
 var mathNextOrdered = regexp.MustCompile(`\n *(?:[0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+`)
 var mathOrderedBlock = regexp.MustCompile(`^(?:[-+*]\s+|[0-9]+[.)]\s+|#{1,6}(?:\s|$)|>|` + "```" + `|~~~|\$\$|(?:\*\s*){3,}$|(?:_\s*){3,}$)`)
-var mathOrderedLine = regexp.MustCompile(`^ *(?:[0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+`)
+var mathOrderedLine = regexp.MustCompile(`^[ \t]*(?:[0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+`)
 var mathLazyInterrupt = regexp.MustCompile(`^(?:#{1,6}(?:\s|$)|[-+*]\s+|` + "```" + `|~~~|\$\$|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)`)
 
 // The editor's ordered-list collector accepts under-indented continuation
@@ -65,7 +65,7 @@ func orderedMathItemEnd(raw []byte, start int) int {
 		}
 		if len(bytes.TrimSpace(line)) == 0 {
 			sawBlank = true
-		} else if line[0] != ' ' && (sawBlank || mathLazyInterrupt.Match(line)) {
+		} else if line[0] != ' ' && line[0] != '\t' && (sawBlank || mathLazyInterrupt.Match(line)) {
 			break
 		}
 		offset = end
@@ -138,11 +138,12 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 			return
 		}
 		originalEnd := node.end
-		if node.kind == ast.KindListItem && mathOrderedPrefix.Match(raw[node.start:node.end]) {
+		orderedStart := node.kind == ast.KindListItem && mathOrderedPrefix.Match(raw[node.start:node.end])
+		if orderedStart {
 			node.end = orderedMathItemEnd(raw, node.start)
 		}
 		content := raw[node.start:node.end]
-		if mathTabPrefix.Match(content) {
+		if !orderedStart && mathTabPrefix.Match(content) {
 			return
 		}
 		indent := 0
@@ -194,7 +195,7 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 			} else if lineIndex == 0 {
 				prefix = min(markerWidth, len(line))
 			} else {
-				for prefix < min(indent, len(line)) && line[prefix] == ' ' {
+				for prefix < min(indent, len(line)) && (line[prefix] == ' ' || (ordered && line[prefix] == '\t')) {
 					prefix++
 				}
 				if !ordered && prefix < indent && len(bytes.TrimSpace(line)) != 0 {

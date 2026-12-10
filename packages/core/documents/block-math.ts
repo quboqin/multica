@@ -54,9 +54,9 @@ function orderedItemEnd(body: string, start: number) {
     const newline = body.indexOf("\n", offset);
     const end = newline < 0 ? body.length : newline + 1;
     const line = body.slice(offset, end).replace(/\r?\n$/, "");
-    if (/^ *(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+/.test(line)) break;
+    if (/^[ \t]*(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+/.test(line)) break;
     if (!line.trim()) sawBlank = true;
-    else if (!/^ /.test(line) && (sawBlank || /^(?:#{1,6}(?:\s|$)|[-+*]\s+|```|~~~|\$\$|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/.test(line))) break;
+    else if (!/^[ \t]/.test(line) && (sawBlank || /^(?:#{1,6}(?:\s|$)|[-+*]\s+|```|~~~|\$\$|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/.test(line))) break;
     offset = end;
   }
   return offset;
@@ -92,10 +92,10 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
     const orderedStart = node.type === "listItem" && /^(\d{1,9})[.)] +/.test(body.slice(start, end));
     if (orderedStart) end = orderedItemEnd(body, start);
     const raw = body.slice(start, end);
-    if (/^[ >]*\t/m.test(raw)) return;
+    if (!orderedStart && /^[ >]*\t/m.test(raw)) return;
     const marker = node.type === "listItem" ? /^[*+-]([ ]+|(?=\r?\n|$))/.exec(raw) : null;
     const ordered = node.type === "listItem" ? /^(\d{1,9})[.)] +/.exec(raw) : null;
-    // Tab-expanded indentation needs its own position mapping.
+    // Quote and bullet indentation still require tab-expanded column mapping.
     if (node.type === "listItem" && !marker && !ordered) return;
     const padding = marker ? Math.max(1, marker[1]!.length > 4 ? 1 : marker[1]!.length) : 0;
     const markerWidth = ordered ? ordered[0].length : marker ? marker[0].length - marker[1]!.length + padding : 0;
@@ -108,10 +108,10 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
     for (const [index, line] of Array.from(raw.matchAll(/[^\n]*(?:\n|$)/g)).entries()) {
       if (!line[0]) continue;
       const text = line[0];
-      const spaces = /^ */.exec(text)![0].length;
+      const whitespace = (ordered ? /^[ \t]*/ : /^ */).exec(text)![0].length;
       const prefix = node.type === "blockquote"
         ? (/^ {0,3}>[ \t]?/.exec(text)?.[0].length ?? 0)
-        : index === 0 ? markerWidth : ordered ? Math.min(spaces, indent) : spaces >= indent ? indent : text.trim() ? 0 : spaces;
+        : index === 0 ? markerWidth : ordered ? Math.min(whitespace, indent) : whitespace >= indent ? indent : text.trim() ? 0 : whitespace;
       const part = text.slice(prefix);
       spans.push({ local, source: source + prefix, length: part.length });
       parts.push(part);

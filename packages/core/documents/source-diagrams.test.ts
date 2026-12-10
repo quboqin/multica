@@ -1,4 +1,5 @@
 // @vitest-environment node
+import orderedTabDiagrams from "./testdata/ordered-tab-diagrams.json";
 import orderedScopeDiagrams from "./testdata/ordered-scope-diagrams.json";
 import orderedMathDiagrams from "./testdata/ordered-math-diagrams.json";
 import prefixMathDiagrams from "./testdata/prefix-math-diagrams.json";
@@ -49,7 +50,7 @@ it("checks mixed Markdown and nested typed columns without executing opaque futu
   ]);
 });
 
-it.each([...mathDiagrams, ...containerMathDiagrams, ...prefixMathDiagrams, ...orderedMathDiagrams, ...orderedScopeDiagrams])("extracts rendered root formula fences: $name", fixture => {
+it.each([...mathDiagrams, ...containerMathDiagrams, ...prefixMathDiagrams, ...orderedMathDiagrams, ...orderedScopeDiagrams, ...orderedTabDiagrams])("extracts rendered root formula fences: $name", fixture => {
   const child = documentSourceHeader + "\n\n" + documentBlock(id(10), fixture.body);
   const columns = documentSourceHeader + "\n\n" + documentBlock(id(11), documentFence("multica-columns", JSON.stringify({ id: id(11), schemaVersion: 1, columns: [{ id: id(12), body: child }] })));
   for (const body of [fixture.body, child, columns]) {
