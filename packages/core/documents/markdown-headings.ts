@@ -1,5 +1,5 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { blockMathPattern } from "./block-math";
+import { blockMathPattern, rootBlockMathRanges } from "./block-math";
 
 const marker = /^<!-- multica:heading ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) -->$/i;
 export const headingIdFromMarker = (value: string): string | undefined => marker.exec(value.trim())?.[1]?.toLowerCase();
@@ -12,8 +12,9 @@ export function markdownHeadings(body: string, syntax?: { nodes: ReturnType<type
   let literalIndex = 0;
   let end = 0;
   const parts: string[] = [];
-  for (const candidate of body.matchAll(/^\$\$/gm)) {
-    const start = candidate.index;
+  const starts = new Set([...Array.from(body.matchAll(/^\$\$/gm), match => match.index),
+    ...rootBlockMathRanges(body, nodes, positionBase).map(range => range.start)]);
+  for (const start of [...starts].sort((a, b) => a - b)) {
     if (start < end) continue;
     while (literals[literalIndex] && literals[literalIndex]!.position!.end.offset! - positionBase <= start) literalIndex++;
     if (literals[literalIndex] && start >= literals[literalIndex]!.position!.start.offset! - positionBase) continue;

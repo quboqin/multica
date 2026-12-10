@@ -1,4 +1,5 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { rootBlockMathRanges } from "./block-math";
 
 export interface MarkdownSourceRange { start: number; end: number }
 type ReferenceNode = { type: string; identifier?: string; children?: readonly ReferenceNode[] };
@@ -6,7 +7,7 @@ type ReferenceNode = { type: string; identifier?: string; children?: readonly Re
 /** Root blocks and document-scoped references that must not be split apart. */
 export function markdownSourceRanges(body: string, syntax?: { nodes: ReturnType<typeof fromMarkdown>["children"]; offset: number }): MarkdownSourceRange[] {
   // Plain prose needs no container or reference boundary scan.
-  if (!/[>*+<`~\t-]|\[|[0-9][.)]| {4}/.test(body)) return [];
+  if (!body.includes("$$") && !/[>*+<`~\t-]|\[|[0-9][.)]| {4}/.test(body)) return [];
   const nodes = syntax?.nodes ?? fromMarkdown(body).children;
   const offset = syntax?.offset ?? 0;
   const references = new Map<string, MarkdownSourceRange>();
@@ -24,5 +25,5 @@ export function markdownSourceRanges(body: string, syntax?: { nodes: ReturnType<
     visit(node);
     return [{ start, end }];
   });
-  return [...ranges, ...references.values()];
+  return [...ranges, ...references.values(), ...rootBlockMathRanges(body, nodes, offset)];
 }

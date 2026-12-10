@@ -5,17 +5,16 @@ export const blockMathPattern = /^\$\$[ \t]*(?:\r?\n)?([\s\S]+?)(?:\r?\n)?\$\$(?
 export function rootBlockMathRanges(body: string, nodes: readonly {
   type: string;
   position?: { start: { offset?: number }; end: { offset?: number } };
-}[]) {
+}[], positionOffset = 0) {
   const ranges: { start: number; end: number }[] = [];
   let nodeIndex = 0;
-  for (const candidate of body.matchAll(/^\$\$/gm)) {
-    const start = candidate.index;
+  for (const start of blockMathStarts(body, nodes, positionOffset)) {
     if (start < (ranges.at(-1)?.end ?? 0)) continue;
-    while ((nodes[nodeIndex]?.position?.end.offset ?? Infinity) <= start) nodeIndex++;
+    while ((nodes[nodeIndex]?.position?.end.offset ?? Infinity) - positionOffset <= start) nodeIndex++;
     const node = nodes[nodeIndex];
     // Container contents and code/HTML literals have their own parser context.
     if (!node || !["paragraph", "heading"].includes(node.type)
-      || start < (node.position?.start.offset ?? Infinity)) continue;
+      || start < (node.position?.start.offset ?? Infinity) - positionOffset) continue;
     const match = blockMathPattern.exec(body.slice(start));
     if (!match) break;
     ranges.push({ start, end: start + match[0].length });
@@ -28,6 +27,21 @@ type MathNode = {
   position?: { start: { offset?: number }; end: { offset?: number } };
   children?: readonly MathNode[];
 };
+
+function blockMathStarts(body: string, nodes: readonly MathNode[], positionOffset: number) {
+  const starts = new Set(Array.from(body.matchAll(/^\$\$/gm), match => match.index));
+  // marked probes block extension starts with src.slice(1), i.e. one UTF-16
+  // code unit at the beginning of a paragraph, not one Unicode code point.
+  for (const node of nodes) {
+    const absoluteOffset = node.position?.start.offset;
+    if (absoluteOffset === undefined || !["paragraph", "heading"].includes(node.type)) continue;
+    const offset = absoluteOffset - positionOffset;
+    const lineStart = body.lastIndexOf("\n", offset - 1) + 1;
+    if (offset > lineStart + 1 || (body.codePointAt(lineStart) ?? 0) > 0xffff) continue;
+    if (body.startsWith("$$", lineStart + 1)) starts.add(lineStart + 1);
+  }
+  return [...starts].sort((a, b) => a - b);
+}
 
 /** Each quote/list item has its own delimiter scope, including lazy continuation. */
 export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[]) {

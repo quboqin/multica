@@ -45,8 +45,13 @@ var mathListPrefix = regexp.MustCompile(`^[*+-]( *)`)
 func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 	var ranges []mathRange
 	index := 0
-	for _, candidate := range blockMathStart.FindAllIndex(raw, -1) {
-		start := candidate[0]
+	var paragraphs []int
+	for _, node := range nodes {
+		if node.kind == ast.KindParagraph || node.kind == ast.KindTextBlock || node.kind == ast.KindHeading {
+			paragraphs = append(paragraphs, node.start)
+		}
+	}
+	for _, start := range blockMathStarts(raw, paragraphs) {
 		if len(ranges) > 0 && start < ranges[len(ranges)-1].end {
 			continue
 		}

@@ -22,5 +22,79 @@
   {"name":"strict marker after unclosed CRLF","body":"<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n$$\r\nx\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->","error":true},
   {"name":"strict marker after code opening CRLF","body":"<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n```text\r\n$$\r\n```\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n$$\r\n","error":true},
   {"name":"strict marker after html opening CRLF","body":"<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n<div>\r\n$$\r\n</div>\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n$$\r\n","error":true},
-  {"name":"strict marker after quote opening CRLF","body":"<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n> quote\r\n$$\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n$$\r\n","error":true}
+  {"name":"strict marker after quote opening CRLF","body":"<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n> quote\r\n$$\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n$$\r\n","error":true},
+  {
+    "name": "prefix marker ' ' '\\n'",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n $$\nx\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n\nz\n$$\n\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\nTail",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "prefix marker ' ' '\\r\\n'",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n $$\r\nx\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n\r\nz\r\n$$\r\n\r\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\r\nTail",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "prefix marker '\\\\' '\\n'",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n\\$$\nx\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n\nz\n$$\n\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\nTail",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "prefix marker '\\\\' '\\r\\n'",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n\\$$\r\nx\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n\r\nz\r\n$$\r\n\r\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\r\nTail",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "prefix marker '中' '\\n'",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n中$$\nx\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n\nz\n$$\n\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\nTail",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "prefix marker '中' '\\r\\n'",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n中$$\r\nx\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n\r\nz\r\n$$\r\n\r\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\r\nTail",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "prefix marker '😀' '\\n'",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n😀$$\nx\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n\nz\n$$\n\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\nTail",
+    "error": true
+  },
+  {
+    "name": "prefix marker '😀' '\\r\\n'",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n😀$$\r\nx\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n\r\nz\r\n$$\r\n\r\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\r\nTail",
+    "error": true
+  },
+  {
+    "name": "prefix marker 'xx' '\\n'",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\nxx$$\nx\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n\nz\n$$\n\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\nTail",
+    "error": true
+  },
+  {
+    "name": "prefix marker 'xx' '\\r\\n'",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\nxx$$\r\nx\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n\r\nz\r\n$$\r\n\r\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\r\nTail",
+    "error": true
+  }
 ]

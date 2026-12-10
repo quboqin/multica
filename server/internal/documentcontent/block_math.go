@@ -1,7 +1,10 @@
 package documentcontent
 
 import (
+	"bytes"
 	"regexp"
+	"sort"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
 )
@@ -16,9 +19,14 @@ type mathRange struct{ start, end int }
 
 func rootBlockMathRanges(raw []byte, root ast.Node) []mathRange {
 	var ranges []mathRange
+	var paragraphs []int
+	for node := root.FirstChild(); node != nil; node = node.NextSibling() {
+		if node.Kind() == ast.KindParagraph || node.Kind() == ast.KindHeading {
+			paragraphs = append(paragraphs, node.Pos())
+		}
+	}
 	node := root.FirstChild()
-	for _, candidate := range blockMathStart.FindAllIndex(raw, -1) {
-		start := candidate[0]
+	for _, start := range blockMathStarts(raw, paragraphs) {
 		if len(ranges) > 0 && start < ranges[len(ranges)-1].end {
 			continue
 		}
@@ -38,4 +46,35 @@ func rootBlockMathRanges(raw []byte, root ast.Node) []mathRange {
 		ranges = append(ranges, mathRange{start: start, end: start + match[1]})
 	}
 	return ranges
+}
+
+func blockMathStarts(raw []byte, paragraphs []int) []int {
+	var starts []int
+	for _, match := range blockMathStart.FindAllIndex(raw, -1) {
+		starts = append(starts, match[0])
+	}
+	// The editor's src.slice(1) consumes one UTF-16 code unit. A supplementary
+	// Unicode character occupies two units, even though Go decodes it as one rune.
+	for _, offset := range paragraphs {
+		if offset < 0 || offset >= len(raw) {
+			continue
+		}
+		lineStart := bytes.LastIndexByte(raw[:offset], '\n') + 1
+		character, width := utf8.DecodeRune(raw[lineStart:])
+		candidate := lineStart + width
+		if character > 0xffff || offset > candidate {
+			continue
+		}
+		if bytes.HasPrefix(raw[candidate:], []byte("$$")) {
+			starts = append(starts, candidate)
+		}
+	}
+	sort.Ints(starts)
+	unique := starts[:0]
+	for _, start := range starts {
+		if len(unique) == 0 || unique[len(unique)-1] != start {
+			unique = append(unique, start)
+		}
+	}
+	return unique
 }

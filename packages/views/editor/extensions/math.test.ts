@@ -1,3 +1,4 @@
+import prefixMathDiagrams from "../../../core/documents/testdata/prefix-math-diagrams.json";
 import containerMathDiagrams from "../../../core/documents/testdata/container-math-diagrams.json";
 import mathDiagrams from "../../../core/documents/testdata/math-diagrams.json";
 import { afterEach, describe, expect, it } from "vitest";
@@ -62,11 +63,26 @@ afterEach(() => {
 });
 
 describe("math editor extension", () => {
-  it.each([...mathDiagrams, ...containerMathDiagrams])("renders the shared root formula contract: $name", fixture => {
+  it.each([...mathDiagrams, ...containerMathDiagrams, ...prefixMathDiagrams])("renders the shared root formula contract: $name", fixture => {
     editor = makeEditor();
     const rendered = editor.markdown!.parse(fixture.body);
     expect(findAll(rendered, "blockMath")).toHaveLength(fixture.math);
     expect(findAll(rendered, "codeBlock").map(node => node.attrs?.language).filter(language => language === "mermaid" || language === "plantuml")).toEqual(fixture.languages);
+  });
+
+  it.each(["\n", "\r\n"])("preserves a prefixed long formula and excludes its heading (%j)", newline => {
+    editor = makeEditor();
+    const expression = ("x\n\n# Formula text\n\n" + "x + y + z + a + b + c ".repeat(600) + "\n\nz").replaceAll("\n", newline);
+    const body = "中$$" + newline + expression + newline + "$$" + newline + newline + "## After";
+    const whole = findAll(editor.markdown!.parse(body), "blockMath");
+    expect(whole).toHaveLength(1);
+    expect.soft(documentHeadings(body).map(h => h.text)).toEqual(["After"]);
+    const chunked = parseMarkdownChunked(editor.markdown!, body);
+    expect.soft(findAll(chunked, "blockMath")).toEqual(whole);
+    const structured = documentSourceHeader + "\n\n" + documentBlock("00000000-0000-4000-8000-000000000001", body);
+    expect.soft(findAll(parseDocumentEditorSource(structured, text => editor!.markdown!.parse(text)), "blockMath")).toEqual(whole);
+    const upgraded = ensureDocumentHeadingIds(body);
+    expect.soft(upgraded).toContain(expression);
   });
 
   it.each(["\n", "\r\n"])("keeps marker-looking formula text through actual document editing (%j)", newline => {
