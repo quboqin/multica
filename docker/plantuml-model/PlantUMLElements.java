@@ -7,6 +7,7 @@ import java.util.*;
 import net.atmp.CucaDiagram;
 import net.sourceforge.plantuml.packetdiag.PacketDiagram;
 import net.sourceforge.plantuml.gitlog.GitDiagram;
+import net.sourceforge.plantuml.cheneer.ChenEerDiagram;
 import net.sourceforge.plantuml.wire.WireDiagram;
 import net.sourceforge.plantuml.board.BoardDiagram;
 import net.sourceforge.plantuml.board.BNode;
@@ -36,7 +37,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.21";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.22";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -86,6 +87,8 @@ public final class PlantUMLElements {
             try {
                 if (diagram instanceof SequenceDiagram sequence) {
                     sequence(sequence, counts); kinds.add("sequence");
+                } else if (diagram instanceof ChenEerDiagram chen) {
+                    chen(chen, counts); kinds.add("chen");
                 } else if (diagram instanceof CucaDiagram cuca) {
                     cuca(cuca, counts); kinds.add("cuca");
                 } else if (diagram instanceof ActivityDiagram3 activity) {
@@ -221,6 +224,21 @@ public final class PlantUMLElements {
                 for (var note : reference.getNoteOnMessages()) counts.add("notes", note);
             } else if (!(event instanceof HSpace || event instanceof Newpage)) throw new Unsupported();
         }
+    }
+
+    static void chen(ChenEerDiagram diagram, Counts counts) {
+        for (Entity group : diagram.groups())
+            if (!group.isRoot()) throw new Unsupported();
+        for (Entity entity : diagram.leafs()) {
+            switch (entity.getLeafType()) {
+                // Composite attributes and d/o/U constraints are semantic nodes,
+                // not attribute rows or layout-only group wrappers.
+                case CHEN_ENTITY, CHEN_RELATIONSHIP, CHEN_ATTRIBUTE, CHEN_CIRCLE -> counts.add("nodes", entity);
+                default -> throw new Unsupported();
+            }
+        }
+        // The Chen commands create owner, association and specialization links.
+        for (var link : diagram.getLinks()) counts.add("edges", link);
     }
 
     static void cuca(CucaDiagram diagram, Counts counts) {

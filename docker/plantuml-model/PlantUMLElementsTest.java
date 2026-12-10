@@ -34,12 +34,63 @@ public final class PlantUMLElementsTest {
     static String wire(String body) { return "@startwire\n" + body + "\n@endwire"; }
     static String packet(String body) { return "@startpacketdiag\n" + body + "\n@endpacketdiag"; }
     static String git(String body) { return "@startgit\n" + body + "\n@endgit"; }
+    static String chen(String body) { return "@startchen\n" + body + "\n@endchen"; }
+    static String chenEntity(String name, String attributes) { return "entity " + name + " {\n" + attributes + "\n}\n"; }
+    static String chenEntities(int count) {
+        var result = new StringBuilder();
+        for (int i = 0; i < count; i++) result.append(chenEntity("E" + i, ""));
+        return result.toString();
+    }
+    static String chenAttributes(int count) {
+        var result = new StringBuilder();
+        for (int i = 0; i < count; i++) result.append("a").append(i).append("\n");
+        return result.toString();
+    }
     static String gitChain(int count, boolean disconnected) {
         var result = new StringBuilder();
         for (int i = 0; i < count; i++) result.append("* c").append(i).append(disconnected ? "\n\n" : "\n");
         return result.toString();
     }
     public static void main(String[] args) throws Exception {
+        String chenPair = chenEntity("A", "") + chenEntity("B", "");
+        String chenTriple = chenPair + chenEntity("C", "");
+        check("chen entity", chen(chenEntity("A", "")), 1, "nodes", "1", "containers", "0");
+        check("chen relationship is a node", chen("relationship R {\n}\n"), 1);
+        check("chen attribute node and owner relation", chen(chenEntity("A", "name")), 3, "nodes", "2", "edges", "1");
+        check("chen composite attributes", chen(chenEntity("A", "name {\nfirst\nlast\n}")), 7, "nodes", "4", "edges", "3", "containers", "0");
+        check("chen relationship attributes", chen("relationship R {\nweight\n}"), 3);
+        check("chen repeated display labels independent identities", chen(chenEntity("\"Same\" as A", "\"Label\" as a") + chenEntity("\"Same\" as B", "\"Label\" as a")), 6);
+        check("chen repeated entity identity", chen(chenEntity("A", "x") + chenEntity("A", "y")), 5);
+        check("chen attribute stereotypes are properties", chen(chenEntity("A", "id <<key>>\nvalues <<multi>>\nvalue <<derived>>")), 7);
+        check("chen weak entity style is not another node", chen(chenEntity("A <<weak>> #pink", "x #red")), 3);
+        check("chen association", chen(chenPair + "A -- B"), 3);
+        check("chen repeated association edges", chen(chenPair + "A -- B\nA -- B"), 4, "edges", "2");
+        check("chen self relation", chen(chenEntity("A", "") + "A -- A"), 2);
+        check("chen cardinality and participation properties", chen(chenPair + "A =N= B\nA -(0, 1)- B #red"), 4);
+        check("chen simple inheritance", chen(chenPair + "A ->- B"), 3);
+        check("chen reverse inheritance", chen(chenPair + "A -<- B"), 3);
+        check("chen disjoint specialization", chen(chenTriple + "A ->- d { B, C }"), 7, "nodes", "4", "edges", "3");
+        check("chen overlapping specialization", chen(chenTriple + "A ->- o { B, C }"), 7);
+        check("chen union specialization", chen(chenTriple + "A =>= U { B, C } #pink"), 7);
+        check("chen repeated subclass retains each relation", chen(chenPair + "A ->- d { B, B }"), 6, "nodes", "3", "edges", "3");
+        check("chen multiple specialization constraints", chen(chenTriple + "A ->- d { B, C }\nA ->- o { B, C }"), 11);
+        check("chen self specialization retains constraint", chen(chenEntity("A", "") + "A ->- d { A }"), 4, "nodes", "2", "edges", "2");
+        check("chen title and direction excluded", chen("title Example\nleft to right direction\n" + chenPair), 2);
+        check("chen blocks retain identities", chen(chenEntity("A", "x")) + "\n" + chen(chenEntity("A", "x")), 6);
+        check("chen BOM CRLF unicode", "\uFEFF@startchen\r\nentity 用户 {\r\n姓名\r\n}\r\n@endchen", 3);
+        check("chen inactive macro excluded", chen(chenEntity("A", "") + "!if 0\n" + chenEntity("Hidden", "") + "!endif"), 1);
+        check("chen entity capacity 1000", chen(chenEntities(1000)), 1000);
+        check("chen entity capacity 1001", chen(chenEntities(1001)), 1001);
+        check("chen attribute capacity 1000", chen(chenEntity("A", chenAttributes(499)) + chenEntity("Separate", "")), 1000);
+        check("chen attribute capacity 1001", chen(chenEntity("A", chenAttributes(500))), 1001);
+        check("chen relation capacity 1000", chen(chenPair + "A -- B\n".repeat(998)), 1000);
+        check("chen relation capacity 1001", chen(chenPair + "A -- B\n".repeat(999)), 1001);
+        status("chen duplicate attribute invalid", bytes(chen(chenEntity("A", "x\nx"))), "invalid");
+        status("chen orphan attribute invalid", bytes(chen("orphan")), "invalid");
+        status("chen missing association endpoint invalid", bytes(chen(chenEntity("A", "") + "A -- Missing")), "invalid");
+        status("chen missing subclass invalid", bytes(chen(chenEntity("A", "") + "A ->- d { Missing }")), "invalid");
+        status("chen repeated specialization identity invalid", bytes(chen(chenTriple + "A ->- d { B, C }\nA ->- d { B, C }")), "invalid");
+        status("chen mixed unknown is not partial count", bytes(chen(chenPair) + "\n" + uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
         check("git single commit", git("* a"), 1, "nodes", "1", "edges", "0");
         check("git parent relation", git("* a\n* b"), 3, "nodes", "2", "edges", "1");
         check("git linear layout compression preserves commits", git(gitChain(8, false)), 15, "nodes", "8", "edges", "7");

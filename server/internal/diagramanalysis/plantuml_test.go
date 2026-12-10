@@ -12,7 +12,7 @@ import (
 )
 
 func TestPlantUMLProtocolKind(t *testing.T) {
-	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "board", "wire", "packet", "git", "mixed", "unknown"} {
+	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "board", "wire", "packet", "git", "chen", "mixed", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count := int64(0)
@@ -69,6 +69,8 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"@startuml\n:work;\ngoto later\nlabel later\n:next;\n@enduml", "", "unsupported", 0},
 		{"\uFEFF@startpacketdiag\r\n0-31: 中文\r\n* 字段\r\n@endpacketdiag", "packet", "counted", 2},
 		{"\uFEFF@startgit\r\n* 中文 (说明)\r\n* 父\r\n@endgit", "git", "counted", 3},
+		{"\uFEFF@startchen\r\nentity 用户 {\r\n姓名\r\n}\r\n@endchen", "chen", "counted", 3},
+		{"@startchen\nentity A {\nx\nx\n}\n@endchen", "", "invalid", 0},
 		{"@startgit\n* a\n|\n@endgit", "", "invalid", 0},
 		{"@startpacketdiag\nnot-a-field\n@endpacketdiag", "", "invalid", 0},
 		{"\uFEFF@startwire\r\n* A\r\n* B\r\nA -> B\r\nprint(\"中文\")\r\n@endwire", "wire", "counted", 4},

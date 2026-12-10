@@ -165,7 +165,15 @@ separate. Comments are attributes, not independent note objects. The visitor
 does not invoke Smetana or count ASCII characters. Existing parser construction
 and compression costs remain within the same deadline.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.21`.
+Chen EER diagrams use a separate adapter for their entity, relationship, attribute
+and specialization-constraint identities. Composite attributes are nodes with owner
+relations, not containers or plain attribute rows. The d/o/U constraint is a semantic
+node with parent/child connections; cardinality, participation and style are
+properties. Actual repeated links remain separate, while invalid duplicate attribute
+or specialization identities follow the parser's rejection. Public model interfaces
+suffice here; no additional upstream patch or layout execution is needed.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.22`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records
