@@ -32,22 +32,25 @@ test("recovers reordered nested columns after offline editing and leaving the ed
     })).status).toBe(200);
     const original = (await api.cortexRequest(contentURL)).body;
     await page.goto(`/${slug}/documents/${doc.id}`);
-    const nestedParagraph = page.locator(`[data-document-body] .tiptap [data-document-column="${ids[2]}"] p`).first();
+    let nestedParagraph = page.locator(`[data-document-body] .tiptap [data-document-column="${ids[2]}"] p`).first();
     await expect(nestedParagraph).toHaveText("Nested original");
     await context.setOffline(true);
     await page.getByRole("button", { name: "Move column 2 left", exact: true }).first().click();
     await nestedParagraph.click();
     await page.keyboard.press("End");
     await page.keyboard.insertText(" 最新离线稿");
-    await page.goto("about:blank");
-    await expect(page.locator('[data-document-body] .tiptap[contenteditable="true"]')).toHaveCount(0);
+    await page.close();
+    expect(page.isClosed()).toBe(true);
     const unchanged = (await api.cortexRequest(contentURL)).body;
     expect(unchanged.body).toBe(original.body);
     expect(unchanged.version).toBe(original.version);
     expect(unchanged.document_revision).toBe(original.document_revision);
 
     await context.setOffline(false);
+    page = await context.newPage();
+    page.on("pageerror", error => errors.push(error.message));
     await page.goto(`/${slug}/documents/${doc.id}`);
+    nestedParagraph = page.locator(`[data-document-body] .tiptap [data-document-column="${ids[2]}"] p`).first();
     await page.getByRole("button", { name: /^Recover local drafts / }).first().click();
     await expect(nestedParagraph).toHaveText("Nested original 最新离线稿");
     const committed = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(`${contentURL}/commit`));
@@ -75,5 +78,5 @@ test("recovers reordered nested columns after offline editing and leaving the ed
     expect((await api.cortexRequest(contentURL)).body.body).toBe(saved.body);
     await page.screenshot({ path: test.info().outputPath("nested-column-recovery.png"), fullPage: true });
     expect(errors).toEqual([]);
-  } finally { await context.setOffline(false); await api.cleanup(); }
+  } finally { await context.setOffline(false); await page.close(); await api.cleanup(); }
 });
