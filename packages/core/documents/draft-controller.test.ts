@@ -105,6 +105,45 @@ it("never sends an unpersisted copy", async () => {
   expect(repository.list(scope).drafts[0]!.body).toBe("draft");
 });
 
+it.each([413, 422])("repairs a clearly refused private copy (%s) after recovery without replaying its rejected body", async (status) => {
+  const { controller, transport, repository } = setup();
+  controller.edit("refused copy", base, []);
+  transport.copy.mockRejectedValueOnce(Object.assign(new Error("source refused"), { status }));
+  await expect(controller.copy("Title")).rejects.toThrow("source refused");
+  const original = transport.copy.mock.calls[0];
+  const recovered = createDocumentDraftController(scope, repository, transport);
+  recovered.recover(repository.list(scope).drafts[0]!);
+  await expect(recovered.copy("Title")).rejects.toThrow();
+  expect(transport.copy).toHaveBeenCalledTimes(1);
+  recovered.edit("repaired copy", base, []);
+  await recovered.flush();
+  expect(transport.commit).not.toHaveBeenCalled();
+  const result = await recovered.copy("Title");
+  expect(transport.copy.mock.calls[1]).not.toEqual(original);
+  expect(transport.copy).toHaveBeenLastCalledWith(expect.objectContaining({ body: "repaired copy", source_version: 1 }));
+  expect(result.cleared).toBe(true);
+  expect(recovered.store.getState().draft).toBeNull();
+});
+
+it("keeps edits made during a refused copy and copies them on the next explicit request", async () => {
+  const { controller, transport } = setup();
+  const sent = deferred<void>(), finish = deferred<void>();
+  transport.copy.mockImplementationOnce(async () => {
+    sent.resolve(); await finish.promise;
+    throw Object.assign(new Error("too large"), { status: 413 });
+  });
+  controller.edit("rejected", base, []);
+  const copying = controller.copy("Title");
+  const rejected = expect(copying).rejects.toThrow("too large");
+  await sent.promise;
+  controller.edit("new valid draft", base, []);
+  finish.resolve(); await rejected;
+  expect(controller.store.getState().draft?.body).toBe("new valid draft");
+  await controller.copy("Title");
+  expect(transport.copy).toHaveBeenLastCalledWith(expect.objectContaining({ body: "new valid draft" }));
+  expect(transport.commit).not.toHaveBeenCalled();
+});
+
 it("persists before sending and reuses the identical mutation after a lost response", async () => {
   const { controller, transport, repository } = setup();
   controller.edit("first", base, ["attachment"]);

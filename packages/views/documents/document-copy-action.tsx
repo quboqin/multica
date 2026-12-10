@@ -5,8 +5,8 @@ import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../i18n";
 
-export function DocumentCopyAction({ available, pending, retrying, copy, onCreated }: {
-  available: boolean; pending: boolean; retrying: boolean;
+export function DocumentCopyAction({ available, pending, retrying, refused, needsRepair, copy, onCreated }: {
+  available: boolean; pending: boolean; retrying: boolean; refused: boolean; needsRepair: boolean;
   copy: () => Promise<{ issue: Issue; cleared: boolean }>;
   onCreated?: (id: string) => void;
 }) {
@@ -16,7 +16,7 @@ export function DocumentCopyAction({ available, pending, retrying, copy, onCreat
   const [retainedCopy, setRetainedCopy] = useState<string | null>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   return <div className="space-y-2">
-    {available && <Button size="sm" variant="outline" disabled={pending} aria-busy={pending} onClick={() => {
+    {available && <Button size="sm" variant="outline" disabled={pending || needsRepair} aria-busy={pending} onClick={() => {
       setFailed(false);
       void copy().then(({ issue, cleared }) => {
         if (!mounted.current) return;
@@ -24,7 +24,7 @@ export function DocumentCopyAction({ available, pending, retrying, copy, onCreat
         else setRetainedCopy(issue.id);
       }, () => { if (mounted.current) setFailed(true); });
     }}>{retrying ? t(($) => $.document_editing.retry_copy) : t(($) => $.document_editing.copy_private)}</Button>}
-    {failed && <p role="alert" className="text-caption text-destructive">{t(($) => $.document_editing.copy_failed)}</p>}
+    {(failed || refused) && <p role="alert" className="text-caption text-destructive">{refused ? t(($) => $.document_editing.copy_refused) : t(($) => $.document_editing.copy_failed)}</p>}
     {retainedCopy && <div className="flex flex-wrap items-center gap-2">
       <p role="status" className="text-caption">{t(($) => $.document_editing.copy_created)}</p>
       {onCreated && <Button size="sm" variant="outline" onClick={() => onCreated(retainedCopy)}>{t(($) => $.document_editing.open_copy)}</Button>}

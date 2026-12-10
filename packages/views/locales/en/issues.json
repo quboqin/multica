@@ -48,6 +48,7 @@
     "copy_private": "Save private copy",
     "retry_copy": "Retry private copy",
     "copy_failed": "Copy failed. Your draft is preserved. Retry the same copy.",
+    "copy_refused": "Copy refused. Your complete draft is preserved. Repair the source before saving a new private copy.",
     "copy_created": "Private copy saved. Any newer edits remain in this draft.",
     "open_copy": "Open copy"
   },

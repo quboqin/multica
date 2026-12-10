@@ -134,6 +134,27 @@ it("preserves the active draft through a permission downgrade and copies without
   expect(api.copyDocument).toHaveBeenCalledWith("doc", expect.objectContaining({ body: "local before downgrade" }), "ws");
   expect(repository.list(scope).drafts).toHaveLength(0);
 });
+
+it("disables an unchanged refused copy and re-enables a new copy after source repair", async () => {
+  api.commitDocumentContent.mockRejectedValue(Object.assign(new Error("conflict"), { status: 409 }));
+  api.copyDocument.mockRejectedValueOnce(Object.assign(new Error("capacity"), { status: 413 }));
+  api.copyDocument.mockResolvedValue({ id: "copy", workspace_id: "ws", kind: "doc" });
+  const navigate = vi.fn();
+  await mount(original, undefined, navigate);
+  const editor = screen.getByLabelText("Body");
+  fireEvent.change(editor, { target: { value: "refused source" } }); fireEvent.blur(editor);
+  fireEvent.click(await screen.findByRole("button", { name: "Save private copy" }));
+  await screen.findByText("Copy refused. Your complete draft is preserved. Repair the source before saving a new private copy.");
+  expect(screen.getByRole("button", { name: "Save private copy" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Retry private copy" })).not.toBeInTheDocument();
+  expect(editor).toHaveValue("refused source");
+  fireEvent.change(editor, { target: { value: "repaired source" } }); fireEvent.blur(editor);
+  expect(screen.getByRole("button", { name: "Save private copy" })).toBeEnabled();
+  expect(api.commitDocumentContent).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Save private copy" }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith("copy"));
+  expect(api.copyDocument).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "repaired source" }), "ws");
+});
 it("recovers a read-only draft and preserves it if current read access is revoked", async () => {
   repository.save({ scope, id: crypto.randomUUID(), generation: 1, body: "offline draft", base: { body: "Original", version: 4, documentRevision: 1 }, attachmentIds: [], operation: null, updatedAt: Date.now() });
   api.copyDocument.mockRejectedValue(Object.assign(new Error("not found"), { status: 404 }));

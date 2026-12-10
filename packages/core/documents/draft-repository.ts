@@ -18,7 +18,7 @@ export const documentDraftSchema = z.object({
   base: baseSchema,
   attachmentIds: z.array(z.string()),
   operation: operationSchema.nullable(),
-  copyOperation: z.object({ generation: z.number().int().positive(), input: DocumentCopyInputSchema }).optional(),
+  copyOperation: z.object({ generation: z.number().int().positive(), input: DocumentCopyInputSchema, rejected: z.boolean().optional() }).optional(),
   updatedAt: z.number(),
 });
 export type DraftScope = z.infer<typeof scopeSchema>;

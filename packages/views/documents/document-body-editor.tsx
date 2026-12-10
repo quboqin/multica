@@ -112,7 +112,10 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       {status === "unsafe-local" && <p role="alert">{t(($) => $.document_editing.unsafe_local)}</p>}
       <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>
     </section>}
-    <DocumentCopyAction key={session.id} available={!!draft && !query.isError} pending={copying} retrying={!!draft?.copyOperation} copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
+    <DocumentCopyAction key={session.id} available={!!draft && !query.isError} pending={copying}
+      retrying={!!draft?.copyOperation && !draft.copyOperation.rejected} refused={!!draft?.copyOperation?.rejected}
+      needsRepair={!!draft?.copyOperation?.rejected && draft.generation === draft.copyOperation.generation}
+      copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
   </div>;
 
   return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body,parsedBody:source.parsedBody}}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source.parsedBody} version={remote.version} save={async () => {
@@ -181,7 +184,9 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       await session.flush();
       return !session.store.getState().draft;
     }} />
-    <DocumentCopyAction key={session.id} available={status === "conflict" && !!draft} pending={copying} retrying={!!draft?.copyOperation}
+    <DocumentCopyAction key={session.id} available={status === "conflict" && !!draft} pending={copying}
+      retrying={!!draft?.copyOperation && !draft.copyOperation.rejected} refused={!!draft?.copyOperation?.rejected}
+      needsRepair={!!draft?.copyOperation?.rejected && draft.generation === draft.copyOperation.generation}
       copy={() => { editorRef.current?.flushPendingUpdate(); return session.copy(remote.title); }} onCreated={onCopyCreated} />
   </div></DocumentAnchorPicker></DocumentCalculationContext.Provider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
 }

@@ -139,7 +139,10 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     if (active || store.getState().copying || !transport.copy) throw new Error("Wait for the current operation");
     const draft = store.getState().draft;
     if (!draft) throw new Error("No retained draft to copy");
-    const operation = draft.copyOperation ?? { generation: draft.generation, input: {
+    if (draft.copyOperation?.rejected && draft.copyOperation.generation === draft.generation) {
+      throw new Error("Edit the refused draft before copying it again");
+    }
+    const operation = (draft.copyOperation?.rejected ? undefined : draft.copyOperation) ?? { generation: draft.generation, input: {
       mutation_id: crypto.randomUUID(), source_version: draft.base.version,
       title, body: draft.body, document_format: documentFormat(draft.body),
     } };
@@ -159,6 +162,11 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       }
       return { issue, cleared };
     } catch (error) {
+      const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
+      if (status === 413 || status === 422) {
+        const latest = store.getState().draft;
+        if (latest && !persist({ ...latest, copyOperation: { ...operation, rejected: true } })) throw error;
+      }
       store.setState({ status: "conflict", error: message(error) });
       throw error;
     } finally { store.setState({ copying: false }); }

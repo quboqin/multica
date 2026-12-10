@@ -48,6 +48,7 @@
     "copy_private": "Guardar copia privada",
     "retry_copy": "Reintentar copia privada",
     "copy_failed": "No se pudo guardar la copia. El borrador se conserva; reintenta la misma copia.",
+    "copy_refused": "Copia rechazada. Se conserva el borrador completo. Corrige el código fuente antes de guardar una nueva copia privada.",
     "copy_created": "Copia privada guardada. Los cambios posteriores permanecen en este borrador.",
     "open_copy": "Abrir copia"
   },
