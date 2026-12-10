@@ -20,9 +20,12 @@ plus MindMap/WBS trees, JSON/YAML/HCL data diagrams, Timing tracks, Gantt schedu
 Network buses and servers are nodes; author network/server attachments are edges,
 with repeated address/property updates retaining the same attachment. Author groups
 are containers, not extra connection edges. Implicit hidden buses and automatic
-connections used to position standalone servers are excluded. The direct-link
-syntax rewrites bus topology and remains unknown until its business identities
-are adapted; it is not reported as zero or removed from the product's intended scope.
+connections used to position standalone servers are excluded. Direct-link provenance
+retains the actual bus and endpoint identities: a reused bus with the same unordered
+server pair updates one relation, while a new bus retains a separate relation.
+The hidden bus and its two layout legs are not extra elements. The first direct
+link's named network is an author endpoint, counted with its server attachment.
+Address changes, repeated labels and a self relation do not invent extra nodes.
 Backward goto targets use previously encountered labels in the same sequence,
 including a branch or loop body. Groups decorate that sequence without introducing
 a label scope. Repeated names replace their preceding target; labels encountered
@@ -116,7 +119,7 @@ no elements. Empty groups count as containers in a valid schedule; the pinned
 parser rejects a schedule with no dated tasks during its date validation. Group
 membership does not invent dependency arrows. No Gantt layout objects are built.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.13`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.14`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

@@ -179,7 +179,7 @@
     },
     "net/sourceforge/plantuml/nwdiag/NwDiagram.java": {
       "upstreamSha256": "0533d357241b8a727f00d0ac3f3203ff4447ee0567c577269b0f70344159e931",
-      "patchedSha256": "623fa8f018ffe86b2344e8fc560f6e7c173fd7f3b0fdfcbdee296f5292f9bb6c",
+      "patchedSha256": "c0af5b931bf2a2d5541070115601a09870e0a0ba2b43111cb4f4efe8510d267c",
       "normalizedUpstreamSha256": "0533d357241b8a727f00d0ac3f3203ff4447ee0567c577269b0f70344159e931"
     }
   }

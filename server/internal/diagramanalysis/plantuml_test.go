@@ -60,7 +60,8 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"\uFEFF@startgantt\r\n[中文] on {R} lasts 1 day\r\n@endgantt", "gantt", "counted", 3},
 		{"\uFEFF@startnwdiag\r\nnwdiag {\r\n network N {\r\n A;\r\n }\r\n}\r\n@endnwdiag", "nwdiag", "counted", 3},
 		{"@startnwdiag\nnwdiag {\n A;\n}\n@endnwdiag", "nwdiag", "counted", 1},
-		{"@startnwdiag\nnwdiag {\n A -- B;\n}\n@endnwdiag", "", "unsupported", 0},
+		{"@startnwdiag\nnwdiag {\n A -- B;\n}\n@endnwdiag", "nwdiag", "counted", 3},
+		{"@startnwdiag\nnwdiag {\n A -- B;\n B -- C;\n B -- C;\n}\n@endnwdiag", "nwdiag", "counted", 5},
 		{"@startsalt\n{Hello}\n@endsalt", "", "unsupported", 0},
 		{"@startuml\n!include /etc/passwd\n@enduml", "", "invalid", 0},
 	} {

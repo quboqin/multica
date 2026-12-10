@@ -423,15 +423,24 @@
 +					concrete.setSemanticMilestoneDependency(when);
 --- a/net/sourceforge/plantuml/nwdiag/NwDiagram.java
 +++ b/net/sourceforge/plantuml/nwdiag/NwDiagram.java
-@@ -87,0 +88,20 @@
+@@ -87,0 +88,33 @@
 +	// Author connections are captured before makeDiagramReady adds layout-only buses and links.
 +	private final Map<Network, Map<NServer, Object>> semanticNetworks = new java.util.IdentityHashMap<>();
-+	private boolean semanticDirectLink;
++	private final Map<Network, Map<NServer, Map<NServer, Object>>> semanticLinks = new java.util.IdentityHashMap<>();
++
++	private void semanticLink(Network network, NServer first, NServer second) {
++		// The same bus and endpoint identities update one undirected relation.
++		// A newly allocated bus retains a distinct relation, even for equal names.
++		final Map<NServer, Map<NServer, Object>> endpoints = semanticLinks.computeIfAbsent(network,
++				ignored -> new java.util.IdentityHashMap<>());
++		final Map<NServer, Object> reverse = endpoints.get(second);
++		if (reverse != null && reverse.containsKey(first))
++			return;
++		endpoints.computeIfAbsent(first, ignored -> new java.util.IdentityHashMap<>())
++				.computeIfAbsent(second, ignored -> new Object());
++	}
 +
 +	public boolean semanticElements(java.util.function.BiConsumer<String, Object> add) {
-+		// Direct-link syntax rewrites bus topology; its business identity needs a separate adapter.
-+		if (semanticDirectLink)
-+			return false;
 +		for (NServer server : servers.values())
 +			add.accept("nodes", server);
 +		for (NwGroup group : groups)
@@ -441,12 +450,21 @@
 +			for (Object connection : entry.getValue().values())
 +				add.accept("edges", connection);
 +		}
++		for (Map<NServer, Map<NServer, Object>> endpoints : semanticLinks.values())
++			for (Map<NServer, Object> targets : endpoints.values())
++				for (Object relation : targets.values())
++					add.accept("edges", relation);
 +		return true;
 +	}
 +
-@@ -145,0 +166 @@
+@@ -145,0 +179 @@
 +		semanticNetworks.put(network, new java.util.IdentityHashMap<>());
-@@ -175,0 +197 @@
-+		semanticDirectLink = true;
-@@ -271,0 +294 @@
+@@ -211,0 +246 @@
++		semanticLink(network, server1, server2);
+@@ -228,0 +264,4 @@
++		// The first link's named network is an author endpoint, not a hidden helper.
++		final Map<NServer, Object> attachments = new java.util.IdentityHashMap<>();
++		attachments.put(server2, new Object());
++		semanticNetworks.put(network, attachments);
+@@ -271,0 +311 @@
 +				semanticNetworks.get(currentNetwork()).computeIfAbsent(server, ignored -> new Object());

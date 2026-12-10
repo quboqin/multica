@@ -87,12 +87,21 @@ public class NwDiagram extends TitledDiagram {
 
 	// Author connections are captured before makeDiagramReady adds layout-only buses and links.
 	private final Map<Network, Map<NServer, Object>> semanticNetworks = new java.util.IdentityHashMap<>();
-	private boolean semanticDirectLink;
+	private final Map<Network, Map<NServer, Map<NServer, Object>>> semanticLinks = new java.util.IdentityHashMap<>();
+
+	private void semanticLink(Network network, NServer first, NServer second) {
+		// The same bus and endpoint identities update one undirected relation.
+		// A newly allocated bus retains a distinct relation, even for equal names.
+		final Map<NServer, Map<NServer, Object>> endpoints = semanticLinks.computeIfAbsent(network,
+				ignored -> new java.util.IdentityHashMap<>());
+		final Map<NServer, Object> reverse = endpoints.get(second);
+		if (reverse != null && reverse.containsKey(first))
+			return;
+		endpoints.computeIfAbsent(first, ignored -> new java.util.IdentityHashMap<>())
+				.computeIfAbsent(second, ignored -> new Object());
+	}
 
 	public boolean semanticElements(java.util.function.BiConsumer<String, Object> add) {
-		// Direct-link syntax rewrites bus topology; its business identity needs a separate adapter.
-		if (semanticDirectLink)
-			return false;
 		for (NServer server : servers.values())
 			add.accept("nodes", server);
 		for (NwGroup group : groups)
@@ -102,6 +111,10 @@ public class NwDiagram extends TitledDiagram {
 			for (Object connection : entry.getValue().values())
 				add.accept("edges", connection);
 		}
+		for (Map<NServer, Map<NServer, Object>> endpoints : semanticLinks.values())
+			for (Map<NServer, Object> targets : endpoints.values())
+				for (Object relation : targets.values())
+					add.accept("edges", relation);
 		return true;
 	}
 
@@ -194,7 +207,6 @@ public class NwDiagram extends TitledDiagram {
 	}
 
 	public CommandExecutionResult link(String name1, String name2) {
-		semanticDirectLink = true;
 		NServer server1 = servers.get(name1);
 		if (server1 == null) {
 			if (networks.size() == 0)
@@ -231,6 +243,7 @@ public class NwDiagram extends TitledDiagram {
 			server2.connectTo(network, server2.someAddress());
 
 		}
+		semanticLink(network, server1, server2);
 		playField.addInPlayfield(server2.getBar());
 
 		return CommandExecutionResult.ok();
@@ -248,6 +261,10 @@ public class NwDiagram extends TitledDiagram {
 		NServer server2 = NServer.create(name2, getSkinParam());
 		servers.put(name2, server2);
 		server2.connectTo(network, "");
+		// The first link's named network is an author endpoint, not a hidden helper.
+		final Map<NServer, Object> attachments = new java.util.IdentityHashMap<>();
+		attachments.put(server2, new Object());
+		semanticNetworks.put(network, attachments);
 		playField.addInPlayfield(server2.getBar());
 		return CommandExecutionResult.ok();
 	}
