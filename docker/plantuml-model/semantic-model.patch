@@ -541,3 +541,24 @@
 +	public List<Element> semanticOtherCells() {
 +		return java.util.Collections.unmodifiableList(otherElements);
 +	}
+--- a/net/sourceforge/plantuml/board/BoardDiagram.java
++++ b/net/sourceforge/plantuml/board/BoardDiagram.java
+@@ -61,0 +62,4 @@
++	public List<Activity> semanticActivities() {
++		return java.util.Collections.unmodifiableList(activities);
++	}
++
+--- a/net/sourceforge/plantuml/board/Activity.java
++++ b/net/sourceforge/plantuml/board/Activity.java
+@@ -48,0 +49,4 @@
++	public BNode semanticRoot() {
++		return node;
++	}
++
+--- a/net/sourceforge/plantuml/board/BNode.java
++++ b/net/sourceforge/plantuml/board/BNode.java
+@@ -47,0 +48,4 @@
++	public List<BNode> semanticChildren() {
++		return java.util.Collections.unmodifiableList(children);
++	}
++

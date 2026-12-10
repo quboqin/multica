@@ -12,7 +12,7 @@ import (
 )
 
 func TestPlantUMLProtocolKind(t *testing.T) {
-	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "mixed", "unknown"} {
+	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "board", "mixed", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count := int64(0)
@@ -67,6 +67,8 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"\uFEFF@startsalt\r\n{T\r\n根 | 属性\r\n+子 | [按钮]\r\n}\r\n@endsalt", "salt", "counted", 5},
 		{"@startsalt\n{ {* File\nFile | Open | - | Close\n} | {/ A | A } }\n@endsalt", "salt", "counted", 8},
 		{"@startuml\n:work;\ngoto later\nlabel later\n:next;\n@enduml", "", "unsupported", 0},
+		{"\uFEFF@startboard\r\n计划\r\n+开发\r\n++测试\r\n@endboard", "board", "counted", 3},
+		{"@startboard\n+Orphan\n@endboard", "", "invalid", 0},
 		{"@startsalt\n{ <<missing>> }\n@endsalt", "", "invalid", 0},
 		{"@startuml\n!include /etc/passwd\n@enduml", "", "invalid", 0},
 	} {

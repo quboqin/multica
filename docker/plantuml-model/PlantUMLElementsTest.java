@@ -32,6 +32,29 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("board one author card", "@startboard\nRoot\n@endboard", 1, "nodes", "1", "edges", "0", "containers", "0");
+        check("board nested cards are not author edges", "@startboard\nRoot\n+Child\n++Deep\n@endboard", 3, "nodes", "3", "edges", "0", "containers", "0");
+        check("board repeated labels retain identity", "@startboard\nSame\n+Same\n+Same\nSame\n+Same\n@endboard", 5, "nodes", "5", "edges", "0", "containers", "0");
+        check("board separate root cards", "@startboard\nOne\nTwo\n@endboard", 2, "nodes", "2", "edges", "0", "containers", "0");
+        check("board skipped stages do not create filler cards", "@startboard\nRoot\n++++Deep\n++Sibling\n@endboard", 3, "nodes", "3", "edges", "0", "containers", "0");
+        check("board return to prior stage", "@startboard\nRoot\n+One\n++Child\n+Two\n++Child\n@endboard", 5, "nodes", "5", "edges", "0", "containers", "0");
+        check("board high stage then independent root", "@startboard\nRoot\n++++Deep\nOther\n+Child\n@endboard", 4, "nodes", "4", "edges", "0", "containers", "0");
+        check("board label arrow is not a relationship", "@startboard\nRoot A --> B\n+Child A --> B\n@endboard", 2, "nodes", "2", "edges", "0", "containers", "0");
+        check("board unicode labels", "@startboard\n计划\n+开发\n++测试\n@endboard", 3, "nodes", "3", "edges", "0", "containers", "0");
+        check("board card formatting remains a property", "@startboard\n**Root**\n+//Child//\n@endboard", 2, "nodes", "2", "edges", "0", "containers", "0");
+        check("board text separator is an authored card", "@startboard\nRoot\n+---\n@endboard", 2, "nodes", "2", "edges", "0", "containers", "0");
+        check("board comment excluded", "@startboard\nRoot\n' comment\n+Child\n@endboard", 2, "nodes", "2", "edges", "0", "containers", "0");
+        check("board title is metadata", "@startboard\ntitle Roadmap\nRoot\n+Child\n@endboard", 2, "nodes", "2", "edges", "0", "containers", "0");
+        check("board macro expanded cards", "@startboard\n!$i = 0\nRoot\n!while $i < 3\n+Child\n!$i = $i + 1\n!endwhile\n@endboard", 4, "nodes", "4", "edges", "0", "containers", "0");
+        check("board inactive macro branch excluded", "@startboard\nRoot\n!if 0\n+Hidden\n!endif\n+Shown\n@endboard", 2, "nodes", "2", "edges", "0", "containers", "0");
+        check("board multiple blocks retain independent cards", "@startboard\nSame\n@endboard\n@startboard\nSame\n@endboard", 2);
+        check("board BOM CRLF", "\uFEFF@startboard\r\nRoot\r\n+Child\r\n@endboard", 2);
+        check("board roots capacity 1000", "@startboard\n" + "Same\n".repeat(1000) + "@endboard", 1000);
+        check("board roots capacity 1001", "@startboard\n" + "Same\n".repeat(1001) + "@endboard", 1001);
+        check("board child capacity 1000", "@startboard\nRoot\n" + "+Same\n".repeat(999) + "@endboard", 1000);
+        check("board child capacity 1001", "@startboard\nRoot\n" + "+Same\n".repeat(1000) + "@endboard", 1001);
+        status("board orphan stage is invalid", bytes("@startboard\n+Orphan\n@endboard"), "invalid");
+        status("board mixed unsupported cannot return partial count", bytes("@startboard\nRoot\n@endboard\n" + uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
         check("salt tree explicit empty container", salt("{T\n}"), 1, "containers", "1");
         check("salt tree root and child", salt("{T\nRoot\n+Child\n}"), 4, "nodes", "2", "edges", "1", "containers", "1");
         check("salt tree repeated labels preserve identities", salt("{T\nSame\n+Same\n+Same\n}"), 6);

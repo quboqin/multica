@@ -137,7 +137,13 @@ and the two drawn segments of each relation add nothing.
 Malformed factory input is invalid, not a zero count. Model construction and
 all analysis still run inside the existing bounded private process.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.17`.
+Board cards are read from the authored activity roots and their BNode children.
+Each card counts once, including repeated labels and separate root cards. Stage
+ancestry is placement, not a connector; no edges or synthetic containers are
+invented. The root card drawn by both header and array paths is still one object.
+Stage separators, empty cells and layout coordinates add no elements.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.18`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

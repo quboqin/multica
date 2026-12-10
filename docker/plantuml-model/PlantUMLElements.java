@@ -5,6 +5,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import net.atmp.CucaDiagram;
+import net.sourceforge.plantuml.board.BoardDiagram;
+import net.sourceforge.plantuml.board.BNode;
 import net.sourceforge.plantuml.nwdiag.NwDiagram;
 import net.sourceforge.plantuml.salt.PSystemSalt;
 import net.sourceforge.plantuml.salt.element.*;
@@ -31,7 +33,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.17";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.18";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -89,6 +91,16 @@ public final class PlantUMLElements {
                     mindmap.semanticElements(counts::add); kinds.add("mindmap");
                 } else if (diagram instanceof WBSDiagram wbs) {
                     wbs.semanticElements(counts::add); kinds.add("wbs");
+                } else if (diagram instanceof BoardDiagram board) {
+                    Deque<BNode> pending = new ArrayDeque<>();
+                    for (var activity : board.semanticActivities()) pending.add(activity.semanticRoot());
+                    while (!pending.isEmpty()) {
+                        BNode card = pending.removeFirst();
+                        counts.add("nodes", card);
+                        // Stage ancestry places cards; the board has no authored connector objects.
+                        pending.addAll(card.semanticChildren());
+                    }
+                    kinds.add("board");
                 } else if (diagram instanceof PSystemSalt wireframe) {
                     Element root;
                     try { root = wireframe.semanticElement(); }
