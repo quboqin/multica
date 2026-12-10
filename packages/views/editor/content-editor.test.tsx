@@ -94,7 +94,8 @@ const latestEditorOptions = vi.hoisted<{
   current?: { onUpdate?: (args: { editor: unknown }) => void };
 }>(() => ({}));
 
-vi.mock("@tiptap/react", () => ({
+vi.mock("@tiptap/react", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tiptap/react")>(),
   useEditor: (options: {
     onCreate?: (args: { editor: unknown }) => void;
     onUpdate?: (args: { editor: unknown }) => void;
@@ -588,6 +589,69 @@ describe("ContentEditor", () => {
     act(() => {
       vi.advanceTimersByTime(1500);
     });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("retains the current draft for unmount without serializing an unchanged document twice (callback changes doc=%s)", async (changesDocument) => {
+    const { Editor } = await import("@tiptap/core");
+    const { default: StarterKit } = await import("@tiptap/starter-kit");
+    const { Markdown } = await import("@tiptap/markdown");
+    const { createDocumentSourceExtensions, parseDocumentEditorSource } = await import("./extensions/document-source");
+    const { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } = await import("@multica/core/documents/source");
+    const id = (n: number) => `019abcde-7777-7111-8111-${String(n).padStart(12, "0")}`;
+    const prefix = documentSourceHeader + "\n\n";
+    const child = prefix + documentBlock(id(1), "Original 中文 😀");
+    const source = prefix + documentBlock(id(2), documentFence("multica-columns",
+      `{"schemaVersion":1,"id":"${id(2)}","future":9007199254740993123,"columns":[{"id":"${id(3)}","body":${JSON.stringify(child)}}]}`));
+    const editor = new Editor({ extensions: [StarterKit.configure({ document: false, trailingNode: false, heading: false }), ...createDocumentSourceExtensions(), Markdown] });
+    editor.commands.setContent(parseDocumentEditorSource(source, body => editor.markdown!.parse(body)), { emitUpdate: false });
+    const replace = (from: string, to: string) => {
+      let position = -1;
+      editor.state.doc.descendants((node, pos) => { if (node.text === from) position = pos; });
+      expect(position).toBeGreaterThan(0);
+      editor.commands.insertContentAt({ from: position, to: position + from.length }, to);
+    };
+    vi.useFakeTimers();
+    editorState.markdown = source;
+    const onUpdate = vi.fn();
+    const onDraftChange = vi.fn(() => {
+      if (changesDocument) replace("Typed 中文 😀", "Callback edit 中文 😀");
+    });
+    const view = render(<ContentEditor defaultValue={source} onUpdate={onUpdate} onDraftChange={onDraftChange} flushPendingOnUnmount debounceMs={1500} />);
+    try {
+      replace("Original 中文 😀", "Typed 中文 😀");
+      const serialize = vi.spyOn(editor, "getMarkdown");
+      act(() => { latestEditorOptions.current?.onUpdate?.({ editor }); });
+      expect(onDraftChange).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Typed 中文 😀"), source);
+      expect(serialize).toHaveBeenCalledTimes(changesDocument ? 2 : 1);
+      editor.destroy();
+      view.unmount();
+      expect(onUpdate).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(changesDocument ? "Callback edit 中文 😀" : "Typed 中文 😀"), source);
+      const saved = parseDocumentSource(onUpdate.mock.calls[0]![0]).blocks[0]!;
+      expect(saved.payload).toContain("9007199254740993123");
+      expect(saved.columns![0]!.source.blocks[0]!.id).toBe(id(1));
+      expect(serialize).toHaveBeenCalledTimes(changesDocument ? 2 : 1);
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+    } finally { editor.destroy(); view.unmount(); }
+  });
+
+  it("reads the live document when the debounce fires instead of reusing the unmount draft", () => {
+    vi.useFakeTimers();
+    editorState.markdown = "base";
+    const onUpdate = vi.fn();
+    const view = render(<ContentEditor defaultValue="base" onUpdate={onUpdate} flushPendingOnUnmount debounceMs={100} />);
+    const editor = editorRef.current as { getMarkdown: () => string; state: { doc: object } };
+    const serialize = vi.spyOn(editor, "getMarkdown");
+    editorState.markdown = "first edit";
+    act(() => { latestEditorOptions.current?.onUpdate?.({ editor }); });
+    expect(serialize).toHaveBeenCalledTimes(1);
+    editor.state.doc = { ...editor.state.doc };
+    editorState.markdown = "latest silent transaction";
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith("latest silent transaction", "base");
+    expect(serialize).toHaveBeenCalledTimes(2);
+    view.unmount();
     expect(onUpdate).toHaveBeenCalledTimes(1);
   });
 

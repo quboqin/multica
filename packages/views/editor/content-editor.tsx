@@ -691,6 +691,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       }),
       onUpdate: ({ editor: ed }) => {
         if (!onUpdateRef.current || lastEmittedRef.current === null) return;
+        const document = ed.state.doc;
         const markdown = normalizeEditorMarkdown(ed);
         // Node initialization and presentation attributes may emit updates
         // without changing serialized content. They are not user drafts.
@@ -698,7 +699,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         pendingBaseRef.current = documentBaseRef.current;
         onDraftChangeRef.current?.(markdown, documentBaseRef.current);
         if (flushPendingOnUnmountRef.current) {
-          pendingFlushRef.current = normalizeEditorMarkdown(ed);
+          pendingFlushRef.current = ed.state.doc === document ? markdown : normalizeEditorMarkdown(ed);
         }
         if (debounceRef.current) clearTimeout(debounceRef.current);
         debounceRef.current = setTimeout(() => {
