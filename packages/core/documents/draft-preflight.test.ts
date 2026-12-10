@@ -80,10 +80,10 @@ it("checks an unsent strict replacement after recovery and requires confirmation
   expect(transport.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: "repaired", require_current_version: true }));
 });
 
-it("does not start a stale copy or lose typing while its preflight is pending", async () => {
+it.each(["resolve", "reject"])("does not start a stale copy or lose typing when its preflight completes with %s", async result => {
   const { controller, repository, transport } = setup();
   let release!: () => void;
-  transport.preflight.mockImplementationOnce(async () => new Promise<void>(resolve => { release = resolve; }));
+  transport.preflight.mockImplementationOnce(async () => new Promise<void>((resolve, reject) => { release = () => result === "resolve" ? resolve() : reject(Object.assign(new Error("stale refusal"), { status: 422 })); }));
   controller.edit("old copy", base, []);
   const copying = controller.copy("Private");
   const rejected = expect(copying).rejects.toMatchObject({ name: "AbortError" });
@@ -93,6 +93,7 @@ it("does not start a stale copy or lose typing while its preflight is pending", 
   await rejected;
   expect(transport.copy).not.toHaveBeenCalled();
   expect(repository.list(scope).drafts[0]).toMatchObject({ body: "new copy" });
+  expect(repository.list(scope).drafts[0]?.copyOperation).toBeUndefined();
   await controller.copy("Private");
   expect(transport.copy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: "new copy" }));
 });

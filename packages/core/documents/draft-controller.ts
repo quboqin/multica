@@ -31,6 +31,9 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       validateDiagramCapacity(source);
       await transport.preflight?.(body, current.signal, source);
       current.signal.throwIfAborted();
+    } catch (error) {
+      current.signal.throwIfAborted();
+      throw error;
     } finally { if (analysis === current) analysis = null; }
   }
   const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -209,6 +212,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       }
       return { issue, cleared };
     } catch (error) {
+      if (!submitted && store.getState().draft?.generation !== operation.generation) throw error;
       const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
       const refused = status === 413 || status === 422;
       if (refused) {
