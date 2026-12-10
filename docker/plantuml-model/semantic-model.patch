@@ -633,3 +633,24 @@
 +
 +	public BpmElement semanticStart() {
 +		return start;
+--- a/net/sourceforge/plantuml/filesdiagram/FilesDiagram.java
++++ b/net/sourceforge/plantuml/filesdiagram/FilesDiagram.java
+@@ -90,0 +91,4 @@
++	public Iterable<FEntry> semanticEntries() {
++		return list.semanticEntries();
++	}
++
+--- a/net/sourceforge/plantuml/filesdiagram/FilesListing.java
++++ b/net/sourceforge/plantuml/filesdiagram/FilesListing.java
+@@ -76,0 +77,4 @@
++	public Iterable<FEntry> semanticEntries() {
++		return root;
++	}
++
+--- a/net/sourceforge/plantuml/filesdiagram/FEntry.java
++++ b/net/sourceforge/plantuml/filesdiagram/FEntry.java
+@@ -119,0 +120,4 @@
++	public FilesType semanticType() {
++		return type;
++	}
++

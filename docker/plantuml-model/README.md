@@ -173,7 +173,7 @@ properties. Actual repeated links remain separate, while invalid duplicate attri
 or specialization identities follow the parser's rejection. Public model interfaces
 suffice here; no additional upstream patch or layout execution is needed.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.23`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.24`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records
@@ -259,3 +259,7 @@ edge. The adapter validates earlier target availability but does not choose amon
 repeated target IDs: Grid's choice cannot change this count. Duplicate labels and
 IDs retain their actual node objects. Missing or forward targets fail before
 layout; neither Grid cleaning nor drawing is needed to analyze the graph.
+
+Files models count actual folder containers, file entries and independent notes.
+Same-name folders reuse upstream identity; repeated files remain separate. The
+automatic root, indentation, icons and note text do not add nodes or relationships.

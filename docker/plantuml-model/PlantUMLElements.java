@@ -9,6 +9,7 @@ import net.sourceforge.plantuml.packetdiag.PacketDiagram;
 import net.sourceforge.plantuml.gitlog.GitDiagram;
 import net.sourceforge.plantuml.cheneer.ChenEerDiagram;
 import net.sourceforge.plantuml.bpm.*;
+import net.sourceforge.plantuml.filesdiagram.*;
 import net.sourceforge.plantuml.wire.WireDiagram;
 import net.sourceforge.plantuml.board.BoardDiagram;
 import net.sourceforge.plantuml.board.BNode;
@@ -38,7 +39,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.23";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.24";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -88,6 +89,20 @@ public final class PlantUMLElements {
             try {
                 if (diagram instanceof SequenceDiagram sequence) {
                     sequence(sequence, counts); kinds.add("sequence");
+                } else if (diagram instanceof FilesDiagram files) {
+                    Deque<FEntry> pending = new ArrayDeque<>();
+                    files.semanticEntries().forEach(pending::addLast);
+                    while (!pending.isEmpty()) {
+                        FEntry entry = pending.removeFirst();
+                        counts.add(switch (entry.semanticType()) {
+                            case FOLDER -> "containers";
+                            case DATA -> "nodes";
+                            case NOTE -> "notes";
+                        }, entry);
+                        // Indentation and folder icons do not introduce connector objects.
+                        entry.forEach(pending::addLast);
+                    }
+                    kinds.add("files");
                 } else if (diagram instanceof BpmDiagram bpm) {
                     if (!bpm(bpm, counts)) return new Result(hash, "invalid", null, null);
                     kinds.add("bpm");

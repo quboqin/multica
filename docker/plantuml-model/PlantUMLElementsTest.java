@@ -51,6 +51,7 @@ public final class PlantUMLElementsTest {
         for (int i = 0; i < count; i++) result.append("* c").append(i).append(disconnected ? "\n\n" : "\n");
         return result.toString();
     }
+    static String files(String body) { return "@startfiles\n" + body + "\n@endfiles"; }
     static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
     public static void main(String[] args) throws Exception {
         status("bpm empty source invalid", bytes(bpm("")), "invalid");
@@ -77,6 +78,36 @@ public final class PlantUMLElementsTest {
         check("bpm BOM CRLF", "\uFEFF" + bpm(":你好;").replace("\n", "\r\n"), 3);
         check("bpm inactive source", bpm("!if 0\n:Hidden;\n!endif\n:Visible;"), 3);
         check("bpm chain 1000", bpm("root<+>\n" + ":Task;\n".repeat(498) + "goto root"), 1000);
+        check("files repeated file identity", files("/a\n/a"), 2, "nodes", "2");
+        check("files folder reused", files("/dir/a\n/dir/b"), 3, "nodes", "2", "containers", "1", "edges", "0");
+        check("files repeated path keeps data identity", files("/dir/a\n/dir/a"), 3);
+        check("files empty folder", files("/empty/"), 1, "containers", "1");
+        check("files empty folder reused", files("/empty/\n/empty/"), 1);
+        check("files same name folder and file distinct", files("/same\n/same/\n/same/a"), 3, "containers", "1", "nodes", "2");
+        check("files nested folders", files("/one/two/file\n/one/other/file"), 5, "containers", "3", "nodes", "2", "edges", "0");
+        check("files different parent same folder name", files("/a/shared/f\n/b/shared/f"), 6);
+        check("files case sensitive folders", files("/Dir/a\n/dir/a"), 4);
+        check("files hidden names remain authored", files("/.git/config\n/.env"), 3);
+        check("files empty filename is real upstream entry", files("/"), 1, "nodes", "1");
+        check("files empty path component is real folder", files("//a"), 2, "containers", "1");
+        check("files root note", files("<note>\nHello\nWorld\n</note>"), 1, "notes", "1");
+        check("files empty note", files("<note>\n</note>"), 1, "notes", "1");
+        check("files sibling note", files("/dir/a\n<note>\nHello\n</note>"), 3, "notes", "1", "edges", "0");
+        check("files repeated notes independent", files("/a\n<note>\nSame\n</note>\n<note>\nSame\n</note>"), 3, "notes", "2");
+        check("files note after directory at root", files("/a/b/\n<note>\nRoot note\n</note>\n/a/b/f"), 4, "containers", "2", "notes", "1");
+        check("files note body is not a file", files("<note>\n/not-a-file\n<note>\n</note>"), 1, "notes", "1");
+        check("files unrelated text is ignored upstream", files("caption ignored\n/a\nA --> B"), 1, "edges", "0");
+        check("files title and comments", files("title Catalog\n' ignored\n/a"), 1);
+        check("files macro expanded entries", files("!$i = 0\n!while $i < 3\n/a\n!$i = $i + 1\n!endwhile"), 3);
+        check("files inactive preprocessor branch", files("!if 0\n/hidden\n!endif\n/shown"), 1);
+        check("files BOM CRLF unicode", "\uFEFF@startfiles\r\n/目录/文件\r\n@endfiles", 2);
+        check("files multiple blocks independent folders", files("/dir/a") + "\n" + files("/dir/a"), 4);
+        check("files capacity 1000", files("/same\n".repeat(1000)), 1000);
+        check("files capacity 1001", files("/same\n".repeat(1001)), 1001);
+        check("files nested capacity 1000", files("/dir/same\n".repeat(999)), 1000);
+        check("files nested capacity 1001", files("/dir/same\n".repeat(1000)), 1001);
+        status("files mixed unknown retains null", bytes(files("/a") + "\n" + uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
+        check("files author file", "@startfiles\n/readme.md\n@endfiles", 1, "nodes", "1", "edges", "0");
         check("bpm chain 1001", bpm(":Task;\n".repeat(500)), 1001);
         check("bpm edges 1000", bpm("root<+>\n" + "goto root\n".repeat(997)), 1000);
         check("bpm edges 1001", bpm("root<+>\n" + "goto root\n".repeat(998)), 1001);
