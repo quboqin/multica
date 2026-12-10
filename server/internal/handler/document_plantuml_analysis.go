@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -40,13 +42,28 @@ func (h *Handler) AnalyzeDocumentPlantUML(w http.ResponseWriter, r *http.Request
 	}
 	started := time.Now()
 	result, err := diagramanalysis.AnalyzePlantUML(r.Context(), h.cfg.PlantUMLURL, []byte(input.Source))
+	category := "counted"
+	if err != nil {
+		category = "unavailable"
+		if errors.Is(err, context.Canceled) {
+			category = "canceled"
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, diagramanalysis.ErrTimeout) {
+			category = "timeout"
+		}
+		if errors.Is(err, diagramanalysis.ErrProtocol) {
+			category = "protocol"
+		}
+	}
 	if err == nil && result.Status != "counted" {
+		category = result.Status
 		err = &documentcontent.SourceError{Message: "PlantUML semantic analysis could not determine the diagram elements"}
 	}
 	if err == nil && *result.Count > documentcontent.MaxDiagramElements {
+		category = "capacity"
 		err = &documentcontent.DiagramCapacityError{Count: int(*result.Count)}
 	}
-	documentRequestLogger(r, doc.WorkspaceID, doc.ID).InfoContext(r.Context(), "document diagram preflight completed", "diagram_kind", "plantuml", "duration", time.Since(started), "success", err == nil)
+	documentRequestLogger(r, doc.WorkspaceID, doc.ID).InfoContext(r.Context(), "document diagram preflight completed", "diagram_kind", "plantuml", "duration", time.Since(started), "success", err == nil, "category", category)
 	if err != nil {
 		writeDocumentAnalysisError(w, err)
 		return

@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { createDocumentDraftController } from "./draft-controller";
 import { DocumentDraftRepository } from "./draft-repository";
-import type { DocumentContent } from "./schema";
+import type { DocumentContent, DocumentCopyInput } from "./schema";
 import type { Issue } from "../types";
 
 const scope = { actorId: "alice", workspaceId: "ws", documentId: "doc" };
@@ -15,7 +15,7 @@ function setup() {
     read: vi.fn(async () => content()), accept: vi.fn(),
     preflight: vi.fn(async (_body: string, _signal: AbortSignal) => {}),
     commit: vi.fn(async (input: { body: string }) => content(input.body)),
-    copy: vi.fn(async () => ({ id: "copy", kind: "doc", workspace_id: "ws" }) as Issue),
+    copy: vi.fn(async (_input: DocumentCopyInput) => ({ id: "copy", kind: "doc", workspace_id: "ws" }) as Issue),
   };
   return { repository, transport, controller: createDocumentDraftController(scope, repository, transport) };
 }
@@ -95,4 +95,21 @@ it("does not start a stale copy or lose typing while its preflight is pending", 
   expect(repository.list(scope).drafts[0]).toMatchObject({ body: "new copy" });
   await controller.copy("Private");
   expect(transport.copy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: "new copy" }));
+});
+
+it("retains a definite copy preflight refusal across recovery and permits only a repaired new identity", async () => {
+  const { controller, repository, transport } = setup();
+  transport.preflight.mockRejectedValueOnce(Object.assign(new Error("cannot count"), { status: 422 }));
+  controller.edit("invalid copy", base, []);
+  await expect(controller.copy("Private")).rejects.toThrow("cannot count");
+  expect(transport.copy).not.toHaveBeenCalled();
+  const retained = repository.list(scope).drafts[0]!;
+  expect(retained.copyOperation?.rejected).toBe(true);
+  const recovered = createDocumentDraftController(scope, repository, transport);
+  recovered.recover(retained);
+  await expect(recovered.copy("Private")).rejects.toThrow("Edit the refused draft");
+  recovered.edit("valid copy", base, []);
+  await recovered.copy("Private");
+  expect(transport.copy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: "valid copy" }));
+  expect(transport.copy.mock.calls[0]?.[0]).not.toMatchObject({ mutation_id: retained.copyOperation!.input.mutation_id });
 });

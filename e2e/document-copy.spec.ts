@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
 
 test.use({ viewport: { width: 1600, height: 1100 }, actionTimeout: 20000 });
-test("repairs a refused private copy without changing the source or replaying the refused body", async ({ page, context }) => {
+test("repairs a preflight-refused private copy without changing the source or sending the refused body", async ({ page, context }) => {
   test.setTimeout(180000);
   const api = await createTestApi();
   const copies = new Set<string>();
@@ -31,7 +31,7 @@ test("repairs a refused private copy without changing the source or replaying th
     await page.route(`**/api/documents/${doc.id}/copies`, async (route) => {
       requests.push(route.request().postDataJSON());
       const response = await route.fetch();
-      expect(response.status()).toBe(requests.length === 1 ? 413 : 201);
+      expect(response.status()).toBe(201);
       if (response.status() === 201) copies.add((await response.json()).id);
       await route.fulfill({ response });
     });
@@ -40,17 +40,22 @@ test("repairs a refused private copy without changing the source or replaying th
     await expect(page.getByText("Copy refused. Your complete draft is preserved. Repair the source before saving a new private copy.", { exact: true })).toBeVisible({ timeout: 15000 });
     await expect(copy).toBeDisabled();
     await expect(draft).toHaveValue(refused);
+    expect(requests).toHaveLength(0);
+    const refusedMutation = await page.evaluate(documentId => Object.entries(localStorage)
+      .filter(([key]) => key.startsWith("document-draft:1:"))
+      .map(([, value]) => JSON.parse(value))
+      .find(value => value.scope.documentId === documentId)?.copyOperation?.input.mutation_id, doc.id);
+    expect(refusedMutation).toBeTruthy();
     const unchanged = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
     expect(unchanged.body).toBe("Remote paragraph");
-    await page.screenshot({ path: ".artifacts/MAGI-77/copy-refusal/refused-copy.png", fullPage: true });
+    await page.screenshot({ path: test.info().outputPath("preflight-refused-copy.png"), fullPage: true });
     await draft.fill(repaired);
     await expect(copy).toBeEnabled();
     await copy.click();
     await expect(page).not.toHaveURL(new RegExp(`/documents/${doc.id}$`), { timeout: 20000 });
-    expect(requests).toHaveLength(2);
-    expect(requests[0].body).toBe(refused);
-    expect(requests[1].body).toBe(repaired);
-    expect(requests[1].mutation_id).not.toBe(requests[0].mutation_id);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].body).toBe(repaired);
+    expect(requests[0].mutation_id).not.toBe(refusedMutation);
     expect(copies.size).toBe(1);
     const copyId = [...copies][0];
     await expect(page).toHaveURL(new RegExp(`/documents/${copyId}$`));

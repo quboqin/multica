@@ -210,11 +210,12 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       return { issue, cleared };
     } catch (error) {
       const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
-      if (submitted && (status === 413 || status === 422)) {
+      const refused = status === 413 || status === 422;
+      if (refused) {
         const latest = store.getState().draft;
         if (latest && !persist({ ...latest, copyOperation: { ...operation, rejected: true } })) throw error;
       }
-      store.setState({ ...(submitted ? { status: "conflict" as const } : {}), error: message(error) });
+      store.setState({ ...(submitted || refused ? { status: "conflict" as const } : {}), error: message(error) });
       throw error;
     } finally { store.setState({ copying: false }); }
   }

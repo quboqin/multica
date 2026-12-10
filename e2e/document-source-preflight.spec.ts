@@ -23,8 +23,14 @@ test("retains an offline PlantUML draft, checks it with read permission, and sav
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const replace = async (text: string) => {
       await code.click();
-      await page.keyboard.press("Control+Home");
-      await page.keyboard.press("Control+Shift+End");
+      await expect(page.locator('[data-document-body] [contenteditable="true"]').first()).toBeFocused();
+      await code.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges(); selection.addRange(range);
+      });
+      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(await code.textContent());
       await page.evaluate(value => navigator.clipboard.writeText(value), text);
       await page.keyboard.press("Control+V");
       await expect(code).toHaveText(text);
