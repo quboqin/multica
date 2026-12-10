@@ -20,6 +20,9 @@ import { documentBlock, documentSourceHeader } from "@multica/core/documents/sou
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
 import { DocumentCalculationContext } from "./native-sheet";
+import { preflightDocumentDiagrams } from "./source-preflight";
+import { MermaidPreflightError } from "./mermaid-browser";
+import { DiagramCapacityError } from "@multica/core/documents/capacity";
 
 function downloadSource(body: string) {
   const url = URL.createObjectURL(new Blob([body], { type: "text/markdown;charset=utf-8" }));
@@ -37,6 +40,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   readOnly?: boolean;
 } & Omit<ComponentProps<typeof ContentEditor>, "value" | "defaultValue" | "onUpdate" | "ref">) {
   const { t } = useT("issues");
+  const { t: editorT } = useT("editor");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
   const readingScope = documentReadingKey({ actorId, workspaceId: issue.workspace_id, documentId: issue.id });
   const editorRef = useRef<ContentEditorRef>(null);
@@ -48,7 +52,14 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     // Identical acknowledged bytes do not trigger the editor's adoption effect.
     // The next edit still needs the new baseline after this draft is cleared.
     adopted.current = { body: saved.body, version: saved.version, documentRevision: saved.document_revision };
-  }, !readOnly);
+  }, !readOnly, async (_body, signal, parsed) => {
+    try { await preflightDocumentDiagrams(parsed, issue.id, issue.workspace_id, signal); }
+    catch (error) {
+      if (error instanceof DiagramCapacityError) throw Object.assign(new Error(editorT(($) => $.mermaid.capacity_exceeded)), { status: 413 });
+      if (error instanceof MermaidPreflightError) throw Object.assign(new Error(editorT(($) => $.mermaid[error.reason])), { status: 422 });
+      throw error;
+    }
+  });
   const readRecoveries = useCallback(() => {
     try { return session.repository.list(session.scope); }
     catch { return { drafts: [], unreadable: 1 }; }

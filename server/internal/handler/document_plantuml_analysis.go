@@ -1,0 +1,55 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/diagramanalysis"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
+)
+
+// Analysis is advisory for a retained draft, including a reader's private copy.
+// Every write still independently validates its final candidate and access.
+func (h *Handler) AnalyzeDocumentPlantUML(w http.ResponseWriter, r *http.Request) {
+	doc, ok := h.loadIssueForUserAccess(w, r, chi.URLParam(r, "id"), false)
+	if !ok {
+		return
+	}
+	if doc.Kind != "doc" {
+		writeError(w, 400, "not a document")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	var input struct {
+		Source string `json:"source"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, documentcontent.MaxSourceBytes*6+128)).Decode(&input); err != nil {
+		writeError(w, 400, "invalid analysis request")
+		return
+	}
+	if len(input.Source) > documentcontent.MaxSourceBytes {
+		writeError(w, 413, "source is too large")
+		return
+	}
+	if strings.TrimSpace(input.Source) == "" {
+		writeError(w, 422, "source is empty")
+		return
+	}
+	started := time.Now()
+	result, err := diagramanalysis.AnalyzePlantUML(r.Context(), h.cfg.PlantUMLURL, []byte(input.Source))
+	if err == nil && result.Status != "counted" {
+		err = &documentcontent.SourceError{Message: "PlantUML semantic analysis could not determine the diagram elements"}
+	}
+	if err == nil && *result.Count > documentcontent.MaxDiagramElements {
+		err = &documentcontent.DiagramCapacityError{Count: int(*result.Count)}
+	}
+	documentRequestLogger(r, doc.WorkspaceID, doc.ID).InfoContext(r.Context(), "document diagram preflight completed", "diagram_kind", "plantuml", "duration", time.Since(started), "success", err == nil)
+	if err != nil {
+		writeDocumentAnalysisError(w, err)
+		return
+	}
+	writeJSON(w, 200, result)
+}

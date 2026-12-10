@@ -5,7 +5,7 @@ import { api } from "../api";
 import { useAuthStore } from "../auth";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
-import { createDocumentDraftController } from "./draft-controller";
+import { createDocumentDraftController, type DocumentDraftPreflight } from "./draft-controller";
 import { DocumentDraftRepository, type DraftScope } from "./draft-repository";
 import type { DocumentContent } from "./schema";
 import { draftScopeKey, reconcileDocumentDrafts, setActiveDocumentDraft, useDocumentDraftIndex } from "./draft-presence";
@@ -40,12 +40,14 @@ export function useActiveDocumentDraftBody(scope: DraftScope) {
   return useDocumentDraftIndex((state) => Object.values(state.active).reverse().find((draft) => draft.scope === key)?.body);
 }
 
-export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: (content: DocumentContent) => void, canEdit = true) {
+export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: (content: DocumentContent) => void, canEdit = true, preflight?: DocumentDraftPreflight) {
   const queryClient = useQueryClient();
   const canEditRef = useRef(canEdit);
   canEditRef.current = canEdit;
   const onAcknowledgeRef = useRef(onAcknowledge);
   onAcknowledgeRef.current = onAcknowledge;
+  const preflightRef = useRef(preflight);
+  preflightRef.current = preflight;
   const { actorId, workspaceId, documentId } = scope;
   const query = useQuery({
     queryKey: documentContentKey(workspaceId, documentId),
@@ -60,6 +62,11 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
       if (!actorId || useAuthStore.getState().user?.id !== actorId) throw new Error("Document editing session ended");
     };
     const controller = createDocumentDraftController(scope, repository, {
+      preflight: async (body, signal, parsed) => {
+        requireActor();
+        await preflightRef.current?.(body, signal, parsed);
+        requireActor();
+      },
       read: () => {
         requireActor();
         return queryClient.fetchQuery({

@@ -2191,6 +2191,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/api/documents/{id}/access", h.GetDocumentAccess)
 			r.Get("/api/documents/{id}/content", h.GetDocumentContent)
 			r.Post("/api/documents/{id}/render/plantuml", h.RenderDocumentPlantUML)
+		r.Post("/api/documents/{id}/analyze/plantuml", h.AnalyzeDocumentPlantUML)
 			r.Post("/api/documents/{id}/content/commit", h.CommitDocumentContent)
 			r.Post("/api/documents/{id}/copies", h.CopyDocument)
 			r.Get("/api/documents/{id}/exports/snapshot", h.GetDocumentExportSnapshot)

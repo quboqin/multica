@@ -100,3 +100,19 @@ export const PlantUMLPreviewSchema = z.object({
   source_hash: z.string().regex(/^[0-9a-f]{64}$/),
   png: z.string().min(1).max(12_000_000).regex(/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/),
 });
+
+const elementCount = z.number().int().min(0).max(1000);
+export const PlantUMLAnalysisSchema = z.object({
+  contract: z.literal("diagram-elements-v1"),
+  parser: z.string().min(1),
+  sourceHash: z.string().regex(/^[0-9a-f]{64}$/),
+  status: z.literal("counted"),
+  kind: z.string().min(1),
+  count: elementCount,
+  categories: z.object({
+    nodes: elementCount, edges: elementCount, containers: elementCount, notes: elementCount,
+    activations: elementCount, destructions: elementCount, branches: elementCount,
+    events: elementCount, dataItems: elementCount, series: elementCount,
+  }),
+}).refine((value) => Object.values(value.categories).reduce((sum, count) => sum + count, 0) === value.count);
+export type PlantUMLAnalysis = z.infer<typeof PlantUMLAnalysisSchema>;

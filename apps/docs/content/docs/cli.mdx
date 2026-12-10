@@ -679,6 +679,8 @@ Document content commits validate Mermaid and PlantUML fences with the private s
 
 On web and desktop, document Mermaid previews and image exports check the element count before layout. Over-limit or uncountable diagrams show an error and retain the complete source for repair or copying. Cancelled or superseded previews cannot replace the current diagram. Saving still requires independent server validation of the final document.
 
+New save and private-copy candidates also check all Mermaid and PlantUML fences, including ordinary Markdown and column children. The complete draft is saved locally first. PlantUML analysis uses a document-read-authorized API; private service addresses are never exposed. Editing cancels obsolete checks. An already sent request replays its original identity without another preflight, so a lost success response remains recoverable. The server independently validates the final merged candidate.
+
 When the server explicitly rejects invalid or oversized content, the complete local draft remains available and automatic retries stop until you edit it. A repaired save uses a new request; an unacknowledged save still retries the original request. A refused explicit replacement requires confirmation again.
 
 Private-copy creation and version restoration use the same Mermaid and PlantUML validation. A rejected copy removes its temporary cloned resources; the original document and saved history remain unchanged. A successful copy retry returns the original receipt without requiring the analyzer. Restoration checks the current revision again after analysis and rejects concurrent edits.

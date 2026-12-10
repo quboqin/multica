@@ -1,4 +1,5 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import type { RootContent } from "mdast";
 import { z } from "zod";
 import { markdownHeadings } from "./markdown-headings";
 import { applyEdits, modify } from "jsonc-parser";
@@ -133,6 +134,30 @@ export function parseDocumentSource(body: string, identities = new Set<string>()
 /** Document-wide identity traversal, including typed children but never opaque payloads. */
 export function documentBlocks(source: DocumentSource): DocumentSourceBlock[] {
   return source.blocks.flatMap((block) => [block, ...(block.columns?.flatMap((column) => documentBlocks(column.source)) ?? [])]);
+}
+
+/** Visit rendered fences, including legacy Markdown and typed column children. */
+export function documentSourceDiagrams(source: DocumentSource) {
+  const diagrams: { blockId: string; language: "mermaid" | "plantuml"; source: string }[] = [];
+  function markdown(body: string, blockId: string) {
+    if (!body.includes("```") && !body.includes("~~~")) return;
+    function visit(node: RootContent) {
+      if (node.type === "code" && (node.lang === "mermaid" || node.lang === "plantuml")) {
+        diagrams.push({ blockId, language: node.lang, source: node.value });
+      } else if ("children" in node) node.children.forEach(visit);
+    }
+    fromMarkdown(body).children.forEach(visit);
+  }
+  function visit(current: DocumentSource) {
+    markdown(current.preamble, "");
+    for (const block of current.blocks) {
+      if (block.readOnly) continue;
+      if (block.columns) block.columns.forEach(column => visit(column.source));
+      else markdown(block.content, block.id);
+    }
+  }
+  visit(source);
+  return diagrams;
 }
 
 /** Rewrite descendants first, preserving JSON fields and untouched block bytes. */

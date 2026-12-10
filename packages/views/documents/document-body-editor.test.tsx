@@ -14,7 +14,7 @@ import { createExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
-const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), listAgents: vi.fn().mockResolvedValue([]) }));
+const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), analyzeDocumentPlantUML: vi.fn(), listAgents: vi.fn().mockResolvedValue([]) }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
 vi.mock("@multica/core/api", () => ({ api }));
 vi.mock("./document-content", () => ({ DocumentContent: ({ content }: { content: string }) => <div aria-label="Saved body">{content}</div> }));
@@ -43,6 +43,20 @@ beforeEach(() => {
   api.commitDocumentContent.mockImplementation(async (_id, input) => snapshot(input.body, 5, 2));
 });
 afterEach(cleanup);
+it("checks the retained PlantUML draft through the scoped API before committing and permits repair", async () => {
+  api.analyzeDocumentPlantUML.mockRejectedValueOnce(Object.assign(new Error("unknown model; draft retained"), { status: 422 })).mockResolvedValue({ count: 3 });
+  await mount();
+  const editor = screen.getByLabelText("Body");
+  const body = "```plantuml\n@startuml\nunknown syntax\n@enduml\n```";
+  fireEvent.change(editor, { target: { value: body } }); fireEvent.blur(editor);
+  await waitFor(() => expect(api.analyzeDocumentPlantUML).toHaveBeenCalledExactlyOnceWith("doc", "@startuml\nunknown syntax\n@enduml", { workspaceId: "ws", signal: expect.any(AbortSignal) }));
+  expect(await screen.findByText("unknown model; draft retained")).toBeVisible();
+  expect(api.commitDocumentContent).not.toHaveBeenCalled();
+  expect(repository.list(scope).drafts[0]?.body).toBe(body);
+  const repaired = body.replace("unknown syntax", "A -> B");
+  fireEvent.change(editor, { target: { value: repaired } }); fireEvent.blur(editor);
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalledExactlyOnceWith("doc", expect.objectContaining({ body: repaired }), "ws"));
+});
 it("does not let a route's older parse make a newer unknown source editable", async () => {
   const future = "<!-- multica-document:2 -->\n\nFuture source";
   api.getDocumentContent.mockResolvedValue(snapshot(future));

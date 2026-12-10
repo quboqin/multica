@@ -1,7 +1,7 @@
 import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
 import { DocumentTranslationStartSchema, DocumentTranslationSchema, type DocumentTranslationInput, type DocumentTranslationStart, type DocumentTranslation } from "../documents/schema";
 import {
-  PlantUMLPreviewSchema, DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema, DocumentExportSnapshotSchema, type DocumentExportSnapshot,
+  PlantUMLAnalysisSchema, type PlantUMLAnalysis, PlantUMLPreviewSchema, DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema, DocumentExportSnapshotSchema, type DocumentExportSnapshot,
   type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions,
   type DocumentContent, type DocumentCommitInput, type DocumentCopyInput,
 } from "../documents/schema";
@@ -2195,6 +2195,17 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/documents/${id}/access`, {signal: options.signal, headers: {"X-Workspace-ID": options.workspaceId}});
     const result = parseWithFallback<DocumentAccess | null>(raw, DocumentAccessSchema, null, {endpoint: "GET /api/documents/:id/access"});
     if (!result) throw new Error("Invalid document sharing response");
+    return result;
+  }
+  async analyzeDocumentPlantUML(id: string, source: string, options: { workspaceId: string; signal?: AbortSignal }) {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/analyze/plantuml`, {
+      method: "POST", signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId }, body: JSON.stringify({ source }),
+    });
+    const result = parseWithFallback<PlantUMLAnalysis | null>(raw, PlantUMLAnalysisSchema, null, { endpoint: "POST /api/documents/:id/analyze/plantuml" });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    options.signal?.throwIfAborted();
+    if (!result || result.sourceHash !== hash) throw new Error("Invalid PlantUML analysis response");
     return result;
   }
   async renderDocumentPlantUML(id: string, source: string, options: { workspaceId: string; signal?: AbortSignal }) {

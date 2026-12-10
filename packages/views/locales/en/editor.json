@@ -163,7 +163,7 @@
     "title_aria_label": "Title"
   },
   "mermaid": {
-    "capacity_exceeded": "This diagram exceeds 1,000 elements. Reduce it to preview; the complete source is retained.",
+    "capacity_exceeded": "This diagram exceeds 1,000 elements. Reduce it before previewing or saving; the complete source is retained.",
     "count_unavailable": "The element count cannot be determined. The complete source is retained.",
     "source_limit": "Diagram source exceeds 2 MiB. The complete source is retained.",
     "edge_limit": "The parser stopped at its 1,000-edge limit before a full count. The complete source is retained.",

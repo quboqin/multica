@@ -47,7 +47,7 @@ test("keeps oversized Mermaid source offline, refuses the save online, and previ
     await page.screenshot({ path: test.info().outputPath("mermaid-capacity-source-retained.png") });
     await context.setOffline(false);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(page.getByText(/has 1001 elements; limit is 1000/)).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "exceeds 1,000 elements" })).toBeVisible();
     const rejected = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
     expect(rejected.body).toBe(baseline.body);
     expect(rejected.version).toBe(baseline.version);

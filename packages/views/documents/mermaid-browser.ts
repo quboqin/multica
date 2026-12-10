@@ -82,3 +82,7 @@ export function renderMermaid(
     return result;
   });
 }
+
+export function preflightMermaid(source: string, signal: AbortSignal) {
+  return withMermaid(documentConfig({}), signal, api => check(api, source, signal));
+}

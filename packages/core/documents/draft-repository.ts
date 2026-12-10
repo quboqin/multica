@@ -8,6 +8,7 @@ const baseSchema = z.object({ body: z.string(), version: z.number().int().positi
 const operationSchema = z.object({
   generation: z.number().int().positive(),
   rejected: z.boolean().optional(),
+  preflightPending: z.boolean().optional(),
   input: z.object({ mutation_id: z.string().uuid(), base_version: z.number().int().positive(), expected_document_revision: z.number().int().positive(), body: z.string(), document_format: z.number().int().nonnegative(), attachment_ids: z.array(z.string()).optional(), require_current_version: z.boolean().optional() }),
 });
 export const documentDraftSchema = z.object({
