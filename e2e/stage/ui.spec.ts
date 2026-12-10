@@ -156,7 +156,7 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
     milestone("caret-interaction-and-paint");
     elapsedMs = performance.now() - started;
     criticalPath = await documentTiming(page);
-    for (const phase of ["source-parse", "editor-convert", "editor-set-content"]) expect(criticalPath.phases.some(entry => entry.phase === `multica-document:${phase}`)).toBe(true);
+    for (const phase of ["source-parse", "source-commonmark", "editor-convert", "editor-set-content"]) expect(criticalPath.phases.some(entry => entry.phase === `multica-document:${phase}`)).toBe(true);
     await page.screenshot({ path: test.info().outputPath("mixed-editable.png") });
     expect(elapsedMs).toBeLessThanOrEqual(3000);
   } finally {

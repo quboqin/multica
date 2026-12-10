@@ -24,6 +24,7 @@ export interface DocumentSourceBlock {
   readOnly: boolean;
   headings?: ReturnType<typeof markdownHeadings>;
   markdownRanges?: ReturnType<typeof markdownSourceRanges>;
+  sourceDiagrams?: { body: string; fences: ReturnType<typeof renderedDiagramFences> };
   columns?: { id: string; body: string; source: DocumentSource }[];
 }
 
@@ -69,7 +70,9 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
   const format = documentFormat(body);
   if (format !== 1) return { format, preamble: body, blocks: [] };
   const markers: { id: string; start: number; end: number; nodeIndex: number }[] = [];
-  const tree = fromMarkdown(body);
+  const finishCommonMark = startDocumentMeasure("source-commonmark");
+  let tree: ReturnType<typeof fromMarkdown>;
+  try { tree = fromMarkdown(body); } finally { finishCommonMark(); }
   const children = tree.children;
   const seen = identities;
   for (const [nodeIndex, node] of children.entries()) {
@@ -101,6 +104,7 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
     // Root marker boundaries already delimit these nodes in the parsed document.
     const nodes = children.slice(marker.nodeIndex + 1, markers[index + 1]?.nodeIndex);
     block.markdownRanges = markdownSourceRanges(content, { nodes, offset: end - content.length });
+    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(nodes) : [] };
     const fence = nodes[0];
     if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) {
       block.headings = markdownHeadings(content, { nodes, offset: end - content.length });
@@ -144,24 +148,33 @@ export function documentBlocks(source: DocumentSource): DocumentSourceBlock[] {
   return source.blocks.flatMap((block) => [block, ...(block.columns?.flatMap((column) => documentBlocks(column.source)) ?? [])]);
 }
 
+const hasCodeFence = (body: string) => body.includes("```") || body.includes("~~~");
+
+function renderedDiagramFences(nodes: ReturnType<typeof fromMarkdown>["children"]) {
+  const fences: { language: "mermaid" | "plantuml"; source: string }[] = [];
+  function visit(node: ReturnType<typeof fromMarkdown>["children"][number]) {
+    if (node.type === "code" && (node.lang === "mermaid" || node.lang === "plantuml")) {
+      fences.push({ language: node.lang, source: node.value });
+    } else if ("children" in node) node.children.forEach(visit);
+  }
+  nodes.forEach(visit);
+  return fences;
+}
+
 /** Visit rendered fences, including legacy Markdown and typed column children. */
 export function documentSourceDiagrams(source: DocumentSource) {
   const diagrams: { blockId: string; language: "mermaid" | "plantuml"; source: string }[] = [];
-  function markdown(body: string, blockId: string) {
-    if (!body.includes("```") && !body.includes("~~~")) return;
-    function visit(node: ReturnType<typeof fromMarkdown>["children"][number]) {
-      if (node.type === "code" && (node.lang === "mermaid" || node.lang === "plantuml")) {
-        diagrams.push({ blockId, language: node.lang, source: node.value });
-      } else if ("children" in node) node.children.forEach(visit);
-    }
-    fromMarkdown(body).children.forEach(visit);
+  function markdown(body: string, blockId: string, derived?: DocumentSourceBlock["sourceDiagrams"]) {
+    if (!hasCodeFence(body)) return;
+    const fences = derived?.body === body ? derived.fences : renderedDiagramFences(fromMarkdown(body).children);
+    for (const fence of fences) diagrams.push({ blockId, ...fence });
   }
   function visit(current: DocumentSource) {
     markdown(current.preamble, "");
     for (const block of current.blocks) {
       if (block.readOnly) continue;
       if (block.columns) block.columns.forEach(column => visit(column.source));
-      else markdown(block.content, block.id);
+      else markdown(block.content, block.id, block.sourceDiagrams);
     }
   }
   visit(source);

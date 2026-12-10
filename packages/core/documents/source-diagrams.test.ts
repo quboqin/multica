@@ -1,8 +1,31 @@
 // @vitest-environment node
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { documentBlock, documentFence, documentSourceDiagrams, documentSourceHeader, parseDocumentSource } from "./source";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+vi.mock("mdast-util-from-markdown", { spy: true });
+
+it.each(["\n", "\r\n"])("reuses actual parsed fences for the unchanged candidate with %j newlines", newline => {
+  const content = "前文 😀\n\n" + documentFence("mermaid", "flowchart LR\nA-->B")
+    + "\n> ~~~plantuml\n> @startuml\n> Alice -> Bob: 中文\n> @enduml\n> ~~~\n\n"
+    + documentFence("mermaid", "flowchart LR\nA-->B");
+  const body = (documentSourceHeader + "\n\n" + documentBlock(id(1), content)).replaceAll("\n", newline);
+  vi.mocked(fromMarkdown).mockClear();
+  const parsed = parseDocumentSource(body);
+  expect(documentSourceDiagrams(parsed)).toEqual([
+    { blockId: id(1), language: "mermaid", source: "flowchart LR\nA-->B" },
+    { blockId: id(1), language: "plantuml", source: "@startuml\nAlice -> Bob: 中文\n@enduml" },
+    { blockId: id(1), language: "mermaid", source: "flowchart LR\nA-->B" },
+  ].map(diagram => ({ ...diagram, source: diagram.source.replaceAll("\n", newline) })));
+  expect(fromMarkdown).toHaveBeenCalledTimes(1);
+  // An edited candidate must never reuse the preceding source's derived fences.
+  parsed.blocks[0]!.content = documentFence("plantuml", "@startuml\nNew -> Target\n@enduml");
+  expect(documentSourceDiagrams(parsed)).toEqual([
+    { blockId: id(1), language: "plantuml", source: "@startuml\nNew -> Target\n@enduml" },
+  ]);
+  expect(fromMarkdown).toHaveBeenCalledTimes(2);
+});
 it("visits actual legacy fences in order and excludes HTML, inline and fenced examples", () => {
   const body = 'Inline `plantuml A->B`\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n> ```plantuml\n> @startuml\n> A->B\n> @enduml\n> ```\n\n<div>\n```mermaid\nnot code\n```\n</div>\n\n````text\n```plantuml\nexample\n```\n````';
   expect(documentSourceDiagrams(parseDocumentSource(body))).toEqual([

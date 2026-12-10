@@ -1,4 +1,4 @@
-type DocumentPhase = "content-fetch-decode" | "body-read-json" | "source-parse" | "editor-convert" | "editor-set-content";
+type DocumentPhase = "content-fetch-decode" | "body-read-json" | "source-parse" | "source-commonmark" | "editor-convert" | "editor-set-content";
 
 /** Opt-in fixed-name measurements: no document IDs, content, URLs or credentials. */
 export function startDocumentMeasure(phase: DocumentPhase): () => void {

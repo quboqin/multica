@@ -37,7 +37,7 @@ export async function documentTiming(page: Page) {
       if (data!.tasks.length < 128) data!.tasks.push({ startTime: entry.startTime, duration: entry.duration });
     }
     data?.observer?.disconnect();
-    const phases = new Set(["content-fetch-decode", "body-read-json", "source-parse", "editor-convert", "editor-set-content"].map(value => `multica-document:${value}`));
+    const phases = new Set(["content-fetch-decode", "body-read-json", "source-parse", "source-commonmark", "editor-convert", "editor-set-content"].map(value => `multica-document:${value}`));
     return {
       timeOrigin: performance.timeOrigin,
       phases: performance.getEntriesByType("measure").filter(entry => phases.has(entry.name)).map(entry => ({ phase: entry.name, startTime: entry.startTime, duration: entry.duration })),
@@ -47,7 +47,7 @@ export async function documentTiming(page: Page) {
         const resource = entry as PerformanceResourceTiming;
         return { startTime: resource.startTime, responseStart: resource.responseStart, responseEnd: resource.responseEnd, duration: resource.duration };
       }),
-      scope: "Browser performance timeline; fetch/decode includes network and schema validation; body-read-json includes waiting for the body and JSON decoding, not isolated CPU; nested/repeated spans overlap and must not be summed. Editor setContent is synchronous dispatch, not all later React/paint work. No source, IDs, URLs or attribution payloads.",
+      scope: "Browser performance timeline; fetch/decode includes network and schema validation; body-read-json includes waiting for the body and JSON decoding, not isolated CPU. Source-commonmark measures the initial whole-source CommonMark construction per source/column within source-parse; additional derived processing remains outside that inner interval. It is wall time including GC, not CPU time. Nested/repeated spans overlap and must not be summed. Editor setContent is synchronous dispatch, not all later React/paint work. No source, IDs, URLs or attribution payloads.",
     };
   });
 }
