@@ -512,3 +512,55 @@ func TestDocumentPlantUMLPrivateKilledRepeat(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentPlantUMLPrivateNetwork(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	doc := createTestDocument(t, "")
+	for _, count := range []int{1000, 1001} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			var source strings.Builder
+			source.WriteString("@startnwdiag\nnwdiag {\n network N {\n")
+			for i := 0; i < 499; i++ {
+				source.WriteString("S" + strconv.Itoa(i) + ";\n")
+			}
+			source.WriteString("}\nstandalone;\n")
+			if count == 1001 {
+				source.WriteString("extra;\n")
+			}
+			body := "```plantuml\n" + source.String() + "}\n@endnwdiag\n```"
+			base := readContent(t, doc.ID)
+			want := http.StatusOK
+			if count > 1000 {
+				want = http.StatusRequestEntityTooLarge
+			}
+			started := time.Now()
+			commitContent(t, doc.ID, contentInput(base, body), want)
+			t.Logf("actual network %d complete commit: %s", count, time.Since(started))
+			got := readContent(t, doc.ID)
+			if want == http.StatusOK && (got.Body != body || got.Version != base.Version+1) {
+				t.Fatal("accepted network source was not persisted exactly")
+			}
+			if want != http.StatusOK && (got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision) {
+				t.Fatal("rejected network source changed saved content")
+			}
+		})
+	}
+	for _, source := range []string{
+		"@startnwdiag\nnwdiag {\n A -- B;\n}\n@endnwdiag",
+		"@startnwdiag\nnwdiag {\n network N {\n network M {\n }\n }\n}\n@endnwdiag",
+	} {
+		base := readContent(t, doc.ID)
+		commitContent(t, doc.ID, contentInput(base, "```plantuml\n"+source+"\n```"), 422)
+		got := readContent(t, doc.ID)
+		if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+			t.Fatal("invalid or unknown network source changed saved content")
+		}
+	}
+}

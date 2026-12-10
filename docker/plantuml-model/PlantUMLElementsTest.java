@@ -8,6 +8,7 @@ public final class PlantUMLElementsTest {
     static int passed;
     static byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
     static String uml(String body) { return "@startuml\n" + body + "\n@enduml"; }
+    static String nw(String body) { return "@startnwdiag\n" + body + "\n@endnwdiag"; }
     static void check(String name, String source, long count, String... categories) throws Exception {
         var result = PlantUMLElements.analyze(bytes(source));
         if (!result.status().equals("counted") || result.counts().total() != count) {
@@ -30,6 +31,33 @@ public final class PlantUMLElementsTest {
         System.out.println("PASS " + name);
     }
     public static void main(String[] args) throws Exception {
+        check("network standalone server excludes automatic hidden bus", nw("nwdiag {\n A;\n}"), 1, "nodes", "1", "edges", "0");
+        check("network empty author bus", nw("nwdiag {\n network N {\n }\n}"), 1, "nodes", "1");
+        check("network author attachment", nw("nwdiag {\n network N {\n A;\n }\n}"), 3, "nodes", "2", "edges", "1");
+        check("network property update reuses server and attachment", nw("nwdiag {\n network N {\n A [address=\"1\"];\n A [address=\"2\", description=\"same\"];\n }\n}"), 3);
+        check("network same label keeps server identities", nw("nwdiag {\n network N {\n A [description=\"same\"];\n B [description=\"same\"];\n }\n}"), 5);
+        check("network shared server separate attachments", nw("nwdiag {\n network N {\n A;\n }\n network M {\n A;\n }\n}"), 5, "nodes", "3", "edges", "2");
+        check("network repeated bus name keeps model identities", nw("nwdiag {\n network N {\n A;\n }\n network N {\n A;\n }\n}"), 5);
+        check("network empty group survives", nw("nwdiag {\n group G {\n }\n}"), 1, "containers", "1", "nodes", "0");
+        check("network group membership does not invent a connection", nw("nwdiag {\n group G {\n A;\n B;\n }\n}"), 3, "containers", "1", "edges", "0");
+        check("network nested group retains bus attachments", nw("nwdiag {\n network N {\n group G {\n A;\n B;\n }\n }\n}"), 6, "containers", "1", "edges", "2");
+        check("network standalone before bus excludes hidden topology", nw("nwdiag {\n A;\n network N {\n B;\n }\n}"), 4, "nodes", "3", "edges", "1");
+        check("network standalone after bus excludes automatic connection", nw("nwdiag {\n network N {\n B;\n }\n A;\n}"), 4, "edges", "1");
+        check("network address style are properties", nw("nwdiag {\n network N {\n address=\"10/24\";\n color=\"red\";\n A [address=\"1,2\"];\n }\n}"), 3);
+        check("network separate blocks preserve identities", nw("nwdiag {\n A;\n}") + "\n" + nw("nwdiag {\n A;\n}"), 2);
+        status("network explicit link provenance remains unknown", bytes(nw("nwdiag {\n A -- B;\n}")), "unsupported");
+        StringBuilder networkBoundary = new StringBuilder("nwdiag {\n");
+        for (int i = 0; i < 1000; i++) networkBoundary.append("S").append(i).append(";\n");
+        check("network 1000 author servers", nw(networkBoundary + "}"), 1000, "nodes", "1000", "edges", "0");
+        check("network 1001 author servers", nw(networkBoundary + "extra;\n}"), 1001);
+        StringBuilder networkAttachments = new StringBuilder("nwdiag {\n network N {\n");
+        for (int i = 0; i < 499; i++) networkAttachments.append("S").append(i).append(";\n");
+        check("network 1000 objects with author attachments", nw(networkAttachments + "}\nstandalone;\n}"), 1000, "nodes", "501", "edges", "499");
+        check("network 1001 objects with author attachments", nw(networkAttachments + "}\nstandalone;\nextra;\n}"), 1001);
+        check("network BOM CRLF exact model", "\uFEFF@startnwdiag\r\nnwdiag {\r\n A;\r\n}\r\n@endnwdiag", 1);
+        check("network preprocessor selected objects", nw("nwdiag {\n!if 1\n A;\n!else\n B;\n C;\n!endif\n}"), 1);
+        status("network invalid nested network", bytes(nw("nwdiag {\n network N {\n network M {\n }\n }\n}")), "invalid");
+        status("network unknown direct link does not return partial count", bytes(nw("nwdiag {\n network N {\n A;\n }\n A -- B;\n}")), "unsupported");
         check("gantt same task update is not another node", "@startgantt\n[A] lasts 1 day\n[A] lasts 2 days\n[A] is colored in red\n@endgantt", 1, "nodes", "1");
         check("gantt same display different aliases", "@startgantt\n[same] as [A] lasts 1 day\n[same] as [B] lasts 1 day\n@endgantt", 2);
         check("gantt explicit dependency", "@startgantt\n[A] lasts 1 day\n[B] lasts 1 day\n[A] -> [B]\n@endgantt", 3, "edges", "1");

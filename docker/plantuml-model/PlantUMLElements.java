@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import net.atmp.CucaDiagram;
+import net.sourceforge.plantuml.nwdiag.NwDiagram;
 import net.sourceforge.plantuml.SourceStringReader;
 import net.sourceforge.plantuml.abel.Entity;
 import net.sourceforge.plantuml.activitydiagram.ActivityDiagram;
@@ -28,7 +29,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.11";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.12";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -86,6 +87,9 @@ public final class PlantUMLElements {
                     mindmap.semanticElements(counts::add); kinds.add("mindmap");
                 } else if (diagram instanceof WBSDiagram wbs) {
                     wbs.semanticElements(counts::add); kinds.add("wbs");
+                } else if (diagram instanceof NwDiagram network) {
+                    if (!network.semanticElements(counts::add)) throw new Unsupported();
+                    kinds.add("nwdiag");
                 } else if (diagram instanceof GanttDiagram gantt) {
                     if (!gantt.semanticElements(counts::add)) throw new Unsupported();
                     kinds.add("gantt");

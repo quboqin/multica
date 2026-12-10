@@ -16,7 +16,13 @@ count, never zero; the remaining semantic adapters are implementation gaps.
 
 The adapters cover sequence events, Cuca UML models and structured activity
 control flow, including association-class provenance and loop-local break targets,
-plus MindMap/WBS trees, JSON/YAML/HCL data diagrams, Timing tracks and Gantt schedules.
+plus MindMap/WBS trees, JSON/YAML/HCL data diagrams, Timing tracks, Gantt schedules and declared nwdiag networks.
+Network buses and servers are nodes; author network/server attachments are edges,
+with repeated address/property updates retaining the same attachment. Author groups
+are containers, not extra connection edges. Implicit hidden buses and automatic
+connections used to position standalone servers are excluded. The direct-link
+syntax rewrites bus topology and remains unknown until its business identities
+are adapted; it is not reported as zero or removed from the product's intended scope.
 Backward goto targets use previously encountered labels in the same sequence,
 including a branch or loop body. Groups decorate that sequence without introducing
 a label scope. Repeated names replace their preceding target; labels encountered
@@ -108,7 +114,7 @@ no elements. Empty groups count as containers in a valid schedule; the pinned
 parser rejects a schedule with no dated tasks during its date validation. Group
 membership does not invent dependency arrows. No Gantt layout objects are built.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.11`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.12`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

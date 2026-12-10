@@ -12,7 +12,7 @@ import (
 )
 
 func TestPlantUMLProtocolKind(t *testing.T) {
-	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "mixed", "unknown"} {
+	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "mixed", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count := int64(0)
@@ -56,6 +56,9 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"@starthcl\na { x = }\n@endhcl", "", "invalid", 0},
 		{"\uFEFF@startuml\r\nrobust A\r\n@0\r\nA is 空闲\r\n@enduml", "timing", "counted", 2},
 		{"\uFEFF@startgantt\r\n[中文] on {R} lasts 1 day\r\n@endgantt", "gantt", "counted", 3},
+		{"\uFEFF@startnwdiag\r\nnwdiag {\r\n network N {\r\n A;\r\n }\r\n}\r\n@endnwdiag", "nwdiag", "counted", 3},
+		{"@startnwdiag\nnwdiag {\n A;\n}\n@endnwdiag", "nwdiag", "counted", 1},
+		{"@startnwdiag\nnwdiag {\n A -- B;\n}\n@endnwdiag", "", "unsupported", 0},
 		{"@startsalt\n{Hello}\n@endsalt", "", "unsupported", 0},
 		{"@startuml\n!include /etc/passwd\n@enduml", "", "invalid", 0},
 	} {

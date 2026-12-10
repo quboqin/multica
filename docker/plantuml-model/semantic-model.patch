@@ -421,3 +421,32 @@
 @@ -227,0 +228,2 @@
 +				if (task instanceof net.sourceforge.plantuml.gantt.core.TaskImpl concrete && when.isTask())
 +					concrete.setSemanticMilestoneDependency(when);
+--- a/net/sourceforge/plantuml/nwdiag/NwDiagram.java
++++ b/net/sourceforge/plantuml/nwdiag/NwDiagram.java
+@@ -87,0 +88,20 @@
++	// Author connections are captured before makeDiagramReady adds layout-only buses and links.
++	private final Map<Network, Map<NServer, Object>> semanticNetworks = new java.util.IdentityHashMap<>();
++	private boolean semanticDirectLink;
++
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> add) {
++		// Direct-link syntax rewrites bus topology; its business identity needs a separate adapter.
++		if (semanticDirectLink)
++			return false;
++		for (NServer server : servers.values())
++			add.accept("nodes", server);
++		for (NwGroup group : groups)
++			add.accept("containers", group);
++		for (Map.Entry<Network, Map<NServer, Object>> entry : semanticNetworks.entrySet()) {
++			add.accept("nodes", entry.getKey());
++			for (Object connection : entry.getValue().values())
++				add.accept("edges", connection);
++		}
++		return true;
++	}
++
+@@ -145,0 +166 @@
++		semanticNetworks.put(network, new java.util.IdentityHashMap<>());
+@@ -175,0 +197 @@
++		semanticDirectLink = true;
+@@ -271,0 +294 @@
++				semanticNetworks.get(currentNetwork()).computeIfAbsent(server, ignored -> new Object());
