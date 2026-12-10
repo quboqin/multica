@@ -159,6 +159,10 @@
     "title_aria_label": "標題"
   },
   "mermaid": {
+    "capacity_exceeded": "此圖超過 1,000 個元素。請刪減後預覽，完整原始碼仍保留。",
+    "count_unavailable": "暫時無法確定圖元數量，完整原始碼仍保留。",
+    "source_limit": "圖形原始碼超過 2 MiB，完整原始碼仍保留。",
+    "edge_limit": "解析器已達到 1,000 條邊的上限，未完成精確計數。完整原始碼仍保留。",
     "diagram_label": "Mermaid 圖表",
     "render_error": "無法渲染 Mermaid 圖。",
     "rendering": "渲染中…",

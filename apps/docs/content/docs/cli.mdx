@@ -675,6 +675,10 @@ Each native flowchart or UML diagram allows up to 1,000 nodes and connections co
 
 Document content commits validate Mermaid and PlantUML fences with the private semantic analyzer, including plain Markdown and nested columns. More than 1,000 elements refuses the save; invalid or unsupported source also keeps the local draft. An unavailable analyzer is retryable. If the saved version changes during analysis, resolve the conflict before retrying. A successful save retried with the same mutation returns its original receipt.
 
+On web and desktop, document Mermaid previews and image exports check the element count before layout. Over-limit or uncountable diagrams show an error and retain the complete source for repair or copying. Cancelled or superseded previews cannot replace the current diagram. Saving still requires independent server validation of the final document.
+
+When the server explicitly rejects invalid or oversized content, the complete local draft remains available and automatic retries stop until you edit it. A repaired save uses a new request; an unacknowledged save still retries the original request. A refused explicit replacement requires confirmation again.
+
 Private-copy creation and version restoration use the same Mermaid and PlantUML validation. A rejected copy removes its temporary cloned resources; the original document and saved history remain unchanged. A successful copy retry returns the original receipt without requiring the analyzer. Restoration checks the current revision again after analysis and rejects concurrent edits.
 
 Creating a document containing Mermaid or PlantUML runs the same semantic validation before the write transaction. Membership is checked again before insertion; losing access during analysis rejects creation without creating a document.

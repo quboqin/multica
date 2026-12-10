@@ -78,6 +78,23 @@ async function mount(issue = original, onUploadFile?: () => Promise<UploadResult
   return { ...result, ui, client };
 }
 
+it("keeps refused source editable without offering an unchanged retry, then saves the repair", async () => {
+  api.commitDocumentContent.mockRejectedValueOnce(Object.assign(new Error("Diagram exceeds capacity"), { status: 413 }));
+  await mount();
+  const editor = screen.getByLabelText("Body");
+  fireEvent.change(editor, { target: { value: "oversized source" } });
+  fireEvent.blur(editor);
+  await screen.findByText("Diagram exceeds capacity");
+  expect(editor).toHaveValue("oversized source");
+  expect(screen.queryByRole("button", { name: "Retry save" })).not.toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event("online")); window.dispatchEvent(new Event("focus")); });
+  expect(api.commitDocumentContent).toHaveBeenCalledTimes(1);
+  fireEvent.change(editor, { target: { value: "repaired source" } });
+  fireEvent.blur(editor);
+  await screen.findByText("Saved", { exact: true });
+  expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "repaired source" }), "ws");
+});
+
 it.each(["navigate", "typing", "unmount", "account"])("settles a private copy without discarding newer work: %s", async (scenario) => {
   const navigate = vi.fn();
   let finish!: (issue: Issue) => void;

@@ -7,7 +7,7 @@ import type { DocumentCommitInput, DocumentContent, DocumentCopyInput } from "./
 import type { Issue } from "../types";
 import { recordDocumentDraft } from "./draft-presence";
 
-type SaveStatus = "saved" | "local" | "saving" | "pending-retry" | "conflict" | "unsafe-local";
+type SaveStatus = "saved" | "local" | "saving" | "pending-retry" | "invalid-local" | "conflict" | "unsafe-local";
 export interface DraftState { draft: ContentDraft | null; status: SaveStatus; error: string | null; copying: boolean }
 interface DraftTransport {
   read: () => Promise<DocumentContent>;
@@ -35,9 +35,12 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
   function edit(body: string, base: DraftBase, attachmentIds: string[]) {
     const previous = store.getState().draft;
     if (previous?.body === body && JSON.stringify(previous.attachmentIds) === JSON.stringify(attachmentIds)) return;
+    const operation = previous?.operation;
     const draft: ContentDraft = {
       scope, id: previous?.id ?? crypto.randomUUID(), generation: (previous?.generation ?? 0) + 1,
-      body, base: previous?.base ?? base, attachmentIds, operation: previous?.operation ?? null, copyOperation: previous?.copyOperation, updatedAt: Date.now(),
+      body, base: previous?.base ?? base, attachmentIds,
+      operation: operation?.rejected && !operation.input.require_current_version ? null : operation ?? null,
+      copyOperation: previous?.copyOperation, updatedAt: Date.now(),
     };
     const { status, error } = store.getState();
     if (persist(draft) && status === "conflict") store.setState({ status: "conflict", error });
@@ -45,6 +48,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
   async function drain() {
     let draft = store.getState().draft;
     while (draft) {
+      let submitted: ContentDraft["operation"] = null;
       try {
         // Reconnect must verify current access/format, while the server still owns the historical base.
         const remote = await transport.read();
@@ -61,6 +65,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
         if (!persist(draft)) return;
         store.setState({ status: "saving" });
         const operation = draft.operation!;
+        submitted = operation;
         const saved = await transport.commit(operation.input);
         transport.accept(saved);
         const latest = store.getState().draft;
@@ -85,6 +90,21 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
           return;
         }
         const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
+        if (submitted && (status === 413 || status === 422)) {
+          // Only an explicit refusal releases the immutable request; lost responses still replay it.
+          const latest = store.getState().draft;
+          if (!latest) return;
+          const strict = submitted.input.require_current_version;
+          if (!strict && latest.generation !== submitted.generation) {
+            draft = { ...latest, operation: null };
+            if (!persist(draft)) return;
+            continue;
+          }
+          if (persist({ ...latest, operation: { ...submitted, rejected: true } })) {
+            store.setState({ status: strict ? "conflict" : "invalid-local", error: message(error) });
+          }
+          return;
+        }
         store.setState({ status: status === 409 ? "conflict" : "pending-retry", error: message(error) });
         return;
       }
@@ -92,7 +112,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
   }
   function flush(): Promise<void> {
     if (active) return active;
-    if (!store.getState().draft || store.getState().draft?.copyOperation || store.getState().status === "conflict") return Promise.resolve();
+    if (!store.getState().draft || store.getState().draft?.copyOperation || store.getState().draft?.operation?.rejected || store.getState().status === "conflict") return Promise.resolve();
     active = drain().finally(() => { active = null; });
     return active;
   }
@@ -100,7 +120,8 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     if (active || store.getState().draft) throw new Error("Save or resolve the active draft before recovering another");
     if (draft.scope.actorId !== scope.actorId || draft.scope.workspaceId !== scope.workspaceId || draft.scope.documentId !== scope.documentId) throw new Error("Cannot recover a draft from another account or document");
     // Recovery forks the local session; another window may still own the original key.
-    persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() });
+    if (!persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() })) return;
+    if (draft.operation?.rejected) store.setState({ status: draft.operation.input.require_current_version ? "conflict" : "invalid-local" });
     if (draft.copyOperation) store.setState({ status: "conflict" });
   }
   function resolve(body: string, base: DraftBase, attachmentIds: string[], requireCurrentVersion = false) {

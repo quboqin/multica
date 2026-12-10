@@ -1,3 +1,4 @@
+import { renderMermaid } from "../mermaid-browser";
 import type { FileId } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFileData } from "@excalidraw/excalidraw/types";
 import { api } from "@multica/core/api";
@@ -138,18 +139,17 @@ export function diagramRenderer(
       );
     }
     if (kind === "mermaid") {
-      const { default: mermaid } = await import("mermaid");
-      mermaid.initialize({
+      const config = {
         startOnLoad: false,
-        securityLevel: "strict",
-        theme: "default",
+        securityLevel: "strict" as const,
+        theme: "default" as const,
         htmlLabels: false,
         flowchart: { htmlLabels: false },
         suppressErrorRendering: true,
-      });
+      };
       const id = "document-export-" + crypto.randomUUID();
       try {
-        const { svg } = await mermaid.render(id, source);
+        const { svg } = await renderMermaid(id, source, config, undefined, true, signal);
         const root = new DOMParser().parseFromString(
           svg,
           "image/svg+xml",

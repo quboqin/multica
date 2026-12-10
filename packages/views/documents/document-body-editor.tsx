@@ -157,7 +157,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
         : status === "unsafe-local" ? t(($) => $.document_editing.unsafe_local)
         : draft ? t(($) => $.document_editing.saved_locally) : t(($) => $.cortex.saved)}
     </div>
-    {draft && !pending && status !== "conflict" && source.editable && <Button size="sm" variant="outline" onClick={() => { void session.flush(); }}>{t(($) => $.cortex.retry_save)}</Button>}
+    {draft && !pending && status !== "conflict" && status !== "invalid-local" && source.editable && <Button size="sm" variant="outline" onClick={() => { void session.flush(); }}>{t(($) => $.cortex.retry_save)}</Button>}
     {draft && <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>}
     {(error || status === "conflict") && <section className="mt-3 space-y-2 rounded-md border border-destructive p-3" aria-label={t(($) => $.cortex.conflict)}>
       {error && <p role="alert">{error}</p>}

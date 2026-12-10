@@ -25,10 +25,8 @@ import {
 } from "../utils/html-block-document";
 
 // Coalesces fast keystrokes before re-rendering live previews.
-// `mermaid.initialize()` mutates a process-global config, so back-to-back
-// renders during typing can race a concurrent ReadonlyContent render
-// (e.g. a comment card) and clobber its theme variables. 200ms keeps the
-// "live preview" feel while making concurrent inits unlikely in practice.
+// Mermaid analysis and layout share a serialized runtime. Debouncing keeps
+// intermediate keystrokes from adding unnecessary work to that runtime.
 // HTML preview reuses the same debounce: re-keying iframe.srcDoc on every
 // keystroke causes the iframe to re-load and flicker.
 const PREVIEW_DEBOUNCE_MS = 200;

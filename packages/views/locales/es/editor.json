@@ -150,6 +150,10 @@
     "title_aria_label": "Título"
   },
   "mermaid": {
+    "capacity_exceeded": "Este diagrama supera los 1.000 elementos. Redúcelo para ver la vista previa; se conserva el código fuente completo.",
+    "count_unavailable": "No se puede determinar el número de elementos. Se conserva el código fuente completo.",
+    "source_limit": "El código fuente del diagrama supera los 2 MiB. Se conserva completo.",
+    "edge_limit": "El analizador alcanzó su límite de 1.000 enlaces antes de completar el recuento. Se conserva el código fuente completo.",
     "diagram_label": "Diagrama Mermaid",
     "render_error": "No se ha podido renderizar el diagrama Mermaid.",
     "rendering": "Renderizando diagrama…",

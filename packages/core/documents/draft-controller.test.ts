@@ -23,6 +23,58 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+it.each([413, 422])("retains a %s refusal across recovery and submits repaired bytes with a new identity", async (status) => {
+  const { controller, transport, repository } = setup();
+  transport.commit.mockRejectedValueOnce(Object.assign(new Error("source refused"), { status }));
+  controller.edit("refused source", base, []);
+  await controller.flush();
+  const rejected = transport.commit.mock.calls[0]![0];
+  const retained = repository.list(scope).drafts[0]!;
+  expect(retained.body).toBe("refused source");
+  const recovered = createDocumentDraftController(scope, repository, transport);
+  recovered.recover(retained);
+  await recovered.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  recovered.edit("repaired source", base, []);
+  await recovered.flush();
+  expect(transport.commit.mock.calls[1]![0]).toMatchObject({ body: "repaired source", base_version: 1 });
+  expect(transport.commit.mock.calls[1]![0].mutation_id).not.toBe(rejected.mutation_id);
+  expect(recovered.store.getState().status).toBe("saved");
+});
+
+it("sends newer typing after an in-flight refusal without rebasing it over an uncommitted body", async () => {
+  const { controller, transport } = setup();
+  const sent = deferred<void>(), reject = deferred<void>();
+  transport.commit.mockImplementationOnce(async () => {
+    sent.resolve(); await reject.promise;
+    throw Object.assign(new Error("too large"), { status: 413 });
+  });
+  controller.edit("refused", base, []);
+  const saving = controller.flush();
+  await sent.promise;
+  controller.edit("already repaired", base, []);
+  reject.resolve();
+  await saving;
+  expect(transport.commit.mock.calls[1]![0]).toMatchObject({ body: "already repaired", base_version: 1 });
+  expect(controller.store.getState().status).toBe("saved");
+});
+
+it("requires confirmation again after a server-refused strict replacement, including recovery", async () => {
+  const { controller, transport, repository } = setup();
+  transport.commit.mockRejectedValueOnce(Object.assign(new Error("invalid"), { status: 422 }));
+  controller.resolve("invalid replacement", base, [], true);
+  await controller.flush();
+  const recovered = createDocumentDraftController(scope, repository, transport);
+  recovered.recover(repository.list(scope).drafts[0]!);
+  recovered.edit("repaired replacement", base, []);
+  await recovered.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  expect(recovered.store.getState().status).toBe("conflict");
+  recovered.resolve("repaired replacement", base, [], true);
+  await recovered.flush();
+  expect(transport.commit.mock.calls[1]![0]).toMatchObject({ body: "repaired replacement", require_current_version: true });
+});
+
 it("persists the copy identity across a lost response and blocks original saves until it settles", async () => {
   const { controller, transport, repository } = setup();
   controller.edit("retained draft", base, []);
