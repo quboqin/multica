@@ -42,10 +42,13 @@ errors and unsupported models retain null counts. Nothing logs submitted source.
 The Go `internal/diagramanalysis` client verifies the exact hash, parser/contract,
 category shape and sum before accepting a result. It sends no credentials, uses
 no proxy and follows no redirects. It must run after authorization and outside
-write transactions; a final candidate CAS remains mandatory. The content commit,
-private copy and version restoration paths use this client. This topology is not yet part of self-host upgrades
-or release images. Complete write integration, PlantUML models and acceptance
-remain outstanding; starting this container alone does not protect writes.
+write transactions; a final candidate CAS remains mandatory. Content commit,
+private copy, version restoration, creation, legacy document updates and channel
+materialization use this client. Self-hosted Compose supplies both private
+analyzers from the same release tag, waits for health checks, and includes them in
+release and upgrade checks. The isolated Stage driver builds both analyzers from
+its explicit candidate. These entry points do not establish complete acceptance
+or performance compliance; starting this container alone does not protect writes.
 Mermaid's own 1000-edge parse limit can reject a source before its exact count is
 available; that rejection must not be reported as a measured element count.
 
@@ -74,6 +77,17 @@ outside a transaction, then rechecks edit access, the current revision and the
 selected snapshot before writing. Historical reads remain available even when a
 new write would be rejected.
 
-Create and channel writes, generic legacy updates, browser prechecks, PlantUML analysis, and self-host
-release wiring remain to be integrated; this is not a complete write boundary.
-No parser time is excluded from end-to-end measurements.
+Browser preview/export and new save/copy candidates use the shared Mermaid
+adapter. PlantUML preflight uses the document's read-authorized API, never a
+browser-visible private service address. Drafts are persisted before checking;
+changed input cancels stale results. Already-sent operations replay their original
+identity without a new preflight that could block an existing successful receipt.
+Neither browser result replaces server analysis of the final merged candidate.
+
+Each server source diagram currently starts a fresh interpreter. A document with
+multiple diagrams therefore pays startup repeatedly inside its caller's existing
+deadline; the private nine-second limit does not extend a shorter caller budget.
+Measure full request latency separately from instrumented startup profiles, and
+include module loading, DOM initialization, parsing and process teardown. Changes
+to batching or interpreter lifetime require the diagram contract's architecture
+review; a compilation-cache experiment is not evidence of a passing save SLA.

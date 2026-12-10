@@ -7,8 +7,12 @@ final candidates through it. Self-hosted Compose uses the model image and a priv
 Mermaid image pinned to the same release tag; backend startup waits for their
 health checks. The release gate requires both architectures, and upgrades retain
 the previous environment and data backups for operator-directed recovery.
-Browser preflight remains incomplete. Existing
-preview syntax support is unchanged. Unsupported models return a null count, never zero.
+Browser preflight for new save/copy candidates uses the document's read-authorized
+analysis endpoint; the private analyzer address is never exposed. Full drafts are
+persisted first, stale checks are cancelled, and already-sent operations replay
+their original identity without rechecking a successful receipt. Server-side
+final-candidate validation remains authoritative. Unsupported models return a null
+count, never zero; the remaining semantic adapters are implementation gaps.
 
 The adapters cover sequence events, Cuca UML models and structured activity
 control flow, including association-class provenance and loop-local break targets,
