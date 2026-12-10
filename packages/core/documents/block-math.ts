@@ -43,6 +43,25 @@ function orderedBlockStart(body: string) {
   return body.length;
 }
 
+// Ordered-list continuation differs from CommonMark: any indented line stays
+// in the item. Match the editor collector's boundaries from an AST anchor.
+function orderedItemEnd(body: string, start: number) {
+  let offset = body.indexOf("\n", start);
+  if (offset < 0) return body.length;
+  offset++;
+  let sawBlank = false;
+  while (offset < body.length) {
+    const newline = body.indexOf("\n", offset);
+    const end = newline < 0 ? body.length : newline + 1;
+    const line = body.slice(offset, end).replace(/\r?\n$/, "");
+    if (/^ *(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+/.test(line)) break;
+    if (!line.trim()) sawBlank = true;
+    else if (!/^ /.test(line) && (sawBlank || /^(?:#{1,6}(?:\s|$)|[-+*]\s+|```|~~~|\$\$|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/.test(line))) break;
+    offset = end;
+  }
+  return offset;
+}
+
 function blockMathStarts(body: string, nodes: readonly MathNode[], positionOffset: number) {
   const starts = new Set(Array.from(body.matchAll(/^\$\$/gm), match => match.index));
   // marked probes block extension starts with src.slice(1), i.e. one UTF-16
@@ -63,12 +82,15 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
   const ranges = rootBlockMathRanges(body, nodes);
   const visit = (node: MathNode) => {
     const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (start === undefined || end === undefined || start >= body.length || ranges.some(range => start >= range.start && start < range.end)) return;
+    const originalEnd = node.position?.end.offset;
+    if (start === undefined || originalEnd === undefined || start >= body.length || ranges.some(range => start >= range.start && start < range.end)) return;
     if (node.type !== "blockquote" && node.type !== "listItem") {
       node.children?.forEach(visit);
       return;
     }
+    let end = originalEnd;
+    const orderedStart = node.type === "listItem" && /^(\d{1,9})[.)] +/.test(body.slice(start, end));
+    if (orderedStart) end = orderedItemEnd(body, start);
     const raw = body.slice(start, end);
     if (/^[ >]*\t/m.test(raw)) return;
     const marker = node.type === "listItem" ? /^[*+-]([ ]+|(?=\r?\n|$))/.exec(raw) : null;
@@ -119,7 +141,7 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
     const contentEnd = nextOrdered ? toLocal(start + nextOrdered.index + 1) : local;
     // collectOrderedListItems stops before another ordered marker, even when
     // it is nested. Its child items are tokenized separately.
-    if (nextOrdered) {
+    if (ordered) {
       for (const child of node.children ?? []) if (child.type === "list") visit(child);
     }
     const normalized = parts.join("").slice(0, contentEnd);
@@ -134,7 +156,12 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
     });
     if (!spans.length) return;
     const content = ordered ? normalized.slice(blockStart).trimEnd() : normalized;
-    for (const range of diagramBlockMathRanges(content, node.children?.map(mapNode) ?? [])) {
+    const contextNodes = [...(node.children ?? [])];
+    if (orderedStart && end > originalEnd) {
+      contextNodes.push(...nodes.filter(other => (other.position?.start.offset ?? -1) >= originalEnd
+        && (other.position?.start.offset ?? Infinity) < end));
+    }
+    for (const range of diagramBlockMathRanges(content, contextNodes.map(mapNode))) {
       ranges.push({ start: toSource(range.start + blockStart), end: toSource(range.end + blockStart, true) });
     }
   };

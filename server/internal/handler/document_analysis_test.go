@@ -423,10 +423,10 @@ func TestDocumentOrderedMathPrivateCommit(t *testing.T) {
 	previous := testHandler.cfg.MermaidAnalysisURL
 	testHandler.cfg.MermaidAnalysisURL = endpoint
 	t.Cleanup(func() { testHandler.cfg.MermaidAnalysisURL = previous })
-	for _, container := range []string{"root", "column"} {
+	for _, container := range []string{"root", "column", "root-underindent", "column-underindent"} {
 		t.Run(container, func(t *testing.T) {
 			wrap := func(body string) string {
-				if container != "column" {
+				if !strings.HasPrefix(container, "column") {
 					return body
 				}
 				id, childID, columnID := uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7())
@@ -441,7 +441,11 @@ func TestDocumentOrderedMathPrivateCommit(t *testing.T) {
 			base := readContent(t, doc.ID)
 			literal := "```mermaid\nthis is not Mermaid\n```"
 			formula := "$$\nx\n\n" + literal + "\n\nz\n$$"
-			formula = "1. Before\n\n   " + strings.ReplaceAll(formula, "\n", "\n   ") + "\n\n"
+			indent := "   "
+			if strings.HasSuffix(container, "-underindent") {
+				indent = " "
+			}
+			formula = "1. Before\n" + indent + strings.ReplaceAll(formula, "\n", "\n"+indent) + "\n\n"
 			var graph strings.Builder
 			graph.WriteString("```mermaid\nflowchart LR\n")
 			for i := 0; i < 1000; i++ {

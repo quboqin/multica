@@ -42,6 +42,36 @@ var mathListPrefix = regexp.MustCompile(`^[*+-]( *)`)
 var mathOrderedPrefix = regexp.MustCompile(`^([0-9]{1,9})[.)] +`)
 var mathNextOrdered = regexp.MustCompile(`\n *(?:[0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+`)
 var mathOrderedBlock = regexp.MustCompile(`^(?:[-+*]\s+|[0-9]+[.)]\s+|#{1,6}(?:\s|$)|>|` + "```" + `|~~~|\$\$|(?:\*\s*){3,}$|(?:_\s*){3,}$)`)
+var mathOrderedLine = regexp.MustCompile(`^ *(?:[0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+`)
+var mathLazyInterrupt = regexp.MustCompile(`^(?:#{1,6}(?:\s|$)|[-+*]\s+|` + "```" + `|~~~|\$\$|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)`)
+
+// The editor's ordered-list collector accepts under-indented continuation
+// beyond the CommonMark item. New markers and lazy boundaries still end it.
+func orderedMathItemEnd(raw []byte, start int) int {
+	newline := bytes.IndexByte(raw[start:], '\n')
+	if newline < 0 {
+		return len(raw)
+	}
+	offset := start + newline + 1
+	sawBlank := false
+	for offset < len(raw) {
+		end := len(raw)
+		if newline := bytes.IndexByte(raw[offset:], '\n'); newline >= 0 {
+			end = offset + newline + 1
+		}
+		line := bytes.TrimSuffix(bytes.TrimSuffix(raw[offset:end], []byte("\n")), []byte("\r"))
+		if mathOrderedLine.Match(line) {
+			break
+		}
+		if len(bytes.TrimSpace(line)) == 0 {
+			sawBlank = true
+		} else if line[0] != ' ' && (sawBlank || mathLazyInterrupt.Match(line)) {
+			break
+		}
+		offset = end
+	}
+	return offset
+}
 
 // Ordered items inline-tokenize their first text segment and block-tokenize
 // only the trimmed remainder, matching the editor's splitItemContent.
@@ -106,6 +136,10 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 		}
 		if node.start < 0 || node.end > len(raw) || node.start >= node.end {
 			return
+		}
+		originalEnd := node.end
+		if node.kind == ast.KindListItem && mathOrderedPrefix.Match(raw[node.start:node.end]) {
+			node.end = orderedMathItemEnd(raw, node.start)
 		}
 		content := raw[node.start:node.end]
 		if mathTabPrefix.Match(content) {
@@ -183,13 +217,13 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 		}
 		blockStart := 0
 		if ordered {
+			for _, child := range node.children {
+				if child.kind == ast.KindList {
+					visit(child)
+				}
+			}
 			if next := mathNextOrdered.FindIndex(content); next != nil {
 				// The editor collects nested ordered items separately.
-				for _, child := range node.children {
-					if child.kind == ast.KindList {
-						visit(child)
-					}
-				}
 				normalized = normalized[:toLocal(node.start+next[0]+1)]
 			}
 			blockStart = orderedMathBlockStart(normalized)
@@ -205,6 +239,13 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 		var children []mathNode
 		for _, child := range node.children {
 			children = append(children, mapNode(child))
+		}
+		if ordered && node.end > originalEnd {
+			for _, sibling := range nodes {
+				if sibling.start >= originalEnd && sibling.start < node.end {
+					children = append(children, mapNode(sibling))
+				}
+			}
 		}
 		blockContent := normalized
 		if ordered {

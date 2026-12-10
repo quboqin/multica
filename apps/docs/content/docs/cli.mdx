@@ -714,3 +714,5 @@ Paragraph text beginning with literal `$$` is escaped when saved, so it cannot t
 Column content with CRLF line endings parses code blocks the same way as LF content, including code in numbered lists. Opening a document without editing preserves the original source bytes.
 
 When a paragraph starts with inline code whose text begins with `$$`, saving uses a longer backtick delimiter to preserve the code text and any following formula. Existing formula expressions are unchanged.
+
+Numeric list continuation lines may use fewer spaces than the marker width. Complete formulas in those continuation blocks still keep diagram fences as formula text; a new numbered item or an outside block ends the scope.
