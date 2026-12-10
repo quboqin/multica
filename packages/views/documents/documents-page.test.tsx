@@ -5,14 +5,15 @@ import { renderWithI18n } from "../test/i18n";
 import { DocumentsPage } from "./documents-page";
 
 const state = vi.hoisted(() => ({ issue: undefined as undefined | { id: string; description: string },
-  detail: vi.fn(), preferences: { visit: vi.fn(), favorites: {}, toggleFavorite: vi.fn() } }));
+  detail: vi.fn(), rail: vi.fn(), access: undefined as undefined | { can_edit: boolean; can_manage: boolean; collaborators: unknown[] },
+  preferences: { visit: vi.fn(), favorites: {}, toggleFavorite: vi.fn() } }));
 vi.mock("@multica/core/auth", () => ({ useAuthStore: Object.assign(
   (select: (value: { user: null }) => unknown) => select({ user: null }), { getState: () => ({ user: null }) },
 ) }));
 vi.mock("@tanstack/react-query", async (original) => ({
   ...await original<typeof import("@tanstack/react-query")>(),
   useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === "detail"
-    ? state.issue : queryKey[0] === "access" ? undefined : [], isError: false }),
+    ? state.issue : queryKey[0] === "access" ? state.access : [], isError: false }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 vi.mock("@multica/core/issues/queries", () => ({
@@ -34,7 +35,7 @@ vi.mock("./document-breadcrumb", () => ({ DocumentBreadcrumb: () => null }));
 vi.mock("./document-sharing", () => ({ DocumentSharing: () => null }));
 vi.mock("./document-export", () => ({ DocumentExport: () => null }));
 vi.mock("./document-history", () => ({ useDocumentHistory: () => ({}), DocumentVersionPreview: () => null }));
-vi.mock("./document-rail", () => ({ DocumentRail: () => null }));
+vi.mock("./document-rail", () => ({ DocumentRail: (props: unknown) => { state.rail(props); return null; } }));
 vi.mock("../issues/components/issue-detail", () => ({
   IssueDetail: (props: { documentSource?: ParsedDocumentBody }) => { state.detail(props); return <div>Loaded detail</div>; },
   IssueDetailSkeleton: () => <div>Loading detail</div>,
@@ -48,4 +49,11 @@ it("waits for the route body before mounting a detail that could seed itself fro
   view.rerender(<DocumentsPage documentId="doc" />);
   expect(screen.getByText("Loaded detail")).toBeVisible();
   expect(state.detail.mock.lastCall?.[0].documentSource?.parsed.attachmentReferences?.body).toBe(state.issue.description);
+});
+
+it("supplies the current legacy source headings to the outline rail", () => {
+  state.issue = { id: "doc", description: "# Before\n\n$$ x\n\n# formula text\n\nx $$\n\n$$\n\n## Unclosed is text" };
+  state.access = { can_edit: true, can_manage: true, collaborators: [] };
+  renderWithI18n(<DocumentsPage documentId="doc" />);
+  expect(state.rail.mock.lastCall?.[0].headings.map((heading: { text: string }) => heading.text)).toEqual(["Before", "Unclosed is text"]);
 });

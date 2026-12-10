@@ -43,37 +43,15 @@ export function plainInline(text: string): string {
 }
 
 /** Stable source headings, or the legacy H1–H3 outline for plain Markdown. */
-export function parseOutline(markdown: string): OutlineHeading[] {
-  if (documentFormat(markdown) !== 0) {
-    try { return documentHeadings(markdown).map(({ id, level, text, occurrence, scope, parentScope }) => ({ id, level, text, occurrence, scope, parentScope })); }
-    catch { return []; }
-  }
-  const headings: OutlineHeading[] = [];
-  const seen = new Map<string, number>();
-  let fence: string | null = null;
-  for (const line of markdown.split("\n")) {
-    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,}|\${2})/);
-    if (fenceMatch) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length)
-        fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
-    const match = line.match(/^\s{0,3}(#{1,3})\s+(.+?)\s*#*\s*$/);
-    if (!match) continue;
-    const text = plainInline(match[2]!);
-    if (!text) continue;
-    const occurrence = seen.get(text) ?? 0;
-    seen.set(text, occurrence + 1);
-    headings.push({
-      level: match[1]!.length as 1 | 2 | 3,
-      text,
-      occurrence,
-    });
-  }
-  return headings;
+export function parseOutline(markdown: string, parsed?: ReturnType<typeof documentHeadings>): OutlineHeading[] {
+  try {
+    const legacy = documentFormat(markdown) === 0;
+    return (parsed ?? documentHeadings(markdown))
+      .filter(heading => heading.text && (!legacy || heading.level <= 3))
+      .map(({ id, level, text, occurrence, scope, parentScope }) => legacy
+        ? { level, text, occurrence }
+        : { id, level, text, occurrence, scope, parentScope });
+  } catch { return []; }
 }
 
 export interface DocumentReference {

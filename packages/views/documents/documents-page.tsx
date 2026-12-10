@@ -18,7 +18,7 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
 import { documentHeadings } from "@multica/core/documents/headings";
-import { documentFormat, parseDocumentSource } from "@multica/core/documents/source";
+import { parseDocumentSource } from "@multica/core/documents/source";
 import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import {
   documentAccessOptions,
@@ -66,6 +66,7 @@ import { DocumentRail, type DocumentRailTab } from "./document-rail";
 import {
   documentLifecycle,
   incomingReferences,
+  parseOutline,
   type DocumentLifecycle,
 } from "./document-structure";
 
@@ -448,7 +449,7 @@ function DocumentView({ documentId }: { documentId: string }) {
         <DocumentRail
           readingScope={readingScope}
           body={body}
-          headings={documentFormat(body) !== 0 ? headings : undefined}
+          headings={parseOutline(body, headings)}
           documents={documents}
           incoming={incoming}
           canEdit={access.can_edit}
