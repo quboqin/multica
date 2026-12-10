@@ -27,12 +27,16 @@ public final class ActivityElements {
     private Map<String, Port> labels = new HashMap<>();
     private Set<String> changedLabels = new HashSet<>();
     private final BiConsumer<String, Object> count;
+    private final boolean sequentialDrawing;
 
-    private ActivityElements(BiConsumer<String, Object> count) { this.count = count; }
+    private ActivityElements(BiConsumer<String, Object> count, boolean sequentialDrawing) {
+        this.count = count;
+        this.sequentialDrawing = sequentialDrawing;
+    }
 
     public static void analyze(ActivityDiagram3 diagram, BiConsumer<String, Object> count) {
         for (var lane : diagram.semanticSwimlanes()) count.accept("containers", lane);
-        ActivityElements visitor = new ActivityElements(count);
+        ActivityElements visitor = new ActivityElements(count, diagram.semanticSwimlanes().isEmpty());
         visitor.visit(diagram.semanticRoot());
         for (Port port : visitor.routes.keySet())
             visitor.validateRoute(port, Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -70,18 +74,23 @@ public final class ActivityElements {
     }
 
     private Flow nested(Instruction instruction) {
+        return nested(instruction, false);
+    }
+
+    private Flow nested(Instruction instruction, boolean publishLabels) {
         Map<String, Port> parentLabels = labels;
         Set<String> parentChanges = changedLabels;
         // Enclosing labels precede this entire control-flow body in the pinned
-        // sequential assembly. Retain those known targets, but do not export
-        // labels created by this body into siblings or its following sequence.
+        // sequential assembly. Only bodies with a verified registration order
+        // may publish their new targets to subsequent bodies.
         labels = new HashMap<>(parentLabels);
         changedLabels = new HashSet<>();
         try { return visit(instruction); }
         finally {
-            // Nested draw order can replace a globally registered name. Do not
-            // resolve a later jump to an older enclosing target or a sibling.
-            for (String name : changedLabels) parentLabels.remove(name);
+            for (String name : changedLabels) {
+                if (publishLabels && labels.containsKey(name)) parentLabels.put(name, labels.get(name));
+                else parentLabels.remove(name);
+            }
             parentChanges.addAll(changedLabels);
             labels = parentLabels;
             changedLabels = parentChanges;
@@ -179,6 +188,10 @@ public final class ActivityElements {
             return visit(group.semanticBody());
         }
         if (instruction instanceof InstructionIf conditional) {
+            // Binary conditionals draw then before else. The compact form only
+            // swaps an empty or single terminal body, which has no labels.
+            // Swimlane passes and multi-branch factories need their own adapter.
+            boolean publishLabels = sequentialDrawing && conditional.semanticThenBranches().size() == 1;
             Object first = null;
             Object previous = null;
             List<Object> exits = new ArrayList<>();
@@ -186,11 +199,11 @@ public final class ActivityElements {
                 Object decision = node();
                 if (first == null) first = decision;
                 if (previous != null) connect(previous, decision);
-                branch(decision, nested(branch.semanticBody()), exits);
+                branch(decision, nested(branch.semanticBody(), publishLabels), exits);
                 previous = decision;
             }
             if (previous == null || conditional.semanticElseBranch() == null) throw new UnsupportedModel();
-            branch(previous, nested(conditional.semanticElseBranch().semanticBody()), exits);
+            branch(previous, nested(conditional.semanticElseBranch().semanticBody(), publishLabels), exits);
             return merge(first, exits);
         }
         if (instruction instanceof InstructionFork fork) return alternatives(fork.semanticBranches(), true, true);

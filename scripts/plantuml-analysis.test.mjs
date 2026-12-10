@@ -52,7 +52,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     const result = await response.json();
     const simpleMs = performance.now() - simpleStarted;
     assert.equal(result.contract, "diagram-elements-v1");
-    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.26");
+    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.27");
     assert.equal(result.sourceHash, sha(source));
     assert.equal(result.status, "counted");
     assert.equal(result.count, 3);
@@ -72,6 +72,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       assert.equal(analyzed.sourceHash, sha(body));
     }
     for (const [kind, body, count] of [
+      ["activity", "\uFEFF@startuml\r\nif (test) then\r\nlabel target\r\n:中文;\r\nelse\r\n:right;\r\ngoto target\r\nendif\r\n@enduml", 6],
       ["activity", "\uFEFF@startuml\r\nlabel target\r\n:中文;\r\nwhile (again)\r\n:work;\r\ngoto target\r\nendwhile\r\nstop\r\n@enduml", 8],
       ["flow", '\uFEFF@startflow\r\nA "中文"\r\ne B "后续"\r\nw A\r\n@endflow', 4],
       ["files", "\uFEFF@startfiles\r\n/目录/文件\r\n/目录/文件\r\n@endfiles", 3],

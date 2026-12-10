@@ -60,6 +60,23 @@ public final class PlantUMLElementsTest {
     static String files(String body) { return "@startfiles\n" + body + "\n@endfiles"; }
     static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
     public static void main(String[] args) throws Exception {
+        check("activity else jumps to prior then label", uml("if (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif"), 6);
+        check("activity following goto reaches then label", uml("if (test) then\nlabel target\n:left;\nelse\n:right;\nendif\ngoto target"), 9);
+        check("activity following goto reaches else label", uml("if (test) then\n:left;\nelse\nlabel target\n:right;\nendif\ngoto target"), 9);
+        check("activity following goto uses latest branch shadow", uml("if (test) then\nlabel target\n:left;\nelse\nlabel target\n:right;\nendif\ngoto target"), 9);
+        check("activity exported label through transparent group", uml("if (test) then\ngroup Work\nlabel target\n:left;\nend group\nelse\n:right;\ngoto target\nendif"), 7);
+        check("activity then label survives terminal other branch", uml("if (test) then\nlabel target\n:left;\nelse\nstop\nendif\ngoto target"), 6);
+        check("activity else label survives terminal first branch", uml("if (test) then\nstop\nelse\nlabel target\n:right;\nendif\ngoto target"), 6);
+        check("activity then label survives empty other branch", uml("if (test) then\nlabel target\n:left;\nelse\nendif\ngoto target"), 7);
+        check("activity else label survives empty first branch", uml("if (test) then\nelse\nlabel target\n:right;\nendif\ngoto target"), 7);
+        check("activity nested binary branch exports known label", uml("if (outer) then\nif (inner) then\nlabel target\n:left;\nelse\n:right;\nendif\nelse\n:other;\nendif\ngoto target"), 16);
+        check("activity jump to end label routes to following instruction", uml("if (test) then\n:left;\nlabel target\nelse\n:right;\ngoto target\nendif\nstop"), 8);
+        check("activity binary routing capacity 1000", uml("if (test) then\nlabel target\n" + ":work;\n".repeat(498) + "else\n:right;\ngoto target\nendif"), 1000);
+        check("activity binary routing capacity 1001", uml("if (test) then\nlabel target\n" + ":work;\n".repeat(498) + "note right: extra\nelse\n:right;\ngoto target\nendif"), 1001);
+        status("activity explicit swimlane sibling remains unknown", bytes(uml("|Lane|\nif (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif")), "unsupported");
+        status("activity multi-branch sibling remains unknown", bytes(uml("if (a) then\nlabel target\n:left;\nelseif (b) then\n:right;\ngoto target\nelse\n:other;\nendif")), "unsupported");
+        status("activity then cannot see forward else label", bytes(uml("if (test) then\n:left;\ngoto target\nelse\nlabel target\n:right;\nendif")), "unsupported");
+        status("activity loop shadow stays unknown after binary conditional", bytes(uml("label target\n:first;\nif (test) then\nwhile (again)\nlabel target\n:work;\nendwhile\nelse\n:other;\nendif\ngoto target")), "unsupported");
         check("activity if jumps to preceding enclosing label", uml("label target\n:before;\nif (test) then\n:left;\ngoto target\nelse\n:right;\nendif\nstop"), 10);
         check("activity else jumps to preceding enclosing label", uml("label target\n:before;\nif (test) then\n:left;\nelse\n:right;\ngoto target\nendif\nstop"), 10);
         check("activity while jumps to preceding enclosing label", uml("label target\n:before;\nwhile (test)\n:work;\ngoto target\nendwhile\nstop"), 8);
@@ -721,7 +738,7 @@ public final class PlantUMLElementsTest {
         check("activity repeated label uses last preceding target", uml("label target\n:first;\nlabel target\n:second;\ngoto target"), 4, "nodes", "2", "edges", "2");
         check("activity goto terminates its sequential path", uml("label target\n:work;\ngoto target\n:separate;\nstop"), 5, "nodes", "3", "edges", "2");
         status("activity forward goto has no resolved model target", bytes(uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
-        status("activity nested label requires layout order adapter", bytes(uml("if (test) then\nlabel target\n:work;\nelse\n:other;\nendif\ngoto target")), "unsupported");
+        check("activity following binary conditional resolves known label", uml("if (test) then\nlabel target\n:work;\nelse\n:other;\nendif\ngoto target"), 9);
         status("activity zero-node goto cycle is not zero elements", bytes(uml("label target\ngoto target")), "unsupported");
         check("activity group is transparent to linear labels", uml("group Scope\nlabel target\n:work;\ngoto target\nend group"), 3, "nodes", "1", "edges", "1", "containers", "1");
         check("activity nested groups keep label identity", uml("group Outer\nlabel target\n:work;\ngroup Inner\n:next;\ngoto target\nend group\nend group"), 6, "nodes", "2", "edges", "2", "containers", "2");
@@ -734,9 +751,9 @@ public final class PlantUMLElementsTest {
         check("activity while body local backward goto", uml("start\nwhile (test)\nlabel target\n:work;\ngoto target\nendwhile\nstop"), 8, "nodes", "4", "edges", "4");
         check("activity repeat body local backward goto", uml("start\nrepeat\nlabel target\n:work;\ngoto target\nrepeat while (again)\nstop"), 10, "nodes", "5", "edges", "5");
         check("activity grouped label inside a branch stays local", uml("start\nif (test) then\ngroup Local\nlabel target\n:work;\ngoto target\nend group\nelse\n:other;\nendif\nstop"), 11, "nodes", "5", "edges", "5", "containers", "1");
-        status("activity sibling branch target is not a local label", bytes(uml("if (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif")), "unsupported");
-        status("activity branch shadow cannot fall back to root label", bytes(uml("label target\n:first;\nif (test) then\nlabel target\n:second;\nelse\n:other;\nendif\ngoto target")), "unsupported");
-        status("activity nested shadow invalidates enclosing branch label", bytes(uml("if (outer) then\nlabel target\n:first;\nif (inner) then\nlabel target\n:second;\nelse\n:other;\nendif\ngoto target\nelse\n:last;\nendif")), "unsupported");
+        check("activity sibling then label is registered before else", uml("if (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif"), 6);
+        check("activity binary shadow replaces root target", uml("label target\n:first;\nif (test) then\nlabel target\n:second;\nelse\n:other;\nendif\ngoto target"), 11);
+        check("activity nested binary shadow replaces enclosing branch target", uml("if (outer) then\nlabel target\n:first;\nif (inner) then\nlabel target\n:second;\nelse\n:other;\nendif\ngoto target\nelse\n:last;\nendif"), 15);
         status("activity grouped forward target remains unresolved", bytes(uml("group Group\n:work;\ngoto later\nlabel later\n:next;\nend group")), "unsupported");
         status("activity local zero-node goto cycle remains unknown", bytes(uml("if (test) then\nlabel target\ngoto target\nelse\n:work;\nendif")), "unsupported");
         check("activity fork local backward goto retains explicit join", uml("start\nfork\nlabel target\n:left;\ngoto target\nfork again\n:right;\nend fork\nstop"), 12, "nodes", "6", "edges", "6");
