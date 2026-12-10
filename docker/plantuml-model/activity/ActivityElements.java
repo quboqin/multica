@@ -188,10 +188,10 @@ public final class ActivityElements {
             return visit(group.semanticBody());
         }
         if (instruction instanceof InstructionIf conditional) {
-            // Binary conditionals draw then before else. The compact form only
-            // swaps an empty or single terminal body, which has no labels.
-            // Swimlane passes and multi-branch factories need their own adapter.
-            boolean publishLabels = sequentialDrawing && conditional.semanticThenBranches().size() == 1;
+            // Both multi-branch factories preserve then-list order before else.
+            // Binary compact forms only swap a body without labels. Explicit
+            // swimlane passes still need a separate registration-order adapter.
+            boolean publishLabels = sequentialDrawing;
             Object first = null;
             Object previous = null;
             List<Object> exits = new ArrayList<>();

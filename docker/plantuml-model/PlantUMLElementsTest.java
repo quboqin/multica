@@ -74,7 +74,7 @@ public final class PlantUMLElementsTest {
         check("activity binary routing capacity 1000", uml("if (test) then\nlabel target\n" + ":work;\n".repeat(498) + "else\n:right;\ngoto target\nendif"), 1000);
         check("activity binary routing capacity 1001", uml("if (test) then\nlabel target\n" + ":work;\n".repeat(498) + "note right: extra\nelse\n:right;\ngoto target\nendif"), 1001);
         status("activity explicit swimlane sibling remains unknown", bytes(uml("|Lane|\nif (test) then\nlabel target\n:left;\nelse\n:right;\ngoto target\nendif")), "unsupported");
-        status("activity multi-branch sibling remains unknown", bytes(uml("if (a) then\nlabel target\n:left;\nelseif (b) then\n:right;\ngoto target\nelse\n:other;\nendif")), "unsupported");
+        check("activity multi-branch sibling target resolves", uml("if (a) then\nlabel target\n:left;\nelseif (b) then\n:right;\ngoto target\nelse\n:other;\nendif"), 13);
         status("activity then cannot see forward else label", bytes(uml("if (test) then\n:left;\ngoto target\nelse\nlabel target\n:right;\nendif")), "unsupported");
         status("activity loop shadow stays unknown after binary conditional", bytes(uml("label target\n:first;\nif (test) then\nwhile (again)\nlabel target\n:work;\nendwhile\nelse\n:other;\nendif\ngoto target")), "unsupported");
         check("activity if jumps to preceding enclosing label", uml("label target\n:before;\nif (test) then\n:left;\ngoto target\nelse\n:right;\nendif\nstop"), 10);
@@ -728,6 +728,18 @@ public final class PlantUMLElementsTest {
             "nodes", "4", "edges", "3");
         check("activity nested branch and group", uml("start\ngroup Container\nif (test) then\nwhile (again)\n:work;\nendwhile\nelse\n:other;\nendif\nend group\nstop"), 16,
             "nodes", "7", "edges", "8", "containers", "1");
+        for (String vertical : new String[]{"true", "false"}) {
+            check("activity elseif capacity 1000 " + vertical, uml("!pragma useVerticalIf " + vertical + "\nif (a) then\nlabel target\n" + ":work;\n".repeat(495) + "note right: first\nelseif (b) then\n:second;\ngoto target\nelse\n:last;\ngoto target\nendif"), 1000);
+            check("activity elseif capacity 1001 " + vertical, uml("!pragma useVerticalIf " + vertical + "\nif (a) then\nlabel target\n" + ":work;\n".repeat(495) + "note right: first\nnote left: second\nelseif (b) then\n:second;\ngoto target\nelse\n:last;\ngoto target\nendif"), 1001);
+            status("activity forward elseif " + vertical, bytes(uml("!pragma useVerticalIf " + vertical + "\n" + "if (a) then\n:first;\ngoto later\nelseif (b) then\nlabel later\n:second;\nelse\n:last;\nendif")), "unsupported");
+            status("activity lane elseif " + vertical, bytes(uml("!pragma useVerticalIf " + vertical + "\n" + "|Lane|\nif (a) then\nlabel target\n:first;\nelseif (b) then\n:second;\ngoto target\nelse\n:last;\nendif")), "unsupported");
+            check("activity elseif to first label " + vertical, uml("!pragma useVerticalIf " + vertical + "\n" + "if (a) then\nlabel target\n:first;\nelseif (b) then\n:second;\ngoto target\nelse\n:last;\nendif"), 13);
+            check("activity else to preceding elseif label " + vertical, uml("!pragma useVerticalIf " + vertical + "\n" + "if (a) then\n:first;\nelseif (b) then\nlabel target\n:second;\nelse\n:last;\ngoto target\nendif"), 13);
+            check("activity all later arms return to first " + vertical, uml("!pragma useVerticalIf " + vertical + "\n" + "if (a) then\nlabel target\n:first;\nelseif (b) then\n:second;\ngoto target\nelse\n:last;\ngoto target\nendif"), 11);
+            check("activity following uses final shadow " + vertical, uml("!pragma useVerticalIf " + vertical + "\n" + "if (a) then\nlabel target\n:first;\nelseif (b) then\nlabel target\n:second;\nelse\nlabel target\n:last;\nendif\ngoto target"), 14);
+            check("activity group publishes first label " + vertical, uml("!pragma useVerticalIf " + vertical + "\n" + "if (a) then\ngroup G\nlabel target\n:first;\nend group\nelseif (b) then\n:second;\ngoto target\nelse\n:last;\nendif"), 14);
+            check("activity label at first arm exit " + vertical, uml("!pragma useVerticalIf " + vertical + "\n" + "if (a) then\nlabel target\nelseif (b) then\n:second;\ngoto target\nelse\n:last;\nendif"), 11);
+        }
         check("activity labels do not create elements", uml("start\n-[#red]-> label;\n:work;\n-> another;\nstop"), 5);
         check("activity macro expansion", uml("!$i = 0\n!while $i < 3\n:work;\n!$i = $i + 1\n!endwhile"), 5);
         check("activity capacity 1000", uml(":work;\n".repeat(500) + "note right: final note"), 1000,

@@ -39,6 +39,8 @@ func TestPrivatePlantUML(t *testing.T) {
 	}{
 		{"\uFEFF@startuml\r\nAlice -> Bob: 中文\r\n@enduml", "sequence", "counted", 3},
 		{"@startuml\nclass A\nA --> B\n@enduml", "cuca", "counted", 3},
+		{"\uFEFF@startuml\r\n!pragma useVerticalIf true\r\nif (a) then\r\nlabel target\r\n:中文;\r\nelseif (b) then\r\n:second;\r\ngoto target\r\nelse\r\n:last;\r\nendif\r\n@enduml", "activity", "counted", 13},
+		{"\uFEFF@startuml\r\n!pragma useVerticalIf false\r\nif (a) then\r\nlabel target\r\n:中文;\r\nelseif (b) then\r\n:second;\r\ngoto target\r\nelse\r\n:last;\r\nendif\r\n@enduml", "activity", "counted", 13},
 		{"@startuml\nstart\n:work;\nstop\n@enduml", "activity", "counted", 5},
 		{"\uFEFF@startuml\r\nlabel target\r\n:中文;\r\nwhile (again)\r\n:work;\r\ngoto target\r\nendwhile\r\nstop\r\n@enduml", "activity", "counted", 8},
 		{"@startuml\nstart\nwhile (again)\n:work;\nbreak\nendwhile\nkill\n@enduml", "activity", "counted", 6},
