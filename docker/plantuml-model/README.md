@@ -143,7 +143,15 @@ ancestry is placement, not a connector; no edges or synthetic containers are
 invented. The root card drawn by both header and array paths is still one object.
 Stage separators, empty cells and layout coordinates add no elements.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.18`.
+Wire components retain their parsed object identities. A component containing
+child components is counted once as a container; leaf components are nodes.
+The automatic root and cursor operations add nothing. Standalone `print` objects
+are notes, explicit `spot` objects are point nodes, and each horizontal or
+vertical link object is one edge regardless of arrowheads, label or coordinates.
+Component labels, sizes and colors are properties. The visitor does not call
+layout or drawing methods; upstream parsing itself may measure text or positions.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.19`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

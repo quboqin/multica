@@ -31,7 +31,39 @@ public final class PlantUMLElementsTest {
         passed++;
         System.out.println("PASS " + name);
     }
+    static String wire(String body) { return "@startwire\n" + body + "\n@endwire"; }
     public static void main(String[] args) throws Exception {
+        check("wire component", wire("* A"), 1, "nodes", "1", "containers", "0");
+        check("wire nested components", wire("* A\n    * B\n        * C"), 3, "nodes", "1", "containers", "2", "edges", "0");
+        check("wire names scoped by parent", wire("* A\n    * Child\n* B\n    * Child\nA.Child -> B.Child"), 5, "nodes", "2", "containers", "2", "edges", "1");
+        check("wire repeated relations retain identity", wire("* A\n* B\nA -> B\nA -> B"), 4, "edges", "2");
+        check("wire bidirectional relation is one", wire("* A\n* B\nA <-> B"), 3, "edges", "1");
+        check("wire self relation", wire("* A\nA -> A"), 2, "edges", "1");
+        check("wire both orientations", wire("* A\n* B\nA -> B\nA --> B"), 4, "edges", "2");
+        check("wire coordinates color and link label", wire("* A [120x60] #red\n* B\nA(50%,50%) -> B #blue : label A -> B"), 3);
+        check("wire cursor movement excluded", wire("goto(20,30)\n* A\nmove(-5,10)\n---\n* B"), 2);
+        check("wire nested cursor movement excluded", wire("* A\n    goto(20,30)\n    * B\n    move(1,2)\n    ---\n    * C"), 3, "nodes", "2", "containers", "1");
+        check("wire root text is independent note", wire("print(\"hello\")"), 1, "notes", "1", "nodes", "0");
+        check("wire repeated text is independent", wire("print(\"same\")\nprint(\"same\")"), 2, "notes", "2");
+        check("wire multiline text is one note", wire("print(\"one\\ntwo -> three\")"), 1, "notes", "1");
+        check("wire nested text does not replace component", wire("* A\n    print(\"inside\")"), 2, "nodes", "1", "notes", "1");
+        check("wire spot is authored point", wire("* A\nspot A"), 2, "nodes", "2");
+        check("wire repeated spots are independent", wire("* A\nspot A\nspot A(50%,50%) #blue"), 3, "nodes", "3");
+        check("wire nested spot", wire("* A\n    * B\nspot A.B"), 3, "nodes", "2", "containers", "1");
+        check("wire title and comment excluded", wire("title Example\n' comment\n* A"), 1);
+        check("wire macro expansion", wire("* A\n* B\n!$i = 0\n!while $i < 3\nA -> B\n!$i = $i + 1\n!endwhile"), 5);
+        check("wire inactive macro excluded", wire("* A\n!if 0\n* Hidden\n!endif"), 1);
+        check("wire multiple blocks independent", wire("* A") + "\n" + wire("* A"), 2);
+        check("wire BOM CRLF Unicode note", "\uFEFF@startwire\r\n* A\r\nprint(\"中文\")\r\n@endwire", 2);
+        check("wire relation capacity 1000", wire("* A\n* B\n" + "A -> B\n".repeat(998)), 1000);
+        check("wire relation capacity 1001", wire("* A\n* B\n" + "A -> B\n".repeat(999)), 1001);
+        check("wire point capacity 1000", wire("* A\n" + "spot A\n".repeat(999)), 1000);
+        check("wire point capacity 1001", wire("* A\n" + "spot A\n".repeat(1000)), 1001);
+        status("wire duplicate component invalid", bytes(wire("* A\n* A")), "invalid");
+        status("wire missing endpoint invalid", bytes(wire("* A\nA -> B")), "invalid");
+        status("wire missing spot target invalid", bytes(wire("* A\nspot Missing")), "invalid");
+        status("wire mixed unknown cannot return partial count", bytes(wire("* A") + "\n" + uml(":work;\ngoto later\nlabel later\n:next;")), "unsupported");
+
         check("board one author card", "@startboard\nRoot\n@endboard", 1, "nodes", "1", "edges", "0", "containers", "0");
         check("board nested cards are not author edges", "@startboard\nRoot\n+Child\n++Deep\n@endboard", 3, "nodes", "3", "edges", "0", "containers", "0");
         check("board repeated labels retain identity", "@startboard\nSame\n+Same\n+Same\nSame\n+Same\n@endboard", 5, "nodes", "5", "edges", "0", "containers", "0");

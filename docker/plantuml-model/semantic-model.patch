@@ -562,3 +562,22 @@
 +		return java.util.Collections.unmodifiableList(children);
 +	}
 +
+--- a/net/sourceforge/plantuml/wire/WireDiagram.java
++++ b/net/sourceforge/plantuml/wire/WireDiagram.java
+@@ -177,0 +178,7 @@
++
++	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		root.semanticElements(count, true);
++		for (Spot spot : spots) count.accept("nodes", spot);
++		for (WLinkHorizontal link : hlinks) count.accept("edges", link);
++		for (WLinkVertical link : vlinks) count.accept("edges", link);
++	}
+--- a/net/sourceforge/plantuml/wire/WBlock.java
++++ b/net/sourceforge/plantuml/wire/WBlock.java
+@@ -314,0 +315,6 @@
++
++	void semanticElements(java.util.function.BiConsumer<String, Object> count, boolean implicitRoot) {
++		if (!implicitRoot) count.accept(children.isEmpty() ? "nodes" : "containers", this);
++		for (WPrint text : prints) count.accept("notes", text);
++		for (WBlock child : children) child.semanticElements(count, false);
++	}
