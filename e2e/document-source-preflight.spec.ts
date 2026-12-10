@@ -20,26 +20,20 @@ test("retains an offline PlantUML draft, checks it with read permission, and sav
     await page.goto(`/${slug}/documents/${doc.id}`);
     const code = page.locator(".code-block-wrapper:visible > pre code");
     await expect(page.getByRole("img", { name: "PlantUML", exact: true })).toBeVisible({ timeout: 30000 });
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    const replace = async (text: string) => {
-      await code.click();
+    const replaceFirstLine = async (before: string, after: string) => {
+      await code.click({ position: { x: 8, y: 8 } });
       await expect(page.locator('[data-document-body] [contenteditable="true"]').first()).toBeFocused();
-      await code.evaluate(node => {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const selection = window.getSelection()!;
-        selection.removeAllRanges(); selection.addRange(range);
-      });
-      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(await code.textContent());
-      await page.evaluate(value => navigator.clipboard.writeText(value), text);
-      await page.keyboard.press("Control+V");
-      await expect(code).toHaveText(text);
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Shift+End");
+      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(before);
+      await page.keyboard.insertText(after);
     };
     let writes = 0;
     page.on("request", request => { if (new URL(request.url()).pathname === `/api/documents/${doc.id}/content/commit`) writes++; });
     await context.setOffline(true);
-    const invalid = "@startuml\nthis is invalid ??\n@enduml";
-    await replace(invalid);
+    const invalid = "this is invalid ??\nAlice -> Bob: Original\n@enduml";
+    await replaceFirstLine("@startuml", "this is invalid ??");
+    await expect(code).toHaveText(invalid);
     await expect.poll(() => page.evaluate(blockId => Object.entries(localStorage).filter(([key]) => key.startsWith("document-draft:1:")).map(([, value]) => JSON.parse(value).body as string).find(value => value.includes(blockId)), id)).toContain(invalid);
     const analysis = page.waitForResponse(response => new URL(response.url()).pathname === `/api/documents/${doc.id}/analyze/plantuml`);
     await context.setOffline(false);
@@ -52,13 +46,14 @@ test("retains an offline PlantUML draft, checks it with read permission, and sav
     expect(unchanged.version).toBe(baseline.version);
     await page.screenshot({ path: test.info().outputPath("plantuml-preflight-retained.png") });
     await context.setOffline(true);
-    await replace(source.replace("Original", "Repaired"));
+    await replaceFirstLine("this is invalid ??", "@startuml Repaired");
+    await expect(code).toHaveText("@startuml Repaired\nAlice -> Bob: Original\n@enduml");
     await context.setOffline(false);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 15000 });
     expect(writes).toBe(1);
     const saved = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
-    expect(saved.body).toContain("Alice -> Bob: Repaired");
+    expect(saved.body).toContain("@startuml Repaired\nAlice -> Bob: Original");
     expect(saved.version).toBeGreaterThan(baseline.version);
   } finally {
     try { if (!page.isClosed()) await context.setOffline(false); }
