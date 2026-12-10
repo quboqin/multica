@@ -60,6 +60,21 @@ public final class PlantUMLElementsTest {
     static String files(String body) { return "@startfiles\n" + body + "\n@endfiles"; }
     static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
     public static void main(String[] args) throws Exception {
+        check("activity if jumps to preceding enclosing label", uml("label target\n:before;\nif (test) then\n:left;\ngoto target\nelse\n:right;\nendif\nstop"), 10);
+        check("activity else jumps to preceding enclosing label", uml("label target\n:before;\nif (test) then\n:left;\nelse\n:right;\ngoto target\nendif\nstop"), 10);
+        check("activity while jumps to preceding enclosing label", uml("label target\n:before;\nwhile (test)\n:work;\ngoto target\nendwhile\nstop"), 8);
+        check("activity repeat jumps to preceding enclosing label", uml("label target\n:before;\nrepeat\n:work;\ngoto target\nrepeat while (test)\nstop"), 10);
+        check("activity fork jumps to preceding enclosing label", uml("label target\n:before;\nfork\n:left;\ngoto target\nfork again\n:right;\nend fork\nstop"), 12);
+        check("activity split jumps to preceding enclosing label", uml("label target\n:before;\nsplit\n:left;\ngoto target\nsplit again\n:right;\nend split\nstop"), 12);
+        check("activity switch jumps to preceding enclosing label", uml("label target\n:before;\nswitch (test)\ncase (a)\n:left;\ngoto target\ncase (b)\n:right;\nendswitch\nstop"), 10);
+        check("activity both branches preserve separate enclosing jumps", uml("label target\n:before;\nif (test) then\n:left;\ngoto target\nelse\n:right;\ngoto target\nendif"), 9);
+        check("activity inherited immediate jump has no synthetic node", uml("label target\n:before;\nif (test) then\ngoto target\nelse\n:right;\nendif\nstop"), 8);
+        check("activity nested loop inherits label from branch", uml("if (test) then\nlabel target\n:before;\nwhile (again)\n:work;\ngoto target\nendwhile\nelse\n:right;\nendif\nstop"), 15);
+        check("activity inherited label through group", uml("group Outer\nlabel target\n:before;\nwhile (test)\ngroup Inner\n:work;\ngoto target\nend group\nendwhile\nend group\nstop"), 10);
+        check("activity unrelated local label preserves inherited target", uml("label target\n:before;\nwhile (test)\nlabel local\n:work;\ngoto target\nendwhile\nstop"), 8);
+        check("activity local shadow takes precedence over inherited target", uml("label target\n:before;\nwhile (test)\nlabel target\n:work;\ngoto target\nendwhile\nstop"), 8);
+        check("activity enclosing routing capacity 1000", uml("label target\n" + ":work;\n".repeat(496) + "if (test) then\n:left;\ngoto target\nelse\n:right;\nendif\nstop"), 1000);
+        check("activity enclosing routing capacity 1001", uml("label target\n" + ":work;\n".repeat(496) + "if (test) then\n:left;\ngoto target\nelse\n:right;\nendif\nstop\nnote right: note"), 1001);
         check("flow two sequential nodes", flow("A \"One\"\nB \"Two\""), 3, "nodes", "2", "edges", "1");
         check("flow three sequential nodes", flow("A \"One\"\nB \"Two\"\nC \"Three\""), 5);
         check("flow repeated labels distinct", flow("A \"Same\"\nB \"Same\""), 3);

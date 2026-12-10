@@ -27,14 +27,15 @@ The hidden bus and its two layout legs are not extra elements. The first direct
 link's named network is an author endpoint, counted with its server attachment.
 Address changes, repeated labels and a self relation do not invent extra nodes.
 Backward goto targets use previously encountered labels in the same sequence,
-including a branch or loop body. Groups decorate that sequence without introducing
+including a branch or loop body, and known enclosing targets that precede the
+entire control-flow structure. Groups decorate that sequence without introducing
 a label scope. Repeated names replace their preceding target; labels encountered
 inside a nested control-flow body invalidate older enclosing targets with the same
 name, rather than incorrectly resolving a later jump to that older target.
 Killed repeat loops retain their internal break merge and relations but expose no
 exit to following instructions. Killed while loops retain each break relation
 to the internal loop boundary without inventing a boundary or merge node; later
-instructions form a separate sequence. Forward or cross-control-flow goto targets,
+instructions form a separate sequence. Forward targets and targets introduced inside sibling or completed nested bodies,
 breaks combined with special while exits, and the other non-UML models still require explicit adapters. These are implementation gaps, not a new product syntax whitelist.
 Counts aggregate every parsed block;
 page boundaries do not reset the total. Sources and source hashes remain exact.
@@ -173,7 +174,7 @@ properties. Actual repeated links remain separate, while invalid duplicate attri
 or specialization identities follow the parser's rejection. Public model interfaces
 suffice here; no additional upstream patch or layout execution is needed.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.25`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.26`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

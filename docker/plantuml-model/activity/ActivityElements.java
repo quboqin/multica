@@ -72,7 +72,10 @@ public final class ActivityElements {
     private Flow nested(Instruction instruction) {
         Map<String, Port> parentLabels = labels;
         Set<String> parentChanges = changedLabels;
-        labels = new HashMap<>();
+        // Enclosing labels precede this entire control-flow body in the pinned
+        // sequential assembly. Retain those known targets, but do not export
+        // labels created by this body into siblings or its following sequence.
+        labels = new HashMap<>(parentLabels);
         changedLabels = new HashSet<>();
         try { return visit(instruction); }
         finally {

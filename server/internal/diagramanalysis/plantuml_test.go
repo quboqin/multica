@@ -40,6 +40,7 @@ func TestPrivatePlantUML(t *testing.T) {
 		{"\uFEFF@startuml\r\nAlice -> Bob: 中文\r\n@enduml", "sequence", "counted", 3},
 		{"@startuml\nclass A\nA --> B\n@enduml", "cuca", "counted", 3},
 		{"@startuml\nstart\n:work;\nstop\n@enduml", "activity", "counted", 5},
+		{"\uFEFF@startuml\r\nlabel target\r\n:中文;\r\nwhile (again)\r\n:work;\r\ngoto target\r\nendwhile\r\nstop\r\n@enduml", "activity", "counted", 8},
 		{"@startuml\nstart\nwhile (again)\n:work;\nbreak\nendwhile\nkill\n@enduml", "activity", "counted", 6},
 		{"@startuml\nstart\nwhile (again)\n:work;\nbreak\nendwhile\nkill\n:separate;\nstop\n@enduml", "activity", "counted", 9},
 		{"@startuml\nstart\nrepeat\n:work;\nbreak\nrepeat while (again)\nkill\n@enduml", "activity", "counted", 10},
