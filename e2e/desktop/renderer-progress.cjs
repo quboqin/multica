@@ -10,10 +10,13 @@ const events = new Set([
   "cdp-probe-dispatched", "cdp-probe-response", "cdp-probe-rejected",
   "page-probe-dispatched", "page-probe-response", "page-probe-rejected",
   "main-frame-observed", "binding-ready", "binding-entered", "binding-written",
+  "probe-mode", "evaluate-rejected", "observation-stop-start", "observation-stop-end",
 ]);
-const numbers = ["probeId", "frameOrdinal", "webContentsId", "rendererPID", "frameProcessId", "frameRoutingId", "contextId", "exitCode", "errorCode", "cpuPercent", "workingSetKiB"];
+const numbers = ["authId", "pageOrdinal", "probeId", "frameOrdinal", "webContentsId", "rendererPID", "frameProcessId", "frameRoutingId", "contextId", "exitCode", "errorCode", "cpuPercent", "workingSetKiB"];
 const booleans = ["exception", "probeMatched", "destroyed", "loading", "mainFrame", "defaultWorld", "mainWorldReady"];
 const enums = {
+  mode: ["page-first", "no-page-probe"],
+  rejection: ["page-closed", "page-crashed", "timeout", "unknown"],
   scheme: ["file:", "http:", "https:", "about:", "data:", "other"],
   readyState: ["loading", "interactive", "complete"],
   reason: ["clean-exit", "abnormal-exit", "killed", "crashed", "oom", "launch-failed", "integrity-failure", "unknown"],

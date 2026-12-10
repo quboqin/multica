@@ -109,5 +109,9 @@ electron.app.whenReady().then(() => {
   );
 });
 recordMainEvent(root, "product-load");
+const { desktopBuildIdentity } = require("./build-identity.cjs");
+fs.writeFileSync(path.join(root, "product-identity.json"), JSON.stringify({
+  ...desktopBuildIdentity(path.join(repo, "apps/desktop/out")), pid: process.pid,
+}));
 require(path.join(repo, "apps/desktop/out/main/index.js"));
 recordMainEvent(root, "product-loaded");

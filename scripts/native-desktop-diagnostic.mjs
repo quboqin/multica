@@ -8,6 +8,8 @@ import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validateTarget } from './web-build-diagnostic.mjs';
+import { nativeHostResources } from './native-host-resources.mjs';
+const { desktopBuildIdentity } = createRequire(import.meta.url)('../e2e/desktop/build-identity.cjs');
 
 export const coreSpecs = [
   'e2e/desktop/documents.spec.ts',
@@ -15,6 +17,14 @@ export const coreSpecs = [
   'e2e/desktop/columns.spec.ts',
   'e2e/desktop/readonly-draft.spec.ts',
 ];
+export function desktopExperiment(env) {
+  const mode = env.DESKTOP_E2E_PROBE_MODE || 'page-first';
+  const scope = env.DIAGNOSTIC_DESKTOP_SCOPE || 'core';
+  if (!['page-first', 'no-page-probe'].includes(mode)) throw new Error('Invalid desktop probe mode');
+  if (!['core', 'first'].includes(scope)) throw new Error('Invalid desktop diagnostic scope');
+  return { mode, scope, specs: scope === 'first' ? [coreSpecs[0]] : coreSpecs,
+    args: scope === 'first' ? ['--grep', '^desktop sheet keeps offline edits, recalculates and restores a saved version$'] : [] };
+}
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const capture = (file, args, cwd) => execFileSync(file, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const hash = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -153,7 +163,7 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     platform: process.platform, arch: process.arch, kernel: release(), cpuCount: cpus().length,
     memoryBytes: totalmem(), runnerImage: env.ImageOS, runnerImageVersion: env.ImageVersion,
     node: process.version, scope: workload?.scope ?? 'Native Electron core documents; no mobile, converter, Stage, or S3 coverage',
-    specs: workload?.specs ?? coreSpecs, stages: [], exitCode: 1 };
+    specs: workload?.specs ?? coreSpecs, resourcesBefore: nativeHostResources(candidate), stages: [], exitCode: 1 };
   let api, pgStarted = false, pgCtl, pgData, runtimeEnv;
   const checkpoint = () => writeFileSync(join(reportDir, 'public', 'report.json'), JSON.stringify(report, null, 2));
   const step = async (name, file, args, options = {}) => {
@@ -182,6 +192,14 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
   };
   try {
     report.candidate = verifyCandidate(candidate, env);
+    if (!workload) {
+      report.experiment = desktopExperiment(env);
+      report.specs = report.experiment.specs;
+      if (report.experiment.scope === 'first') report.scope = 'First existing native scenario only; not the seven-scenario acceptance matrix';
+      if (report.experiment.mode === 'no-page-probe' && !readFileSync(join(candidate, 'e2e/desktop/renderer-context.ts'), 'utf8').includes('no-page-probe'))
+        throw new Error('Candidate does not implement the requested probe experiment');
+      report.buildIdentity = desktopBuildIdentity(join(candidate, 'apps/desktop/out'));
+    }
     report.sourceCheckout = capture('git', ['rev-parse', 'HEAD'], source);
     if (report.sourceCheckout !== validateTarget(env.DIAGNOSTIC_WORKFLOW_SHA)) throw new Error('Workflow source checkout mismatch');
     report.lockSHA256 = hash(join(candidate, 'pnpm-lock.yaml'));
@@ -230,7 +248,8 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     if (workload) await workload.run({ candidate, source, reportDir, privateDir, report, env: runtimeEnv, step });
     else {
       const rootRequire = createRequire(join(candidate, 'package.json'));
-      await step('electron', process.execPath, [rootRequire.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.desktop.config.ts', ...coreSpecs,
+      report.resourcesBeforeElectron = nativeHostResources(candidate);
+      await step('electron', process.execPath, [rootRequire.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.desktop.config.ts', ...report.experiment.specs, ...report.experiment.args,
         `--reporter=line,json,${join(source, 'scripts/native-progress-reporter.mjs')}`], { timeoutMs: 1200000 });
     }
     report.exitCode = 0;
@@ -255,6 +274,30 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
       if (existsSync(log)) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(log, 'utf8')));
     }
     copyVisuals(join(privateDir, 'results'), join(reportDir, 'public', 'visuals'));
+    if (!workload && report.buildIdentity) {
+      report.runtimeIdentities = [];
+      const profiles = join(privateDir, 'profiles');
+      if (existsSync(profiles)) for (const entry of readdirSync(profiles, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const file = join(profiles, entry.name, 'product-identity.json');
+        try {
+          const identity = JSON.parse(readFileSync(file, 'utf8'));
+          if (/^[0-9a-f]{64}$/.test(identity.sha256) && Number.isInteger(identity.files) && Number.isInteger(identity.pid))
+            report.runtimeIdentities.push({ sha256: identity.sha256, files: identity.files, pid: identity.pid });
+        } catch { /* Aborted launch or an older candidate may not provide runtime evidence. */ }
+      }
+      report.runtimeIdentityVerified = report.runtimeIdentities.length > 0 && report.runtimeIdentities.every(value => value.sha256 === report.buildIdentity.sha256 && value.files === report.buildIdentity.files);
+      if (!report.runtimeIdentityVerified && existsSync(join(candidate, 'e2e/desktop/build-identity.cjs'))) report.exitCode = 1;
+    }
+    report.resourcesAfter = nativeHostResources(candidate);
+    if (api) report.ownedAPI = { pid: api.child.pid, exitCode: api.child.exitCode, signal: api.child.signalCode,
+      exited: api.child.exitCode !== null || api.child.signalCode !== null };
+    if (report.runtimeIdentities) report.ownedElectron = report.runtimeIdentities.map(({ pid }) => {
+      let state;
+      try { process.kill(pid, 0); state = 'pid-present'; }
+      catch (error) { state = error.code === 'ESRCH' ? 'pid-absent' : 'unknown'; }
+      return { pid, state };
+    });
     writeFileSync(join(reportDir, 'public', 'report.json'), JSON.stringify(report, null, 2));
     // Traces contain authentication, profiles contain tokens, and the cluster is synthetic.
     // All are confined to this newly created directory; none are artifact inputs.

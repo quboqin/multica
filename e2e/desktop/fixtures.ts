@@ -11,7 +11,7 @@ import { resolve, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { createTestApi } from "../helpers";
 import type { TestApiClient } from "../fixtures";
-import { observeRendererContext } from "./renderer-context";
+import { observeRendererContext, rendererProbeMode } from "./renderer-context";
 
 interface DesktopSession {
   app: ElectronApplication;
@@ -23,6 +23,7 @@ interface DesktopSession {
 
 export const test = base.extend<{ desktop: DesktopSession }>({
   desktop: async ({}, use, info) => {
+    const probeMode = rendererProbeMode(process.env.DESKTOP_E2E_PROBE_MODE);
     const repo = process.cwd();
     if (!existsSync(resolve("apps/desktop/out/main/index.js")))
       throw new Error(
@@ -74,16 +75,14 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
       const page = await phase("first-window", () => currentApp.firstWindow());
       progress.firstWindow();
-      const rendererObservation = observeRendererContext(page, (event, fields) => progress.renderer(event, fields));
+      const rendererObservation = observeRendererContext(page, (event, fields) => progress.renderer(event, fields), probeMode);
       stopRendererObservation = rendererObservation.stop;
       await phase("window-size", () => currentApp.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0].setSize(1600, 1100),
       ));
       page.on("pageerror", (error) => errors.push(error.message));
       const token = api.getToken();
-      progress.renderer("evaluate-called");
-      rendererObservation.injectionStarted();
-      const readiness = await phase("session-injection", () => page.evaluate((token) => {
+      await phase("session-injection", () => rendererObservation.authenticate(() => page.evaluate((token) => {
         console.debug("multica-e2e:session-entered");
         const checkpoint: unknown = Reflect.get(window, "__multicaE2ESessionCheckpoint");
         try { if (typeof checkpoint === "function") checkpoint("entered"); }
@@ -94,8 +93,7 @@ export const test = base.extend<{ desktop: DesktopSession }>({
         try { if (typeof checkpoint === "function") checkpoint("written"); }
         catch { /* The original storage writes remain authoritative. */ }
         return { readyState: document.readyState, mainWorldReady: window.top === window };
-      }, token));
-      progress.renderer("evaluate-completed", readiness);
+      }, token)));
       await phase("reload", () => page.reload());
       await phase("first-assertion", () => expect(
         page.getByRole("button", { name: "New Issue", exact: true }).first(),

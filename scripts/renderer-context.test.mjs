@@ -8,10 +8,10 @@ import { createRequire } from 'node:module';
 
 const source = readFileSync(new URL('../e2e/desktop/renderer-context.ts', import.meta.url), 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-const { observeRendererContext } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+const { observeRendererContext, rendererProbeMode } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 const { safeRendererEvent } = createRequire(import.meta.url)('../e2e/desktop/renderer-progress.cjs');
 
-function fixture({ pagePending = false, cdpFailure = false } = {}) {
+function fixture({ pagePending = false, cdpFailure = false, mode } = {}) {
   const page = new EventEmitter(), cdp = new EventEmitter(), calls = [], events = [];
   let rejectPage;
   page.context = () => ({ newCDPSession: async () => { if (cdpFailure) throw new Error('private transport secret'); return cdp; } });
@@ -32,9 +32,60 @@ function fixture({ pagePending = false, cdpFailure = false } = {}) {
     return {};
   };
   cdp.detach = async () => {};
-  const observer = observeRendererContext(page, (event, fields) => events.push(safeRendererEvent(event, fields)));
+  const observer = observeRendererContext(page, (event, fields) => events.push(safeRendererEvent(event, fields)), mode);
   return { observer, page, cdp, calls, events, close() { page.emit('close'); rejectPage?.(new Error('token=secret')); } };
 }
+
+test('both modes dispatch original authentication immediately; only A issues a preceding Page constant', async () => {
+  const observations = [];
+  for (const mode of ['page-first', 'no-page-probe']) {
+    const f = fixture({ pagePending: true, mode });
+    let authenticationCalls = 0;
+    const result = f.observer.authenticate(() => {
+      authenticationCalls++;
+      return Promise.resolve({ readyState: 'complete', mainWorldReady: true, token: 'secret' });
+    });
+    assert.equal(authenticationCalls, 1);
+    assert.equal((await result).readyState, 'complete');
+    await setImmediate();
+    assert.equal(f.events.filter(e => e.event === 'page-probe-dispatched').length, mode === 'page-first' ? 1 : 0);
+    assert.equal(f.events.filter(e => e.event === 'page-probe-response').length, 0);
+    const called = f.events.find(e => e.event === 'evaluate-called');
+    const completed = f.events.find(e => e.event === 'evaluate-completed');
+    assert.equal(completed.authId, called.authId);
+    assert.equal(completed.pageOrdinal, called.pageOrdinal);
+    assert.equal(completed.mode, mode);
+    observations.push(f.calls);
+    f.close(); await f.observer.stop();
+    assert.equal(f.events.at(-1).event, 'observation-stop-end');
+    assert.equal(JSON.stringify(f.events).includes('secret'), false);
+  }
+  assert.deepEqual(observations[0], observations[1]);
+});
+
+test('authentication rejection preserves the exact error and exports only an observed category', async () => {
+  for (const state of ['open', 'close', 'crash']) {
+    const f = fixture({ mode: 'no-page-probe' });
+    const error = new Error('token=secret expression=private');
+    let reject;
+    const result = f.observer.authenticate(() => new Promise((_, fail) => { reject = fail; }));
+    if (state !== 'open') f.page.emit(state);
+    reject(error);
+    await assert.rejects(result, e => e === error);
+    const rejected = f.events.find(e => e.event === 'evaluate-rejected');
+    assert.equal(rejected.rejection, state === 'open' ? 'unknown' : state === 'close' ? 'page-closed' : 'page-crashed');
+    assert.equal(rejected.authId, f.events.find(e => e.event === 'evaluate-called').authId);
+    assert.equal(JSON.stringify(f.events).includes('secret'), false);
+    f.close(); await f.observer.stop();
+  }
+});
+
+test('probe mode is explicit and malformed inputs cannot silently select a different experiment', () => {
+  assert.equal(rendererProbeMode(undefined), 'page-first');
+  assert.equal(rendererProbeMode('page-first'), 'page-first');
+  assert.equal(rendererProbeMode('no-page-probe'), 'no-page-probe');
+  assert.throws(() => rendererProbeMode('secret'));
+});
 
 test('a stalled Playwright probe does not gate CDP probes or authenticated injection', async () => {
   const f = fixture({ pagePending: true });

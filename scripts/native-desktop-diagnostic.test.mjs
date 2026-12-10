@@ -7,13 +7,63 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { parse } from 'yaml';
-import { assertStageSuccess, configurePrivatePostgres, coreSpecs, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
+import { assertStageSuccess, configurePrivatePostgres, coreSpecs, desktopExperiment, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
 import NativeProgressReporter from './native-progress-reporter.mjs';
+import { nativeHostResources } from './native-host-resources.mjs';
 const require = createRequire(import.meta.url);
 const { platformPlan, allowsChild } = require('../e2e/desktop/isolation.cjs');
 const { createProgress, recordMainEvent } = require('../e2e/desktop/progress.cjs');
 const { safeRendererEvent, observeRenderers } = require('../e2e/desktop/renderer-progress.cjs');
+const { desktopBuildIdentity } = require('../e2e/desktop/build-identity.cjs');
 const temp = (t) => { const dir = mkdtempSync(join(tmpdir(), 'native-document-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+
+test('build identity changes on actual output bytes or paths, not file creation order', (t) => {
+  const a = temp(t), b = temp(t);
+  for (const root of [a, b]) mkdirSync(join(root, 'renderer'));
+  writeFileSync(join(a, 'main.js'), 'main'); writeFileSync(join(a, 'renderer/index.html'), 'renderer');
+  writeFileSync(join(b, 'renderer/index.html'), 'renderer'); writeFileSync(join(b, 'main.js'), 'main');
+  const identity = desktopBuildIdentity(a);
+  assert.equal(identity.files, 2);
+  assert.deepEqual(identity, desktopBuildIdentity(b));
+  writeFileSync(join(b, 'main.js'), 'changed');
+  assert.notEqual(identity.sha256, desktopBuildIdentity(b).sha256);
+  writeFileSync(join(b, 'main.js'), 'main');
+  writeFileSync(join(b, 'another.js'), 'main');
+  assert.notEqual(identity.sha256, desktopBuildIdentity(b).sha256);
+});
+
+test('resource evidence separates free memory, disk availability and unsupported cgroups', (t) => {
+  const dir = temp(t), evidence = nativeHostResources(dir);
+  assert.ok(evidence.totalBytes > 0);
+  assert.ok(evidence.freeBytes >= 0);
+  assert.ok(evidence.disk.totalBytes > 0);
+  assert.ok(evidence.disk.availableBytes >= 0);
+  assert.equal(JSON.stringify(evidence).includes(dir), false);
+  assert.deepEqual(nativeHostResources(dir, 'win32').cgroup, { status: 'not-applicable' });
+  assert.equal(nativeHostResources(join(dir, 'missing')).disk.status, 'unavailable');
+});
+
+test('A/B selection retains the existing first scenario and defaults to the full matrix', () => {
+  const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
+  const inputs = workflow.on.workflow_dispatch.inputs;
+  const job = workflow.jobs['native-desktop-diagnostic'];
+  assert.equal(job.env.DESKTOP_E2E_PROBE_MODE, '${{ inputs.desktop_probe }}');
+  assert.equal(job.env.DIAGNOSTIC_DESKTOP_SCOPE, '${{ inputs.desktop_scope }}');
+  assert.deepEqual(desktopExperiment({}).specs, coreSpecs);
+  assert.deepEqual(desktopExperiment({}).args, []);
+  for (const mode of inputs.desktop_probe.options) for (const scope of inputs.desktop_scope.options) {
+    const plan = desktopExperiment({ DESKTOP_E2E_PROBE_MODE: mode, DIAGNOSTIC_DESKTOP_SCOPE: scope });
+    assert.equal(plan.mode, mode);
+    assert.equal(plan.scope, scope);
+    if (scope === 'first') {
+      assert.deepEqual(plan.specs, [coreSpecs[0]]);
+      const titles = [...readFileSync(coreSpecs[0], 'utf8').matchAll(/test\("([^"]+)"/g)].map(m => m[1]);
+      assert.deepEqual(titles.filter(title => new RegExp(plan.args[1]).test(title)), [titles[0]]);
+    }
+  }
+  assert.throws(() => desktopExperiment({ DESKTOP_E2E_PROBE_MODE: 'invalid' }));
+  assert.throws(() => desktopExperiment({ DIAGNOSTIC_DESKTOP_SCOPE: 'invalid' }));
+});
 
 test('renderer observations distinguish loading, crashes and destruction without exporting URLs or messages', (t) => {
   const dir = temp(t), app = new EventEmitter(), contents = new EventEmitter();

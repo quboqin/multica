@@ -2,9 +2,19 @@ import type { CDPSession, Page } from "@playwright/test";
 
 type RecordEvent = (event: string, fields?: Record<string, unknown>) => void;
 
+export function rendererProbeMode(value: string | undefined) {
+  if (value === undefined || value === "" || value === "page-first") return "page-first";
+  if (value === "no-page-probe") return value;
+  throw new Error("Unknown desktop probe mode");
+}
+
 // Side probes never gate or replace the original authenticated session injection.
-export function observeRendererContext(page: Page, record: RecordEvent) {
+export function observeRendererContext(page: Page, emit: RecordEvent, mode = rendererProbeMode(undefined)) {
+  const record: RecordEvent = (event, fields) => emit(event, { mode, pageOrdinal: 1, authId: 1, ...fields });
+  record("probe-mode");
   let closed = false;
+  let pageClosed = false;
+  let pageCrashed = false;
   let started = false;
   let enabled = false;
   let session: CDPSession | undefined;
@@ -14,6 +24,8 @@ export function observeRendererContext(page: Page, record: RecordEvent) {
   const frames = new Map<string, number>();
   const probed = new Set<number>();
   const pending: Promise<unknown>[] = [];
+  const rejection = (error: unknown) => pageClosed ? "page-closed" : pageCrashed ? "page-crashed"
+    : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "unknown";
   const frameNumber = (frameId: string | undefined) => {
     if (!frameId) return undefined;
     if (!frames.has(frameId)) frames.set(frameId, frames.size + 1);
@@ -32,7 +44,7 @@ export function observeRendererContext(page: Page, record: RecordEvent) {
       }).then((response) => record("cdp-probe-response", {
         ...fields, exception: !!response.exceptionDetails,
         probeMatched: !response.exceptionDetails && response.result.type === "number" && response.result.value === 1,
-      }), () => record("cdp-probe-rejected", fields)));
+      }), (error) => record("cdp-probe-rejected", { ...fields, rejection: rejection(error) })));
     }
   };
   const consoleEvent = (message: { text(): string }) => {
@@ -44,8 +56,8 @@ export function observeRendererContext(page: Page, record: RecordEvent) {
     if (event) record(event);
   };
   page.on("console", consoleEvent);
-  page.once("close", () => record("page-closed"));
-  page.once("crash", () => record("page-crashed"));
+  page.once("close", () => { pageClosed = true; record("page-closed"); });
+  page.once("crash", () => { pageCrashed = true; record("page-crashed"); });
   const attached = page.context().newCDPSession(page).then(async (cdp) => {
     session = cdp;
     if (closed) { await cdp.detach(); return; }
@@ -86,24 +98,42 @@ export function observeRendererContext(page: Page, record: RecordEvent) {
     enabled = true;
     probeContexts();
   }).catch(() => { if (!closed) record("cdp-failed"); });
-  return {
-    injectionStarted() {
-      if (started || closed) return;
-      started = true;
+  const injectionStarted = () => {
+    if (started || closed) return;
+    started = true;
+    if (mode === "page-first") {
       const fields = { probeId: ++probeId };
       record("page-probe-dispatched", fields);
       pending.push(page.evaluate(() => 1).then((value) => record("page-probe-response", {
         ...fields, probeMatched: value === 1,
-      }), () => record("page-probe-rejected", fields)));
-      probeContexts();
+      }), (error) => record("page-probe-rejected", { ...fields, rejection: rejection(error) })));
+    }
+    probeContexts();
+  };
+  return {
+    injectionStarted,
+    async authenticate<T extends { readyState: string; mainWorldReady: boolean }>(operation: () => Promise<T>) {
+      injectionStarted();
+      // This marks the original Page call, not the earlier constant probe or callback entry.
+      record("evaluate-called");
+      try {
+        const result = await operation();
+        record("evaluate-completed", { readyState: result.readyState, mainWorldReady: result.mainWorldReady });
+        return result;
+      } catch (error) {
+        record("evaluate-rejected", { rejection: rejection(error) });
+        throw error;
+      }
     },
     async stop() {
+      record("observation-stop-start");
       closed = true;
       page.off("console", consoleEvent);
       if (session) await session.detach().then(() => record("cdp-detached"), () => {});
       // Called after app.close: pending protocol work is rejected by transport shutdown.
       await attached;
       await Promise.allSettled(pending);
+      record("observation-stop-end");
     },
   };
 }
