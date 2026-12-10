@@ -646,3 +646,5 @@ Les médias ajoutés à un document depuis un canal, ou remplaçant un emplaceme
 Les écritures PlantUML nécessitent l’image privée contenant le modèle, construite avec `Dockerfile.plantuml`, à l’adresse `PLANTUML_URL`. Un moteur PNG seul ne peut pas valider l’enregistrement ; conservez le brouillon local et réessayez lorsque l’analyseur privé est disponible.
 
 Dans les listes numérotées indentées avec des espaces, les formules complètes dans un bloc ultérieur de l’élément conservent les blocs de diagramme comme texte de formule. Le premier segment de texte est analysé comme un paragraphe : placer `$$` juste après le numéro ne crée pas à lui seul une formule de bloc. Chaque nouvel élément numéroté a sa propre portée de formule.
+
+Les blocs de code délimités indentés de un à trois espaces conservent leur contenu et leur langage après modification et enregistrement, y compris les blocs de code effectivement analysés dans les listes numérotées.

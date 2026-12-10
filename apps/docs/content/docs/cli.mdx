@@ -706,3 +706,5 @@ Channel media appended to or substituted into a document uses the same Mermaid a
 PlantUML writes require the model-enabled private image built with `Dockerfile.plantuml` at `PLANTUML_URL`. A PNG-only renderer cannot validate saves; keep the local draft and retry after the private analyzer is available.
 
 In space-indented numbered lists, complete formulas in a later block of an item keep diagram fences as formula text. The first text segment of an item is parsed as a paragraph; putting `$$` directly after the number does not by itself create a block formula. A new numbered item starts a separate formula scope.
+
+Code fences indented by one to three spaces retain their code and language when editing and saving, including actual code blocks inside numbered lists.
