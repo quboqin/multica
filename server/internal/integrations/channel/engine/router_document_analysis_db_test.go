@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // Observe the production adapter mapping without substituting a different
@@ -46,6 +47,15 @@ func (b *observedDocumentMediaBinder) BindMedia(ctx context.Context, p BindMedia
 }
 
 func TestRouterDocumentPrivateAnalysisAtomicity(t *testing.T) {
+	testRouterDocumentAnalysis(t, []int{1, 2}, false)
+}
+
+func TestRouterDocumentPrivateAnalysisRecovery(t *testing.T) {
+	testRouterDocumentAnalysis(t, []int{2}, true)
+}
+
+func testRouterDocumentAnalysis(t *testing.T, cases []int, recovery bool) {
+	t.Helper()
 	endpoint := os.Getenv("MULTICA_MERMAID_TEST_URL")
 	if endpoint == "" {
 		t.Skip("requires explicitly supplied private parser")
@@ -57,7 +67,7 @@ func TestRouterDocumentPrivateAnalysisAtomicity(t *testing.T) {
 	store := storage.NewLocalStorageFromEnv()
 	queries := db.New(pool)
 
-	for _, diagrams := range []int{1, 2} {
+	for _, diagrams := range cases {
 		t.Run(fmt.Sprint(diagrams), func(t *testing.T) {
 			ctx := context.Background()
 			body := strings.Repeat("```mermaid\nflowchart LR\nA-->B\n```\n", diagrams)
@@ -128,6 +138,19 @@ func TestRouterDocumentPrivateAnalysisAtomicity(t *testing.T) {
 			binder := &observedDocumentMediaBinder{realSessionBinder: realSessionBinder{session: session}}
 			issues := &fakeIssues{}
 			tasks := &service.TaskService{Queries: queries, TxStarter: pool, Bus: events.New()}
+			queued := 0
+			var task db.AgentTaskQueue
+			if recovery {
+				tasks.Bus.Subscribe(protocol.EventTaskQueued, func(events.Event) { queued++ })
+				task, err = tasks.EnqueueChatTask(ctx, db.ChatSession{ID: f.sessionID, AgentID: f.agentID}, f.userID, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fx.Cleanup(t, "DELETE FROM agent_task_queue WHERE id=$1", task.ID)
+				if task.Status != "deferred" || !task.FireAt.Valid || queued != 0 {
+					t.Fatalf("pending media did not defer task: status=%s fire_at=%v queued=%d", task.Status, task.FireAt, queued)
+				}
+			}
 			router := NewRouter(issues, tasks, queries, RouterConfig{Logger: discardLogger()})
 			defer router.Drain(ctx)
 			media := &fakeMedia{resolve: func(_ context.Context, m channel.InboundMessage) channel.InboundMessage {
@@ -192,6 +215,96 @@ func TestRouterDocumentPrivateAnalysisAtomicity(t *testing.T) {
 				t.Fatal("finalization deleted the durable uploaded bytes", err)
 			}
 			t.Logf("Router finalization diagrams=%d elapsed=%s completed=%d cancelled=%d deadline=%v attachments=%d versionDelta=%d resources=%d intent=%v fallbackPending=%v", diagrams, elapsed, completed, cancelled, errors.Is(binder.err, context.DeadlineExceeded), attachments, versions-versionsBefore, resources, hasIntent, pendingAfter.Valid)
+			if !recovery {
+				return
+			}
+			if binder.err != nil {
+				if err := tasks.PromoteChannelChatTasksIfMediaReady(ctx, f.sessionID); err != nil {
+					t.Fatal(err)
+				}
+				var taskStatus string
+				var fireAt pgtype.Timestamptz
+				fx.QueryRow(t, "SELECT status,fire_at FROM agent_task_queue WHERE id=$1", task.ID).Scan(&taskStatus, &fireAt)
+				if taskStatus != "deferred" || fireAt != task.FireAt || queued != 0 {
+					t.Fatal("analysis timeout prematurely promoted or rescheduled the task")
+				}
+				// Advance only this fixture's persisted media marker to exercise
+				// the database-clock expiry gate without changing product budgets.
+				fx.Exec(t, "UPDATE chat_message SET channel_media_pending_until=now()-interval '1 second' WHERE id=$1", msg.MessageID)
+			}
+			for range 2 {
+				if err := tasks.PromoteChannelChatTasksIfMediaReady(ctx, f.sessionID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var taskStatus string
+			var fireAt pgtype.Timestamptz
+			fx.QueryRow(t, "SELECT status,fire_at FROM agent_task_queue WHERE id=$1", task.ID).Scan(&taskStatus, &fireAt)
+			if taskStatus != "queued" || fireAt.Valid || queued != 1 {
+				t.Fatalf("fallback promotion status=%s fire_at=%v queued=%d", taskStatus, fireAt, queued)
+			}
+			var inputOwner pgtype.UUID
+			fx.QueryRow(t, "SELECT content,task_id FROM chat_message WHERE id=$1", msg.MessageID).Scan(&messageBody, &inputOwner)
+			if inputOwner != task.ID || (binder.err != nil && messageBody != "[File]") {
+				t.Fatal("fallback lost the task's sealed placeholder input")
+			}
+			if binder.err != nil {
+				// Model a subsequent edit of this fixture, then deliver the same
+				// uploaded ref late. This is not an automatic retry or a UI edit.
+				repaired := "```mermaid\nflowchart LR\nA-->B\n```\n"
+				tx, err := pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(ctx)
+				if err := queries.WithTx(tx).AuthorizeDocumentWrite(ctx, fmt.Sprintf("%s:%d", doc, got.DocumentRevision)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tx.Exec(ctx, "UPDATE issue SET description=$2,revision=revision+1 WHERE id=$1", doc, repaired); err != nil {
+					t.Fatal(err)
+				}
+				if err := tx.Commit(ctx); err != nil {
+					t.Fatal(err)
+				}
+				fx.QueryRow(t, "SELECT count(*) FROM document_version WHERE issue_id=$1", doc).Scan(&versionsBefore)
+				lateSession := NewChatSession(queries, pool, channel.TypeFeishu, SessionTitles{}, store, endpoint, "")
+				lateCtx, cancel := context.WithTimeout(ctx, mediaFinalizeTimeout)
+				_, err = lateSession.BindMediaRefsWithResult(lateCtx, BindMediaInput{MessageID: msg.MessageID, SessionID: f.sessionID,
+					WorkspaceID: f.workspaceID, Sender: f.userID, IssueID: id, Body: "[File]", MediaRefs: []channel.MediaRef{ref}})
+				cancel()
+				if err != nil {
+					t.Fatal("late binding after fixture repair", err)
+				}
+				got, err = queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: id, WorkspaceID: f.workspaceID})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A successful intent claim replays with no parser configured; it
+			// must not create another attachment, version, or queued task.
+			replay := NewChatSession(queries, pool, channel.TypeFeishu, SessionTitles{}, store, "", "")
+			if _, err := replay.BindMediaRefsWithResult(ctx, BindMediaInput{MessageID: msg.MessageID, SessionID: f.sessionID,
+				WorkspaceID: f.workspaceID, Sender: f.userID, IssueID: id, Body: "[File]", MediaRefs: []channel.MediaRef{ref}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tasks.PromoteChannelChatTasksIfMediaReady(ctx, f.sessionID); err != nil {
+				t.Fatal(err)
+			}
+			fx.QueryRow(t, "SELECT count(*) FROM attachment WHERE issue_id=$1", doc).Scan(&attachments)
+			fx.QueryRow(t, "SELECT count(*) FROM document_version WHERE issue_id=$1", doc).Scan(&versions)
+			fx.QueryRow(t, "SELECT count(*) FROM document_version_resource WHERE issue_id=$1", doc).Scan(&resources)
+			afterReplay, err := queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: id, WorkspaceID: f.workspaceID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, hasIntent = pendingMediaObjectState(t, pool, key)
+			if attachments != 1 || resources != 1 || versions != versionsBefore+1 || hasIntent || queued != 1 || afterReplay.Description != got.Description || afterReplay.DocumentRevision != got.DocumentRevision || afterReplay.Revision != got.Revision {
+				t.Fatal("late binding or replay duplicated durable state")
+			}
+			if data, err := os.ReadFile(store.GetFilePath(key)); err != nil || string(data) != "retained bytes" {
+				t.Fatal("recovery lost uploaded bytes", err)
+			}
+			t.Logf("Recovery deadline=%v queuedEvents=%d attachments=%d versionDelta=%d resources=%d intent=%v replayWithoutParser=true", binder.err != nil, queued, attachments, versions-versionsBefore, resources, hasIntent)
 		})
 	}
 }
