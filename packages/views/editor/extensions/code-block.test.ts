@@ -159,7 +159,7 @@ describe("space-indented fenced code retention", () => {
   }
 });
 
-it.each(listCodeFixtures.filter(fixture => fixture.name !== "html"))("retains actual nested code tokens: $name", fixture => {
+it.each(listCodeFixtures)("retains actual nested code tokens: $name", fixture => {
   const editor = load(fixture.body);
   const code = (instance: Editor) => {
     const found: unknown[] = [];

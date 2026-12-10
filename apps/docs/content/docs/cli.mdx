@@ -708,3 +708,5 @@ PlantUML writes require the model-enabled private image built with `Dockerfile.p
 In space-indented numbered lists, complete formulas in a later block of an item keep diagram fences as formula text. The first text segment of an item is parsed as a paragraph; putting `$$` directly after the number does not by itself create a block formula. A new numbered item starts a separate formula scope.
 
 Code fences indented by one to three spaces retain their code and language when editing and saving, including actual code blocks inside numbered lists.
+
+Paragraph text beginning with literal `$$` is escaped when saved, so it cannot turn into a formula and absorb a following code block on reload. Existing formula blocks keep their expression.

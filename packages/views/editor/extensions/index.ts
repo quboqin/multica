@@ -21,6 +21,7 @@
  */
 import type { RefObject } from "react";
 import StarterKit from "@tiptap/starter-kit";
+import { ParagraphExtension } from "./paragraph";
 import { DocumentReading } from "./document-reading";
 import { CodeBlockExtension } from "./code-block";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -217,6 +218,7 @@ export function createEditorExtensions(
       // bubble menu still offers only H1–H3 as authoring choices.
       heading: options.documentMode ? false : { levels: [1, 2, 3, 4, 5, 6] },
       link: false,
+      paragraph: false,
       codeBlock: false,
       // Underline has no Markdown representation. Tiptap's extension serializes
       // the mark as `++text++`, which is not CommonMark or GFM, so ReadonlyContent
@@ -232,6 +234,7 @@ export function createEditorExtensions(
       listItem: false,
     }),
     ...(options.documentMode ? createDocumentSourceExtensions() : []),
+    ParagraphExtension,
     ...(options.documentReadingScope ? [DocumentReading.configure({ scope: options.documentReadingScope })] : []),
     PatchedListItem,
     // Checkbox task lists: `- [ ]` / `- [x]`. TaskList + TaskItem ship their own
