@@ -644,3 +644,5 @@ Les mises à jour de documents héritées avec `expected_document_revision` vali
 Les médias ajoutés à un document depuis un canal, ou remplaçant un emplacement réservé, appliquent la même validation Mermaid et PlantUML au contenu final. Si les droits, le document ou l’intention de téléversement changent pendant l’analyse, la liaison est refusée. Un refus conserve le contenu et les ressources existants ; une réussite enregistre ensemble le contenu, les pièces jointes et les ressources de version.
 
 Les écritures PlantUML nécessitent l’image privée contenant le modèle, construite avec `Dockerfile.plantuml`, à l’adresse `PLANTUML_URL`. Un moteur PNG seul ne peut pas valider l’enregistrement ; conservez le brouillon local et réessayez lorsque l’analyseur privé est disponible.
+
+Dans les listes numérotées indentées avec des espaces, les formules complètes dans un bloc ultérieur de l’élément conservent les blocs de diagramme comme texte de formule. Le premier segment de texte est analysé comme un paragraphe : placer `$$` juste après le numéro ne crée pas à lui seul une formule de bloc. Chaque nouvel élément numéroté a sa propre portée de formule.

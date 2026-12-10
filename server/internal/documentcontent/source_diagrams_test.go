@@ -47,7 +47,7 @@ func TestRootMathDiagramContract(t *testing.T) {
 	if err := json.Unmarshal(data, &fixtures); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"container-math-diagrams.json", "prefix-math-diagrams.json"} {
+	for _, name := range []string{"container-math-diagrams.json", "prefix-math-diagrams.json", "ordered-math-diagrams.json"} {
 		additional, err := os.ReadFile("../../../packages/core/documents/testdata/" + name)
 		if err != nil {
 			t.Fatal(err)

@@ -39,6 +39,26 @@ func diagramBlockMathRanges(raw []byte, root ast.Node) []mathRange {
 var mathQuotePrefix = regexp.MustCompile(`^ {0,3}>[ \t]?`)
 var mathTabPrefix = regexp.MustCompile(`(?m)^[ >]*\t`)
 var mathListPrefix = regexp.MustCompile(`^[*+-]( *)`)
+var mathOrderedPrefix = regexp.MustCompile(`^([0-9]{1,9})[.)] +`)
+var mathNextOrdered = regexp.MustCompile(`\n *(?:[0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+`)
+var mathOrderedBlock = regexp.MustCompile(`^(?:[-+*]\s+|[0-9]+[.)]\s+|#{1,6}(?:\s|$)|>|` + "```" + `|~~~|\$\$|(?:\*\s*){3,}$|(?:_\s*){3,}$)`)
+
+// Ordered items inline-tokenize their first text segment and block-tokenize
+// only the trimmed remainder, matching the editor's splitItemContent.
+func orderedMathBlockStart(raw []byte) int {
+	for offset, index := 0, 0; offset < len(raw); index++ {
+		end := len(raw)
+		if newline := bytes.IndexByte(raw[offset:], '\n'); newline >= 0 {
+			end = offset + newline + 1
+		}
+		text := bytes.TrimSpace(raw[offset:end])
+		if len(text) == 0 || (index > 0 && mathOrderedBlock.Match(text)) {
+			return offset + len(raw[offset:]) - len(bytes.TrimLeft(raw[offset:], " \t\r\n"))
+		}
+		offset = end
+	}
+	return len(raw)
+}
 
 // Prefix removal is limited to AST-confirmed containers. Delimiters cannot
 // consume an adjacent item or escape into the enclosing document.
@@ -93,13 +113,19 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 		}
 		indent := 0
 		markerWidth := 0
+		ordered := false
 		if node.kind == ast.KindListItem {
 			marker := mathListPrefix.FindSubmatchIndex(content)
+			orderedMarker := mathOrderedPrefix.FindSubmatchIndex(content)
+			if orderedMarker != nil {
+				marker = orderedMarker
+				ordered = true
+			}
 			if marker == nil {
 				return
 			}
 			spaces := marker[3] - marker[2]
-			if spaces == 0 && marker[1] < len(content) && content[marker[1]] != '\r' && content[marker[1]] != '\n' {
+			if !ordered && spaces == 0 && marker[1] < len(content) && content[marker[1]] != '\r' && content[marker[1]] != '\n' {
 				return
 			}
 			padding := spaces
@@ -108,6 +134,10 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 			}
 			markerWidth = marker[1] - spaces + padding
 			indent = markerWidth
+			if ordered {
+				markerWidth = marker[1]
+				indent = spaces + 1
+			}
 			leading := raw[bytes.LastIndexByte(raw[:node.start], '\n')+1 : node.start]
 			if len(bytes.Trim(leading, " ")) == 0 {
 				indent += len(leading)
@@ -133,7 +163,7 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 				for prefix < min(indent, len(line)) && line[prefix] == ' ' {
 					prefix++
 				}
-				if prefix < indent && len(bytes.TrimSpace(line)) != 0 {
+				if !ordered && prefix < indent && len(bytes.TrimSpace(line)) != 0 {
 					prefix = 0
 				}
 			}
@@ -151,9 +181,22 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 			s := spans[max(0, i)]
 			return s.source + max(0, min(s.length, offset-s.local))
 		}
+		blockStart := 0
+		if ordered {
+			if next := mathNextOrdered.FindIndex(content); next != nil {
+				// The editor collects nested ordered items separately.
+				for _, child := range node.children {
+					if child.kind == ast.KindList {
+						visit(child)
+					}
+				}
+				normalized = normalized[:toLocal(node.start+next[0]+1)]
+			}
+			blockStart = orderedMathBlockStart(normalized)
+		}
 		var mapNode func(mathNode) mathNode
 		mapNode = func(child mathNode) mathNode {
-			mapped := mathNode{kind: child.kind, start: toLocal(child.start), end: toLocal(child.end)}
+			mapped := mathNode{kind: child.kind, start: max(0, toLocal(child.start)-blockStart), end: max(0, toLocal(child.end)-blockStart)}
 			for _, item := range child.children {
 				mapped.children = append(mapped.children, mapNode(item))
 			}
@@ -163,8 +206,12 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 		for _, child := range node.children {
 			children = append(children, mapNode(child))
 		}
-		for _, r := range containerMathRanges(normalized, children) {
-			ranges = append(ranges, mathRange{toSource(r.start, false), toSource(r.end, true)})
+		blockContent := normalized
+		if ordered {
+			blockContent = bytes.TrimRight(normalized[blockStart:], " \t\r\n")
+		}
+		for _, r := range containerMathRanges(blockContent, children) {
+			ranges = append(ranges, mathRange{toSource(r.start+blockStart, false), toSource(r.end+blockStart, true)})
 		}
 	}
 	for _, node := range nodes {

@@ -1,3 +1,4 @@
+import orderedMathDiagrams from "../../../core/documents/testdata/ordered-math-diagrams.json";
 import prefixMathDiagrams from "../../../core/documents/testdata/prefix-math-diagrams.json";
 import containerMathDiagrams from "../../../core/documents/testdata/container-math-diagrams.json";
 import mathDiagrams from "../../../core/documents/testdata/math-diagrams.json";
@@ -63,7 +64,7 @@ afterEach(() => {
 });
 
 describe("math editor extension", () => {
-  it.each([...mathDiagrams, ...containerMathDiagrams, ...prefixMathDiagrams])("renders the shared root formula contract: $name", fixture => {
+  it.each([...mathDiagrams, ...containerMathDiagrams, ...prefixMathDiagrams, ...orderedMathDiagrams])("renders the shared root formula contract: $name", fixture => {
     editor = makeEditor();
     const rendered = editor.markdown!.parse(fixture.body);
     expect(findAll(rendered, "blockMath")).toHaveLength(fixture.math);

@@ -28,6 +28,21 @@ type MathNode = {
   children?: readonly MathNode[];
 };
 
+// The ordered-list tokenizer forces its first text segment into a paragraph;
+// only the additional block content is passed back to the block lexer.
+function orderedBlockStart(body: string) {
+  let offset = 0;
+  for (const [index, match] of Array.from(body.matchAll(/[^\n]*(?:\n|$)/g)).entries()) {
+    const line = match[0];
+    const text = line.trim();
+    if (!text || (index > 0 && /^(?:[-+*]\s+|\d+[.)]\s+|#{1,6}(?:\s|$)|>|```|~~~|\$\$|(?:\*\s*){3,}$|(?:_\s*){3,}$)/.test(text))) {
+      return offset + body.slice(offset).length - body.slice(offset).trimStart().length;
+    }
+    offset += line.length;
+  }
+  return body.length;
+}
+
 function blockMathStarts(body: string, nodes: readonly MathNode[], positionOffset: number) {
   const starts = new Set(Array.from(body.matchAll(/^\$\$/gm), match => match.index));
   // marked probes block extension starts with src.slice(1), i.e. one UTF-16
@@ -49,7 +64,7 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
   const visit = (node: MathNode) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (start === undefined || end === undefined || ranges.some(range => start >= range.start && start < range.end)) return;
+    if (start === undefined || end === undefined || start >= body.length || ranges.some(range => start >= range.start && start < range.end)) return;
     if (node.type !== "blockquote" && node.type !== "listItem") {
       node.children?.forEach(visit);
       return;
@@ -57,12 +72,13 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
     const raw = body.slice(start, end);
     if (/^[ >]*\t/m.test(raw)) return;
     const marker = node.type === "listItem" ? /^[*+-]([ ]+|(?=\r?\n|$))/.exec(raw) : null;
-    // Ordered-list tokenization and tab-expanded indentation need their own mapping.
-    if (node.type === "listItem" && !marker) return;
+    const ordered = node.type === "listItem" ? /^(\d{1,9})[.)] +/.exec(raw) : null;
+    // Tab-expanded indentation needs its own position mapping.
+    if (node.type === "listItem" && !marker && !ordered) return;
     const padding = marker ? Math.max(1, marker[1]!.length > 4 ? 1 : marker[1]!.length) : 0;
-    const markerWidth = marker ? marker[0].length - marker[1]!.length + padding : 0;
+    const markerWidth = ordered ? ordered[0].length : marker ? marker[0].length - marker[1]!.length + padding : 0;
     const leading = body.slice(body.lastIndexOf("\n", start - 1) + 1, start);
-    const indent = markerWidth + (/^ *$/.test(leading) ? leading.length : 0);
+    const indent = (ordered ? ordered[1]!.length + 1 : markerWidth) + (/^ *$/.test(leading) ? leading.length : 0);
     const spans: { local: number; source: number; length: number }[] = [];
     const parts: string[] = [];
     let local = 0;
@@ -73,7 +89,7 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
       const spaces = /^ */.exec(text)![0].length;
       const prefix = node.type === "blockquote"
         ? (/^ {0,3}>[ \t]?/.exec(text)?.[0].length ?? 0)
-        : index === 0 ? markerWidth : spaces >= indent ? indent : text.trim() ? 0 : spaces;
+        : index === 0 ? markerWidth : ordered ? Math.min(spaces, indent) : spaces >= indent ? indent : text.trim() ? 0 : spaces;
       const part = text.slice(prefix);
       spans.push({ local, source: source + prefix, length: part.length });
       parts.push(part);
@@ -99,17 +115,27 @@ export function diagramBlockMathRanges(body: string, nodes: readonly MathNode[])
       const span = findSpan(offset, false, endBoundary);
       return span.source + Math.max(0, Math.min(span.length, offset - span.local));
     };
+    const nextOrdered = ordered ? /\n *(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+/.exec(raw) : null;
+    const contentEnd = nextOrdered ? toLocal(start + nextOrdered.index + 1) : local;
+    // collectOrderedListItems stops before another ordered marker, even when
+    // it is nested. Its child items are tokenized separately.
+    if (nextOrdered) {
+      for (const child of node.children ?? []) if (child.type === "list") visit(child);
+    }
+    const normalized = parts.join("").slice(0, contentEnd);
+    const blockStart = ordered ? orderedBlockStart(normalized) : 0;
     const mapNode = (child: MathNode): MathNode => ({
       type: child.type,
       position: child.position && {
-        start: { offset: toLocal(child.position.start.offset ?? start) },
-        end: { offset: toLocal(child.position.end.offset ?? end) },
+        start: { offset: Math.max(0, toLocal(child.position.start.offset ?? start) - blockStart) },
+        end: { offset: Math.max(0, toLocal(child.position.end.offset ?? end) - blockStart) },
       },
       children: child.children?.map(mapNode),
     });
     if (!spans.length) return;
-    for (const range of diagramBlockMathRanges(parts.join(""), node.children?.map(mapNode) ?? [])) {
-      ranges.push({ start: toSource(range.start), end: toSource(range.end, true) });
+    const content = ordered ? normalized.slice(blockStart).trimEnd() : normalized;
+    for (const range of diagramBlockMathRanges(content, node.children?.map(mapNode) ?? [])) {
+      ranges.push({ start: toSource(range.start + blockStart), end: toSource(range.end + blockStart, true) });
     }
   };
   nodes.forEach(visit);

@@ -414,3 +414,52 @@ func TestDocumentPrefixMathPrivateCommit(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentOrderedMathPrivateCommit(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_MERMAID_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires an explicitly supplied private parser")
+	}
+	previous := testHandler.cfg.MermaidAnalysisURL
+	testHandler.cfg.MermaidAnalysisURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.MermaidAnalysisURL = previous })
+	for _, container := range []string{"root", "column"} {
+		t.Run(container, func(t *testing.T) {
+			wrap := func(body string) string {
+				if container != "column" {
+					return body
+				}
+				id, childID, columnID := uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7())
+				child := documentcontent.Header + "\n\n<!-- multica:block " + childID + " -->\n" + body
+				payload, err := json.Marshal(map[string]any{"schemaVersion": 1, "id": id, "columns": []map[string]string{{"id": columnID, "body": child}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n```multica-columns\n" + string(payload) + "\n```\n"
+			}
+			doc := createTestDocument(t, "")
+			base := readContent(t, doc.ID)
+			literal := "```mermaid\nthis is not Mermaid\n```"
+			formula := "$$\nx\n\n" + literal + "\n\nz\n$$"
+			formula = "1. Before\n\n   " + strings.ReplaceAll(formula, "\n", "\n   ") + "\n\n"
+			var graph strings.Builder
+			graph.WriteString("```mermaid\nflowchart LR\n")
+			for i := 0; i < 1000; i++ {
+				graph.WriteString("n" + strconv.Itoa(i) + "\n")
+			}
+			body := wrap(formula + graph.String() + "```\n")
+			started := time.Now()
+			saved := commitContent(t, doc.ID, contentInput(base, body), 200)
+			t.Logf("formula plus 1000 real elements committed in %s", time.Since(started))
+			if saved.Body != body || saved.Version != base.Version+1 {
+				t.Fatal("formula source or version changed")
+			}
+			commitContent(t, doc.ID, contentInput(saved, wrap(formula+graph.String()+"extra\n```\n")), 413)
+			commitContent(t, doc.ID, contentInput(saved, wrap(literal)), 422)
+			current := readContent(t, doc.ID)
+			if current.Body != saved.Body || current.Version != saved.Version || current.DocumentRevision != saved.DocumentRevision {
+				t.Fatal("rejected outside diagram changed the document")
+			}
+		})
+	}
+}
