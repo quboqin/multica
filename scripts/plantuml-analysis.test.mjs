@@ -52,7 +52,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
     const result = await response.json();
     const simpleMs = performance.now() - simpleStarted;
     assert.equal(result.contract, "diagram-elements-v1");
-    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.22");
+    assert.equal(result.parser, "plantuml@1.2026.10+semantic-model.23");
     assert.equal(result.sourceHash, sha(source));
     assert.equal(result.status, "counted");
     assert.equal(result.count, 3);
@@ -72,6 +72,7 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       assert.equal(analyzed.sourceHash, sha(body));
     }
     for (const [kind, body, count] of [
+      ["bpm", "\uFEFF@startbpm\r\n:中文;\r\n@endbpm", 3],
       ["chen", "\uFEFF@startchen\r\nentity 用户 {\r\n姓名\r\n}\r\n@endchen", 3],
       ["git", "\uFEFF@startgit\r\n* 中文 (说明)\r\n* 父\r\n@endgit", 3],
       ["packet", "\uFEFF@startpacketdiag\r\n0-31: 中文\r\n* 字段\r\n@endpacketdiag", 2],
@@ -103,6 +104,9 @@ test("private compiled PlantUML analysis preserves bytes, limits and shared life
       assert.equal(analyzed.count, null);
     }
     assert.equal((await request("/analyze", "x".repeat(2 * 1024 * 1024 + 1))).status, 413);
+    const bpmImage = await request("/png", "@startbpm\nnew branch\n:Left;\nelse\n:Right;\nend branch\n@endbpm");
+    assert.equal(bpmImage.status, 200);
+    assert.deepEqual([...new Uint8Array(await bpmImage.arrayBuffer()).slice(0, 8)], [137,80,78,71,13,10,26,10]);
     const image = await request("/png", "@startuml\nAlice -> Bob\n@enduml");
     assert.equal(image.status, 200);
     assert.deepEqual([...new Uint8Array(await image.arrayBuffer()).slice(0, 8)], [137,80,78,71,13,10,26,10]);

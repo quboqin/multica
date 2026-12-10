@@ -8,6 +8,7 @@ import net.atmp.CucaDiagram;
 import net.sourceforge.plantuml.packetdiag.PacketDiagram;
 import net.sourceforge.plantuml.gitlog.GitDiagram;
 import net.sourceforge.plantuml.cheneer.ChenEerDiagram;
+import net.sourceforge.plantuml.bpm.*;
 import net.sourceforge.plantuml.wire.WireDiagram;
 import net.sourceforge.plantuml.board.BoardDiagram;
 import net.sourceforge.plantuml.board.BNode;
@@ -37,7 +38,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.22";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.23";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -87,6 +88,9 @@ public final class PlantUMLElements {
             try {
                 if (diagram instanceof SequenceDiagram sequence) {
                     sequence(sequence, counts); kinds.add("sequence");
+                } else if (diagram instanceof BpmDiagram bpm) {
+                    if (!bpm(bpm, counts)) return new Result(hash, "invalid", null, null);
+                    kinds.add("bpm");
                 } else if (diagram instanceof ChenEerDiagram chen) {
                     chen(chen, counts); kinds.add("chen");
                 } else if (diagram instanceof CucaDiagram cuca) {
@@ -224,6 +228,32 @@ public final class PlantUMLElements {
                 for (var note : reference.getNoteOnMessages()) counts.add("notes", note);
             } else if (!(event instanceof HSpace || event instanceof Newpage)) throw new Unsupported();
         }
+    }
+
+    static boolean bpm(BpmDiagram diagram, Counts counts) {
+        // This is the actual semantic start circle, not Grid's virtual coordinate root.
+        counts.add("nodes", diagram.semanticStart());
+        Set<String> available = new HashSet<>();
+        for (BpmEvent event : diagram.semanticEvents()) {
+            if (event instanceof BpmEventAdd add) {
+                var element = add.getElement();
+                switch (element.getType()) {
+                    case START, END, MERGE, DOCKED_EVENT -> counts.add("nodes", element);
+                    default -> throw new Unsupported();
+                }
+                // addInGrid always connects the current semantic node to this element.
+                counts.add("edges", event);
+                if (element.getId() != null) available.add(element.getId());
+            } else if (event instanceof BpmEventGoto go) {
+                if (!available.contains(go.getId())) return false;
+                // Grid can choose among equal IDs; every choice creates exactly one
+                // relation. Preserve event identity without guessing its endpoint.
+                counts.add("edges", event);
+            } else if (event instanceof BpmEventResume resume) {
+                if (!available.contains(resume.getId())) return false;
+            } else throw new Unsupported();
+        }
+        return true;
     }
 
     static void chen(ChenEerDiagram diagram, Counts counts) {

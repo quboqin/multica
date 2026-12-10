@@ -622,3 +622,14 @@
 @@ -63,0 +75,2 @@
 +		// Keep author identities before linear chains are compressed for drawing.
 +		this.semanticNodes.addAll(tmp.values());
+--- a/net/sourceforge/plantuml/bpm/BpmDiagram.java
++++ b/net/sourceforge/plantuml/bpm/BpmDiagram.java
+@@ -90,0 +91,8 @@
++	}
++
++	public List<BpmEvent> semanticEvents() {
++		return java.util.Collections.unmodifiableList(events);
++	}
++
++	public BpmElement semanticStart() {
++		return start;

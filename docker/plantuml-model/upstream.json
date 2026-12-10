@@ -266,6 +266,11 @@
       "upstreamSha256": "088094ef0b79caf641f5f42861b7f2dd21a6d072b1ca94c0f1f428f4d1c9379a",
       "normalizedUpstreamSha256": "ae18f06097b5267757a4b13bbde80480983092cc2d30542f60745875f87ba65d",
       "patchedSha256": "b583e2b98ba6cc10ad3c61f3dffae94df510bef982ab30cf54993f6095baae8a"
+    },
+    "net/sourceforge/plantuml/bpm/BpmDiagram.java": {
+      "upstreamSha256": "e3e52daa7997c8eea6015bec193e68c669faffcd790ed076c5ed0442c1aeb71f",
+      "normalizedUpstreamSha256": "e3e52daa7997c8eea6015bec193e68c669faffcd790ed076c5ed0442c1aeb71f",
+      "patchedSha256": "74d604b34046ff0aef8983c5526b9221de7b821432c76d4b61b7a5d3bf40d713"
     }
   }
 }

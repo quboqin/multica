@@ -51,7 +51,44 @@ public final class PlantUMLElementsTest {
         for (int i = 0; i < count; i++) result.append("* c").append(i).append(disconnected ? "\n\n" : "\n");
         return result.toString();
     }
+    static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
     public static void main(String[] args) throws Exception {
+        status("bpm empty source invalid", bytes(bpm("")), "invalid");
+        check("bpm event", bpm(":Task;"), 3, "nodes", "2", "edges", "1");
+        check("bpm repeated labels", bpm(":Task;\n:Task;"), 5, "nodes", "3", "edges", "2");
+        check("bpm empty label", bpm(":;"), 3);
+        check("bpm named merge", bpm("join<+>"), 3);
+        check("bpm repeated merge identities", bpm("join<+>\njoin<+>"), 5);
+        check("bpm self goto", bpm("join<+>\ngoto join"), 4, "nodes", "2", "edges", "2");
+        check("bpm repeated goto", bpm("join<+>\ngoto join\ngoto join"), 5, "nodes", "2", "edges", "3");
+        check("bpm resume no edge", bpm("join<+>\nresume join\nresume join"), 3);
+        check("bpm resume then add", bpm("join<+>\n:Left;\nresume join\n:Right;"), 7);
+        check("bpm goto then add", bpm("join<+>\n:Left;\ngoto join\n:Right;"), 8);
+        check("bpm duplicate target count independent", bpm("join<+>\njoin<+>\ngoto join\nresume join\n:After;"), 8);
+        check("bpm colon merge spelling", bpm("join:<+>"), 3);
+        check("bpm unicode identifiers", bpm("合流<+>\n:你好;\ngoto 合流"), 6);
+        check("bpm two empty branches", bpm("new branch\nelse\nend branch"), 6, "nodes", "3", "edges", "3");
+        check("bpm two authored branches", bpm("new branch\n:Left;\nelse\n:Right;\nend branch"), 10, "nodes", "5", "edges", "5");
+        check("bpm third branch", bpm("new branch\n:Left;\nelse\n:Middle;\nelse\n:Right;\nend branch"), 13, "nodes", "6", "edges", "7");
+        check("bpm nested branch", bpm("new branch\nnew branch\nelse\nend branch\nelse\nend branch"), 11, "nodes", "5", "edges", "6");
+        check("bpm branch continuation", bpm("new branch\nelse\nend branch\n:After;"), 8);
+        check("bpm unclosed branch retains parsed nodes", bpm("new branch\n:Left;"), 5);
+        check("bpm multiple source blocks", bpm(":Same;") + "\n" + bpm(":Same;"), 6);
+        check("bpm BOM CRLF", "\uFEFF" + bpm(":你好;").replace("\n", "\r\n"), 3);
+        check("bpm inactive source", bpm("!if 0\n:Hidden;\n!endif\n:Visible;"), 3);
+        check("bpm chain 1000", bpm("root<+>\n" + ":Task;\n".repeat(498) + "goto root"), 1000);
+        check("bpm chain 1001", bpm(":Task;\n".repeat(500)), 1001);
+        check("bpm edges 1000", bpm("root<+>\n" + "goto root\n".repeat(997)), 1000);
+        check("bpm edges 1001", bpm("root<+>\n" + "goto root\n".repeat(998)), 1001);
+        status("bpm blank command invalid", bytes("@startbpm\n:Task;\n\n@endbpm"), "invalid");
+        status("bpm missing goto", bytes(bpm("goto missing")), "invalid");
+        status("bpm missing resume", bytes(bpm("resume missing")), "invalid");
+        status("bpm forward goto", bytes(bpm("goto future\nfuture<+>")), "invalid");
+        status("bpm branch without exit target", bytes(bpm("new branch\n:Only;\nend branch")), "invalid");
+        status("bpm unmatched else", bytes(bpm("else")), "invalid");
+        status("bpm unmatched end", bytes(bpm("end branch")), "invalid");
+        status("bpm syntax error", bytes(bpm("not a command")), "invalid");
+        status("bpm mixed unsupported", bytes(bpm(":Task;") + "\n" + uml("start\ngoto future\nlabel future\n:Task;")), "unsupported");
         String chenPair = chenEntity("A", "") + chenEntity("B", "");
         String chenTriple = chenPair + chenEntity("C", "");
         check("chen entity", chen(chenEntity("A", "")), 1, "nodes", "1", "containers", "0");
