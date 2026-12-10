@@ -7,9 +7,12 @@ const events = new Set([
   "cdp-attached", "cdp-enabled", "cdp-failed", "cdp-detached", "context-created",
   "context-destroyed", "contexts-cleared", "evaluate-called", "evaluate-entered",
   "storage-written", "evaluate-completed", "page-closed", "page-crashed",
+  "cdp-probe-dispatched", "cdp-probe-response", "cdp-probe-rejected",
+  "page-probe-dispatched", "page-probe-response", "page-probe-rejected",
+  "main-frame-observed", "binding-ready", "binding-entered", "binding-written",
 ]);
-const numbers = ["webContentsId", "rendererPID", "frameProcessId", "frameRoutingId", "contextId", "exitCode", "errorCode", "cpuPercent", "workingSetKiB"];
-const booleans = ["destroyed", "loading", "mainFrame", "defaultWorld", "mainWorldReady"];
+const numbers = ["probeId", "frameOrdinal", "webContentsId", "rendererPID", "frameProcessId", "frameRoutingId", "contextId", "exitCode", "errorCode", "cpuPercent", "workingSetKiB"];
+const booleans = ["exception", "probeMatched", "destroyed", "loading", "mainFrame", "defaultWorld", "mainWorldReady"];
 const enums = {
   scheme: ["file:", "http:", "https:", "about:", "data:", "other"],
   readyState: ["loading", "interactive", "complete"],

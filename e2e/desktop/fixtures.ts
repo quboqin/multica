@@ -74,18 +74,25 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
       const page = await phase("first-window", () => currentApp.firstWindow());
       progress.firstWindow();
-      stopRendererObservation = observeRendererContext(page, (event, fields) => progress.renderer(event, fields));
+      const rendererObservation = observeRendererContext(page, (event, fields) => progress.renderer(event, fields));
+      stopRendererObservation = rendererObservation.stop;
       await phase("window-size", () => currentApp.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0].setSize(1600, 1100),
       ));
       page.on("pageerror", (error) => errors.push(error.message));
       const token = api.getToken();
       progress.renderer("evaluate-called");
+      rendererObservation.injectionStarted();
       const readiness = await phase("session-injection", () => page.evaluate((token) => {
         console.debug("multica-e2e:session-entered");
+        const checkpoint: unknown = Reflect.get(window, "__multicaE2ESessionCheckpoint");
+        try { if (typeof checkpoint === "function") checkpoint("entered"); }
+        catch { /* A detached diagnostic binding must not block authenticated setup. */ }
         localStorage.setItem("multica_token", token!);
         localStorage.setItem("multica:chat:isOpen", "false");
         console.debug("multica-e2e:storage-written");
+        try { if (typeof checkpoint === "function") checkpoint("written"); }
+        catch { /* The original storage writes remain authoritative. */ }
         return { readyState: document.readyState, mainWorldReady: window.top === window };
       }, token));
       progress.renderer("evaluate-completed", readiness);
