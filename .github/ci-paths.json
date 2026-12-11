@@ -35,6 +35,13 @@
     "packages/core/types/inbox.ts",
     "packages/core/documents/testdata/source-contract.json",
     "packages/core/documents/testdata/anchor-text.json",
+    "packages/core/documents/testdata/math-diagrams.json",
+    "packages/core/documents/testdata/container-math-diagrams.json",
+    "packages/core/documents/testdata/prefix-math-diagrams.json",
+    "packages/core/documents/testdata/ordered-math-diagrams.json",
+    "packages/core/documents/testdata/ordered-scope-diagrams.json",
+    "packages/core/documents/testdata/ordered-tab-diagrams.json",
+    "packages/core/documents/testdata/typed-list-diagrams.json",
     ".multica/environments.toml",
     "examples/plugins/**",
     ".env.example",
@@ -84,6 +91,8 @@
     "scripts/ci-scope.test.mjs"
   ],
   "quality": [
+    "docker/DiagramBatch.java",
+    "docker/DiagramBatchTest.java",
     "docker/PlantUMLRenderer.java",
     ".github/actions/frontend-quality/**",
     "apps/**",
@@ -105,6 +114,12 @@
     ".github/ci-paths.json"
   ],
   "scripts": [
+    "docker/DiagramBatch.java",
+    "docker/DiagramBatchTest.java",
+    "scripts/diagram-batch-java.test.mjs",
+    "server/internal/diagramanalysis/testdata/batch-v1.json",
+    "packages/views/scripts/diagram-batch-protocol.mjs",
+    "scripts/diagram-batch-protocol.test.mjs",
     "docker/PlantUMLRenderer.java",
     ".goreleaser.yml",
     ".github/workflows/release.yml",

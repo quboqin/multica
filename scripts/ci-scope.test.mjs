@@ -17,6 +17,13 @@ function filterFiles(files) {
 
 for (const [name, files, selected] of [
   ["private renderer", ["docker/PlantUMLRenderer.java"], ["quality", "scripts"]],
+  ["batch Java codec", ["docker/DiagramBatch.java"], ["quality", "scripts"]],
+  ["batch cross-language vector", ["server/internal/diagramanalysis/testdata/batch-v1.json"], ["backend", "runtime", "scripts"]],
+  ["batch Node codec", ["packages/views/scripts/diagram-batch-protocol.mjs"], ["frontend", "quality", "scripts"]],
+  ["batch wire regression", ["scripts/diagram-batch-protocol.test.mjs"], ["quality", "scripts"]],
+  ...["math-diagrams", "container-math-diagrams", "prefix-math-diagrams", "ordered-math-diagrams", "ordered-scope-diagrams", "ordered-tab-diagrams", "typed-list-diagrams"].map((name) => [
+    `shared document corpus ${name}`, [`packages/core/documents/testdata/${name}.json`], ["frontend", "backend", "quality"],
+  ]),
   ["readme only", ["README.md"], []],
   ["stable release promotion", [".github/workflows/promote-release.yml"], ["scripts"]],
   ["release orchestration", [".github/workflows/release.yml"], ["scripts"]],

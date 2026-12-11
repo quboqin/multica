@@ -92,42 +92,49 @@ func analyze(ctx context.Context, endpoint string, source []byte, parser string)
 	if result.Contract != Contract || result.Parser != parser || result.SourceHash != hex.EncodeToString(hash[:]) {
 		return Result{}, ErrProtocol
 	}
+	if err := validateSemanticResult(result, parser); err != nil {
+		return Result{}, err
+	}
+	return result, nil
+}
+
+func validateSemanticResult(result Result, parser string) error {
 	switch result.Status {
 	case "invalid", "unsupported":
 		if result.Count != nil || result.Categories != nil {
-			return Result{}, ErrProtocol
+			return ErrProtocol
 		}
 	case "counted":
 		if parser == PlantUMLParser {
 			if result.Kind == nil {
-				return Result{}, ErrProtocol
+				return ErrProtocol
 			}
 			switch *result.Kind {
 			case "sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "board", "wire", "packet", "git", "chen", "bpm", "files", "flow", "mixed":
 			default:
-				return Result{}, ErrProtocol
+				return ErrProtocol
 			}
 		}
 		if result.Kind == nil || *result.Kind == "" || result.Count == nil || *result.Count < 0 || *result.Count > 1<<53-1 {
-			return Result{}, ErrProtocol
+			return ErrProtocol
 		}
 		keys := []string{"nodes", "edges", "containers", "notes", "activations", "destructions", "branches", "events", "dataItems", "series"}
 		if len(result.Categories) != len(keys) {
-			return Result{}, ErrProtocol
+			return ErrProtocol
 		}
 		var sum int64
 		for _, key := range keys {
 			value, ok := result.Categories[key]
 			if !ok || value < 0 || value > *result.Count-sum {
-				return Result{}, ErrProtocol
+				return ErrProtocol
 			}
 			sum += value
 		}
 		if sum != *result.Count {
-			return Result{}, ErrProtocol
+			return ErrProtocol
 		}
 	default:
-		return Result{}, ErrProtocol
+		return ErrProtocol
 	}
-	return result, nil
+	return nil
 }
