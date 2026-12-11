@@ -531,3 +531,73 @@ func TestDocumentTypedListPrivateCommit(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentFenceBodyPrivateCommit(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_MERMAID_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires an explicitly supplied private parser")
+	}
+	previous := testHandler.cfg.MermaidAnalysisURL
+	testHandler.cfg.MermaidAnalysisURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.MermaidAnalysisURL = previous })
+	for _, container := range []string{"root-numeric", "column-numeric", "root-bullet", "column-bullet", "root-quote", "column-quote"} {
+		t.Run(container, func(t *testing.T) {
+			wrap := func(body string) string {
+				if !strings.HasPrefix(container, "column") {
+					return body
+				}
+				id, childID, columnID := uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7())
+				child := documentcontent.Header + "\n\n<!-- multica:block " + childID + " -->\n" + body
+				payload, err := json.Marshal(map[string]any{"schemaVersion": 1, "id": id, "columns": []map[string]string{{"id": columnID, "body": child}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n```multica-columns\n" + string(payload) + "\n```\n"
+			}
+			doc := createTestDocument(t, "")
+			base := readContent(t, doc.ID)
+			literal := "```mermaid\nthis is not Mermaid\n```"
+			padding := " "
+			prefix, continuation := "1. Before\n\n", "   "
+			if strings.HasSuffix(container, "-bullet") {
+				prefix, continuation, padding = "- Before\n\n  a. Before\n", "  \t", "  "
+			} else if strings.HasSuffix(container, "-quote") {
+				prefix, continuation, padding = "> a. Before\n", "> \t", ""
+			}
+			wrapList := func(content string) string {
+				body := prefix + continuation + strings.ReplaceAll(content, "\n", "\n"+continuation)
+				if strings.HasPrefix(container, "column") {
+					body = strings.ReplaceAll(body, "\n", "\r\n")
+				}
+				return wrap(body)
+			}
+			var graph strings.Builder
+			graph.WriteString("```mermaid\nflowchart LR\n")
+			for i := 0; i < 1000; i++ {
+				graph.WriteString("n" + strconv.Itoa(i) + "\n")
+			}
+			body := wrapList(graph.String() + "```")
+			parsed, err := documentcontent.Parse(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagrams := documentcontent.SourceDiagrams(parsed)
+			expected := padding + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(graph.String(), "```mermaid\n"), "\n"), "\n", "\n"+padding) + "\n"
+			if len(diagrams) != 1 || diagrams[0].Body != expected {
+				t.Fatal("analysis source differs from the production editor code body")
+			}
+			started := time.Now()
+			saved := commitContent(t, doc.ID, contentInput(base, body), 200)
+			t.Logf("exact code body with 1000 real elements committed in %s", time.Since(started))
+			if saved.Body != body || saved.Version != base.Version+1 {
+				t.Fatal("formula source or version changed")
+			}
+			commitContent(t, doc.ID, contentInput(saved, wrapList(graph.String()+"extra\n```")), 413)
+			commitContent(t, doc.ID, contentInput(saved, wrapList(literal)), 422)
+			current := readContent(t, doc.ID)
+			if current.Body != saved.Body || current.Version != saved.Version || current.DocumentRevision != saved.DocumentRevision {
+				t.Fatal("rejected outside diagram changed the document")
+			}
+		})
+	}
+}

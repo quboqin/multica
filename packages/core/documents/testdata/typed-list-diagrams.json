@@ -41,6 +41,9 @@
     "math": 0,
     "languages": [
       "mermaid"
+    ],
+    "sources": [
+      " flowchart LR\n A-->B"
     ]
   },
   {
@@ -49,6 +52,9 @@
     "math": 0,
     "languages": [
       "mermaid"
+    ],
+    "sources": [
+      " flowchart LR\n A-->B"
     ]
   },
   {
@@ -2411,6 +2417,9 @@
     "math": 0,
     "languages": [
       "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
     ]
   },
   {
@@ -2419,6 +2428,9 @@
     "math": 0,
     "languages": [
       "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
     ]
   },
   {
@@ -2427,6 +2439,9 @@
     "math": 0,
     "languages": [
       "mermaid"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B"
     ]
   },
   {
@@ -2435,6 +2450,9 @@
     "math": 0,
     "languages": [
       "mermaid"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B"
     ]
   },
   {
@@ -2603,6 +2621,300 @@
   {
     "name": "typed-control-tilde-CRLF",
     "body": "a. Before\r\n\t~~~mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t~~~",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "fence-body-bullet-adjacent-LF",
+    "body": "- Before\n\n  a. Before\n  \t```mermaid\n  \tflowchart LR\n  \tA-->B\n  \t```\n\n- After\n\n  ```plantuml\n  @startuml\n  X -> Y\n  @enduml\n  ```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-bullet-adjacent-CRLF",
+    "body": "- Before\r\n\r\n  a. Before\r\n  \t```mermaid\r\n  \tflowchart LR\r\n  \tA-->B\r\n  \t```\r\n\r\n- After\r\n\r\n  ```plantuml\r\n  @startuml\r\n  X -> Y\r\n  @enduml\r\n  ```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-bullet-outside-LF",
+    "body": "- Before\n\n  a. Before\n  \t```mermaid\n  \tflowchart LR\n  \tA-->B\n  \t```\n\n```plantuml\n@startuml\nX -> Y\n@enduml\n```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-bullet-outside-CRLF",
+    "body": "- Before\r\n\r\n  a. Before\r\n  \t```mermaid\r\n  \tflowchart LR\r\n  \tA-->B\r\n  \t```\r\n\r\n```plantuml\r\n@startuml\r\nX -> Y\r\n@enduml\r\n```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-quote-outside-LF",
+    "body": "> a. Before\n> \t```mermaid\n> \tflowchart LR\n> \tA-->B\n> \t```\n\n```plantuml\n@startuml\nX -> Y\n@enduml\n```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-quote-outside-CRLF",
+    "body": "> a. Before\r\n> \t```mermaid\r\n> \tflowchart LR\r\n> \tA-->B\r\n> \t```\r\n\r\n```plantuml\r\n@startuml\r\nX -> Y\r\n@enduml\r\n```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-quote-adjacent-LF",
+    "body": "> a. Before\n> \t```mermaid\n> \tflowchart LR\n> \tA-->B\n> \t```\n\nBreak\n\n> ```plantuml\n> @startuml\n> X -> Y\n> @enduml\n> ```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-quote-adjacent-CRLF",
+    "body": "> a. Before\r\n> \t```mermaid\r\n> \tflowchart LR\r\n> \tA-->B\r\n> \t```\r\n\r\nBreak\r\n\r\n> ```plantuml\r\n> @startuml\r\n> X -> Y\r\n> @enduml\r\n> ```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-quote-bullet-LF",
+    "body": "> - Before\n> \n>   a. Before\n>   \t```mermaid\n>   \tflowchart LR\n>   \tA-->B\n>   \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B"
+    ]
+  },
+  {
+    "name": "fence-body-quote-bullet-CRLF",
+    "body": "> - Before\r\n> \r\n>   a. Before\r\n>   \t```mermaid\r\n>   \tflowchart LR\r\n>   \tA-->B\r\n>   \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B"
+    ]
+  },
+  {
+    "name": "fence-body-bullet-quote-LF",
+    "body": "- Before\n\n  > a. Before\n  > \t```mermaid\n  > \tflowchart LR\n  > \tA-->B\n  > \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B"
+    ]
+  },
+  {
+    "name": "fence-body-bullet-quote-CRLF",
+    "body": "- Before\r\n\r\n  > a. Before\r\n  > \t```mermaid\r\n  > \tflowchart LR\r\n  > \tA-->B\r\n  > \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "  flowchart LR\n  A-->B"
+    ]
+  },
+  {
+    "name": "fence-body-numeric-outside-LF",
+    "body": "1. Before\n\n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n\n```plantuml\n@startuml\nX -> Y\n@enduml\n```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      " flowchart LR\n A-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-numeric-outside-CRLF",
+    "body": "1. Before\r\n\r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n\r\n```plantuml\r\n@startuml\r\nX -> Y\r\n@enduml\r\n```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      " flowchart LR\n A-->B",
+      "@startuml\nX -> Y\n@enduml"
+    ]
+  },
+  {
+    "name": "fence-body-numeric-adjacent-LF",
+    "body": "1. Before\n\n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n2. Before\n\n   ```plantuml\n   @startuml\n   X -> Y\n   @enduml\n   ```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      " flowchart LR\n A-->B",
+      " @startuml\n X -> Y\n @enduml"
+    ]
+  },
+  {
+    "name": "fence-body-numeric-adjacent-CRLF",
+    "body": "1. Before\r\n\r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n2. Before\r\n\r\n   ```plantuml\r\n   @startuml\r\n   X -> Y\r\n   @enduml\r\n   ```",
+    "math": 0,
+    "languages": [
+      "mermaid",
+      "plantuml"
+    ],
+    "sources": [
+      " flowchart LR\n A-->B",
+      " @startuml\n X -> Y\n @enduml"
+    ]
+  },
+  {
+    "name": "fence-body-bullet-empty-LF",
+    "body": "- Before\n\n  a. Before\n  \t```mermaid\n  \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      ""
+    ]
+  },
+  {
+    "name": "fence-body-bullet-empty-CRLF",
+    "body": "- Before\r\n\r\n  a. Before\r\n  \t```mermaid\r\n  \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      ""
+    ]
+  },
+  {
+    "name": "fence-body-quote-empty-LF",
+    "body": "> a. Before\n> \t```mermaid\n> \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      ""
+    ]
+  },
+  {
+    "name": "fence-body-quote-empty-CRLF",
+    "body": "> a. Before\r\n> \t```mermaid\r\n> \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      ""
+    ]
+  },
+  {
+    "name": "fence-body-bullet-code-literal-LF",
+    "body": "- Before\n\n  ````text\n  a. Before\n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  ````",
+    "math": 0,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "fence-body-bullet-code-literal-CRLF",
+    "body": "- Before\r\n\r\n  ````text\r\n  a. Before\r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  ````",
+    "math": 0,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "fence-body-quote-html-LF",
+    "body": "> <div>\n> a. Before\n> ```mermaid\n> flowchart LR\n> A-->B\n> ```\n> </div>",
+    "math": 0,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "fence-body-quote-html-CRLF",
+    "body": "> <div>\r\n> a. Before\r\n> ```mermaid\r\n> flowchart LR\r\n> A-->B\r\n> ```\r\n> </div>",
+    "math": 0,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "fence-body-numeric-lazy-quote-LF",
+    "body": "1. Before\n> a. Before\n> \t```mermaid\n> \tflowchart LR\n> \tA-->B\n> \t```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "fence-body-numeric-lazy-quote-CRLF",
+    "body": "1. Before\r\n> a. Before\r\n> \t```mermaid\r\n> \tflowchart LR\r\n> \tA-->B\r\n> \t```",
     "math": 0,
     "languages": [
       "mermaid"

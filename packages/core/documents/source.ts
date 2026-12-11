@@ -174,7 +174,12 @@ function renderedDiagramFences(body: string, nodes: ReturnType<typeof fromMarkdo
         fences.push(...renderedDiagramFences(content, localNodes, diagramBlockMathRanges(content, localNodes)));
       }
     }
-    if (projectionIndex > 0 && position < projections[projectionIndex - 1]!.end) return;
+    if (projectionIndex > 0 && position < projections[projectionIndex - 1]!.end) {
+      // A projected item can share its start with the enclosing list. Visit
+      // later siblings without re-emitting this item's original code nodes.
+      if ("children" in node && (node.position?.end.offset ?? 0) > projections[projectionIndex - 1]!.end) node.children.forEach(visit);
+      return;
+    }
     if (node.type === "code" && (node.lang === "mermaid" || node.lang === "plantuml")) {
       fences.push({ language: node.lang, source: node.value });
     } else if ("children" in node) node.children.forEach(visit);

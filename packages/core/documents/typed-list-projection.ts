@@ -8,7 +8,33 @@ const block = /^(?:[-+*]\s+|(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+|#{1,6
 export function typedListProjections(body: string, nodes: ReturnType<typeof fromMarkdown>["children"]) {
   const projections: { start: number; end: number; bodies: string[] }[] = [];
   for (const node of nodes) {
-    if (node.type !== "paragraph") continue;
+    if ((node.position?.start.offset ?? -1) < (projections.at(-1)?.end ?? 0)) continue;
+    if (node.type === "blockquote" || (node.type === "list" && !node.ordered)) {
+      const containers = node.type === "list" ? node.children : [node];
+      for (const container of containers) {
+        if (!hasTypedEntry(body, container)) continue;
+        const start = container.position?.start.offset;
+        const end = container.position?.end.offset;
+        if (start === undefined || end === undefined) continue;
+        const lines = body.slice(start, end).replace(/\r\n?/g, "\n").split("\n");
+        if (container.type === "blockquote") {
+          projections.push({ start, end, bodies: [lines.map(line => line.replace(/^ {0,3}>[ \t]?/, "")).join("\n")] });
+        } else {
+          const prefix = /^[*+-]( +)/.exec(lines[0]!);
+          if (!prefix || prefix[1]!.length > 4) continue;
+          const indent = prefix[0].length + (container.position!.start.column - 1);
+          const content = lines.map((line, i) => {
+            if (i === 0) return line.slice(prefix[0].length);
+            // Marked's bullet collector expands each tab before stripping the item indent.
+            const expanded = line.replace(/\t/g, "    ");
+            return !line.trim() || expanded.search(/\S/) >= indent ? expanded.slice(indent) : line;
+          }).join("\n");
+          projections.push({ start, end, bodies: [content] });
+        }
+      }
+      continue;
+    }
+    if (node.type !== "paragraph" && !(node.type === "list" && node.ordered)) continue;
     const position = node.position?.start.offset;
     if (position === undefined) continue;
     const start = body.lastIndexOf("\n", position - 1) + 1;
@@ -18,7 +44,7 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
       return body.slice(offset, end < 0 ? body.length : end).replace(/\r$/, "");
     };
     const first = marker.exec(lineAt(start));
-    if (!first || /^\d+$/.test(first[2]!)) continue;
+    if (!first) continue;
     let consumed = start;
     const bodies: string[] = [];
     while (consumed < body.length) {
@@ -50,4 +76,13 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
     projections.push({ start, end: consumed, bodies });
   }
   return projections;
+}
+
+function hasTypedEntry(body: string, node: ReturnType<typeof fromMarkdown>["children"][number]): boolean {
+  const start = node.position?.start.offset;
+  if (start !== undefined && (node.type === "paragraph" || (node.type === "list" && node.ordered))) {
+    const end = body.indexOf("\n", start);
+    if (marker.test(body.slice(start, end < 0 ? body.length : end).replace(/\r$/, ""))) return true;
+  }
+  return "children" in node && node.children.some(child => hasTypedEntry(body, child));
 }

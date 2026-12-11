@@ -16,6 +16,7 @@ it.each([...fixtures, ...tabFixtures, ...typedFixtures])("renders the ordered it
   editor = new Editor({ extensions: createEditorExtensions({ disableMentions: true }) });
   const parsed = editor.markdown!.parse(fixture.body);
   expect(nodes(parsed, "blockMath")).toHaveLength(fixture.math);
-  expect(nodes(parsed, "codeBlock").map(node => node.attrs?.language)
-    .filter(language => language === "mermaid" || language === "plantuml")).toEqual(fixture.languages);
+  const diagrams = nodes(parsed, "codeBlock").filter(node => node.attrs?.language === "mermaid" || node.attrs?.language === "plantuml");
+  expect(diagrams.map(node => node.attrs?.language)).toEqual(fixture.languages);
+  if ("sources" in fixture) expect(diagrams.map(node => (node.content ?? []).map(child => child.text ?? "").join(""))).toEqual(fixture.sources);
 });

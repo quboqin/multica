@@ -61,6 +61,11 @@ func SourceDiagrams(source Source) []SourceDiagram {
 					}
 				}
 				if projectionIndex > 0 && position < projections[projectionIndex-1].end {
+					// A list can share its first item's position and still contain
+					// later siblings outside that item's projected scope.
+					if node.Kind() == ast.KindList && typedContainerEnd(raw, node) > projections[projectionIndex-1].end {
+						return ast.WalkContinue, nil
+					}
 					return ast.WalkSkipChildren, nil
 				}
 			}

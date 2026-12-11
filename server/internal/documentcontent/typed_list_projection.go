@@ -20,7 +20,51 @@ type typedListProjection struct {
 func typedListProjections(raw []byte, root ast.Node) []typedListProjection {
 	var result []typedListProjection
 	for node := root.FirstChild(); node != nil; node = node.NextSibling() {
-		if node.Kind() != ast.KindParagraph {
+		if len(result) > 0 && node.Pos() < result[len(result)-1].end {
+			continue
+		}
+		if node.Kind() == ast.KindBlockquote || node.Kind() == ast.KindList && !node.(*ast.List).IsOrdered() {
+			containers := []ast.Node{node}
+			if node.Kind() == ast.KindList {
+				containers = nil
+				for item := node.FirstChild(); item != nil; item = item.NextSibling() {
+					containers = append(containers, item)
+				}
+			}
+			for _, container := range containers {
+				if !hasTypedListEntry(raw, container) {
+					continue
+				}
+				start, end := container.Pos(), typedContainerEnd(raw, container)
+				if start < 0 || start >= end {
+					continue
+				}
+				content := bytes.ReplaceAll(raw[start:end], []byte("\r\n"), []byte("\n"))
+				lines := bytes.Split(content, []byte("\n"))
+				if container.Kind() == ast.KindBlockquote {
+					for i, line := range lines {
+						lines[i] = mathQuotePrefix.ReplaceAll(line, nil)
+					}
+				} else {
+					prefix := typedBulletPrefix.FindSubmatch(lines[0])
+					if prefix == nil || len(prefix[1]) > 4 {
+						continue
+					}
+					indent := len(prefix[0]) + start - (bytes.LastIndexByte(raw[:start], '\n') + 1)
+					lines[0] = lines[0][len(prefix[0]):]
+					for i := 1; i < len(lines); i++ {
+						line := bytes.ReplaceAll(lines[i], []byte("\t"), []byte("    "))
+						leading := len(line) - len(bytes.TrimLeft(line, " "))
+						if len(bytes.TrimSpace(line)) == 0 || leading >= indent {
+							lines[i] = line[min(indent, len(line)):]
+						}
+					}
+				}
+				result = append(result, typedListProjection{start: start, end: end, bodies: [][]byte{bytes.Join(lines, []byte("\n"))}})
+			}
+			continue
+		}
+		if node.Kind() != ast.KindParagraph && !(node.Kind() == ast.KindList && node.(*ast.List).IsOrdered()) {
 			continue
 		}
 		position := node.Pos()
@@ -40,7 +84,7 @@ func typedListProjections(raw []byte, root ast.Node) []typedListProjection {
 			return bytes.TrimSuffix(raw[offset:end], []byte("\r"))
 		}
 		first := typedListMarker.FindSubmatch(lineAt(start))
-		if first == nil || first[2][0] >= '0' && first[2][0] <= '9' {
+		if first == nil {
 			continue
 		}
 		p := typedListProjection{start: start, end: start}
@@ -88,4 +132,39 @@ func typedListProjections(raw []byte, root ast.Node) []typedListProjection {
 		result = append(result, p)
 	}
 	return result
+}
+
+var typedBulletPrefix = regexp.MustCompile(`^[*+-]( +)`)
+
+func hasTypedListEntry(raw []byte, node ast.Node) bool {
+	start := node.Pos()
+	if start >= 0 && start < len(raw) && (node.Kind() == ast.KindParagraph || node.Kind() == ast.KindTextBlock || node.Kind() == ast.KindList && node.(*ast.List).IsOrdered()) {
+		end := len(raw)
+		if newline := bytes.IndexByte(raw[start:], '\n'); newline >= 0 {
+			end = start + newline
+		}
+		if typedListMarker.Match(raw[start:end]) {
+			return true
+		}
+	}
+	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
+		if child.Type() == ast.TypeBlock && hasTypedListEntry(raw, child) {
+			return true
+		}
+	}
+	return false
+}
+
+// Goldmark stores content line segments, not a container's closing fence. The
+// next sibling (or enclosing sibling) bounds the original lexical input.
+func typedContainerEnd(raw []byte, node ast.Node) int {
+	for current := node; current != nil; current = current.Parent() {
+		if next := current.NextSibling(); next != nil {
+			position := next.Pos()
+			if position >= 0 && position <= len(raw) {
+				return bytes.LastIndexByte(raw[:position], '\n') + 1
+			}
+		}
+	}
+	return len(raw)
 }
