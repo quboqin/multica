@@ -28,12 +28,42 @@ func (d SourceDiagram) Location() string {
 func SourceDiagrams(source Source) []SourceDiagram {
 	var diagrams []SourceDiagram
 	var visit func(Source)
-	markdown := func(id, body string) {
+	var markdown func(string, string)
+	markdown = func(id, body string) {
 		raw := []byte(body)
 		root := goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser().Parse(text.NewReader(raw))
 		mathRanges := diagramBlockMathRanges(raw, root)
+		projections := typedListProjections(raw, root)
+		active := projections[:0]
+		for _, projection := range projections {
+			inMath := false
+			for _, r := range mathRanges {
+				if projection.start >= r.start && projection.start < r.end {
+					inMath = true
+					break
+				}
+			}
+			if !inMath {
+				active = append(active, projection)
+			}
+		}
+		projections = active
+		projectionIndex := 0
 		mathIndex := 0
 		_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+			if entering && node.Type() == ast.TypeBlock && node != root {
+				position := node.Pos()
+				for projectionIndex < len(projections) && projections[projectionIndex].start <= position {
+					projection := projections[projectionIndex]
+					projectionIndex++
+					for _, body := range projection.bodies {
+						markdown(id, string(body))
+					}
+				}
+				if projectionIndex > 0 && position < projections[projectionIndex-1].end {
+					return ast.WalkSkipChildren, nil
+				}
+			}
 			if fence, ok := node.(*ast.FencedCodeBlock); ok && entering {
 				if fence.Info != nil {
 					position := fence.Info.Segment.Start

@@ -718,3 +718,5 @@ When a paragraph starts with inline code whose text begins with `$$`, saving use
 Numeric list continuation lines may use fewer spaces than the marker width. Complete formulas in those continuation blocks still keep diagram fences as formula text; a new numbered item or an outside block ends the scope.
 
 Numeric list continuation lines may also use tabs, including mixed spaces and tabs. Complete formulas in those continuation blocks keep their fences as formula text; the first paragraph and fences outside the formula still follow ordinary code parsing.
+
+Alphabetic and Roman list markers recognized by the editor (for example, `a.`, `Z)`, and `IV)`) use the same source-diagram checks in continuation blocks, including tab indentation. Real Mermaid and PlantUML code is validated; fences inside a complete formula remain formula text. Adjacent items keep separate formula scopes.

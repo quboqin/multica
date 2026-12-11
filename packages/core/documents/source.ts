@@ -1,3 +1,4 @@
+import { typedListProjections } from "./typed-list-projection";
 import { startDocumentMeasure } from "./performance";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
@@ -111,7 +112,7 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
     // Root marker boundaries already delimit these nodes in the parsed document.
     const nodes = children.slice(marker.nodeIndex + 1, markers[index + 1]?.nodeIndex);
     block.markdownRanges = markdownSourceRanges(content, { nodes, offset: end - content.length });
-    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(nodes, diagramMathRanges) : [] };
+    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(body.slice(0, end), nodes, diagramMathRanges) : [] };
     const fence = nodes[0];
     if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) {
       block.headings = markdownHeadings(content, { nodes, offset: end - content.length });
@@ -157,13 +158,23 @@ export function documentBlocks(source: DocumentSource): DocumentSourceBlock[] {
 
 const hasCodeFence = (body: string) => body.includes("```") || body.includes("~~~");
 
-function renderedDiagramFences(nodes: ReturnType<typeof fromMarkdown>["children"], mathRanges: ReturnType<typeof rootBlockMathRanges>) {
+function renderedDiagramFences(body: string, nodes: ReturnType<typeof fromMarkdown>["children"], mathRanges: ReturnType<typeof rootBlockMathRanges>) {
   const fences: { language: "mermaid" | "plantuml"; source: string }[] = [];
+  const projections = typedListProjections(body, nodes).filter(item => !mathRanges.some(range => item.start >= range.start && item.start < range.end));
+  let projectionIndex = 0;
   let mathIndex = 0;
   function visit(node: ReturnType<typeof fromMarkdown>["children"][number]) {
     const position = node.position?.start.offset ?? -1;
     while (mathRanges[mathIndex] && mathRanges[mathIndex]!.end <= position) mathIndex++;
     if (mathRanges[mathIndex] && position >= mathRanges[mathIndex]!.start) return;
+    while (projections[projectionIndex] && projections[projectionIndex]!.start <= position) {
+      const projection = projections[projectionIndex++]!;
+      for (const content of projection.bodies) {
+        const localNodes = fromMarkdown(content).children;
+        fences.push(...renderedDiagramFences(content, localNodes, diagramBlockMathRanges(content, localNodes)));
+      }
+    }
+    if (projectionIndex > 0 && position < projections[projectionIndex - 1]!.end) return;
     if (node.type === "code" && (node.lang === "mermaid" || node.lang === "plantuml")) {
       fences.push({ language: node.lang, source: node.value });
     } else if ("children" in node) node.children.forEach(visit);
@@ -180,7 +191,7 @@ export function documentSourceDiagrams(source: DocumentSource) {
     let fences = derived?.body === body ? derived.fences : undefined;
     if (!fences) {
       const nodes = fromMarkdown(body).children;
-      fences = renderedDiagramFences(nodes, diagramBlockMathRanges(body, nodes));
+      fences = renderedDiagramFences(body, nodes, diagramBlockMathRanges(body, nodes));
     }
     for (const fence of fences) diagrams.push({ blockId, ...fence });
   }

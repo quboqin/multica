@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -43,11 +44,12 @@ func TestRootMathDiagramContract(t *testing.T) {
 	var fixtures []struct {
 		Name, Body string
 		Languages  []string
+		Sources    []string
 	}
 	if err := json.Unmarshal(data, &fixtures); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"container-math-diagrams.json", "prefix-math-diagrams.json", "ordered-math-diagrams.json", "ordered-scope-diagrams.json", "ordered-tab-diagrams.json"} {
+	for _, name := range []string{"container-math-diagrams.json", "prefix-math-diagrams.json", "ordered-math-diagrams.json", "ordered-scope-diagrams.json", "ordered-tab-diagrams.json", "typed-list-diagrams.json"} {
 		additional, err := os.ReadFile("../../../packages/core/documents/testdata/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -55,6 +57,7 @@ func TestRootMathDiagramContract(t *testing.T) {
 		var containers []struct {
 			Name, Body string
 			Languages  []string
+			Sources    []string
 		}
 		if err := json.Unmarshal(additional, &containers); err != nil {
 			t.Fatal(err)
@@ -70,11 +73,16 @@ func TestRootMathDiagramContract(t *testing.T) {
 					t.Fatal(err)
 				}
 				var languages []string
+				var sources []string
 				for _, diagram := range SourceDiagrams(source) {
 					languages = append(languages, diagram.Language)
+					sources = append(sources, strings.TrimSuffix(strings.ReplaceAll(diagram.Body, "\r\n", "\n"), "\n"))
 				}
 				if !slices.Equal(languages, fixture.Languages) {
 					t.Fatalf("got %v want %v", languages, fixture.Languages)
+				}
+				if fixture.Sources != nil && !slices.Equal(sources, fixture.Sources) {
+					t.Fatalf("code body got %q want %q", sources, fixture.Sources)
 				}
 				if source.Encode() != body {
 					t.Fatal("source changed")
