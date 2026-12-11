@@ -128,6 +128,23 @@ Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
 import { ReadonlyContent } from "../editor/readonly-content";
 import { ChatMessageList } from "../chat/components/chat-message-list";
 import { taskMessagesOptions } from "@multica/core/chat/queries";
+import { headingMarker } from "@multica/core/documents/headings";
+import { scrollToHeading } from "../documents/document-structure";
+
+it("renders stable heading targets and never redirects an absent target to a namesake", () => {
+  const first = "11111111-1111-4111-8111-111111111111";
+  const second = "22222222-2222-4222-8222-222222222222";
+  const { container } = render(<ReadonlyContent content={`${headingMarker(first)}\n\n## Same\n\n${headingMarker(second)}\n\n## Same`} />);
+  const headings = container.querySelectorAll("h2");
+  expect(headings[0]).toHaveAttribute("data-document-heading-id", first);
+  expect(headings[1]).toHaveAttribute("data-document-heading-id", second);
+  const scroll = vi.fn();
+  headings[1]!.scrollIntoView = scroll;
+  expect(scrollToHeading(container, { id: second, text: "Stale label", occurrence: 0 })).toBe(true);
+  expect(scroll).toHaveBeenCalledOnce();
+  expect(scrollToHeading(container, { id: "deleted", text: "Same", occurrence: 0 })).toBe(false);
+  expect(scrollToHeading(container, { text: "Same", occurrence: 2 })).toBe(false);
+});
 
 // naiyuan's fixture, corrected to a single closed fence.
 const MERMAID_FIXTURE = [

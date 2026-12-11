@@ -1,0 +1,69 @@
+// @vitest-environment node
+import projections from "./testdata/anchor-text.json";
+import { expect, it } from "vitest";
+import { anchorText, DocumentAnchorSchema, resolveDocumentAnchor, textSelectionAnchor, type DocumentAnchor } from "./anchors";
+import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "./source";
+import { anchorDraftKey, useDocumentAnchorDraft } from "./anchor-draft";
+import { CommentSchema, TimelineEntriesSchema } from "../api/schemas";
+
+const id = "11111111-1111-4111-8111-111111111111";
+const other = "22222222-2222-4222-8222-222222222222";
+const source = (content: string) => documentSourceHeader + "\n\n" + documentBlock(id, content);
+it("projects rendered inline and GFM text using browser UTF-16 coordinates", () => {
+  expect(anchorText("# 😀foo**bar** [中文](https://example.com) &amp; `x`\n\n- first\n- second")).toBe("😀foobar 中文 & x first second");
+  expect(anchorText("| a | b |\n| - | - |\n| ~~one~~ | **two** |\n\n- [x] done")).toBe("a b one two done");
+  expect(textSelectionAnchor(source("😀**foo**"), 2, id, "foo")).toMatchObject({ target: { start: 2, end: 5 } });
+});
+it("does not choose the first repeated quote or accept a deleted stable block", () => {
+  expect(textSelectionAnchor(source("same same"), 1, id, "same")).toBeNull();
+  const anchor = textSelectionAnchor(source("same"), 1, id, "same")!;
+  expect(resolveDocumentAnchor(parseDocumentSource(source("same same")), anchor)).toMatchObject({ valid: false, reason: "ambiguous_text" });
+  expect(resolveDocumentAnchor(parseDocumentSource(source("moved same")), anchor)).toMatchObject({ valid: true, start: 6 });
+  expect(resolveDocumentAnchor(parseDocumentSource(documentSourceHeader), anchor).valid).toBe(false);
+  expect(resolveDocumentAnchor(parseDocumentSource(source("same")), anchor).valid).toBe(true);
+});
+
+it("uses the selected occurrence's context to distinguish repeated words", () => {
+  const anchor = textSelectionAnchor(source("first same last same end"), 1, id, "same", { prefix: "last ", suffix: " end" });
+  expect(anchor).toMatchObject({ target: { start: 16, end: 20 } });
+  expect(textSelectionAnchor(source("first same end first same end"), 1, id, "same", { prefix: "first ", suffix: " end" })).toBeNull();
+});
+it("tracks cell identities through insertions and invalidates deleted coordinates", () => {
+  const anchor: DocumentAnchor = { kind: "cell", block_id: id, base_version: 1, quote: "A1", target: { sheet_id: id, row_id: "r", column_id: "c" } };
+  const sheet = (rows: string[]) => parseDocumentSource(source(documentFence("multica-sheet", JSON.stringify({ schemaVersion: 1, id, rows, columns: ["new", "c"], cells: {} }))));
+  expect(resolveDocumentAnchor(sheet(["new", "r"]), anchor).valid).toBe(true);
+  expect(resolveDocumentAnchor(sheet(["new"]), anchor)).toEqual({ valid: false, reason: "cell_deleted" });
+});
+it("checks image identity and live diagram elements, including whiteboard tombstones", () => {
+  const image: DocumentAnchor = { kind: "image", block_id: id, base_version: 1, quote: "", target: { attachment_id: other } };
+  expect(resolveDocumentAnchor(parseDocumentSource(source(`![x](/api/attachments/${other}/download)`)), image).valid).toBe(true);
+  expect(resolveDocumentAnchor(parseDocumentSource(source(`![x](/api/attachments/${id}/download)`)), image).valid).toBe(false);
+  const diagram: DocumentAnchor = { kind: "diagram", block_id: id, base_version: 1, quote: "", target: { element_id: "n" } };
+  for (const isDeleted of [true, false]) {
+    const board = source(documentFence("multica-diagram", JSON.stringify({ schemaVersion: 1, id, kind: "excalidraw", elements: [{ id: "n", isDeleted }], appState: {}, files: {} })));
+    expect(resolveDocumentAnchor(parseDocumentSource(board), diagram).valid).toBe(!isDeleted);
+  }
+});
+it("drops malformed or future anchors while preserving ordinary comment/timeline payloads", () => {
+  const comment = { id: "c", issue_id: "d", author_type: "member", author_id: "u", content: "review", type: "comment", parent_id: null, created_at: "now", updated_at: "now" };
+  for (const document_anchor of [undefined, null, { kind: "future" }, { kind: "text", target: { start: -1 } }]) {
+    expect(CommentSchema.parse({ ...comment, document_anchor }).document_anchor).toBeUndefined();
+    expect(TimelineEntriesSchema.parse([{ id: "c", type: "comment", actor_type: "member", actor_id: "u", created_at: "now", document_anchor }])[0]?.document_anchor).toBeUndefined();
+  }
+  expect(DocumentAnchorSchema.safeParse({ kind: "image", block_id: id, base_version: 1, quote: "", target: { attachment_id: other, rect: { x: 0.9, y: 0, width: 0.5, height: 1 } } }).success).toBe(false);
+});
+it("isolates pending targets by actor/workspace/document and preserves a newer selection after ACK", () => {
+  const key = anchorDraftKey("alice", "ws", "doc");
+  const anchor = textSelectionAnchor(source("first"), 1, id, "first")!;
+  const newer = textSelectionAnchor(source("second"), 2, id, "second")!;
+  const store = useDocumentAnchorDraft.getState();
+  store.set(key, anchor);
+  expect(useDocumentAnchorDraft.getState().drafts[anchorDraftKey("bob", "ws", "doc")]).toBeUndefined();
+  expect(useDocumentAnchorDraft.getState().drafts[anchorDraftKey("alice", "other", "doc")]).toBeUndefined();
+  store.set(key, newer); store.clearIfUnchanged(key, anchor);
+  expect(useDocumentAnchorDraft.getState().drafts[key]).toBe(newer);
+  store.clearIfUnchanged(key, newer);
+  expect(useDocumentAnchorDraft.getState().drafts[key]).toBeUndefined();
+});
+
+it.each(projections)("matches shared Go projection: $markdown", ({ markdown, text }) => { expect(anchorText(markdown)).toBe(text); });

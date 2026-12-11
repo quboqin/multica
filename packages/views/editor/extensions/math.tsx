@@ -4,6 +4,7 @@ import katex from "katex";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
+import { blockMathPattern } from "@multica/core/documents/block-math";
 
 function renderMath(expression: string, displayMode: boolean): string {
   return katex.renderToString(expression, {
@@ -143,7 +144,7 @@ export const BlockMathExtension = Node.create({
     },
     tokenize(src: string) {
       if (!src.startsWith("$$")) return undefined;
-      const match = src.match(/^\$\$[ \t]*\n?([\s\S]+?)\n?\$\$(?:\n|$)/);
+      const match = src.match(blockMathPattern);
       if (!match) return undefined;
       return {
         type: "blockMath",

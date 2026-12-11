@@ -25,7 +25,7 @@ test.describe("Cortex G1 P0", () => {
       const viewer=await ctx.newPage();await viewer.goto(`/${slug}/documents/${doc.id}`);
       await expect(viewer.getByText("This document is unavailable or you no longer have access.")).toBeVisible();
       expect((await reader.cortexRequest(`/api/issues/${doc.id}`)).status).toBe(404);
-      await page.goto(`/${slug}/documents/${doc.id}`);await page.getByRole("button",{name:"Publish",exact:true}).click();
+      await page.goto(`/${slug}/documents/${doc.id}`);await page.getByRole("button",{name:"Share",exact:true}).and(page.locator('[aria-haspopup="dialog"]')).click();
       const sharing=page.getByRole("dialog",{name:"Share document"});await sharing.getByRole("button",{name:/Document Reader/}).click();
       await expect(sharing.getByRole("combobox",{name:"Permission"})).toContainText("Can read");
       await page.screenshot({path:"test-results/document-sharing.png",fullPage:true});
@@ -36,7 +36,7 @@ test.describe("Cortex G1 P0", () => {
       expect((await reader.cortexRequest(`/api/issues/${doc.id}`,"PUT",{title:"Forbidden"})).status).toBe(403);
       expect((await api.cortexRequest(`/api/documents/${doc.id}/access`,"PUT",{scope:"private",scope_role:"view",expected_revision:2,collaborators:[{user_id:identity.user.id,role:"edit"}]})).status).toBe(200);
       const editor=viewer.locator('[data-document-body] [contenteditable="true"]');await expect(editor).toBeVisible();
-      const saved=viewer.waitForResponse(r=>r.request().method()==="PUT"&&r.url().endsWith(`/api/issues/${doc.id}`));
+      const saved=viewer.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith(`/api/documents/${doc.id}/content/commit`));
       await editor.fill("Collaborator saved this");await editor.press("Tab");expect((await saved).status()).toBe(200);
       expect((await api.cortexRequest(`/api/documents/${doc.id}/access`,"PUT",{scope:"private",scope_role:"view",expected_revision:3,collaborators:[]})).status).toBe(200);
       await expect(viewer.getByText("This document is unavailable or you no longer have access.")).toBeVisible();
@@ -62,8 +62,8 @@ test.describe("Cortex G1 P0", () => {
     await expect(editor).toContainText("Original paragraph");
     const save = page.waitForResponse(
       (response) =>
-        response.request().method() === "PUT" &&
-        response.url().endsWith(`/api/issues/${doc.id}`),
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/api/documents/${doc.id}/content/commit`),
     );
     await editor.fill("Saved in the browser");
     await editor.press("Tab");
@@ -74,7 +74,7 @@ test.describe("Cortex G1 P0", () => {
     await page.reload();
     await expect(editor).toContainText("Saved in the browser");
     await expect(page.getByRole("button",{name:"Submit for review",exact:true})).toHaveCount(0);
-    await page.getByRole("button",{name:"Publish",exact:true}).click();
+    await page.getByRole("button",{name:"Share",exact:true}).and(page.locator('[aria-haspopup="dialog"]')).click();
     const sharing=page.getByRole("dialog",{name:"Share document"});
     await sharing.getByRole("combobox",{name:"Share with"}).click();
     await page.getByRole("option",{name:"Workspace",exact:true}).click();
@@ -90,20 +90,22 @@ test.describe("Cortex G1 P0", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await versions.getByRole("button", { name: /^v1 ·/ }).click();
     await expect(history.getByText("Original paragraph", { exact: true })).toBeVisible();
-    await versions.getByRole("switch", { name: "Compare with current" }).click();
+    await versions.getByRole("switch", { name: "Compare saved versions" }).click();
     await expect(history.getByText("Saved in the browser", { exact: true })).toBeVisible();
-    await expect(history.getByText("Current saved version", { exact: true })).toBeVisible();
+    await versions.getByLabel("Left version", { exact: true }).selectOption("1");
+    await versions.getByLabel("Right version", { exact: true }).selectOption("2");
+    await expect(history.getByRole("region", { name: "Version comparison" })).toBeVisible();
     await page.screenshot({ path: "test-results/document-history-inline.png", fullPage: true });
     await page.setViewportSize({ width: 1024, height: 900 });
-    await expect(versions.getByRole("switch", { name: "Compare with current" })).toBeVisible();
+    await expect(versions.getByRole("switch", { name: "Compare saved versions" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: "test-results/document-history-narrow.png", fullPage: true });
     await page.setViewportSize({ width: 1600, height: 1000 });
     await versions.getByRole("button", { name: /^v2 ·/ }).click();
     await expect(history.getByText("Original paragraph", { exact: true })).toHaveCount(0);
     await versions.getByRole("button", { name: /^v1 ·/ }).click();
-    await versions.getByRole("switch", { name: "Compare with current" }).click();
-    await expect(history.getByText("Current saved version", { exact: true })).toHaveCount(0);
+    await versions.getByRole("switch", { name: "Compare saved versions" }).click();
+    await expect(history.getByRole("region", { name: "Version comparison" })).toHaveCount(0);
     await history.getByRole("button", { name: "Restore this version" }).click();
     await history.getByRole("button", { name: "Confirm restore" }).click();
     await expect(versions.getByRole("button", { name: /^v3 ·/ })).toBeVisible();
@@ -114,8 +116,9 @@ test.describe("Cortex G1 P0", () => {
       description: "unversioned overwrite",
     });
     expect(legacy.status).toBe(409);
-    await page.route(`**/api/issues/${doc.id}`, async (route) => {
-      if (route.request().method() === "PUT") {
+    expect(legacy.body.code).toBe("document_version_required");
+    await page.route(`**/api/documents/${doc.id}/content/commit`, async (route) => {
+      if (route.request().method() === "POST") {
         await route.fulfill({
           status: 409,
           contentType: "application/json",
@@ -135,6 +138,7 @@ test.describe("Cortex G1 P0", () => {
       page.getByRole("textbox", { name: "Your draft — edit to merge" }),
     ).toHaveValue("My draft must survive");
     await page.reload();
+    await page.getByRole("button", { name: /^Recover local drafts/ }).click();
     await expect(editor).toContainText("My draft must survive");
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     await versions.getByRole("button", { name: /^v1 ·/ }).click();
@@ -170,13 +174,13 @@ test.describe("Cortex G1 P0", () => {
     // The embed header names the saved view; the live table underneath
     // renders the collection through the shared data view.
     const embed = page.locator('[data-type="saved-view"]');
-    await expect(embed).toContainText("Embedded table", { timeout: 30000 });
+    await expect(embed).toContainText("Embedded table");
     await expect(embed.locator("[data-source-identity]").first()).toBeVisible({
       timeout: 30000,
     });
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Submit for review", exact: true }),
+      page.getByRole("button", { name: "Share", exact: true }).and(page.locator('[aria-haspopup="dialog"]')),
     ).toBeEnabled();
     expect(
       (await api.cortexRequest(`/api/issues/${doc.id}`)).body.document_revision,
@@ -345,7 +349,7 @@ test.describe("Cortex G1 P0", () => {
     // The first column is the record title: it can be renamed, nothing else.
     // Its menu opens from anywhere in the header cell, not only from the
     // short label at the left of a wide column.
-    const titleHeader = page.locator("thead th").first();
+    const titleHeader = page.locator('thead th[data-column-id="title"]');
     const titleBox = (await titleHeader.boundingBox())!;
     await titleHeader.click({
       position: { x: titleBox.width - 40, y: titleBox.height / 2 },
@@ -381,14 +385,12 @@ test.describe("Cortex G1 P0", () => {
     );
     await page.goto(`/${slug}/collections/${collection.id}`);
     await page.getByRole("radio", { name: "Board", exact: true }).click();
-    // A board has no column headers, so its empty state offers the field it
-    // is missing.
-    const main = page.locator("main main");
-    await main.getByRole("button", { name: "New field", exact: true }).click();
+    // A board can group by the name column before any catalog fields exist.
+    await page.getByRole("button", { name: /^Display/ }).click();
+    await page.getByRole("button", { name: "New field", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "New field", exact: true });
-    await expect(
-      panel.getByRole("combobox", { name: "Field type" }),
-    ).toContainText("Select");
+    await panel.getByRole("combobox", { name: "Field type" }).click();
+    await page.getByRole("option", { name: "Select", exact: true }).click();
     await panel.getByLabel("Name", { exact: true }).fill("Stage");
     await panel.getByLabel("Option 1", { exact: true }).fill("Todo");
     await panel.getByRole("button", { name: "Create field", exact: true }).click();
@@ -422,7 +424,10 @@ test.describe("Cortex G1 P0", () => {
     });
     const collection = await api.createCollection(`G1 delete ${suffix}`);
 
-    await page.goto(`/${slug}/documents/${parent.id}`);
+    await page.goto(`/${slug}/documents`);
+    await page.getByRole("complementary", { name: "Documents", exact: true })
+      .getByRole("link", { name: parent.title, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/documents/${parent.id}$`));
     const library = page.getByRole("complementary", {
       name: "Documents",
       exact: true,
@@ -459,7 +464,10 @@ test.describe("Cortex G1 P0", () => {
       (await api.cortexRequest(`/api/issues/${child.id}`)).body.parent_issue_id,
     ).toBeNull();
 
-    await page.goto(`/${slug}/collections/${collection.id}`);
+    await page.goto(`/${slug}/collections`);
+    await page.getByRole("complementary", { name: "Tables", exact: true })
+      .getByRole("link", { name: new RegExp(collection.name) }).click();
+    await expect(page).toHaveURL(new RegExp(`/collections/${collection.id}$`));
     const tables = page.getByRole("complementary", {
       name: "Tables",
       exact: true,
@@ -507,6 +515,8 @@ test.describe("Cortex G1 P0", () => {
       )
     ).body;
     const existing = await api.createIssue(`Build the embed block ${suffix}`);
+    await page.goto(`/${slug}/issues/${existing.id}`);
+    await expect(page.getByRole("button", { name: existing.title, exact: true })).toBeVisible();
     await page.goto(`/${slug}/collections/${collection.id}`);
 
     // A relation names what it links to when it is created.
@@ -581,7 +591,9 @@ test.describe("Cortex G1 P0", () => {
         .getByRole("link", { name: new RegExp(converted.identifier) })
         .click();
       await expect(page).toHaveURL(new RegExp(`/${slug}/issues/`));
-      const back = page.getByRole("link", { name: new RegExp(recordTitle) });
+      const back = page.getByRole("link", { name: new RegExp(recordTitle) }).and(
+        page.locator(`a[href="/${slug}/collections/${collection.id}?record=${record.id}"]`),
+      );
       await expect(back).toBeVisible();
       await back.click();
       await expect(page).toHaveURL(
@@ -680,11 +692,18 @@ test.describe("Cortex G1 P0", () => {
         response.request().method() === "PUT" &&
         response.url().endsWith(fieldPath),
     );
+    await expect(input).toHaveValue("Local draft");
     await input.press("Enter");
-    expect((await conflict).status()).toBe(409);
+    const conflicted = await conflict;
+    expect(conflicted.status()).toBe(409);
+    expect(conflicted.request().postDataJSON()).toMatchObject({
+      value: "Local draft", expected_value: "Before",
+    });
     await expect(
       page.getByText("Current value: Remote value", { exact: true }),
     ).toBeVisible();
+    await expect(page.getByText("Current value: Remote value", { exact: true })).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: "test-results/collection-live-conflict.png", fullPage: true, animations: "disabled" });
     const retry = page.waitForResponse(
       (response) =>
         response.request().method() === "PUT" &&
@@ -711,10 +730,9 @@ test.describe("Cortex G1 P0", () => {
       due_date: day,
     });
     await page.reload();
-    await page.getByRole("button", { name: "Board", exact: true }).click();
-    await page
-      .getByRole("menuitemradio", { name: "Calendar", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Display", exact: true }).click();
+    await page.getByRole("button", { name: "Calendar", exact: true }).click();
+    await page.keyboard.press("Escape");
     const pill = page.locator(`[data-row-id="${issue.id}"]`);
     await expect(
       page.getByRole("region", { name: day, exact: true }).locator(pill),
@@ -739,10 +757,9 @@ test.describe("Cortex G1 P0", () => {
     await expect(
       page.getByRole("region", { name: day, exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Calendar", exact: true }).click();
-    await page
-      .getByRole("menuitemradio", { name: "Gallery", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Display", exact: true }).click();
+    await page.getByRole("button", { name: "Gallery", exact: true }).click();
+    await page.keyboard.press("Escape");
     await page
       .getByRole("article")
       .getByRole("button", { name: issue.title, exact: true })
@@ -767,8 +784,18 @@ test.describe("Cortex G1 P0", () => {
     });
     await page.goto(`/${slug}/documents/${leaf.id}`);
     const path = page.getByRole("navigation", { name: "Document path" });
-    await expect(path).toContainText(a.title);
-    await expect(path).toContainText(child.title);
+    const expectParents = async (titles: string[]) => {
+      await path.getByRole("button", { name: "Show parent documents" }).click();
+      const menu = page.getByRole("menu");
+      await expect(menu.getByRole("menuitem")).toHaveText(titles);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+    };
+    await expectParents([a.title, child.title]);
+    await path.getByRole("button", { name: "Show parent documents" }).click();
+    await page.screenshot({ path: "test-results/document-parent-menu.png", fullPage: true });
+    await page.keyboard.press("Escape");
     const library = page.getByRole("complementary", {
       name: "Documents",
       exact: true,
@@ -788,10 +815,9 @@ test.describe("Cortex G1 P0", () => {
     );
     await from.dragTo(to);
     expect((await moved).status()).toBe(200);
-    await expect(path).toContainText(b.title);
-    await expect(path).not.toContainText(a.title);
+    await expectParents([b.title, child.title]);
     await page.reload();
-    await expect(path).toContainText(b.title);
+    await expectParents([b.title, child.title]);
     // Row actions take no room until their row is hovered.
     const leafRow = library.locator('[draggable="true"]').filter({
       has: page.getByRole("link", { name: leaf.title, exact: true }),

@@ -103,7 +103,7 @@ tag to apply this policy retroactively.
 | Release assets | `https://github.com/quboqin/multica/releases` |
 | Install scripts | `https://raw.githubusercontent.com/quboqin/multica/qqb_main/scripts/` |
 | Homebrew CLI | `quboqin/tap/multica` |
-| Backend / web images | `ghcr.io/quboqin/multica-backend`, `ghcr.io/quboqin/multica-web` |
+| Application / analysis images | `ghcr.io/quboqin/multica-backend`, `ghcr.io/quboqin/multica-web`, `ghcr.io/quboqin/multica-mermaid`, `ghcr.io/quboqin/multica-plantuml` |
 | Helm | `oci://ghcr.io/quboqin/charts/multica` |
 | Desktop web origin | `https://multica.magicefire.xyz:18443` |
 | Desktop API origin | `https://multica-api.magicefire.xyz:18444` |
@@ -195,7 +195,7 @@ the public HTTPS ports are proxy ports, not a reason to expose raw containers.
 
 After `release-complete`, `deploy.yml` checks the tag again, transfers that tag's
 Compose file/script over host-verified SSH and executes `deploy-selfhost.sh`.
-It pulls both images, stops frontend/backend writers, backs up PostgreSQL and
+It pulls all four application/analysis images and Gotenberg, stops frontend/backend writers, backs up PostgreSQL and
 the local uploads volume, starts the new containers (including normal startup
 migrations), and checks internal web/API health plus the expected backend commit.
 Successful image selection is persisted to `.env`, the Compose file and
@@ -290,6 +290,38 @@ numbers overlap upstream migrations, and renumbering would run their DDL again
 on existing installations. The migration lint test allows only those exact
 historical fork stems; new migrations use a unique prefix above both histories.
 
+For this fork, rebase migration changes onto the latest `origin/qqb_main`
+before pushing. Compare the prefixes in both `origin/main` and
+`origin/qqb_main` and allocate above their combined maximum. Upstream
+`main` is a numbering reference, not the release target.
+
+## Document run authorization upgrade
+
+The document authorization migration closes all historical comment grant
+intents. It does not backfill permission for existing tasks. A new explicit
+comment grant is bound once to the actual task; retries with a new task ID
+receive no temporary permission. A queued merge replaces the old task grant
+with the latest comment's explicit grant, or removes it when none was supplied.
+Existing document shares and collaborators remain intact.
+
+Apply the migration with API writers stopped, replace every API instance that
+performs authorization, and only then resume traffic. Do not run old instances
+that consult `comment_agent_grant` directly alongside the new instances.
+Rollback requires an application build that denies comment-based temporary
+access; do not restore the old authorization lookup. The down migration removes
+the grant intents and task grants, so no old comment can revive permission.
+Retain the database backup for audit; rollback does not restore temporary grants.
+
+Structured document source is protected by the database write guard as well as
+the content commit endpoint. Apply this guard before enabling structured editing.
+Older clients can read these documents, but their legacy body writes return 412;
+they must not strip the format header or block markers to retry. Version restore
+also requires an explicit format capability when either snapshot is structured.
+Keep the guard and saved source when rolling back the application. Its down
+migration is only safe before structured source has been written, or after an
+explicit, backed-up data conversion; dropping the guard alone allows old writers
+to discard data they cannot represent.
+
 ## Collection database compatibility (v0.8.0)
 
 Upgrading from v0.7.7 applies migrations 590–592. The upgrade adds a nullable
@@ -319,6 +351,33 @@ dropping `parent_id` loses hierarchy metadata. Restoring the pre-upgrade backup
 also discards writes made after that backup; plan recovery explicitly.
 
 ## Office preview service
+
+PlantUML and Mermaid use separate private images built from the same release
+commit as the backend. Pin all four application/analysis images with
+`MULTICA_IMAGE_TAG`; the release gate requires amd64 and arm64 manifests for
+both analyzers before deployment. For an unpublished candidate, use the build
+override with `Dockerfile.plantuml` and `Dockerfile.mermaid` rather than stock
+PlantUML, which lacks the required semantic model classes.
+
+Both analyzers are non-root, read-only, on internal networks without host mounts
+or published ports. Each has a shared admission slot and a 512 MiB memory/swap
+limit. PlantUML includes the compiled model, complete modified GPL source files,
+reversible patch, source hashes and license under `/opt/multica/plantuml-model/source`.
+Mermaid includes its locked dependency closure and licenses under `/runtime`.
+Preserve these artifacts when redistributing images. Backend startup waits for
+healthy analyzer services; confirm actual `/analyze` protocol/version/hash/count
+as well as real PNG/PDF conversion during acceptance, not just readiness health.
+
+The upgrade script pulls images before stopping writers and backs up quiesced
+data before starting the new stack. A successful upgrade persists all image
+repositories and the same release tag. It no longer mounts an external Java
+wrapper; old `.releases` directories and environment backups are retained for
+operator-directed recovery, including older wrapper-based releases. A failed
+upgrade does not record success or automatically downgrade the database.
+PlantUML analysis and PNG rendering share one process slot, with a 9-second
+computation deadline and the existing 10-second API deadline; 503 means busy,
+504 means deadline exceeded. Verify timeout cleanup, recovery and two-API
+behavior using `e2e/renderers/README.md` before release.
 
 Self-host Compose includes a private `office-preview` Gotenberg container for
 `.doc`, `.docx`, `.ppt`, and `.pptx` attachments. Deployment pulls it before

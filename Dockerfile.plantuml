@@ -1,0 +1,15 @@
+FROM plantuml/plantuml-server:jetty-v1.2026.10@sha256:3719f4a9b0b061f1aa42d14d130388f831954ca65685d521b6c5b72301e993e6
+USER root
+COPY docker/plantuml-model/ /opt/multica/plantuml-model/source/
+COPY docker/PlantUMLRenderer.java /opt/multica/PlantUMLRenderer.java
+RUN mkdir -p /opt/multica/plantuml-model/classes /opt/multica/library && \
+    cd /opt/multica/library && \
+    jar xf /plantuml.war WEB-INF/lib/plantuml-1.2026.10.jar && \
+    printf '%s  %s\n' '71972b58fe9208a78bbed614c806042b8404ca5f24022581d986bd9a1cc9463e' WEB-INF/lib/plantuml-1.2026.10.jar | sha256sum -c - && \
+    javac -cp WEB-INF/lib/plantuml-1.2026.10.jar -d /opt/multica/plantuml-model/classes \
+      $(find /opt/multica/plantuml-model/source/upstream -name '*.java') \
+      /opt/multica/plantuml-model/source/activity/ActivityElements.java \
+      /opt/multica/plantuml-model/source/PlantUMLElements.java && \
+    javac -d /opt/multica/plantuml-model/classes /opt/multica/PlantUMLRenderer.java
+USER 1000:1000
+ENTRYPOINT ["/opt/java/openjdk/bin/java", "-Xmx64m", "-cp", "/opt/multica/plantuml-model/classes", "PlantUMLRenderer"]

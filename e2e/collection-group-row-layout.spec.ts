@@ -41,7 +41,7 @@ test("keeps each group's creation row with its records before totals and group s
     }
     const slug = await loginAsDefault(page);
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`/${slug}/collections/${collection.id}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/${slug}/collections/${collection.id}`);
     await page.getByRole("button", { name: "Group", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Stage", exact: true }).click();
     await page.keyboard.press("Escape");
@@ -79,7 +79,7 @@ test("keeps each group's creation row with its records before totals and group s
       if (url.searchParams.has("group_key") && !url.searchParams.has("aggregate")) url.searchParams.set("limit", "1");
       await route.continue({ url: url.toString() });
     });
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.reload();
     const more = groups.first().getByRole("button", { name: /Load more/ });
     await expect(more).toBeVisible();
     await expect(groups.first().locator("table").getByRole("button", { name: /Load more/ })).toBeVisible();
@@ -124,7 +124,7 @@ test("preserves combination and individual-option creation fields", async ({ pag
     const shared = (await api.cortexRequest(`${root}/records`, "POST", { title: "Shared record", fields: { [tags.id]: options } })).body;
     const slug = await loginAsDefault(page);
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`/${slug}/collections/${collection.id}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/${slug}/collections/${collection.id}`);
     await page.getByRole("button", { name: "Group", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Tags", exact: true }).click();
     await page.keyboard.press("Escape");

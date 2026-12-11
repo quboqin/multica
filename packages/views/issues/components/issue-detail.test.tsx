@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, useState, useImperativeHandle } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, Issue, IssueStatusEntry, Label, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
@@ -19,6 +19,7 @@ import enCommon from "../../locales/en/common.json";
 import enIssues from "../../locales/en/issues.json";
 import { useIssueSidebarSectionsStore } from "@multica/core/issues/stores/issue-sidebar-sections-store";
 import { useSubIssuesCollapseStore } from "@multica/core/issues/stores/sub-issues-collapse-store";
+import { ScrollRestorationProvider } from "../../platform";
 
 vi.mock("./issue-wakeup-header-chip", () => ({
   IssueWakeupHeaderChip: ({ onOpen }: { onOpen: () => void }) => (
@@ -2227,6 +2228,47 @@ describe("IssueDetail (shared)", () => {
     });
   });
 
+  it.each(["offline", "temporary failure"] as const)("does not treat a cache reset during %s as deletion", async (mode) => {
+    const client = createTestQueryClient();
+    const onDelete = vi.fn();
+    const view = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={client}>
+          <IssueDetail issueId="issue-1" onDelete={onDelete} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    const key = issueKeys.detail("ws-1", "issue-1");
+    try {
+      await waitFor(() => expect(client.getQueryData(key)).toEqual(mockIssue));
+      await screen.findByText(mockIssue.title);
+      mockApiObj.getIssue.mockRejectedValue(new ApiError("Temporary failure", 503, "Unavailable"));
+      await act(async () => {
+        if (mode === "offline") onlineManager.setOnline(false);
+        void client.resetQueries({ queryKey: key, exact: true });
+      });
+      await waitFor(() => {
+        const state = client.getQueryState(key);
+        expect(mode === "offline" ? state?.fetchStatus : state?.status)
+          .toBe(mode === "offline" ? "paused" : "error");
+      });
+      expect(onDelete).not.toHaveBeenCalled();
+
+      mockApiObj.getIssue.mockRejectedValue(new ApiError("Not found", 404, "Not Found"));
+      await act(async () => {
+        onlineManager.setOnline(true);
+        await client.resetQueries({ queryKey: key, exact: true });
+      });
+      await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
+      await act(async () => { await client.refetchQueries({ queryKey: key, exact: true }); });
+      expect(onDelete).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      client.clear();
+      onlineManager.setOnline(true);
+    }
+  });
+
   it("shows 'Back' button when issue is not found and no onDelete prop", async () => {
     mockApiObj.getIssue.mockRejectedValue(new ApiError("Not found", 404, "Not Found"));
 
@@ -2858,6 +2900,34 @@ describe("IssueDetail (shared)", () => {
   });
 
   describe("highlightCommentId scroll-to-comment", () => {
+    it("replays a new notification intent despite the destination's consumed landing", async () => {
+      const target = mockTimeline[0]!;
+      const memento = new Map([
+        ["highlight:issue-1", target.id],
+        ["highlight:issue-1:request", "1"],
+      ]);
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={{
+              get: () => undefined,
+              getViewState: (key) => memento.get(key),
+              setViewState: (key, value) => {
+                if (value === undefined) memento.delete(key);
+                else memento.set(key, value);
+              },
+            }}>
+              <IssueDetail issueId="issue-1" highlightCommentId={target.id} highlightRequestToken={2} />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(hasHighlightedCommentBackground(
+        document.getElementById(`comment-${target.id}`),
+      )).toBe(true));
+      expect(memento.get("highlight:issue-1:request")).toBe("2");
+    });
+
     it.each([
       { kind: "root", delayedViewport: false, lateScrollReset: false },
       { kind: "reply", delayedViewport: false, lateScrollReset: false },

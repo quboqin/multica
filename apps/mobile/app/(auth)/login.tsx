@@ -56,6 +56,7 @@ export default function Login() {
 
           <View className="gap-3">
             <TextField
+              testID="auth-email"
               autoCapitalize="none"
               autoComplete="email"
               autoFocus
@@ -74,6 +75,7 @@ export default function Login() {
           </View>
 
           <Button
+            testID="auth-send-code"
             size="lg"
             disabled={submitting || !email.trim()}
             onPress={onSubmit}

@@ -5,6 +5,12 @@ description: Configurez un environnement de développement Multica local, exécu
 
 import { Callout } from "fumadocs-ui/components/callout";
 
+## Diagnostic Web sur un commit fixé
+
+Dans le mode par défaut `diagnostic=web`, L’entrée manuelle existante `ci.yml` accepte le champ facultatif `target_sha`, un SHA complet de 40 caractères du même dépôt. Vide, il conserve la CI complète ; renseigné, il exécute uniquement le job distinct `web-build-diagnostic`. Celui-ci utilise Ubuntu standard, Node 22 et le pnpm/fichier de verrouillage du candidat. Il lance le build Web complet en série avec vérification des types, sans restaurer de cache de tâches ou de build. L’artefact conserve les SHA du candidat et du workflow, les versions, les ressources, les journaux et les codes de sortie, même en cas d’échec. Ce diagnostic ne remplace ni les contrôles CI requis ni la validation finale de publication. Voir `.github/WEB-BUILD-DIAGNOSTIC.md` dans le dépôt pour la commande et les différences d’environnement.
+
+Avec `target_sha` renseigné, `diagnostic` vaut `web` par défaut ; choisir `go` lance uniquement `go-test-diagnostic`. Sur un runner standard temporaire, ce job utilise l’environnement géré du candidat, un seul PostgreSQL Compose, Redis isolé et Gotenberg privé. Il observe les capacités réelles pidfd/noyau, puis exécute dans l’ordre la commande agent par défaut et `make test` sans modification, avec résultats séparés et preuve PDF fraîchement convertie. Les SHA du workflow et du candidat restent distincts. Voir `.github/GO-TEST-DIAGNOSTIC.md` ; aucun diagnostic ne remplace les contrôles de publication normaux.
+
 Multica est composé d'un backend Go et d'un monorepo pnpm. Le moyen le plus simple de démarrer en local est `make dev` : cette commande prépare l'environnement, la base de données et les migrations pour le checkout courant, puis démarre Web et l'API.
 
 ## Prérequis

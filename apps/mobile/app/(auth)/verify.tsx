@@ -91,6 +91,7 @@ export default function Verify() {
 
           <View className="gap-3 items-center">
             <OtpInput
+              testID="auth-code"
               ref={otpRef}
               numberOfDigits={CODE_LENGTH}
               value={code}

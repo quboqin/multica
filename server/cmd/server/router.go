@@ -457,6 +457,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		ServerVersion:                  normalizeServerVersion(version),
 		GitExtraCACerts:                gitca.Load(slog.Default()),
 		OfficePreviewURL:               os.Getenv("OFFICE_PREVIEW_URL"),
+		PlantUMLURL:                    os.Getenv("PLANTUML_URL"),
+		MermaidAnalysisURL:             os.Getenv("MERMAID_ANALYSIS_URL"),
 	}
 	h := handler.New(queries, pool, hub, bus, emailSvc, store, cfSigner, analyticsClient, signupConfig, daemonHub)
 	invitationRateLimits := handler.DefaultInvitationRateLimits()
@@ -652,7 +654,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					Group:    "Lark group chat",
 					Direct:   "Lark direct message",
 					Fallback: "Lark chat",
-				})
+				}, store, signupConfig.MermaidAnalysisURL, signupConfig.PlantUMLURL)
 
 				// OutcomeReplier wires the outbound side: NeedsBinding /
 				// AgentOffline / AgentArchived / issue-created translate to a
@@ -844,7 +846,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					slog.Default(),
 				)
 			}
-			channelRouter.Register(slack.TypeSlack, slack.NewSlackResolverSet(queries, pool, slackReplier, slackTyping, slackMedia))
+			channelRouter.Register(slack.TypeSlack, slack.NewSlackResolverSet(queries, pool, slackReplier, slackTyping, slackMedia, store, signupConfig.MermaidAnalysisURL, signupConfig.PlantUMLURL))
 			slack.NewOutbound(queries, box.Open, slog.Default()).Register(bus)
 
 			// On-demand history reader behind the unified `multica chat history`
@@ -916,7 +918,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				)
 			}
 			botNames := dingtalk.NewBotNameResolver(dingtalkClient, box.Open)
-			channelRouter.Register(dingtalk.TypeDingTalk, dingtalk.NewDingTalkResolverSet(queries, pool, replier, ack, media, botNames))
+			channelRouter.Register(dingtalk.TypeDingTalk, dingtalk.NewDingTalkResolverSet(queries, pool, replier, ack, media, botNames, store, signupConfig.MermaidAnalysisURL, signupConfig.PlantUMLURL))
 			dingtalk.NewOutbound(queries, box.Open, dingtalkClient, ack, slog.Default()).Register(bus)
 			dingtalk.RegisterDingTalk(channelRegistry, dingtalk.ChannelDeps{
 				Decrypt:  box.Open,
@@ -1012,7 +1014,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					Group:    "企业微信群聊",
 					Direct:   "企业微信单聊",
 					Fallback: "企业微信会话",
-				})
+				}, store, signupConfig.MermaidAnalysisURL, signupConfig.PlantUMLURL)
 
 				wecom.RegisterWecom(channelRegistry, wecom.ChannelDeps{
 					Credentials: credsResolver,
@@ -1262,7 +1264,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				outbound.EnableFileDelivery(store)
 				h.DeclareChannelFileDelivery(string(weixin.TypeWeixin))
 			}
-			channelRouter.Register(weixin.TypeWeixin, weixin.NewWeixinResolverSet(queries, pool, outbound, outbound.Typing, media))
+			channelRouter.Register(weixin.TypeWeixin, weixin.NewWeixinResolverSet(queries, pool, outbound, outbound.Typing, media, store, signupConfig.MermaidAnalysisURL, signupConfig.PlantUMLURL))
 			weixin.RegisterWeixin(channelRegistry, weixin.ChannelDeps{Queries: queries, Box: box, Logger: slog.Default(), Typing: outbound.Typing, Bus: bus})
 			outbound.Register(bus)
 			h.WeixinInstall, h.WeixinOutbound = install, outbound
@@ -1316,7 +1318,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				telegramOutbound.EnableFileDelivery(store)
 				h.DeclareChannelFileDelivery(string(telegram.TypeTelegram))
 			}
-			channelRouter.Register(telegram.TypeTelegram, telegram.NewTelegramResolverSet(queries, pool, telegramReplier, telegramTyping, telegramMedia))
+			channelRouter.Register(telegram.TypeTelegram, telegram.NewTelegramResolverSet(queries, pool, telegramReplier, telegramTyping, telegramMedia, store, signupConfig.MermaidAnalysisURL, signupConfig.PlantUMLURL))
 			telegramOutbound.Register(bus)
 			h.TelegramOutbound = telegramOutbound
 
@@ -2187,6 +2189,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Documents have owner-controlled sharing and immutable version history.
 			r.Get("/api/documents", h.ListDocuments)
 			r.Get("/api/documents/{id}/access", h.GetDocumentAccess)
+			r.Get("/api/documents/{id}/content", h.GetDocumentContent)
+			r.Post("/api/documents/{id}/render/plantuml", h.RenderDocumentPlantUML)
+		r.Post("/api/documents/{id}/analyze/plantuml", h.AnalyzeDocumentPlantUML)
+			r.Post("/api/documents/{id}/content/commit", h.CommitDocumentContent)
+			r.Post("/api/documents/{id}/copies", h.CopyDocument)
+			r.Get("/api/documents/{id}/exports/snapshot", h.GetDocumentExportSnapshot)
+			r.Get("/api/documents/{id}/exports/resources/{attachmentId}", h.GetDocumentExportResource)
+			r.Post("/api/documents/{id}/exports", h.ExportDocument)
+			r.Post("/api/documents/{id}/translations", h.CreateDocumentTranslation)
+			r.Get("/api/documents/{id}/translations/{taskId}", h.GetDocumentTranslation)
+			r.Post("/api/documents/{id}/translations/{taskId}/cancel", h.CancelDocumentTranslation)
 			r.Put("/api/documents/{id}/access", h.UpdateDocumentAccess)
 			r.Get("/api/documents/{id}/versions", h.ListDocumentVersions)
 			r.Get("/api/documents/{id}/versions/{version}", h.GetDocumentVersion)

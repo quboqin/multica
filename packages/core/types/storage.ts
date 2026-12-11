@@ -12,4 +12,6 @@ export interface StorageAdapter {
    * answer this synchronously. Callers state what they degrade to without it.
    */
   keys?(): string[];
+  /** Observe changes from other contexts; null means the storage was cleared. */
+  subscribe?(listener: (key: string | null) => void): () => void;
 }

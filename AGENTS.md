@@ -47,6 +47,7 @@ Run these from the repository root:
 | `.github/` or `scripts/` | `pnpm test:scripts` (every `scripts/**/*.test.mjs`, including CI path selection and gates), plus `bash scripts/<name>.test.sh` for a shell script you changed |
 | Go backend | `make test` |
 | End-to-end | `pnpm exec playwright test` |
+| Isolated Linux desktop E2E | `pnpm exec playwright test --config playwright.desktop.config.ts`; build and isolation setup in [e2e/desktop/README.md](e2e/desktop/README.md) |
 | Combined web/backend verification | `make check` |
 | Mobile | Commands in [apps/mobile/AGENTS.md](apps/mobile/AGENTS.md#verification) |
 
@@ -81,7 +82,7 @@ Installed desktop clients may talk to newer backends. Preserve response compatib
 - Every migration-created index, including indexes on new tables, uses `CREATE [UNIQUE] INDEX CONCURRENTLY`. Each concurrent index build gets its own single-statement migration file; the runner executes files outside an explicit transaction.
 - Register every concurrent index build in `server/cmd/migrate/main.go` so an interrupted build's INVALID index is dropped before retry: up-direction builds in `concurrentIndexCleanups`, down-direction rebuilds in `concurrentDownIndexCleanups` (version → index name).
 - Preserve the full filenames of deployed migrations. Historical fork prefix overlaps are frozen in the migration lint allowlist; do not extend it for new migrations.
-- Before pushing a migration, rebase onto the latest `origin/main`, number it as the current highest prefix plus one, and run `go test ./cmd/migrate ./internal/migrations` from `server/`.
+- Before pushing a migration in this fork, rebase onto the latest `origin/qqb_main`. Compare migration prefixes in both `origin/main` and `origin/qqb_main`, allocate above their combined maximum, and run `go test ./cmd/migrate ./internal/migrations` from `server/`. Do not merge upstream `main` merely to allocate a migration number.
 - Conditionally skipped migrations are still recorded in `schema_migrations`. Later DDL touching conditional objects must be idempotent (`IF EXISTS` / `IF NOT EXISTS`); document recovery if the missing object would break runtime behavior.
 
 ## Backend UUID Rules

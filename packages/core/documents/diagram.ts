@@ -1,0 +1,176 @@
+import { applyEdits, modify } from "jsonc-parser";
+import { z } from "zod";
+
+const identity = z.string().min(1);
+const point = z.object({ x: z.number().finite(), y: z.number().finite() });
+const nodeSchema = z.object({
+  id: identity,
+  type: z.enum(["rectangle", "rounded", "decision", "text", "class"]),
+  label: z.string(),
+  position: point,
+  width: z.number().positive().finite(),
+  height: z.number().positive().finite(),
+  fields: z.array(z.string()).optional(),
+  methods: z.array(z.string()).optional(),
+});
+const edgeSchema = z.object({
+  id: identity,
+  source: identity,
+  target: identity,
+  label: z.string(),
+  relation: z.enum(["arrow", "association", "inheritance", "implementation"]),
+});
+const schema = z.object({
+  schemaVersion: z.literal(1),
+  id: identity,
+  kind: z.enum(["flowchart", "uml"]),
+  nodes: z.array(nodeSchema),
+  edges: z.array(edgeSchema),
+});
+export type Diagram = z.infer<typeof schema>;
+export type DiagramNode = z.infer<typeof nodeSchema>;
+export type DiagramEdge = z.infer<typeof edgeSchema>;
+
+export function readDiagram(raw: string): Diagram {
+  const diagram = schema.parse(JSON.parse(raw));
+  const ids = new Set(diagram.nodes.map((node) => node.id));
+  if (
+    ids.size !== diagram.nodes.length ||
+    new Set(diagram.edges.map((edge) => edge.id)).size !== diagram.edges.length
+  )
+    throw new Error("Duplicate diagram identity");
+  if (
+    diagram.edges.some((edge) => !ids.has(edge.source) || !ids.has(edge.target))
+  )
+    throw new Error("Diagram edge has no endpoint");
+  if (
+    diagram.nodes.some((node) =>
+      diagram.kind === "uml" ? node.type !== "class" : node.type === "class",
+    ) ||
+    diagram.edges.some((edge) =>
+      diagram.kind === "flowchart"
+        ? edge.relation !== "arrow"
+        : edge.relation === "arrow",
+    )
+  )
+    throw new Error("Unsupported diagram element");
+  return diagram;
+}
+
+function patch(raw: string, path: (string | number)[], value: unknown): string {
+  return applyEdits(raw, modify(raw, path, value, {}));
+}
+function checked(raw: string): string {
+  readDiagram(raw);
+  return raw;
+}
+
+export function createDiagram(
+  kind: Diagram["kind"],
+  id: string = crypto.randomUUID(),
+): string {
+  return JSON.stringify({ schemaVersion: 1, id, kind, nodes: [], edges: [] });
+}
+export function addDiagramNode(
+  raw: string,
+  type: DiagramNode["type"],
+  label: string,
+): string {
+  const diagram = readDiagram(raw);
+  const index = diagram.nodes.length;
+  return checked(
+    patch(raw, ["nodes", index], {
+      id: crypto.randomUUID(),
+      type,
+      label,
+      position: { x: (index % 3) * 240, y: Math.floor(index / 3) * 200 },
+      width: 180,
+      height: type === "class" ? 150 : 100,
+      ...(type === "class" ? { fields: [], methods: [] } : {}),
+    }),
+  );
+}
+export function updateDiagramNode(
+  raw: string,
+  id: string,
+  changes: Partial<Omit<DiagramNode, "id" | "type">>,
+): string {
+  const index = readDiagram(raw).nodes.findIndex((node) => node.id === id);
+  if (index < 0) throw new Error("Unknown diagram node");
+  for (const [field, value] of Object.entries(changes)) {
+    // Position can acquire additional fields in future versions too.
+    if (field === "position" && value && typeof value === "object") {
+      for (const [axis, coordinate] of Object.entries(value))
+        raw = patch(raw, ["nodes", index, "position", axis], coordinate);
+    } else raw = patch(raw, ["nodes", index, field], value);
+  }
+  return checked(raw);
+}
+export function addDiagramEdge(
+  raw: string,
+  source: string,
+  target: string,
+  relation: DiagramEdge["relation"],
+): string {
+  const diagram = readDiagram(raw);
+  return checked(
+    patch(raw, ["edges", diagram.edges.length], {
+      id: crypto.randomUUID(),
+      source,
+      target,
+      relation,
+      label: "",
+    }),
+  );
+}
+export function updateDiagramEdge(
+  raw: string,
+  id: string,
+  changes: Partial<Pick<DiagramEdge, "label" | "relation">>,
+): string {
+  const index = readDiagram(raw).edges.findIndex((edge) => edge.id === id);
+  if (index < 0) throw new Error("Unknown diagram edge");
+  for (const [field, value] of Object.entries(changes))
+    raw = patch(raw, ["edges", index, field], value);
+  return checked(raw);
+}
+export function removeDiagramElements(
+  raw: string,
+  nodeIds: string[],
+  edgeIds: string[],
+): string {
+  const diagram = readDiagram(raw);
+  for (let index = diagram.edges.length - 1; index >= 0; index--) {
+    const edge = diagram.edges[index]!;
+    if (
+      edgeIds.includes(edge.id) ||
+      nodeIds.includes(edge.source) ||
+      nodeIds.includes(edge.target)
+    )
+      raw = patch(raw, ["edges", index], undefined);
+  }
+  for (let index = diagram.nodes.length - 1; index >= 0; index--) {
+    if (nodeIds.includes(diagram.nodes[index]!.id))
+      raw = patch(raw, ["nodes", index], undefined);
+  }
+  return checked(raw);
+}
+export function duplicateDiagram(
+  raw: string,
+  id: string = crypto.randomUUID(),
+): string {
+  const diagram = readDiagram(raw),
+    ids = new Map<string, string>();
+  raw = patch(raw, ["id"], id);
+  diagram.nodes.forEach((node, index) => {
+    const next = crypto.randomUUID();
+    ids.set(node.id, next);
+    raw = patch(raw, ["nodes", index, "id"], next);
+  });
+  diagram.edges.forEach((edge, index) => {
+    raw = patch(raw, ["edges", index, "id"], crypto.randomUUID());
+    raw = patch(raw, ["edges", index, "source"], ids.get(edge.source));
+    raw = patch(raw, ["edges", index, "target"], ids.get(edge.target));
+  });
+  return checked(raw);
+}

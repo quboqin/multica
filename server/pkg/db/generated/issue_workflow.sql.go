@@ -16,6 +16,7 @@ SELECT status, COUNT(*)::bigint AS issue_count
 FROM issue
 WHERE workspace_id = $1::uuid
   AND project_id = ANY($2::uuid[])
+  AND kind <> 'doc'
 GROUP BY status
 ORDER BY status
 `
@@ -31,7 +32,7 @@ type CountProjectIssuesByStatusRow struct {
 }
 
 // Status census for a workflow switch or step removal, including terminal
-// issues: every issue of the project must end on a status its workflow lists.
+// issues. Documents have their own lifecycle and do not enter task workflows.
 func (q *Queries) CountProjectIssuesByStatus(ctx context.Context, arg CountProjectIssuesByStatusParams) ([]CountProjectIssuesByStatusRow, error) {
 	rows, err := q.db.Query(ctx, countProjectIssuesByStatus, arg.WorkspaceID, arg.ProjectIds)
 	if err != nil {
@@ -494,6 +495,7 @@ UPDATE issue AS i SET
     updated_at = now()
 WHERE i.workspace_id = $2::uuid
   AND i.project_id = ANY($3::uuid[])
+  AND i.kind <> 'doc'
   AND i.status = $4::text
   AND i.status <> $1::text
 RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.kind, i.document_revision, i.requester_user_id

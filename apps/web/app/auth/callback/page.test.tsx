@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { SupportedLocale } from "@multica/core/i18n";
@@ -138,6 +139,13 @@ describe("CallbackPage", () => {
     mockLoginWithGoogle.mockResolvedValue(makeUser());
     mockListWorkspaces.mockResolvedValue([]);
     mockListMyInvitations.mockResolvedValue([]);
+  });
+
+  it("exchanges a single-use code only once when React replays the effect", async () => {
+    render(<StrictMode><I18nProvider locale="en" resources={RESOURCES}><CallbackPage /></I18nProvider></StrictMode>);
+    await waitFor(() => expect(mockPush).toHaveBeenCalled());
+    expect(mockLoginWithGoogle).toHaveBeenCalledTimes(1);
+    expect(mockListWorkspaces).toHaveBeenCalledTimes(1);
   });
 
   it("renders callback errors in the selected locale", async () => {

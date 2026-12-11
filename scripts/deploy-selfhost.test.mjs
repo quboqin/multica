@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { parse } from "yaml";
 
 const script = fileURLToPath(new URL("./deploy-selfhost.sh", import.meta.url));
 const sha = "a".repeat(40);
@@ -115,7 +116,10 @@ function setup(t) {
   writeFileSync(join(deploy, ".env"), "JWT_SECRET=preserve-me\nMULTICA_IMAGE_TAG=v1.0.0\n");
   writeFileSync(join(bin, "docker"), `#!/bin/bash
 echo "$*" >> "$TEST_LOG"
+printf 'IMAGES:%s:%s:%s\\n' "$MULTICA_PLANTUML_IMAGE" "$MULTICA_MERMAID_IMAGE" "$MULTICA_IMAGE_TAG" >> "$TEST_LOG"
 case "$*" in
+  *'pull backend frontend office-preview plantuml mermaid'*) [[ "$FAIL_ANALYZER_PULL" != true ]] || exit 1 ;;
+  *'up -d backend frontend'*) [[ "$FAIL_ANALYZER_HEALTH" != true ]] || exit 1 ;;
   *'ps -q postgres'*) echo pg ;;
   *'ps -q backend'*) echo api ;;
   *'pg_dump'*) [[ "$FAIL_BACKUP" != true ]] || exit 1; echo dump ;;
@@ -232,6 +236,67 @@ for (const failure of ["FAIL_DB_QUERY", "DB_BAD_SCHEMA", "DB_COUNTS_REDUCED"]) {
     assert.match(result.stderr, /No automatic database rollback/);
     assert.match(readFileSync(join(deploy, ".env"), "utf8"), /MULTICA_IMAGE_TAG=v1.0.0/);
     assert.equal(existsSync(join(deploy, ".current-release")), false);
+    assert.equal(existsSync(join(deploy, ".deploy-lock")), false);
+  });
+}
+
+test("upgrades fetch configured private renderers before quiescing writers", (t) => {
+  const compose = parse(readFileSync(new URL("../docker-compose.selfhost.yml", import.meta.url), "utf8"));
+  const { log, run, deploy } = setup(t);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  const calls = readFileSync(log, "utf8").split("\n");
+  const pulled = calls.find((call) => call.includes(" pull ")).split(" pull ")[1].split(" ");
+  for (const variable of ["OFFICE_PREVIEW_URL", "PLANTUML_URL", "MERMAID_ANALYSIS_URL"]) {
+    const service = new URL(compose.services.backend.environment[variable]).hostname;
+    assert.ok(pulled.includes(service), `${service} image is fetched before writers stop`);
+    assert.ok(compose.services.backend.depends_on[service], `${service} starts when the backend starts`);
+  }
+  assert.ok(calls.findIndex((call) => call.includes(" pull ")) < calls.findIndex((call) => call.includes(" stop ")));
+  const env = readFileSync(join(deploy, ".env"), "utf8");
+  for (const name of ["PLANTUML", "MERMAID"]) {
+    assert.match(env, new RegExp(`^MULTICA_${name}_IMAGE=ghcr.io/quboqin/multica-${name.toLowerCase()}$`, "m"));
+    assert.ok(compose.services[name.toLowerCase()].image.endsWith(":${MULTICA_IMAGE_TAG:-latest}"));
+    assert.equal(compose.services.backend.depends_on[name.toLowerCase()].condition, "service_healthy");
+  }
+  assert.doesNotMatch(env, /^MULTICA_PLANTUML_SOURCE=/m);
+});
+
+test("the PlantUML source renderer is pinned and isolated from public networks and host data", () => {
+  const compose = parse(readFileSync(new URL("../docker-compose.selfhost.yml", import.meta.url), "utf8"));
+  const renderer = compose.services.plantuml;
+  assert.ok(renderer.image.endsWith(":${MULTICA_IMAGE_TAG:-latest}"));
+  const dockerfile = readFileSync(new URL("../Dockerfile.plantuml", import.meta.url), "utf8");
+  assert.match(dockerfile.split("\n")[0], /@sha256:[0-9a-f]{64}$/);
+  assert.equal(renderer.environment.PLANTUML_SECURITY_PROFILE, "SANDBOX");
+  assert.equal(renderer.read_only, true);
+  assert.ok(!renderer.ports?.length && !renderer.volumes?.length);
+  assert.ok(renderer.mem_limit && renderer.pids_limit);
+  for (const network of renderer.networks) assert.equal(compose.networks[network].internal, true);
+});
+
+
+test("upgrades replace stale analyzer repository pins and preserve the old environment for recovery", (t) => {
+  const { deploy, log, run } = setup(t);
+  const previous = "JWT_SECRET=preserve-me\nMULTICA_IMAGE_TAG=v1.0.0\nMULTICA_PLANTUML_IMAGE=wrong/plantuml\nMULTICA_MERMAID_IMAGE=wrong/mermaid\nMULTICA_PLANTUML_SOURCE=/old/renderer.java\n";
+  writeFileSync(join(deploy, ".env"), previous);
+  const result = run({ MULTICA_PLANTUML_IMAGE: "ambient/wrong", MULTICA_MERMAID_IMAGE: "ambient/wrong" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readFileSync(log, "utf8"), /IMAGES:ghcr.io\/quboqin\/multica-plantuml:ghcr.io\/quboqin\/multica-mermaid:v1.2.3/);
+  const updated = readFileSync(join(deploy, ".env"), "utf8");
+  assert.doesNotMatch(updated, /wrong|MULTICA_PLANTUML_SOURCE/);
+  const backups = readdirSync(join(deploy, "backups"));
+  assert.equal(readFileSync(join(deploy, "backups", backups[0], "env"), "utf8"), previous);
+});
+
+for (const failure of ["FAIL_ANALYZER_PULL", "FAIL_ANALYZER_HEALTH"]) {
+  test(`${failure} never records a successful version or deletes prior recovery configuration`, (t) => {
+    const { deploy, log, run } = setup(t);
+    const previous = readFileSync(join(deploy, ".env"), "utf8");
+    assert.notEqual(run({ [failure]: "true" }).status, 0);
+    assert.equal(readFileSync(join(deploy, ".env"), "utf8"), previous);
+    assert.equal(existsSync(join(deploy, ".current-release")), false);
+    if (failure === "FAIL_ANALYZER_PULL") assert.doesNotMatch(readFileSync(log, "utf8"), /stop frontend backend/);
     assert.equal(existsSync(join(deploy, ".deploy-lock")), false);
   });
 }

@@ -1,4 +1,4 @@
-# Development override: build the backend/web images from the current checkout
+# Development override: build application and analysis images from this checkout
 # instead of pulling the official GHCR images.
 
 services:
@@ -19,3 +19,15 @@ services:
       dockerfile: Dockerfile.web
       args:
         NEXT_PUBLIC_APP_VERSION: dev
+
+  plantuml:
+    image: multica-plantuml:dev
+    build:
+      context: .
+      dockerfile: Dockerfile.plantuml
+
+  mermaid:
+    image: multica-mermaid:dev
+    build:
+      context: .
+      dockerfile: Dockerfile.mermaid

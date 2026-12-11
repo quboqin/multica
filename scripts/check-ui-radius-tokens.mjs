@@ -66,13 +66,33 @@ function utilityName(token) {
   return withoutVariant.replace(/^!/, "").replace(/!$/, "");
 }
 
+// Discriminant values are data, even when a value is also a Tailwind word.
+// Keep scanning arbitrary strings and class expressions (including ternaries).
+function isTypeDiscriminant(node) {
+  const isTypeName = (name) => (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === "type";
+  const isTypeAccess = (value) =>
+    (ts.isPropertyAccessExpression(value) && isTypeName(value.name)) ||
+    (ts.isElementAccessExpression(value) && ts.isStringLiteral(value.argumentExpression) && isTypeName(value.argumentExpression));
+  const parent = node.parent;
+  if (ts.isPropertyAssignment(parent) && parent.initializer === node && isTypeName(parent.name)) return true;
+  if (ts.isBinaryExpression(parent) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(parent.operatorToken.kind)) {
+    return isTypeAccess(parent.left === node ? parent.right : parent.left);
+  }
+  let value = node;
+  while (value.parent && (ts.isArrayLiteralExpression(value.parent) || ts.isConditionalExpression(value.parent) || ts.isParenthesizedExpression(value.parent))) value = value.parent;
+  if (!ts.isVariableDeclaration(value.parent) || value.parent.initializer !== value) return false;
+  const annotation = value.parent.type;
+  return annotation && ts.isArrayTypeNode(annotation) && ts.isIndexedAccessTypeNode(annotation.elementType) &&
+    ts.isLiteralTypeNode(annotation.elementType.indexType) && isTypeName(annotation.elementType.indexType.literal);
+}
+
 export function radiusViolations(sourceText, filePath) {
   const source = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
   const relativePath = relative(repoRoot, filePath).split(sep).join("/");
   const violations = [];
 
   const visit = (node) => {
-    if (isStringSegment(node)) {
+    if (isStringSegment(node) && !isTypeDiscriminant(node)) {
       for (const token of node.text.split(/\s+/)) {
         const utility = utilityName(token);
         const bare = new RegExp(`^rounded(?:-${directionalRadius})?$`).test(utility);

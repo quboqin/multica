@@ -44,10 +44,17 @@ test.describe("Comments", () => {
     await editor.click({ force: true });
     await editor.fill(commentText);
 
+    const submitted = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/issues/${issueId}/comments` &&
+      response.request().method() === "POST",
+    );
     await page.keyboard.press("ControlOrMeta+Enter");
+    const response = await submitted;
+    expect(response.status()).toBe(201);
+    const comment = await response.json();
 
-    // Comment should appear in the activity section
-    await expect(page.locator(`text=${commentText}`)).toBeVisible({
+    // The saved timeline card must be visible, not the composer's pending text.
+    await expect(page.locator(`[data-comment-content="${comment.id}"]`).getByText(commentText, { exact: true })).toBeVisible({
       timeout: 5000,
     });
   });

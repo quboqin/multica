@@ -1,0 +1,79 @@
+appId: ai.multica.mobile.documenttest
+name: Native document editing and source protection
+---
+- launchApp:
+    clearState: true
+- startRecording: documents
+- tapOn:
+    id: auth-email
+- inputText: ${EMAIL}
+- tapOn:
+    id: auth-send-code
+- tapOn:
+    id: auth-code
+- inputText: '888888'
+- assertNotVisible:
+    id: auth-code
+- runFlow:
+    when:
+      visible: Native documents
+    commands:
+      - tapOn: Native documents
+- openLink: multica://${WORKSPACE}/document/${PLAIN}
+- runFlow:
+    when:
+      visible: Open
+    commands:
+      - tapOn: Open
+- assertVisible: Native original body
+- tapOn:
+    id: document-edit
+- tapOn:
+    id: document-body-input
+- eraseText
+- inputText: Native updated body
+- hideKeyboard
+- tapOn:
+    id: document-save
+- assertVisible: Native updated body
+- takeScreenshot: ordinary-saved
+- openLink: multica://${WORKSPACE}/document/${STRUCTURED}
+- assertVisible:
+    id: document-source
+- assertVisible:
+    id: document-readonly
+- assertNotVisible:
+    id: document-edit
+- takeScreenshot: structured-readonly
+- openLink: multica://${WORKSPACE}/document/${STRUCTURED}/edit
+- assertVisible:
+    id: document-edit-readonly
+- assertVisible:
+    id: document-save
+    enabled: false
+- assertVisible:
+    id: document-body-input
+    enabled: false
+- takeScreenshot: structured-edit-guard
+- openLink: multica://${WORKSPACE}/document/${FUTURE}
+- assertVisible:
+    id: document-source
+- assertVisible:
+    id: document-readonly
+- assertNotVisible:
+    id: document-edit
+- openLink: multica://${WORKSPACE}/document/${FUTURE}/edit
+- assertVisible:
+    id: document-edit-readonly
+- assertVisible:
+    id: document-save
+    enabled: false
+- takeScreenshot: future-edit-guard
+- openLink: multica://${WORKSPACE}/issue/${STRUCTURED}/edit
+- assertVisible:
+    id: issue-document-guard
+- assertVisible:
+    id: issue-save
+    enabled: false
+- takeScreenshot: generic-edit-guard
+- stopRecording

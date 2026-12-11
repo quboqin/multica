@@ -8,6 +8,50 @@ on:
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Fixed-candidate diagnostic: same-repository full 40-character commit SHA; empty runs normal CI"
+        required: false
+        default: ""
+        type: string
+      diagnostic:
+        description: "Diagnostic to run when target_sha is set"
+        required: false
+        default: web
+        type: choice
+        options: [web, go, native-desktop, native-mobile, stage]
+      stage_phase:
+        description: "Independent Stage workload (stage mode only)"
+        required: false
+        default: load
+        type: choice
+        options: [load, growth, ui, auth]
+      mobile_platform:
+        description: "Native mobile device (native-mobile mode only)"
+        required: false
+        default: android
+        type: choice
+        options: [android, ios]
+      native_platform:
+        description: "Standard native Electron runner (native-desktop mode only)"
+        required: false
+        default: ubuntu-latest
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
+      desktop_probe:
+        description: "Desktop A/B: preceding Page constant or no preceding Page constant; original authentication unchanged"
+        required: false
+        default: page-first
+        type: choice
+        options: [page-first, no-page-probe]
+      desktop_scope:
+        description: "Desktop core acceptance matrix or first existing scenario for diagnosis"
+        required: false
+        default: core
+        type: choice
+        options: [core, first]
+
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && format('{0} diagnostic {1} (not CI gates)', inputs.diagnostic || 'web', inputs.target_sha) || format('CI {0}', github.ref_name) }}
 
 # Only a PR's runs supersede each other. A push filters paths against the
 # commit just before it, so a cancelled main run's scope is never re-checked
@@ -19,9 +63,351 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  document-stage-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'stage' }}
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.stage_phase == 'ui' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    timeout-minutes: 100
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_STAGE_PHASE: ${{ inputs.stage_phase }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Validate Stage candidate and phase
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          [[ "$DIAGNOSTIC_STAGE_PHASE" =~ ^(load|growth|ui|auth)$ ]]
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Install candidate dependencies
+        working-directory: candidate
+        run: pnpm install --frozen-lockfile
+      - name: Install actual Chromium for Stage UI
+        if: ${{ inputs.stage_phase == 'ui' }}
+        working-directory: candidate
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Execute isolated Stage phase
+        run: node diagnostic/scripts/document-stage-diagnostic.mjs candidate stage-report
+      - name: Preserve Stage evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: document-stage-${{ inputs.stage_phase }}-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: stage-report/public/
+          if-no-files-found: warn
+          retention-days: 14
+
+  native-mobile-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'native-mobile' }}
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.mobile_platform == 'ios' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 75
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_WORKFLOW_REF: ${{ github.workflow_ref }}
+      DIAGNOSTIC_EVENT_SHA: ${{ github.sha }}
+      DIAGNOSTIC_MOBILE_PLATFORM: ${{ inputs.mobile_platform }}
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Validate mobile candidate and platform
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          [[ "$DIAGNOSTIC_MOBILE_PLATFORM" =~ ^(android|ios)$ ]]
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '~1.27.4'
+          check-latest: true
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Install candidate dependencies
+        working-directory: candidate
+        run: pnpm install --frozen-lockfile
+      - name: Prepare Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl gnupg xvfb libpulse0
+          if ! apt-cache show postgresql-17 >/dev/null 2>&1; then
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl --fail --silent --show-error -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            fingerprint=$(gpg --show-keys --with-colons /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc | awk -F: '$1 == "fpr" { print $10; exit }')
+            [[ "$fingerprint" == B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 ]]
+            . /etc/os-release
+            printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" | sudo tee /etc/apt/sources.list.d/pgdg.sources
+            sudo apt-get update
+          fi
+          sudo apt-get install -y postgresql-17
+          echo 'PG_BIN=/usr/lib/postgresql/17/bin' >> "$GITHUB_ENV"
+      - name: Prepare macOS PostgreSQL binaries
+        if: runner.os == 'macOS'
+        run: |
+          brew install postgresql@17
+          echo "PG_BIN=$(brew --prefix postgresql@17)/bin" >> "$GITHUB_ENV"
+      - name: Check Android acceleration and SDK capability
+        if: runner.os == 'Linux'
+        run: |
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version
+      - name: Check installed Apple simulator capability
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+      - name: Run isolated native mobile diagnostic
+        run: node diagnostic/scripts/native-mobile-diagnostic.mjs candidate mobile-report
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: native-mobile-${{ inputs.mobile_platform }}-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: mobile-report/public/
+          if-no-files-found: warn
+          retention-days: 14
+
+  native-desktop-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'native-desktop' }}
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.native_platform == 'windows-latest' && 'windows-latest' || inputs.native_platform == 'macos-latest' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_WORKFLOW_REF: ${{ github.workflow_ref }}
+      DIAGNOSTIC_EVENT_SHA: ${{ github.sha }}
+      DIAGNOSTIC_NATIVE_PLATFORM: ${{ inputs.native_platform }}
+      DESKTOP_E2E_PROBE_MODE: ${{ inputs.desktop_probe }}
+      DIAGNOSTIC_DESKTOP_SCOPE: ${{ inputs.desktop_scope }}
+      NEXT_TELEMETRY_DISABLED: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Validate full candidate SHA
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          [[ "$DIAGNOSTIC_NATIVE_PLATFORM" =~ ^(ubuntu-latest|windows-latest|macos-latest)$ ]]
+          [[ "$DESKTOP_E2E_PROBE_MODE" =~ ^(page-first|no-page-probe)$ ]]
+          [[ "$DIAGNOSTIC_DESKTOP_SCOPE" =~ ^(core|first)$ ]]
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '~1.27.4'
+          check-latest: true
+          cache: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Install candidate dependencies
+        working-directory: candidate
+        run: pnpm install --frozen-lockfile
+      - name: Prepare Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl gnupg xvfb
+          if ! apt-cache show postgresql-17 >/dev/null 2>&1; then
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl --fail --silent --show-error -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            fingerprint=$(gpg --show-keys --with-colons /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc | awk -F: '$1 == "fpr" { print $10; exit }')
+            [[ "$fingerprint" == B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 ]]
+            . /etc/os-release
+            printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" | sudo tee /etc/apt/sources.list.d/pgdg.sources
+            sudo apt-get update
+          fi
+          sudo apt-get install -y postgresql-17
+          echo 'PG_BIN=/usr/lib/postgresql/17/bin' >> "$GITHUB_ENV"
+          cd candidate
+          pnpm exec playwright install-deps chromium
+      - name: Prepare macOS PostgreSQL binaries
+        if: runner.os == 'macOS'
+        run: |
+          brew install postgresql@17
+          echo "PG_BIN=$(brew --prefix postgresql@17)/bin" >> "$GITHUB_ENV"
+      - name: Locate Windows PostgreSQL binaries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pgBin = 'C:\Program Files\PostgreSQL\17\bin'
+          if (!(Test-Path "$pgBin\initdb.exe")) { throw 'PostgreSQL 17 initdb is unavailable' }
+          "PG_BIN=$pgBin" >> $env:GITHUB_ENV
+      - name: Build actual candidate Electron application
+        working-directory: candidate
+        env:
+          VITE_API_URL: http://127.0.0.1:18124
+          VITE_WS_URL: ws://127.0.0.1:18124/ws
+          VITE_APP_URL: http://127.0.0.1:13044
+        run: pnpm --filter @multica/desktop exec electron-vite build
+      - name: Execute native Linux document scenarios
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node diagnostic/scripts/native-desktop-diagnostic.mjs candidate native-report
+      - name: Execute native Windows or macOS document scenarios
+        if: runner.os != 'Linux'
+        run: node diagnostic/scripts/native-desktop-diagnostic.mjs candidate native-report
+      - name: Preserve sanitized evidence and synthetic UI video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-desktop-${{ runner.os }}-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: native-report/public/
+          if-no-files-found: warn
+          retention-days: 14
+
+  web-build-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && (inputs.diagnostic == 'web' || inputs.diagnostic == '') }}
+    name: Web build diagnostic (not CI gates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_REF: ${{ github.workflow_ref }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - name: Validate candidate
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo 'A full commit SHA is required'; exit 1; }
+      - name: Checkout diagnostic implementation
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Checkout candidate from this repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Setup candidate pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Install and build candidate without task caches
+        run: node diagnostic/scripts/web-build-diagnostic.mjs candidate diagnostic-report
+      - name: Preserve diagnostic evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-build-diagnostic-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: diagnostic-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+  go-test-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'go' }}
+    name: Go test diagnostic (not CI gates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
+      DIAGNOSTIC_WORKFLOW_REF: ${{ github.workflow_ref }}
+      DIAGNOSTIC_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      DIAGNOSTIC_EVENT_SHA: ${{ github.sha }}
+    steps:
+      - name: Validate candidate
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo 'A full commit SHA is required'; exit 1; }
+      - name: Checkout diagnostic implementation
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostic
+          persist-credentials: false
+      - name: Checkout candidate from this repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache: false
+      - name: Prepare isolated services and execute both complete commands
+        run: node diagnostic/scripts/go-test-diagnostic.mjs candidate go-diagnostic-report
+      - name: Preserve diagnostic evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-test-diagnostic-${{ inputs.target_sha }}-${{ github.run_id }}
+          path: go-diagnostic-report/
+          if-no-files-found: warn
+          retention-days: 14
+
   # PRs and main pushes use the same paths. Scheduled/manual runs validate all
   # scopes, including platform stress tests, without charging every merge for them.
   changes:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_sha == '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -295,7 +681,7 @@ jobs:
   # Preserve the aggregate check names while validating intentional skips.
   frontend:
     needs: [changes, frontend-build, frontend-test, frontend-views-test, frontend-quality, docs-test]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target_sha == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -583,7 +969,7 @@ jobs:
   # SQL verification, and the vulnerability scan to run independently.
   backend:
     needs: [changes, backend-tests, backend-agent-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, macos-processtree, windows-execenv, script-checks, installer]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target_sha == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -1017,9 +1403,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+
+      - name: Install script dependencies from the lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Test self-host env derivation
         run: bash scripts/selfhost-config.test.sh
@@ -1066,8 +1456,8 @@ jobs:
       - name: Test backend entrypoint signals
         run: bash scripts/entrypoint.test.sh
 
-      - name: Test release and deployment contracts
-        run: node --test scripts/check-release*.test.mjs scripts/verify-release-assets.test.mjs scripts/deploy-selfhost.test.mjs
+      - name: Test repository scripts
+        run: pnpm test:scripts
 
       - name: Test build output naming
         run: bash scripts/makefile-build.test.sh
@@ -1091,7 +1481,7 @@ jobs:
 
   ci-gate:
     needs: [changes, frontend-build, frontend-test, frontend-views-test, frontend-quality, backend-tests, backend-agent-tests, sqlc-check, go-vulnerability-scan, macos-runtime, windows-execenv, script-checks, installer, image-budget]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target_sha == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

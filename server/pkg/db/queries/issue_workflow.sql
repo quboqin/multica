@@ -107,11 +107,12 @@ ORDER BY created_at, id;
 
 -- name: CountProjectIssuesByStatus :many
 -- Status census for a workflow switch or step removal, including terminal
--- issues: every issue of the project must end on a status its workflow lists.
+-- issues. Documents have their own lifecycle and do not enter task workflows.
 SELECT status, COUNT(*)::bigint AS issue_count
 FROM issue
 WHERE workspace_id = sqlc.arg('workspace_id')::uuid
   AND project_id = ANY(sqlc.arg('project_ids')::uuid[])
+  AND kind <> 'doc'
 GROUP BY status
 ORDER BY status;
 
@@ -136,6 +137,7 @@ UPDATE issue AS i SET
     updated_at = now()
 WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
   AND i.project_id = ANY(sqlc.arg('project_ids')::uuid[])
+  AND i.kind <> 'doc'
   AND i.status = sqlc.arg('from_status')::text
   AND i.status <> sqlc.arg('to_status')::text
 RETURNING i.*;

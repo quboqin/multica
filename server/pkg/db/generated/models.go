@@ -815,13 +815,20 @@ type Comment struct {
 }
 
 type CommentAgentGrant struct {
-	CommentID   pgtype.UUID        `json:"comment_id"`
-	AgentID     pgtype.UUID        `json:"agent_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	Permission  string             `json:"permission"`
-	GrantedBy   pgtype.UUID        `json:"granted_by"`
-	GrantedAt   pgtype.Timestamptz `json:"granted_at"`
+	CommentID          pgtype.UUID        `json:"comment_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	Permission         string             `json:"permission"`
+	GrantedBy          pgtype.UUID        `json:"granted_by"`
+	GrantedAt          pgtype.Timestamptz `json:"granted_at"`
+	BindingState       string             `json:"binding_state"`
+	BoundTaskID        pgtype.UUID        `json:"bound_task_id"`
+	DeferredFromTaskID pgtype.UUID        `json:"deferred_from_task_id"`
+	DeferredThreadID   pgtype.UUID        `json:"deferred_thread_id"`
+	DeferredHeadSha    string             `json:"deferred_head_sha"`
+	BoundAt            pgtype.Timestamptz `json:"bound_at"`
+	ClosureReason      string             `json:"closure_reason"`
 }
 
 type CommentReaction struct {
@@ -925,6 +932,37 @@ type DocumentCollaborator struct {
 	Role        string      `json:"role"`
 }
 
+type DocumentCommentAnchor struct {
+	CommentID   pgtype.UUID        `json:"comment_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Kind        string             `json:"kind"`
+	BlockID     pgtype.UUID        `json:"block_id"`
+	BaseVersion int64              `json:"base_version"`
+	Target      []byte             `json:"target"`
+	Quote       string             `json:"quote"`
+	Revision    int64              `json:"revision"`
+	CreatedBy   pgtype.UUID        `json:"created_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type DocumentOperation struct {
+	ID                     pgtype.UUID        `json:"id"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	IssueID                pgtype.UUID        `json:"issue_id"`
+	MutationID             pgtype.UUID        `json:"mutation_id"`
+	ActorType              string             `json:"actor_type"`
+	ActorID                pgtype.UUID        `json:"actor_id"`
+	Operation              string             `json:"operation"`
+	RequestSha256          string             `json:"request_sha256"`
+	ResultIssueID          pgtype.UUID        `json:"result_issue_id"`
+	ResultVersion          int64              `json:"result_version"`
+	ResultDocumentRevision int64              `json:"result_document_revision"`
+	ResultMerged           bool               `json:"result_merged"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+}
+
 type DocumentPublication struct {
 	IssueID          pgtype.UUID        `json:"issue_id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
@@ -934,6 +972,18 @@ type DocumentPublication struct {
 	Body             string             `json:"body"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	IngestionState   string             `json:"ingestion_state"`
+}
+
+type DocumentRunGrant struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	SourceKind      string             `json:"source_kind"`
+	SourceCommentID pgtype.UUID        `json:"source_comment_id"`
+	Permission      string             `json:"permission"`
+	GrantedBy       pgtype.UUID        `json:"granted_by"`
+	GrantedAt       pgtype.Timestamptz `json:"granted_at"`
 }
 
 type DocumentVersion struct {
@@ -947,6 +997,19 @@ type DocumentVersion struct {
 	Action       string             `json:"action"`
 	RestoredFrom pgtype.Int8        `json:"restored_from"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type DocumentVersionResource struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	Version       int64              `json:"version"`
+	AttachmentID  pgtype.UUID        `json:"attachment_id"`
+	StorageKey    string             `json:"storage_key"`
+	ContentSha256 string             `json:"content_sha256"`
+	Filename      string             `json:"filename"`
+	ContentType   string             `json:"content_type"`
+	SizeBytes     int64              `json:"size_bytes"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 type EntitlementLimitOverage struct {

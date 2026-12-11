@@ -11,6 +11,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -132,6 +133,13 @@ func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, 
 // issue (a run-only autopilot, a quick-create) still reads a project, so its
 // visibility comes from projectaccess.TaskProjects rather than its issue id.
 func (h *Handler) requireTaskVisible(w http.ResponseWriter, r *http.Request, workspaceID string, task db.AgentTaskQueue, status int, notFoundMsg string) bool {
+	if service.IsDocumentTranslation(task) {
+		doc, err := h.Queries.GetIssue(r.Context(), task.IssueID)
+		if err != nil || uuidToString(task.OriginatorUserID) != requestUserID(r) || h.requestDocumentPermission(r, h.Queries, doc) == "" || isMachineCredentialActor(r) {
+			writeError(w, status, notFoundMsg)
+			return false
+		}
+	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
 	if !ok {
 		return false

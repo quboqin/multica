@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
-import { findBlockCodeRanges } from "@multica/ui/markdown/linkify";
+import { markdownSourceRanges, type MarkdownSourceRange } from "@multica/core/documents/markdown-ranges";
+import { blockMathPattern } from "@multica/core/documents/block-math";
 
 /**
  * Above this source size, ContentEditor parses markdown in chunks instead of in
@@ -24,43 +25,53 @@ export interface MarkdownManagerLike {
  * Parse markdown into a ProseMirror JSON doc in chunks to dodge marked's O(n²).
  *
  * Splitting into k chunks and parsing each independently drops the cost to
- * O(n²/k) — marked only ever scans within one small chunk. Cuts happen only at
- * blank lines OUTSIDE fenced code blocks, so every chunk is a complete sequence
- * of block nodes; concatenating the per-chunk docs reproduces the same document
- * a single parse would have produced.
- *
- * Known limitation: a "loose" list (items separated by blank lines) straddling a
- * chunk boundary may render as two adjacent lists. Acceptable trade-off vs. a
- * minute-long freeze, and only reachable on documents past the threshold.
+ * O(n²/k) for ordinary paragraphs. A list, quote, HTML block or code block must
+ * remain intact even when it exceeds the target chunk size: splitting its inner
+ * blank lines changes the editor structure and subsequent serialization.
  */
 export function parseMarkdownChunked(
   manager: MarkdownManagerLike,
   markdown: string,
   chunkSize = MARKDOWN_CHUNK_SIZE,
+  sourceRanges?: readonly MarkdownSourceRange[],
 ): JSONContent {
   const lines = markdown.split("\n");
+  const contentEnd = markdown.trimEnd().length;
   const chunks: string[] = [];
   let current: string[] = [];
   let currentLen = 0;
-  const codeRanges = findBlockCodeRanges(markdown);
+  // Definitions (including duplicates and nested definitions) have document
+  // scope. Keep each definition and all its uses in the same parse, without
+  // copying definitions into chunks or changing the source before parsing.
+  const ranges: { start: number; end: number }[] = [];
+  // CommonMark does not recognize the editor's display math. Conservatively
+  // protect matching source spans even inside code; the real parser still owns
+  // whether a match is math or literal text.
+  const mathRanges = Array.from(markdown.matchAll(new RegExp(blockMathPattern.source, "gm")), match => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  for (const range of [...(sourceRanges ?? markdownSourceRanges(markdown)), ...mathRanges].sort((a, b) => a.start - b.start)) {
+    const previous = ranges.at(-1);
+    if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
+    else ranges.push({ ...range });
+  }
   let rangeIndex = 0;
   let offset = 0;
 
   for (const line of lines) {
-    // Use the same fence boundaries as link preprocessing; shorter or mixed
-    // literal fences inside a code block must not create chunk boundaries.
-    while (codeRanges[rangeIndex] && offset >= codeRanges[rangeIndex]!.end) {
+    while (ranges[rangeIndex] && offset >= ranges[rangeIndex]!.end) {
       rangeIndex += 1;
     }
-    const range = codeRanges[rangeIndex];
-    const inFence = range !== undefined && offset >= range.start;
+    const range = ranges[rangeIndex];
+    const inBlock = range !== undefined && offset >= range.start;
     offset += line.length + 1;
     current.push(line);
     currentLen += line.length + 1;
 
-    // Cut only at a paragraph boundary (blank line) outside a fence, once the
+    // Cut only at a root boundary (blank line) outside a block, once the
     // accumulated chunk is large enough.
-    if (currentLen >= chunkSize && !inFence && line.trim() === "") {
+    if (currentLen >= chunkSize && !inBlock && line.trim() === "" && offset < contentEnd) {
       chunks.push(current.join("\n"));
       current = [];
       currentLen = 0;

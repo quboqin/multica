@@ -12,3 +12,13 @@ attribution for non-interface use. See the LICENSE file for the full text.
 
 This NOTICE file is provided for attribution purposes only and does not
 modify the Multica License.
+
+The document whiteboard includes Excalidraw (MIT) and its bundled fonts
+(SIL OFL 1.1 and MIT). Notices are in
+packages/views/documents/excalidraw-licenses and are distributed with the
+web and desktop assets under excalidraw/licenses.
+
+The separate private PlantUML analysis image includes PlantUML and modified
+PlantUML model sources under GPL-3.0-or-later. Their license, complete modified
+sources, patch and provenance are in docker/plantuml-model and are included in
+the image at /opt/multica/plantuml-model/source.

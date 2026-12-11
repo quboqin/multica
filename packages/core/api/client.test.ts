@@ -12,6 +12,52 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("document translation response boundaries", () => {
+  it("rejects malformed task identities and results from a different request", async () => {
+    const taskId = crypto.randomUUID();
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ task_id: "bad", status: "queued" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.createDocumentTranslation("doc", { agent_id: "agent", source_version: 1, block_id: "", start: 0, end: 1, quote: "a", target_language: "zh" }, "ws")).rejects.toThrow("Invalid translation response");
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ task_id: crypto.randomUUID(), status: "completed", quote: "a", target_language: "zh", output: "译文" }), { status: 200 }));
+    await expect(client.getDocumentTranslation("doc", taskId, "ws")).rejects.toThrow("Invalid translation response");
+    await expect(client.cancelDocumentTranslation("doc", taskId, "ws")).rejects.toThrow("Invalid translation cancellation response");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ headers: expect.objectContaining({ "X-Workspace-ID": "ws" }) });
+  });
+});
+
+describe("document export response boundaries", () => {
+  it("rejects non-PDF converter responses and preserves workspace and cancellation", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    const controller = new AbortController();
+    const options = { workspaceId: "ws", signal: controller.signal };
+    for (const [body, type] of [["<html>error</html>", "application/pdf"], ["%PDF-1.7", "text/html"]] as const) {
+      fetchMock.mockResolvedValueOnce(new Response(body, { headers: { "Content-Type": type } }));
+      await expect(client.exportDocumentPDF("doc", 2, "a".repeat(64), new Blob(["docx"]), options)).rejects.toThrow("Invalid document PDF export");
+    }
+    fetchMock.mockResolvedValueOnce(new Response("%PDF-1.7", { headers: { "Content-Type": "application/pdf" } }));
+    const result = await client.exportDocumentPDF("doc", 2, "a".repeat(64), new Blob(["docx"]), options);
+    expect(await result.text()).toBe("%PDF-1.7");
+    expect(fetchMock.mock.lastCall?.[1]).toMatchObject({ signal: controller.signal, headers: expect.objectContaining({ "X-Workspace-ID": "ws" }) });
+  });
+
+  it("requires a complete resource inventory and the requested snapshot", async () => {
+    const content = { title: "Fixed", body: "body", version: 2, document_revision: 3, source_hash: "a".repeat(64), resources: [], missing_resources: [] };
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    for (const invalid of [{ ...content, resources: undefined }, { ...content, missing_resources: null }, { ...content, version: 1 }, { ...content, source_hash: "b".repeat(64) }, { ...content, resources: [{ attachment_id: crypto.randomUUID(), size_bytes: -1 }] }]) {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(invalid)));
+      await expect(client.getDocumentExportSnapshot("doc", 2, content.source_hash, { workspaceId: "ws" })).rejects.toThrow("Invalid document export snapshot");
+    }
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(content)));
+    await expect(client.getDocumentExportSnapshot("doc", 2, content.source_hash, { workspaceId: "ws" })).resolves.toMatchObject(content);
+    expect(fetchMock.mock.lastCall?.[1]).toMatchObject({ headers: expect.objectContaining({ "X-Workspace-ID": "ws" }) });
+  });
+});
+
 describe("ApiClient status reorder", () => {
   it("opts into built-in ordering and tolerates malformed responses", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ statuses: "invalid" }), {

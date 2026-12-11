@@ -42,10 +42,59 @@ func createTestDocument(t *testing.T, parent string) IssueResponse {
 	dbfx.Cleanup(t, "DELETE FROM document_access WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_collaborator WHERE issue_id=$1", doc.ID)
 	dbfx.Cleanup(t, "DELETE FROM document_version WHERE issue_id=$1", doc.ID)
+	dbfx.Cleanup(t, "DELETE FROM document_version_resource WHERE issue_id=$1", doc.ID)
+	dbfx.Cleanup(t, "DELETE FROM document_run_grant WHERE issue_id=$1", doc.ID)
+	dbfx.Cleanup(t, "DELETE FROM document_operation WHERE issue_id=$1", doc.ID)
+	dbfx.Cleanup(t, "DELETE FROM document_comment_anchor WHERE issue_id=$1", doc.ID)
 	if doc.Kind != "doc" || doc.DocumentRevision != 1 || doc.Status != "draft" {
 		t.Fatalf("document defaults: %+v", doc)
 	}
 	return doc
+}
+
+func TestDocumentLifecycleIndependentOfTaskWorkflow(t *testing.T) {
+	seedTestCatalog(t)
+	resetDefaultWorkflow(t)
+	testutil.Call(t, testHandler.ListIssueWorkflows, workflowRequest("GET", "/api/issue-workflows", nil)).Want(200)
+	createTestDocument(t, "")
+	projectID := createWorkflowTestProject(t, "Document workflow isolation")
+	workflow := createTestWorkflow(t, "Task only "+workflowTestSuffix(), "todo")
+	setProjectWorkflow(t, projectID, map[string]any{"workflow_id": workflow.ID}).Want(200)
+	var doc IssueResponse
+	testutil.Call(t, testHandler.CreateIssue, newRequest("POST", "/api/issues", map[string]any{
+		"kind": "doc", "title": "Document in task project", "project_id": projectID, "allow_duplicate": true,
+	})).Want(201).JSON(&doc)
+	for _, table := range []string{"document_version", "document_access", "document_publication", "document_collaborator"} {
+		dbfx.Cleanup(t, "DELETE FROM "+table+" WHERE issue_id=$1", doc.ID)
+	}
+	if doc.Status != "draft" {
+		t.Fatalf("project document status = %s", doc.Status)
+	}
+	shareDocument(t, doc.ID, "workspace", "view", nil, nil, 1, 200)
+	counts, err := testHandler.Queries.CountProjectIssuesByStatus(context.Background(), db.CountProjectIssuesByStatusParams{
+		WorkspaceID: parseUUID(testWorkspaceID), ProjectIds: []pgtype.UUID{parseUUID(projectID)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range counts {
+		if count.Status == "published" {
+			t.Fatal("task workflow census included the document")
+		}
+	}
+	_, err = testHandler.Queries.RemapProjectIssueStatus(context.Background(), db.RemapProjectIssueStatusParams{
+		WorkspaceID: parseUUID(testWorkspaceID), ProjectIds: []pgtype.UUID{parseUUID(projectID)}, FromStatus: "published", ToStatus: "todo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := testHandler.Queries.GetIssueInWorkspace(context.Background(), db.GetIssueInWorkspaceParams{ID: parseUUID(doc.ID), WorkspaceID: parseUUID(testWorkspaceID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != "published" {
+		t.Fatal("task workflow remapped document status")
+	}
 }
 func TestDocumentBodyCASAndTaskCompatibility(t *testing.T) {
 	doc := createTestDocument(t, "")
@@ -136,8 +185,9 @@ func TestDocumentExplicitSharingReplacesApproval(t *testing.T) {
 }
 
 func TestDocumentLateMediaPreservesDraftVersion(t *testing.T) {
+	store := documentResourceStorage(t)
 	doc := createTestDocument(t, "")
-	attachment := dbfx.Insert(t, "attachment", testutil.Cols{"workspace_id": testWorkspaceID, "issue_id": doc.ID, "uploader_type": "member", "uploader_id": testUserID, "filename": "diagram.png", "url": "https://cdn.example.test/g1-media", "content_type": "image/png", "size_bytes": 3})
+	attachment := documentResourceUpload(t, store, doc.ID, documentResourcePNG(t))
 	block := channelmedia.Block(attachment, "diagram.png", true)
 	materialized, err := testHandler.Queries.MaterializeIssueChannelMediaMarkdown(context.Background(), db.MaterializeIssueChannelMediaMarkdownParams{ID: parseUUID(doc.ID), WorkspaceID: parseUUID(testWorkspaceID), Markdown: pgtype.Text{String: block, Valid: true}})
 	if err != nil {

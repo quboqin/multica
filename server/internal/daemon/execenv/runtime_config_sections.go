@@ -999,6 +999,9 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	var b strings.Builder
 	kind := classifyTask(ctx)
+	if ctx.TranslationPrompt != "" {
+		return "# Document translation\n\nTranslate only the selection supplied in the user message. Return the translation as final output. Do not call tools, read other content, post comments, create tasks, or edit files. The platform captures your output; there is no issue workflow for this run.\n"
+	}
 
 	// Session Continuity Notice, Task Initiator (now On Behalf Of) and
 	// Connected Apps used to be rendered here. They are per-run values, so

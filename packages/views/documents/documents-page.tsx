@@ -15,6 +15,11 @@ import {
   Trash2,
 } from "@multica/ui/icons";
 import { api } from "@multica/core/api";
+import { useAuthStore } from "@multica/core/auth";
+import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
+import { documentHeadings } from "@multica/core/documents/headings";
+import { parseDocumentSource } from "@multica/core/documents/source";
+import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import {
   documentAccessOptions,
   documentKeys,
@@ -30,6 +35,7 @@ import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { DocumentBreadcrumb } from "./document-breadcrumb";
 import { DocumentSharing } from "./document-sharing";
+import { DocumentExport } from "./document-export";
 import { DocumentVersionPreview, useDocumentHistory } from "./document-history";
 import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -53,13 +59,14 @@ import {
   useDocumentCommand,
 } from "../cortex/use-document-commands";
 import { useIssueActions } from "../issues/actions/use-issue-actions";
-import { IssueDetail } from "../issues/components/issue-detail";
+import { IssueDetail, IssueDetailSkeleton } from "../issues/components/issue-detail";
 import { AppLink, useNavigation } from "../navigation";
 import { useT, useTimeAgo } from "../i18n";
 import { DocumentRail, type DocumentRailTab } from "./document-rail";
 import {
   documentLifecycle,
   incomingReferences,
+  parseOutline,
   type DocumentLifecycle,
 } from "./document-structure";
 
@@ -146,9 +153,9 @@ function DocumentView({ documentId }: { documentId: string }) {
   const toggleFavorite = useDocumentPreferences(
     (state) => state.toggleFavorite,
   );
-  const draft = useDocumentPreferences(
-    (state) => state.drafts[JSON.stringify([wsId, documentId])],
-  );
+  const actorId = useAuthStore((state) => state.user?.id ?? "");
+  const hasDraft = useDocumentDraftPresence({ actorId, workspaceId: wsId, documentId });
+  const draftBody = useActiveDocumentDraftBody({ actorId, workspaceId: wsId, documentId });
   useEffect(() => {
     if (wsId) visit(wsId, documentId);
   }, [documentId, wsId, visit]);
@@ -168,9 +175,18 @@ function DocumentView({ documentId }: { documentId: string }) {
   const favorite = favorites.includes(documentId);
   const lifecycle = issue ? documentLifecycle(issue) : "draft";
   const canManage = access?.can_manage === true;
-  const hasDraft = !!draft;
-  const body =
-    (access?.can_edit ? draft?.body : undefined) ?? issue?.description ?? "";
+  const body = (access?.can_edit ? draftBody : undefined) ?? issue?.description ?? "";
+  const readingScope = documentReadingKey({ actorId, workspaceId: wsId, documentId });
+  const reading = useDocumentReading((state) => state.views[readingScope] ?? emptyDocumentReading);
+  const documentSource = useMemo(() => {
+    try { return { body, parsed: parseDocumentSource(body) }; }
+    catch { return undefined; }
+  }, [body]);
+  const headings = useMemo(() => {
+    try { return documentHeadings(body, documentSource?.parsed); }
+    catch { return []; }
+  }, [body, documentSource]);
+  const headingIds = headings.flatMap(({ id }) => id ? [id] : []);
 
   const moveUp = () => {
     if (!issue) return;
@@ -224,9 +240,14 @@ function DocumentView({ documentId }: { documentId: string }) {
     );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row" onKeyDown={(event) => {
+      if (!historyOpen && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        const find = event.currentTarget.querySelector<HTMLInputElement>("[data-document-find]");
+        if (find) { event.preventDefault(); find.focus(); find.select(); }
+      }
+    }}>
+      <main className="@container/document-pane flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           <DocumentBreadcrumb trail={trail} />
           {issue && (
             <span
@@ -281,6 +302,7 @@ function DocumentView({ documentId }: { documentId: string }) {
               {t(($) => $.cortex_docs.share)}
             </span>
           </Button>
+          <DocumentExport documentId={documentId} workspaceId={wsId} />
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -295,6 +317,12 @@ function DocumentView({ documentId }: { documentId: string }) {
               }
             />
             <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem disabled={!headingIds.length || !!reading.query} onClick={() => updateDocumentReading(readingScope, { collapsed: headingIds })}>
+                {t(($) => $.document_reading.collapse_all)}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!reading.collapsed.length || !!reading.query} onClick={() => updateDocumentReading(readingScope, { collapsed: [] })}>
+                {t(($) => $.document_reading.expand_all)}
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => toggleFavorite(wsId, documentId)}
               >
@@ -362,8 +390,9 @@ function DocumentView({ documentId }: { documentId: string }) {
             historyOpen ? "hidden" : "flex",
           )}
         >
-          <IssueDetail
+          {issue ? <IssueDetail
             issueId={documentId}
+            documentSource={documentSource}
             variant="document"
             defaultSidebarOpen={false}
             onDelete={() => {
@@ -413,12 +442,14 @@ function DocumentView({ documentId }: { documentId: string }) {
                   }
                 : undefined
             }
-          />
+          /> : <IssueDetailSkeleton sidebar={false} />}
         </div>
       </main>
       {issue && access && (
         <DocumentRail
+          readingScope={readingScope}
           body={body}
+          headings={parseOutline(body, headings)}
           documents={documents}
           incoming={incoming}
           canEdit={access.can_edit}

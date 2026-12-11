@@ -1,0 +1,334 @@
+[
+  {
+    "name": "1.tab-first-LF",
+    "body": "1. $$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "1.tab-first-CRLF",
+    "body": "1. $$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "1.tab-text-LF",
+    "body": "1. Before\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.tab-text-CRLF",
+    "body": "1. Before\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.tab-blank-LF",
+    "body": "1. Before\n\t\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.tab-blank-CRLF",
+    "body": "1. Before\r\n\t\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.space-tab-first-LF",
+    "body": "1. $$\n \tx\n \t\n \t```mermaid\n \tflowchart LR\n \tA-->B\n \t```\n \t\n \tz\n \t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "1.space-tab-first-CRLF",
+    "body": "1. $$\r\n \tx\r\n \t\r\n \t```mermaid\r\n \tflowchart LR\r\n \tA-->B\r\n \t```\r\n \t\r\n \tz\r\n \t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "1.space-tab-text-LF",
+    "body": "1. Before\n \t$$\n \tx\n \t\n \t```mermaid\n \tflowchart LR\n \tA-->B\n \t```\n \t\n \tz\n \t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.space-tab-text-CRLF",
+    "body": "1. Before\r\n \t$$\r\n \tx\r\n \t\r\n \t```mermaid\r\n \tflowchart LR\r\n \tA-->B\r\n \t```\r\n \t\r\n \tz\r\n \t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.space-tab-blank-LF",
+    "body": "1. Before\n \t\n \t$$\n \tx\n \t\n \t```mermaid\n \tflowchart LR\n \tA-->B\n \t```\n \t\n \tz\n \t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.space-tab-blank-CRLF",
+    "body": "1. Before\r\n \t\r\n \t$$\r\n \tx\r\n \t\r\n \t```mermaid\r\n \tflowchart LR\r\n \tA-->B\r\n \t```\r\n \t\r\n \tz\r\n \t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.tab-space-first-LF",
+    "body": "1. $$\n\t x\n\t \n\t ```mermaid\n\t flowchart LR\n\t A-->B\n\t ```\n\t \n\t z\n\t $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "1.tab-space-first-CRLF",
+    "body": "1. $$\r\n\t x\r\n\t \r\n\t ```mermaid\r\n\t flowchart LR\r\n\t A-->B\r\n\t ```\r\n\t \r\n\t z\r\n\t $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "1.tab-space-text-LF",
+    "body": "1. Before\n\t $$\n\t x\n\t \n\t ```mermaid\n\t flowchart LR\n\t A-->B\n\t ```\n\t \n\t z\n\t $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.tab-space-text-CRLF",
+    "body": "1. Before\r\n\t $$\r\n\t x\r\n\t \r\n\t ```mermaid\r\n\t flowchart LR\r\n\t A-->B\r\n\t ```\r\n\t \r\n\t z\r\n\t $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.tab-space-blank-LF",
+    "body": "1. Before\n\t \n\t $$\n\t x\n\t \n\t ```mermaid\n\t flowchart LR\n\t A-->B\n\t ```\n\t \n\t z\n\t $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "1.tab-space-blank-CRLF",
+    "body": "1. Before\r\n\t \r\n\t $$\r\n\t x\r\n\t \r\n\t ```mermaid\r\n\t flowchart LR\r\n\t A-->B\r\n\t ```\r\n\t \r\n\t z\r\n\t $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)tab-first-LF",
+    "body": "12) $$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "12)tab-first-CRLF",
+    "body": "12) $$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "12)tab-text-LF",
+    "body": "12) Before\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)tab-text-CRLF",
+    "body": "12) Before\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)tab-blank-LF",
+    "body": "12) Before\n\t\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)tab-blank-CRLF",
+    "body": "12) Before\r\n\t\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)space-tab-first-LF",
+    "body": "12) $$\n \tx\n \t\n \t```mermaid\n \tflowchart LR\n \tA-->B\n \t```\n \t\n \tz\n \t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "12)space-tab-first-CRLF",
+    "body": "12) $$\r\n \tx\r\n \t\r\n \t```mermaid\r\n \tflowchart LR\r\n \tA-->B\r\n \t```\r\n \t\r\n \tz\r\n \t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "12)space-tab-text-LF",
+    "body": "12) Before\n \t$$\n \tx\n \t\n \t```mermaid\n \tflowchart LR\n \tA-->B\n \t```\n \t\n \tz\n \t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)space-tab-text-CRLF",
+    "body": "12) Before\r\n \t$$\r\n \tx\r\n \t\r\n \t```mermaid\r\n \tflowchart LR\r\n \tA-->B\r\n \t```\r\n \t\r\n \tz\r\n \t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)space-tab-blank-LF",
+    "body": "12) Before\n \t\n \t$$\n \tx\n \t\n \t```mermaid\n \tflowchart LR\n \tA-->B\n \t```\n \t\n \tz\n \t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)space-tab-blank-CRLF",
+    "body": "12) Before\r\n \t\r\n \t$$\r\n \tx\r\n \t\r\n \t```mermaid\r\n \tflowchart LR\r\n \tA-->B\r\n \t```\r\n \t\r\n \tz\r\n \t$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)tab-space-first-LF",
+    "body": "12) $$\n\t x\n\t \n\t ```mermaid\n\t flowchart LR\n\t A-->B\n\t ```\n\t \n\t z\n\t $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "12)tab-space-first-CRLF",
+    "body": "12) $$\r\n\t x\r\n\t \r\n\t ```mermaid\r\n\t flowchart LR\r\n\t A-->B\r\n\t ```\r\n\t \r\n\t z\r\n\t $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "12)tab-space-text-LF",
+    "body": "12) Before\n\t $$\n\t x\n\t \n\t ```mermaid\n\t flowchart LR\n\t A-->B\n\t ```\n\t \n\t z\n\t $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)tab-space-text-CRLF",
+    "body": "12) Before\r\n\t $$\r\n\t x\r\n\t \r\n\t ```mermaid\r\n\t flowchart LR\r\n\t A-->B\r\n\t ```\r\n\t \r\n\t z\r\n\t $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)tab-space-blank-LF",
+    "body": "12) Before\n\t \n\t $$\n\t x\n\t \n\t ```mermaid\n\t flowchart LR\n\t A-->B\n\t ```\n\t \n\t z\n\t $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "12)tab-space-blank-CRLF",
+    "body": "12) Before\r\n\t \r\n\t $$\r\n\t x\r\n\t \r\n\t ```mermaid\r\n\t flowchart LR\r\n\t A-->B\r\n\t ```\r\n\t \r\n\t z\r\n\t $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "outside-close-LF",
+    "body": "1. Before\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "outside-close-CRLF",
+    "body": "1. Before\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "adjacent-tab-marker-LF",
+    "body": "1. Before\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t2. Next\n\t\t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "adjacent-tab-marker-CRLF",
+    "body": "1. Before\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t2. Next\r\n\t\t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "adjacent-root-marker-LF",
+    "body": "1. Before\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n2. Next\n\t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "adjacent-root-marker-CRLF",
+    "body": "1. Before\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n2. Next\r\n\t$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "unclosed-LF",
+    "body": "1. Before\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "unclosed-CRLF",
+    "body": "1. Before\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "fenced-literal-LF",
+    "body": "````text\n1. Before\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t$$\n````",
+    "math": 0,
+    "languages": []
+  },
+  {
+    "name": "fenced-literal-CRLF",
+    "body": "````text\r\n1. Before\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t$$\r\n````",
+    "math": 0,
+    "languages": []
+  },
+  {
+    "name": "outside-graph-LF",
+    "body": "1. Before\n\t$$\n\tx\n\t\n\t```mermaid\n\tflowchart LR\n\tA-->B\n\t```\n\t\n\tz\n\t$$\n\n```plantuml\n@startuml\nA -> B\n@enduml\n```",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "outside-graph-CRLF",
+    "body": "1. Before\r\n\t$$\r\n\tx\r\n\t\r\n\t```mermaid\r\n\tflowchart LR\r\n\tA-->B\r\n\t```\r\n\t\r\n\tz\r\n\t$$\r\n\r\n```plantuml\r\n@startuml\r\nA -> B\r\n@enduml\r\n```",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  }
+]

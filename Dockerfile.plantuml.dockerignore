@@ -1,0 +1,6 @@
+**
+!docker/
+docker/*
+!docker/PlantUMLRenderer.java
+!docker/plantuml-model/
+!docker/plantuml-model/**

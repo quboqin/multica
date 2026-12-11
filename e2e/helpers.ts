@@ -23,8 +23,8 @@ export async function waitForPageText(page: Page, text: string, timeout = 30000)
 }
 
 export async function reloadAppPage(page: Page) {
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await waitForPageText(page, "Issues");
+  await page.reload();
+  await waitForIssuesPage(page);
 }
 
 /**
@@ -52,7 +52,7 @@ export async function loginAsDefault(page: Page): Promise<string> {
     localStorage.setItem("multica_token", t);
     localStorage.setItem("multica:chat:isOpen", "false");
   }, token);
-  await page.goto(`/${workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/${workspace.slug}/issues`);
   await waitForIssuesPage(page);
   return workspace.slug;
 }

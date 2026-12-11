@@ -384,6 +384,27 @@ func (q *Queries) DeleteSourceContextAttachmentsByWorkspace(ctx context.Context,
 	return err
 }
 
+const deleteUnboundDocumentCopyUpload = `-- name: DeleteUnboundDocumentCopyUpload :one
+DELETE FROM attachment WHERE attachment.workspace_id=$1 AND attachment.id=$2
+AND issue_id IS NULL AND comment_id IS NULL AND chat_session_id IS NULL
+AND chat_message_id IS NULL AND task_id IS NULL AND source_context_id IS NULL
+AND NOT EXISTS (SELECT 1 FROM document_version_resource vr WHERE vr.workspace_id=attachment.workspace_id AND vr.attachment_id=attachment.id)
+RETURNING url
+`
+
+type DeleteUnboundDocumentCopyUploadParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+// A failed/ambiguous copy must never delete an upload adopted by its commit.
+func (q *Queries) DeleteUnboundDocumentCopyUpload(ctx context.Context, arg DeleteUnboundDocumentCopyUploadParams) (string, error) {
+	row := q.db.QueryRow(ctx, deleteUnboundDocumentCopyUpload, arg.WorkspaceID, arg.ID)
+	var url string
+	err := row.Scan(&url)
+	return url, err
+}
+
 const detachAttachmentsFromUserChatMessageByTask = `-- name: DetachAttachmentsFromUserChatMessageByTask :many
 UPDATE attachment
 SET chat_message_id = NULL

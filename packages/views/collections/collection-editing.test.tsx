@@ -1,5 +1,5 @@
 import { useInfiniteQuery, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import {
@@ -50,7 +50,7 @@ const tags: CollectionField = {
 };
 let server: CollectionRecord;
 
-function Harness() {
+function Harness({ field = tags }: { field?: CollectionField }) {
   const commands = useCollectionCommands("ws-1", "c-1");
   const { data } = useInfiniteQuery(collectionRecordsOptions("ws-1", "c-1", {}));
   const record = data?.pages[0]?.records[0];
@@ -58,10 +58,10 @@ function Harness() {
   return (
     <CollectionFieldEditor
       record={record}
-      field={tags}
+      field={field}
       open
       onOpenChange={() => undefined}
-      onChange={(value) => void commands.setField(record, tags.id, value)}
+      onChange={(value, expected) => void commands.setField(record, field.id, value, expected)}
     />
   );
 }
@@ -70,7 +70,7 @@ function withQuery(ui: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return renderWithI18n(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return { ...renderWithI18n(<QueryClientProvider client={client}>{ui}</QueryClientProvider>), client };
 }
 
 beforeEach(() => {
@@ -132,6 +132,29 @@ describe("multi-select cells in a collection table", () => {
     expect(options.description).toContain(BLUE);
     options.action.onClick();
     await waitFor(() => expect(server.fields.tags).toEqual([RED]));
+  });
+});
+
+describe("scalar cell conflicts after live refresh", () => {
+  it.each(["Before", undefined])("keeps the draft baseline %s through a live value update", async (initial) => {
+    const field: CollectionField = { ...tags, id: "value", name: "Value", type: "text", config: { options: [] } };
+    server = { ...server, fields: initial === undefined ? {} : { value: initial } };
+    const { client } = withQuery(<Harness field={field} />);
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "Local draft" } });
+    server = { ...server, fields: { value: "Remote value" }, revision: 2 };
+    await act(async () => { await client.invalidateQueries(); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Value: Row" })).toHaveTextContent("Remote value"));
+    expect(input).toHaveValue("Local draft");
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(api.setCollectionRecordField).toHaveBeenCalledWith("c-1", "r-1", "value", "Local draft", initial ?? null);
+    expect(server.fields.value).toBe("Remote value");
+    const [, options] = toast.error.mock.calls[0]!;
+    expect(options.description).toContain("Remote value");
+    options.action.onClick();
+    await waitFor(() => expect(server.fields.value).toBe("Local draft"));
+    expect(api.setCollectionRecordField).toHaveBeenLastCalledWith("c-1", "r-1", "value", "Local draft", "Remote value");
   });
 });
 

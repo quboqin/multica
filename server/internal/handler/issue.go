@@ -22,6 +22,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/issueguard"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
@@ -3391,6 +3393,11 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Kind == "doc" && req.Description != nil && documentcontent.Format(*req.Description) != 0 {
+		writeErrorCode(w, 412, "document_format_required", "create the document, then save its source through the content commit endpoint")
+		return
+	}
+
 	if req.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
@@ -3524,39 +3531,41 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAssigneeCanAccessProject(w, r, wsUUID, assigneeType, assigneeID, workflowProjectID) {
 		return
 	}
-	createWorkflow, createWorkflowProject, err := issueworkflow.ForProject(r.Context(), h.Queries, wsUUID, workflowProjectID)
-	if err != nil {
-		slog.Error("create issue: resolve project workflow", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to resolve project workflow")
-		return
-	}
-	// Outside any project the issue takes the Default's statuses. (MUL-8250)
-	if !workflowProjectID.Valid {
-		outside, err := issueworkflow.OutsideProject(r.Context(), h.Queries, wsUUID)
+	if req.Kind != "doc" {
+		createWorkflow, createWorkflowProject, err := issueworkflow.ForProject(r.Context(), h.Queries, wsUUID, workflowProjectID)
 		if err != nil {
-			slog.Error("create issue: resolve default workflow", append(logger.RequestAttrs(r), "error", err)...)
+			slog.Error("create issue: resolve project workflow", append(logger.RequestAttrs(r), "error", err)...)
 			writeError(w, http.StatusInternalServerError, "failed to resolve project workflow")
 			return
 		}
-		if err := issueworkflow.CheckStatusOutsideProject(outside, status); err != nil {
-			writeIssueWorkflowError(w, err)
-			return
+		// Outside any project the issue takes the Default's statuses. (MUL-8250)
+		if !workflowProjectID.Valid {
+			outside, err := issueworkflow.OutsideProject(r.Context(), h.Queries, wsUUID)
+			if err != nil {
+				slog.Error("create issue: resolve default workflow", append(logger.RequestAttrs(r), "error", err)...)
+				writeError(w, http.StatusInternalServerError, "failed to resolve project workflow")
+				return
+			}
+			if err := issueworkflow.CheckStatusOutsideProject(outside, status); err != nil {
+				writeIssueWorkflowError(w, err)
+				return
+			}
 		}
-	}
-	if createWorkflow != nil {
-		if err := issueworkflow.CheckStatus(createWorkflow, status); err != nil {
-			writeIssueWorkflowError(w, err)
-			return
-		}
-		if req.AssigneeType == nil && req.AssigneeID == nil {
-			if step, ok := createWorkflow.Step(status); ok && step.HandsOff() {
-				handoffCreatorType, handoffCreatorID := h.resolveActor(r, creatorID, workspaceID)
-				if t, id, ok := issueworkflow.ResolveHandler(step, createWorkflowProject, handoffCreatorType, parseUUID(handoffCreatorID)); ok {
-					assigneeType = pgtype.Text{String: t, Valid: true}
-					assigneeID = id
-					if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, assigneeType, assigneeID); status != 0 {
-						writeError(w, status, msg)
-						return
+		if createWorkflow != nil {
+			if err := issueworkflow.CheckStatus(createWorkflow, status); err != nil {
+				writeIssueWorkflowError(w, err)
+				return
+			}
+			if req.AssigneeType == nil && req.AssigneeID == nil {
+				if step, ok := createWorkflow.Step(status); ok && step.HandsOff() {
+					handoffCreatorType, handoffCreatorID := h.resolveActor(r, creatorID, workspaceID)
+					if t, id, ok := issueworkflow.ResolveHandler(step, createWorkflowProject, handoffCreatorType, parseUUID(handoffCreatorID)); ok {
+						assigneeType = pgtype.Text{String: t, Valid: true}
+						assigneeID = id
+						if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, assigneeType, assigneeID); status != 0 {
+							writeError(w, status, msg)
+							return
+						}
 					}
 				}
 			}
@@ -3576,6 +3585,16 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Kind == "doc" && req.Description != nil {
+		ids, err := documentcontent.DocumentResourceIDs(*req.Description)
+		if err != nil {
+			writeErrorCode(w, 422, "invalid_document_source", err.Error())
+			return
+		}
+		if _, ok := h.documentCopyAttachments(w, r, h.Queries, wsUUID, pgtype.UUID{}, ids); !ok {
+			return
+		}
+	}
 	labelIDs, ok := parseUUIDSliceOrBadRequest(w, req.LabelIDs, "label_ids")
 	if !ok {
 		return
@@ -3697,6 +3716,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	documentOwnerID, runtimeEditorID := h.createdResourceOwners(r, wsUUID, creatorID)
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		Kind:                   req.Kind,
+		DocumentActorID:        parseUUID(creatorID),
 		DocumentOwnerID:        documentOwnerID,
 		WorkspaceID:            wsUUID,
 		Title:                  req.Title,
@@ -3720,6 +3740,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		AllowDuplicate:         req.AllowDuplicate,
 		PRAutoCompleteDisabled: req.PRAutoCompleteDisabled,
 	}, service.IssueCreateOpts{
+		DocumentAnalysisLogger: documentRequestLogger(r, wsUUID, pgtype.UUID{}),
+		DocumentParentPermission: func(ctx context.Context, q *db.Queries, parent db.Issue) string {
+			return h.effectiveDocumentPermission(ctx, q, parent, creatorID, requestTaskID(r))
+		},
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
@@ -3742,6 +3766,15 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
+	var analysisError *service.DocumentCreateAnalysisError
+	if errors.As(err, &analysisError) {
+		writeDocumentAnalysisError(w, analysisError.Err)
+		return
+	}
+	if errors.Is(err, service.ErrDocumentCreatorAccess) {
+		writeError(w, http.StatusForbidden, "workspace membership required")
+		return
+	}
 	if errors.Is(err, service.ErrActiveDuplicate) {
 		dup := *res.DuplicateIssue
 		existing := issueToResponse(dup, h.getIssuePrefix(r.Context(), dup.WorkspaceID))
@@ -3947,6 +3980,18 @@ func refreshUntouchedNullableIssueParams(params *db.UpdateIssueParams, current d
 var errIssueFieldConflict = errors.New("issue text field conflict")
 
 func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, titleBase, descriptionBase *string, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, documentRevision *int64) (db.Issue, db.Issue, bool, error) {
+	analysis := &documentUpdateAnalysis{}
+	issue, current, attachmentsChanged, err := h.updateIssueAtomicallyOnce(ctx, workspaceID, params, rawFields, titleBase, descriptionBase, attachmentIDs, statusKey, workflowAssignee, documentRevision, analysis)
+	if !errors.Is(err, errDocumentAnalysisRequired) {
+		return issue, current, attachmentsChanged, err
+	}
+	if err := h.analyzeLegacyDocument(ctx, analysis); err != nil {
+		return db.Issue{}, current, false, err
+	}
+	return h.updateIssueAtomicallyOnce(ctx, workspaceID, params, rawFields, titleBase, descriptionBase, attachmentIDs, statusKey, workflowAssignee, documentRevision, analysis)
+}
+
+func (h *Handler) updateIssueAtomicallyOnce(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, titleBase, descriptionBase *string, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, documentRevision *int64, analysis *documentUpdateAnalysis) (db.Issue, db.Issue, bool, error) {
 	if h.TxStarter == nil {
 		return db.Issue{}, db.Issue{}, false, errors.New("atomic issue update requires transaction starter")
 	}
@@ -3976,6 +4021,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 		WorkspaceID: workspaceID,
 	})
 	if err != nil {
+		if analysis.ready && errors.Is(err, pgx.ErrNoRows) {
+			return db.Issue{}, db.Issue{}, false, errDocumentAnalysisMissing
+		}
 		return db.Issue{}, db.Issue{}, false, fmt.Errorf("lock issue for update: %w", err)
 	}
 
@@ -3992,6 +4040,10 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 
 	if current.Kind == "doc" && params.Description.Valid {
+		if params.Description.String != current.Description.String &&
+			(documentcontent.Format(params.Description.String) != 0 || documentcontent.Format(current.Description.String) != 0) {
+			return db.Issue{}, current, false, errDocumentFormatRequired
+		}
 		if documentRevision == nil || *documentRevision != current.DocumentRevision {
 			return db.Issue{}, current, false, errDocumentConflict
 		}
@@ -4038,6 +4090,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			Valid:  true,
 		}
 	}
+	if err := analysis.candidate(current, params.Description); err != nil {
+		return db.Issue{}, current, false, err
+	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
 	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
@@ -4066,6 +4121,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 				return db.Issue{}, current, false, fmt.Errorf("reload issue after attachment link: %w", err)
 			}
 		}
+	}
+	if err := documentresource.CaptureDocumentResources(ctx, qtx, h.Storage, issue); err != nil {
+		return db.Issue{}, current, false, fmt.Errorf("capture document resources: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("commit atomic issue update: %w", err)
@@ -4368,6 +4426,16 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if prevIssue.Kind == "doc" && req.Description != nil {
+		ids, err := documentcontent.DocumentResourceIDs(*req.Description)
+		if err != nil {
+			writeErrorCode(w, 422, "invalid_document_source", err.Error())
+			return
+		}
+		if _, ok := h.documentCopyAttachments(w, r, h.Queries, prevIssue.WorkspaceID, prevIssue.ID, ids); !ok {
+			return
+		}
+	}
 
 	// The agent this write hands the issue to gets the change as its own run,
 	// not also through its event wakeups.
@@ -4389,8 +4457,21 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		if writeIssueStatusRaceError(w, err) {
 			return
 		}
+		var analysisError *documentAnalysisError
+		if errors.As(err, &analysisError) {
+			writeDocumentAnalysisError(w, analysisError.err)
+			return
+		}
+		if errors.Is(err, errDocumentAnalysisMissing) {
+			writeError(w, http.StatusNotFound, "document not found")
+			return
+		}
 		if errors.Is(err, errDocumentAccessRevoked) {
 			writeError(w, 403, err.Error())
+			return
+		}
+		if errors.Is(err, errDocumentFormatRequired) {
+			writeErrorCode(w, 412, "document_format_required", err.Error())
 			return
 		}
 		if errors.Is(err, errDocumentConflict) {
@@ -4784,7 +4865,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 
 	lockedTrees := map[pgtype.UUID]bool{}
 	for _, issue := range issues {
-		if issue.Kind == "doc" && !lockedTrees[issue.WorkspaceID] {
+		// Non-document owners can also backfill document resources. Serialize
+		// their teardown with document deletion before taking any owner rows.
+		if !lockedTrees[issue.WorkspaceID] {
 			if err := qtx.LockDocumentTree(ctx, uuidToString(issue.WorkspaceID)); err != nil {
 				return issueDeleteResult{}, err
 			}
@@ -4815,6 +4898,15 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 			result.ClearedDuplicates = append(result.ClearedDuplicates, clearedDuplicate{Issue: duplicate, Original: issue})
 		}
 		attachmentURLs, err := qtx.ListAttachmentURLsByIssueOrComments(ctx, issue.ID)
+		if err == nil {
+			attachments, listErr := qtx.ListResourceAttachmentsByIssueOrComments(ctx, db.ListResourceAttachmentsByIssueOrCommentsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+			if listErr != nil {
+				return issueDeleteResult{}, listErr
+			}
+			if captureErr := documentresource.BackfillBeforeAttachmentDeletion(ctx, qtx, h.Storage, attachments); captureErr != nil {
+				return issueDeleteResult{}, captureErr
+			}
+		}
 		if err != nil {
 			return issueDeleteResult{}, fmt.Errorf("list issue attachment URLs: %w", err)
 		}
@@ -4825,6 +4917,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 			})
 			if listErr != nil {
 				return issueDeleteResult{}, fmt.Errorf("list source context attachments: %w", listErr)
+			}
+			if captureErr := documentresource.BackfillBeforeAttachmentDeletion(ctx, qtx, h.Storage, contextAttachments); captureErr != nil {
+				return issueDeleteResult{}, captureErr
 			}
 			// The storage interface's legacy bulk delete has no result channel. Keep
 			// durable object intents before removing DB ownership so the periodic
@@ -4859,7 +4954,25 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		if err := qtx.ClearDocumentCollaborators(ctx, db.ClearDocumentCollaboratorsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
 			return issueDeleteResult{}, err
 		}
+		resourceKeys, err := qtx.DeleteDocumentVersionResources(ctx, db.DeleteDocumentVersionResourcesParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+		if err != nil {
+			return issueDeleteResult{}, err
+		}
+		if h.Storage != nil {
+			for _, key := range resourceKeys {
+				result.AttachmentURLs = append(result.AttachmentURLs, h.Storage.ObjectURL(key))
+			}
+		}
 		if err := qtx.DeleteDocumentVersions(ctx, db.DeleteDocumentVersionsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
+			return issueDeleteResult{}, err
+		}
+		if err := qtx.DeleteDocumentRunGrants(ctx, db.DeleteDocumentRunGrantsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
+			return issueDeleteResult{}, err
+		}
+		if err := qtx.DeleteDocumentAnchors(ctx, db.DeleteDocumentAnchorsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
+			return issueDeleteResult{}, err
+		}
+		if err := qtx.DeleteDocumentOperations(ctx, db.DeleteDocumentOperationsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
 			return issueDeleteResult{}, err
 		}
 		if err := qtx.DeleteDocumentAccess(ctx, db.DeleteDocumentAccessParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {

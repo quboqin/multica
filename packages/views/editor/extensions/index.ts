@@ -21,6 +21,8 @@
  */
 import type { RefObject } from "react";
 import StarterKit from "@tiptap/starter-kit";
+import { ParagraphExtension } from "./paragraph";
+import { DocumentReading } from "./document-reading";
 import { CodeBlockExtension } from "./code-block";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
@@ -62,6 +64,7 @@ import { SavedViewEmbed } from "./saved-view-embed";
 import { BlockMathExtension, InlineMathExtension } from "./math";
 import { HighlightExtension } from "./highlight";
 import { codeLowlight } from "../syntax-highlight";
+import { createDocumentSourceExtensions } from "./document-source";
 
 const LinkExtension = Link.extend({ inclusive: false }).configure({
   openOnClick: false,
@@ -138,6 +141,9 @@ export const ImageExtension = Image.extend({
 });
 
 export interface EditorExtensionsOptions {
+  /** Stable source blocks belong only to document editors. */
+  documentMode?: boolean;
+  documentReadingScope?: string;
   /**
    * Placeholder text, or a getter for it. Prefer a getter when the value can
    * change over the editor's lifetime: Tiptap's Placeholder snapshots a string
@@ -202,6 +208,7 @@ export function createEditorExtensions(
 
   return [
     StarterKit.configure({
+      ...(options.documentMode ? { document: false, trailingNode: false } : {}),
       // Every level Markdown can express. The Markdown parser keeps the source
       // depth of `#`…`######`, but Heading.renderHTML falls back to `levels[0]`
       // for any level it was not configured with — so `levels: [1, 2, 3]` made
@@ -209,8 +216,9 @@ export function createEditorExtensions(
       // parseHTML, so it also decides whether a pasted `<h4>` survives as a
       // heading. This is about rendering headings the content already has; the
       // bubble menu still offers only H1–H3 as authoring choices.
-      heading: { levels: [1, 2, 3, 4, 5, 6] },
+      heading: options.documentMode ? false : { levels: [1, 2, 3, 4, 5, 6] },
       link: false,
+      paragraph: false,
       codeBlock: false,
       // Underline has no Markdown representation. Tiptap's extension serializes
       // the mark as `++text++`, which is not CommonMark or GFM, so ReadonlyContent
@@ -225,6 +233,9 @@ export function createEditorExtensions(
       // standard split → lift fallback chain.
       listItem: false,
     }),
+    ...(options.documentMode ? createDocumentSourceExtensions() : []),
+    ParagraphExtension,
+    ...(options.documentReadingScope ? [DocumentReading.configure({ scope: options.documentReadingScope })] : []),
     PatchedListItem,
     // Checkbox task lists: `- [ ]` / `- [x]`. TaskList + TaskItem ship their own
     // markdown tokenizer / renderMarkdown, an input rule (typing `[] ` / `[x] `),

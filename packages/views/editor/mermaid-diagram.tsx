@@ -31,6 +31,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -50,16 +51,10 @@ import { useThemeVersion } from "./hooks/use-theme-version";
 import { MermaidViewer } from "./mermaid-viewer";
 import { hashSource } from "./utils/source-hash";
 import type { Size } from "./utils/zoom-transform";
-
-type MermaidAPI = typeof import("mermaid").default;
-
-let mermaidPromise: Promise<MermaidAPI> | null = null;
-
-function getMermaid(): Promise<MermaidAPI> {
-  mermaidPromise ??= import("mermaid").then(({ default: mermaid }) => mermaid);
-
-  return mermaidPromise;
-}
+import { buildExportSvg } from "./utils/mermaid-export";
+import { DocumentRenderContext } from "../documents/document-render-context";
+import { MermaidPreflightError, renderMermaid } from "../documents/mermaid-browser";
+import { DiagramCapacityError } from "@multica/core/documents/capacity";
 
 function toLegacyColor(color: string, fallback: string, ownerDocument: Document): string {
   const canvas = ownerDocument.createElement("canvas");
@@ -357,6 +352,7 @@ function useHorizontalOverflow(ref: React.RefObject<HTMLElement | null>, deps: u
 const FALLBACK_LAYOUT: Size = { width: 800, height: MERMAID_SKELETON_HEIGHT_PX };
 
 interface RenderedDiagram {
+  chart: string;
   svg: string;
   inlineDocument: string;
   viewerDocument: string;
@@ -398,6 +394,13 @@ export function MermaidDiagram({
   // One object rather than parallel states: a half-applied re-render (new SVG,
   // old layout) would size the viewer's iframe against the wrong diagram.
   const [rendered, setRendered] = useState<RenderedDiagram | null>(null);
+  const documentScope = useContext(DocumentRenderContext);
+  const isDocument = documentScope !== null;
+  const printImage = useMemo(() => {
+    if (!rendered || rendered.chart !== chart) return undefined;
+    const svg = buildExportSvg(rendered.svg, { ...rendered.layout, background: rendered.exportBackground, fontFamily: rendered.exportFontFamily });
+    return svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : undefined;
+  }, [chart, rendered]);
   // Lazy initial value: if we've rendered this exact chart already in the
   // current session, the cached layout lets us reserve correct space on the
   // very first paint — eliminating the 0px → real-height shift that breaks
@@ -405,7 +408,11 @@ export function MermaidDiagram({
   const [skeletonLayout, setSkeletonLayout] = useState<CachedLayout | null>(() =>
     readCachedLayout(chart),
   );
-  const [error, setError] = useState<string | null>(null);
+  const [renderError, setError] = useState<unknown>(null);
+  const error = renderError === null ? null
+    : renderError instanceof DiagramCapacityError ? t(($) => $.mermaid.capacity_exceeded)
+      : renderError instanceof MermaidPreflightError ? t(($) => $.mermaid[renderError.reason])
+        : renderError instanceof Error ? renderError.message : t(($) => $.mermaid.render_error);
   const [ownViewerOpen, setOwnViewerOpen] = useState(false);
   const viewerOpen = frame ? frame.viewerOpen : ownViewerOpen;
   const setViewerOpen = frame ? frame.onViewerOpenChange : setOwnViewerOpen;
@@ -414,6 +421,8 @@ export function MermaidDiagram({
 
   useEffect(() => {
     let cancelled = false;
+    const abort = new AbortController();
+    let measure: HTMLDivElement | undefined;
 
     async function renderDiagram() {
       try {
@@ -424,11 +433,10 @@ export function MermaidDiagram({
         // previous diagram on screen until the new one is ready also removes
         // a flash of the loading skeleton on every theme toggle.
         setSkeletonLayout(readCachedLayout(chart));
-        const mermaid = await getMermaid();
-        mermaid.initialize({
+        const config = {
           startOnLoad: false,
-          securityLevel: "strict",
-          theme: "base",
+          securityLevel: "strict" as const,
+          theme: "base" as const,
           // Render labels as SVG <text> instead of Mermaid's default HTML-in-
           // <foreignObject>. Browsers do not rasterize foreignObject when an
           // SVG is drawn through an <img> — verified in Chromium, the label
@@ -438,11 +446,22 @@ export function MermaidDiagram({
           themeVariables: getMermaidThemeVariables(containerRef.current),
           // On invalid syntax, make render() throw instead of drawing Mermaid's
           // built-in error graphic into the DOM. The catch below then shows our
-          // own compact error state — no orphaned error SVG, and no extra parse
-          // pass over valid charts.
+          // own compact error state without an orphaned error SVG.
           suppressErrorRendering: true,
-        });
-        const { svg: renderedSvg } = await mermaid.render(diagramId, chart);
+        };
+        // Printing hides page chrome. Keep Mermaid's temporary layout tree
+        // measurable even when a theme change overlaps the print dialog.
+        measure = document.createElement("div");
+        measure.setAttribute("data-document-render-measure", "");
+        measure.setAttribute("aria-hidden", "true");
+        Object.assign(measure.style, { position: "fixed", left: "0", top: "0", width: "800px", visibility: "hidden", pointerEvents: "none" });
+        document.body.append(measure);
+        let renderedSvg: string;
+        try {
+          ({ svg: renderedSvg } = await renderMermaid(diagramId, chart, config, measure, isDocument, abort.signal));
+        } finally {
+          measure.remove();
+        }
         if (cancelled) return;
 
         const measured = getMermaidLayout(renderedSvg);
@@ -451,6 +470,7 @@ export function MermaidDiagram({
         writeCachedLayout(chart, measured);
         setSkeletonLayout(measured);
         setRendered({
+          chart,
           svg: renderedSvg,
           inlineDocument: buildSandboxedMermaidDocument(renderedSvg, containerRef.current),
           // Same size the viewer lays out against, so the drawn SVG and the
@@ -467,7 +487,7 @@ export function MermaidDiagram({
       } catch (err) {
         if (!cancelled) {
           setRendered(null);
-          setError(err instanceof Error ? err.message : "Failed to render Mermaid diagram");
+          setError(err);
         }
       }
     }
@@ -476,8 +496,10 @@ export function MermaidDiagram({
 
     return () => {
       cancelled = true;
+      abort.abort();
+      measure?.remove();
     };
-  }, [chart, diagramId, themeVersion]);
+  }, [chart, diagramId, themeVersion, isDocument]);
 
   useEffect(() => {
     onErrorChange?.(error);
@@ -565,6 +587,9 @@ export function MermaidDiagram({
       data-overflow-start={overflow.start ? "" : undefined}
       data-overflow-end={overflow.end ? "" : undefined}
     >
+      {documentScope && <div data-document-print-only="" data-document-print-graphic="">
+        {printImage ? <img src={printImage} alt={t(($) => $.mermaid.diagram_label)} /> : <p>{t(($) => $.mermaid.rendering)}</p>}
+      </div>}
       {rendered ? (
         <>
           {/* The scroll container is a sibling of the toolbar, not its parent:

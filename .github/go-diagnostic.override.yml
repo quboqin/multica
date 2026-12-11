@@ -1,0 +1,10 @@
+# Applied only to the candidate's self-host compose on a disposable CI runner.
+services:
+  office-preview:
+    # The diagnostic host relays loopback to the internal bridge IP.
+    restart: "no"
+  diagnostic-redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]

@@ -1,0 +1,189 @@
+/* ========================================================================
+ * PlantUML : a free UML diagram generator
+ * ========================================================================
+ *
+ * (C) Copyright 2009-2024, Arnaud Roques
+ *
+ * Project Info:  https://plantuml.com
+ *
+ * If you like this project or if you find it useful, you can support us at:
+ *
+ * https://plantuml.com/patreon (only 1$ per month!)
+ * https://plantuml.com/paypal
+ *
+ * This file is part of PlantUML.
+ *
+ * PlantUML is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * PlantUML distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301,
+ * USA.
+ *
+ *
+ * Original Author:  Arnaud Roques
+ *
+ */
+package net.sourceforge.plantuml.jsondiagram;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import net.sourceforge.plantuml.FileFormatOption;
+import net.sourceforge.plantuml.TitledDiagram;
+import net.sourceforge.plantuml.annotation.PerformanceIssue;
+import net.sourceforge.plantuml.command.Command;
+import net.sourceforge.plantuml.command.CommandControl;
+import net.sourceforge.plantuml.command.CommonCommands;
+import net.sourceforge.plantuml.command.ParserPass;
+import net.sourceforge.plantuml.command.SingleLineCommand2;
+import net.sourceforge.plantuml.core.Diagram;
+import net.sourceforge.plantuml.core.DiagramDescription;
+import net.sourceforge.plantuml.core.DiagramType;
+import net.sourceforge.plantuml.core.UmlSource;
+import net.sourceforge.plantuml.json.JsonArray;
+import net.sourceforge.plantuml.json.JsonValue;
+import net.sourceforge.plantuml.klimt.creole.Display;
+import net.sourceforge.plantuml.klimt.drawing.UGraphic;
+import net.sourceforge.plantuml.klimt.drawing.hand.UGraphicHandwritten;
+import net.sourceforge.plantuml.klimt.font.FontConfiguration;
+import net.sourceforge.plantuml.klimt.font.StringBounder;
+import net.sourceforge.plantuml.klimt.font.UFontFactory;
+import net.sourceforge.plantuml.klimt.geom.HorizontalAlignment;
+import net.sourceforge.plantuml.klimt.geom.XDimension2D;
+import net.sourceforge.plantuml.klimt.shape.TextBlock;
+import net.sourceforge.plantuml.klimt.shape.TextBlockUtils;
+import net.sourceforge.plantuml.preproc.PreprocessingArtifact;
+import net.sourceforge.plantuml.utils.BlocLines;
+import net.sourceforge.plantuml.yaml.Highlighted;
+
+public class JsonDiagram extends TitledDiagram implements TextBlock {
+
+	private final JsonValue root;
+	private final JsonValue semanticRoot;
+	private List<JsonValue> hclSemanticRoots;
+	private java.util.Set<JsonValue> hclAuxiliaries = java.util.Collections.emptySet();
+	private final List<Highlighted> highlighted;
+	private final boolean handwritten;
+	private XDimension2D cachedDimension;
+	private Class<? extends StringBounder> lastCaller;
+
+	public JsonDiagram(UmlSource source, DiagramType type, JsonValue json, List<Highlighted> highlighted,
+			StyleExtractor styleExtractor, PreprocessingArtifact preprocessing) {
+		super(source, type, null, preprocessing);
+		this.handwritten = styleExtractor.isHandwritten();
+		this.semanticRoot = json;
+		if (json != null && (json.isString() || json.isBoolean() || json.isNumber() || json.isNull())) {
+			this.root = new JsonArray();
+			((JsonArray) this.root).add(json);
+		} else if (json != null
+				&& ((json.isArray() && json.asArray().isEmpty()) || (json.isObject() && json.asObject().isEmpty()))) {
+			this.root = new JsonArray();
+			((JsonArray) this.root).add("");
+		} else {
+			this.root = json;
+		}
+		this.highlighted = highlighted;
+		final String scale = styleExtractor.getScale();
+		if (scale != null) {
+			final List<Command> cmds = new ArrayList<>();
+			CommonCommands.addCommonScaleCommands(cmds);
+			final BlocLines lines = BlocLines.singleString(scale);
+			for (Command cmd : cmds)
+				if (cmd.isValid(lines) == CommandControl.OK)
+					((SingleLineCommand2<Diagram>) cmd).execute(this, lines, ParserPass.ONE);
+		}
+	}
+
+	public void setHclSemanticData(List<JsonValue> roots, java.util.Set<JsonValue> auxiliaries) {
+		hclSemanticRoots = java.util.Collections.unmodifiableList(new ArrayList<>(roots));
+		final java.util.Set<JsonValue> copy = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+		copy.addAll(auxiliaries);
+		hclAuxiliaries = java.util.Collections.unmodifiableSet(copy);
+	}
+
+	private record SemanticVisit(JsonValue value, boolean hasParent) { }
+
+	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
+		if (semanticRoot == null) return false;
+		// Keep author data before scalar/empty-container rendering normalization.
+		final java.util.ArrayDeque<SemanticVisit> pending = new java.util.ArrayDeque<>();
+		if (getDiagramType() == DiagramType.HCL) {
+			if (hclSemanticRoots == null) return false;
+			for (JsonValue value : hclSemanticRoots) pending.add(new SemanticVisit(value, false));
+		} else pending.add(new SemanticVisit(semanticRoot, false));
+		while (!pending.isEmpty()) {
+			final SemanticVisit visit = pending.removeLast();
+			final JsonValue value = visit.value();
+			final boolean auxiliary = hclAuxiliaries.contains(value);
+			if (!auxiliary) {
+				// A scalar singleton or equal record can occur in distinct source blocks.
+				accept.accept("nodes", new Object());
+				if (visit.hasParent()) accept.accept("edges", new Object());
+			}
+			// Function wrappers preserve the nearest author parent, without extra nodes or edges.
+			final boolean hasParent = !auxiliary || visit.hasParent();
+			if (value.isObject()) {
+				for (net.sourceforge.plantuml.json.JsonObject.Member member : value.asObject()) {
+					final JsonValue child = member.getValue();
+					if (child.isObject() || child.isArray()) pending.add(new SemanticVisit(child, hasParent));
+				}
+			} else if (value.isArray()) {
+				for (JsonValue child : value.asArray())
+					if (child.isObject() || child.isArray()) pending.add(new SemanticVisit(child, hasParent));
+			}
+		}
+		return true;
+	}
+
+	public DiagramDescription getDescription() {
+		if (getDiagramType() == DiagramType.YAML)
+			return new DiagramDescription("(Yaml)");
+
+		if (getDiagramType() == DiagramType.HCL)
+			return new DiagramDescription("(HCL)");
+
+		return new DiagramDescription("(Json)");
+	}
+
+	@Override
+	public void drawU(UGraphic ug) {
+		if (handwritten)
+			ug = new UGraphicHandwritten(ug);
+		if (root == null) {
+			final Display display = Display.getWithNewlines(getSkinParam().getPragma(),
+					"Your data does not sound like " + getDiagramType() + " data");
+			final FontConfiguration fontConfiguration = FontConfiguration.blackBlueTrue(UFontFactory.monospace(14));
+			TextBlock result = display.create(fontConfiguration, HorizontalAlignment.LEFT, getSkinParam());
+			result = TextBlockUtils.withMargin(result, 5, 2);
+			result.drawU(ug);
+		} else {
+			new SmetanaForJson(ug, getSkinParam()).drawMe(root, highlighted);
+		}
+	}
+
+	@Override
+	@PerformanceIssue
+	public XDimension2D calculateDimension(StringBounder stringBounder) {
+		final Class<? extends StringBounder> currentCaller = stringBounder.getClass();
+		if (cachedDimension == null || lastCaller != currentCaller) {
+			cachedDimension = TextBlockUtils.getMinMax(this, stringBounder, true).getDimension();
+			lastCaller = currentCaller;
+		}
+		return cachedDimension;
+	}
+
+	@Override
+	public TextBlock getTextBlock(int num, FileFormatOption fileFormatOption) {
+		return this;
+	}
+
+}

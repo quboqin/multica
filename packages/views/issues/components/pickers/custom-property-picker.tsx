@@ -152,7 +152,7 @@ export function CustomPropertyValueInput({
 }: {
   property: IssueProperty;
   value: IssuePropertyValue | undefined;
-  onChange: (value: IssuePropertyValue | undefined) => void | Promise<void>;
+  onChange: (value: IssuePropertyValue | undefined, expectedValue?: IssuePropertyValue | null) => void | Promise<void>;
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -199,8 +199,10 @@ export function CustomPropertyValueInput({
     </PickerItem>
   );
 
-  const commit = (next: IssuePropertyValue) => onChange(next);
-  const clear = () => onChange(undefined);
+  const commit = (next: IssuePropertyValue, expectedValue?: IssuePropertyValue | null) =>
+    expectedValue === undefined ? onChange(next) : onChange(next, expectedValue);
+  const clear = (expectedValue?: IssuePropertyValue | null) =>
+    expectedValue === undefined ? onChange(undefined) : onChange(undefined, expectedValue);
   const valueTrigger = trigger ?? (
     <CustomPropertyValueDisplay property={property} value={value} />
   );
@@ -454,15 +456,15 @@ function TextishPropertyEditor({
   value: IssuePropertyValue | undefined;
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  onCommit: (next: IssuePropertyValue) => void;
-  onClear: () => void;
+  onCommit: (next: IssuePropertyValue, expectedValue: IssuePropertyValue | null) => void;
+  onClear: (expectedValue: IssuePropertyValue | null) => void;
   emptyLabel: React.ReactNode;
   trigger?: React.ReactNode;
   triggerRender?: React.ReactElement<Record<string, unknown>>;
 }) {
   const { t } = useT("issues");
   const saved = value === undefined ? "" : String(value);
-  const [session, setSession] = useState({ open, baseline: saved, draft: saved });
+  const [session, setSession] = useState({ open, baseline: saved, draft: saved, expectedValue: value ?? null });
 
   // Adopt live values only while clean. Keep the adopted baseline even if a
   // remote value happens to match the draft, so later updates cannot erase it.
@@ -470,7 +472,7 @@ function TextishPropertyEditor({
     session.open !== open ||
     (open && session.draft === session.baseline && session.baseline !== saved)
   ) {
-    setSession({ open, baseline: saved, draft: saved });
+    setSession({ open, baseline: saved, draft: saved, expectedValue: value ?? null });
   }
   const draft = session.draft;
 
@@ -486,16 +488,16 @@ function TextishPropertyEditor({
   const submit = () => {
     const trimmed = draft.trim();
     if (!trimmed) {
-      if (value !== undefined) onClear();
+      if (value !== undefined) onClear(session.expectedValue);
       onOpenChange(false);
       return;
     }
     if (property.type === "number") {
       const parsed = Number(trimmed);
       if (Number.isNaN(parsed)) return;
-      onCommit(parsed);
+      onCommit(parsed, session.expectedValue);
     } else {
-      onCommit(trimmed);
+      onCommit(trimmed, session.expectedValue);
     }
     onOpenChange(false);
   };

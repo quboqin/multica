@@ -1,0 +1,521 @@
+import { webcrypto } from "node:crypto";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { unzipSync, strFromU8 } from "fflate";
+import {
+  documentBlock,
+  documentFence,
+  documentSourceHeader,
+} from "@multica/core/documents/source";
+import type { DocumentExportSnapshot } from "@multica/core/documents/schema";
+import { buildReading, collectAssets, sha256, type ExportAsset } from "./model";
+import { createDOCX, createMarkdownZIP } from "./files";
+import { nativeDiagramSVG } from "./graphics";
+
+vi.stubGlobal("crypto", webcrypto);
+afterAll(() => vi.unstubAllGlobals());
+const png = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=",
+  ),
+  (c) => c.charCodeAt(0),
+);
+async function snapshot(body: string): Promise<DocumentExportSnapshot> {
+  return {
+    body,
+    title: "Export 中文",
+    source_hash: await sha256(new TextEncoder().encode(body)),
+    version: 3,
+    document_revision: 4,
+    document_format: body.startsWith(documentSourceHeader) ? 1 : 0,
+    supported_format_versions: [0, 1],
+    merged: false,
+    missing_resources: [],
+    resources: [],
+  };
+}
+const signal = () => new AbortController().signal;
+describe("fixed document exports", () => {
+  it("keeps all 10,000 confirmed cells once in readable Office column bands with repeated headers", async () => {
+    const id = crypto.randomUUID();
+    const rows = Array.from({ length: 100 }, (_, i) => "r" + i);
+    const columns = Array.from({ length: 100 }, (_, i) => "c" + i);
+    const cells = Object.fromEntries(
+      rows.flatMap((row, r) =>
+        columns.map((col, c) => [
+          row + ":" + col,
+          { value: `CELL_${r}_${c}_END` },
+        ]),
+      ),
+    );
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      id,
+      rows,
+      columns,
+      cells,
+      styles: {},
+    });
+    const snap = await snapshot(
+      documentSourceHeader +
+        "\n\n" +
+        documentBlock(id, documentFence("multica-sheet", raw)),
+    );
+    snap.sheets = {
+      [id]: {
+        cells: Object.fromEntries(
+          Object.entries(cells).map(([key, cell]) => [
+            key,
+            { display: cell.value },
+          ]),
+        ),
+      },
+    };
+    const reading = await buildReading(snap, new Map(), vi.fn(), signal());
+    expect(reading.root.querySelectorAll("td")).toHaveLength(10000);
+    const office = unzipSync(
+      new Uint8Array(await (await createDOCX(reading)).arrayBuffer()),
+    );
+    const xml = strFromU8(office["word/document.xml"]!);
+    const values = xml.match(/CELL_\d+_\d+_END/g)!;
+    expect(values).toHaveLength(10000);
+    expect(new Set(values).size).toBe(10000);
+    expect(xml.match(/<w:tblHeader\/>/g)).toHaveLength(25);
+    expect(xml.match(/<w:pageBreakBefore\/>/g)).toHaveLength(24);
+    expect(xml).toContain('w:w="1860"');
+    expect(xml).toContain('w:w="480"');
+    expect(reading.root.querySelectorAll("td")).toHaveLength(10000);
+  }, 30000);
+  it("exports Markdown and HTML file cards with portable bytes without converting code examples", async () => {
+    const id = crypto.randomUUID();
+    const url = `/api/attachments/${id}/download`;
+    const body = `!file[report.txt](${url})\n\n<div data-type="fileCard" data-href="${url}" data-filename="report &amp; notes.txt"></div>\n\n\x60\x60\x60text\n!file[example](${url})\n\x60\x60\x60`;
+    const bytes = new TextEncoder().encode("portable attachment bytes");
+    const asset = {
+      path: `assets/${id}.txt`,
+      bytes,
+      mime: "text/plain",
+      sha256: await sha256(bytes),
+    };
+    const reading = await buildReading(
+      await snapshot(body),
+      new Map([[id, asset]]),
+      vi.fn(),
+      signal(),
+    );
+    const links = [...reading.root.querySelectorAll("a")];
+    expect(
+      links.map((link) => [link.getAttribute("href"), link.textContent]),
+    ).toEqual([
+      [asset.path, "report.txt"],
+      [asset.path, "report & notes.txt"],
+    ]);
+    expect(reading.root.querySelector("pre")?.textContent).toBe(
+      `!file[example](${url})`,
+    );
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    expect(Array.from(archive[asset.path]!)).toEqual(Array.from(bytes));
+    expect(strFromU8(archive["document.md"]!)).toContain(
+      `[report & notes.txt](<${asset.path}>)`,
+    );
+    expect(strFromU8(archive["document.source.md"]!)).toBe(body);
+    await expect(createDOCX(reading)).rejects.toThrow("Markdown ZIP");
+    await expect(
+      buildReading(
+        await snapshot(
+          '<div data-type="fileCard" data-href="javascript:alert(1)" data-filename="bad"></div>',
+        ),
+        new Map(),
+        vi.fn(),
+        signal(),
+      ),
+    ).rejects.toThrow("javascript:");
+  });
+  it("preserves GFM deleted text, checklist state and table alignment in reading and Office files", async () => {
+    const reading = await buildReading(
+      await snapshot(
+        "~~Removed~~\n\n- [x] Done\n- [ ] Waiting\n\n| Left | Right |\n| :--- | ---: |\n| one | two |",
+      ),
+      new Map(),
+      vi.fn(),
+      signal(),
+    );
+    expect(reading.root.querySelector("del")?.textContent).toBe("Removed");
+    expect(reading.root.querySelectorAll("li")[0]?.textContent).toContain(
+      "[x] Done",
+    );
+    expect(reading.root.querySelectorAll("li")[1]?.textContent).toContain(
+      "[ ] Waiting",
+    );
+    expect(reading.root.querySelectorAll("td")[1]?.style.textAlign).toBe(
+      "right",
+    );
+    const office = unzipSync(
+      new Uint8Array(await (await createDOCX(reading)).arrayBuffer()),
+    );
+    const xml = strFromU8(office["word/document.xml"]!);
+    expect(xml).toContain("<w:strike/>");
+    expect(xml).toContain("[x] Done");
+    expect(xml).toContain("[ ] Waiting");
+    expect(xml).toContain('w:val="right"');
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    expect(strFromU8(archive["document.md"]!)).toContain("<del>Removed</del>");
+  });
+  it("places native relation labels between visible endpoints and gives self relations a visible curve", () => {
+    const raw = {
+      schemaVersion: 1,
+      id: crypto.randomUUID(),
+      kind: "flowchart",
+      nodes: [
+        {
+          id: "a",
+          type: "rectangle",
+          label: "A",
+          position: { x: 0, y: 0 },
+          width: 180,
+          height: 100,
+        },
+        {
+          id: "b",
+          type: "rectangle",
+          label: "B",
+          position: { x: 260, y: 0 },
+          width: 180,
+          height: 100,
+        },
+      ],
+      edges: [
+        {
+          id: "line",
+          source: "a",
+          target: "b",
+          label: "next",
+          relation: "arrow",
+        },
+        {
+          id: "loop",
+          source: "b",
+          target: "b",
+          label: "retry",
+          relation: "arrow",
+        },
+      ],
+    };
+    const svg = nativeDiagramSVG(
+      JSON.stringify(raw),
+      (text) => text.length * 7,
+    );
+    expect(svg.svg).toContain('d="M180,50 L260,50"');
+    expect(svg.svg).toContain('data-export-edge="line"');
+    expect(svg.svg).toContain('d="M440,30 C510,30 510,70 440,70"');
+    expect(svg.width).toBeGreaterThan(550);
+  });
+  it("keeps confirmed sheet formats, border patterns and relative dimensions in actual Office and ZIP bytes", async () => {
+    const id = crypto.randomUUID();
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      id,
+      rows: ["r"],
+      columns: ["a", "b"],
+      rowHeights: { r: 42 },
+      columnWidths: { a: 10, b: 30 },
+      cells: {
+        "r:a": { formula: "=2/10", styleId: "percent" },
+        "r:b": { value: "中文长文字" },
+      },
+      styles: {
+        percent: {
+          numberFormat: "0.0%",
+          bold: true,
+          italic: true,
+          color: "112233",
+          background: "FFEEDD",
+          alignment: "right",
+          borders: [
+            { type: "top", style: 6, color: "FF0000" },
+            { type: "bottom", style: 10, color: "008800" },
+            { type: "left", style: 0 },
+          ],
+        },
+      },
+    });
+    const snap = await snapshot(
+      documentSourceHeader +
+        "\n\n" +
+        documentBlock(id, documentFence("multica-sheet", raw)),
+    );
+    snap.sheets = {
+      [id]: {
+        cells: {
+          "r:a": { display: "20.0%" },
+          "r:b": { display: "中文长文字" },
+        },
+      },
+    };
+    const reading = await buildReading(snap, new Map(), vi.fn(), signal());
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    const markdown = strFromU8(archive["document.md"]!);
+    expect(markdown).toContain("height: 42pt");
+    expect(markdown).toContain("width: 82px");
+    expect(markdown).toContain("width: 222px");
+    expect(markdown).toContain("double");
+    expect(markdown).toContain("20.0%");
+    const office = unzipSync(
+      new Uint8Array(await (await createDOCX(reading)).arrayBuffer()),
+    );
+    const xml = strFromU8(office["word/document.xml"]!);
+    expect(xml).toContain('w:hRule="atLeast"');
+    expect(xml).toContain('w:val="840"');
+    expect(xml).toContain('w:w="1230"');
+    expect(xml).toContain('w:w="3330"');
+    expect(xml).toContain('w:val="double"');
+    expect(xml).toContain('w:val="dotDash"');
+    expect(xml).toContain('w:val="nil"');
+    expect(xml).toContain('w:color="008800"');
+    expect(xml).toContain('w:fill="ffeedd"');
+    expect(xml).toContain('w:val="right"');
+    expect(xml).toContain("<w:i/>");
+    expect(xml).toContain("20.0%");
+    expect(xml).not.toContain("=2/10");
+  });
+  it("preserves HTML merged cells in reading markup and real DOCX vertical/horizontal merges", async () => {
+    const reading = await buildReading(
+      await snapshot(
+        '<table><tr><th rowspan="2" colspan="2">Merged</th><td>A</td></tr><tr><td>B</td></tr></table>',
+      ),
+      new Map(),
+      vi.fn(),
+      signal(),
+    );
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    expect(strFromU8(archive["document.md"]!)).toContain('rowspan="2"');
+    const office = unzipSync(
+      new Uint8Array(await (await createDOCX(reading)).arrayBuffer()),
+    );
+    const xml = strFromU8(office["word/document.xml"]!);
+    expect(xml).toContain('<w:gridSpan w:val="2"/>');
+    expect(xml).toContain('<w:vMerge w:val="restart"/>');
+    expect(xml).toContain('<w:vMerge w:val="continue"/>');
+    expect(xml.match(/Merged/g)).toHaveLength(1);
+    expect(xml).toContain(">B</w:t>");
+    await expect(
+      buildReading(
+        await snapshot('<table><tr><td colspan="10001">bad</td></tr></table>'),
+        new Map(),
+        vi.fn(),
+        signal(),
+      ),
+    ).rejects.toThrow("colspan");
+  });
+  it("rewrites a bare attachment URL to packaged bytes without linkifying code", async () => {
+    const id = crypto.randomUUID();
+    const url = "https://workspace.example/api/attachments/" + id + "/download";
+    const source = await snapshot(url + "\n\n`" + url + "`");
+    const assets = new Map<string, ExportAsset>([
+      [
+        id,
+        {
+          path: "assets/" + id + ".png",
+          bytes: png,
+          mime: "image/png",
+          sha256: await sha256(png),
+        },
+      ],
+    ]);
+    const reading = await buildReading(source, assets, vi.fn(), signal());
+    expect(reading.root.querySelectorAll("a")).toHaveLength(1);
+    expect(reading.root.querySelector("a")?.getAttribute("href")).toBe(
+      "assets/" + id + ".png",
+    );
+    expect(reading.root.querySelector("code")?.textContent).toBe(url);
+  });
+  it("packages two actual images and lossless source; DOCX embeds both with headings, lists and tables", async () => {
+    const ids = [crypto.randomUUID(), crypto.randomUUID()];
+    const body =
+      "# Saved title\n\n**Bold** and *italic*\n\n1. First\n2. Second\n\n| A | B |\n| --- | --- |\n| 2 | 3 |\n\n![one](/api/attachments/" +
+      ids[0] +
+      "/download)\n\n<img src='/api/attachments/" +
+      ids[1] +
+      "/download' alt='two'>";
+    const snap = await snapshot(body);
+    snap.resources = ids.map((id) => ({
+      attachment_id: id,
+      filename: "same.png",
+      content_type: "image/png",
+      size_bytes: png.length,
+      sha256: "",
+      download_url: "/api/attachments/" + id + "/download",
+    }));
+    for (const r of snap.resources) r.sha256 = await sha256(png);
+    const assets = await collectAssets(snap, async () => png, signal());
+    const reading = await buildReading(snap, assets, vi.fn(), signal());
+    const archive = unzipSync(
+      new Uint8Array(
+        await (await createMarkdownZIP(reading, signal())).arrayBuffer(),
+      ),
+    );
+    expect(strFromU8(archive["document.source.md"]!)).toBe(body);
+    const markdown = strFromU8(archive["document.md"]!);
+    expect(markdown).not.toContain("/api/attachments/");
+    expect(markdown).toContain("# Saved title");
+    for (const id of ids) expect(archive["assets/" + id + ".png"]).toEqual(png);
+    const docx = await createDOCX(reading, async () => ({
+      blob: new Blob([png], { type: "image/png" }),
+      width: 1,
+      height: 1,
+    }));
+    const office = unzipSync(new Uint8Array(await docx.arrayBuffer()));
+    expect(
+      Object.keys(office).some(
+        (key) => key.startsWith("word/media/") && key.endsWith(".png"),
+      ),
+    ).toBe(true);
+    const xml = strFromU8(office["word/document.xml"]!);
+    expect(xml).toContain("Export 中文");
+    expect(xml).toContain("Saved title");
+    expect(xml).toContain("<w:tbl>");
+    expect(xml).toContain("<w:b/>");
+    expect(xml.match(/<w:drawing>/g)).toHaveLength(2);
+  });
+  it("uses confirmed sheet values and traverses nested columns in reading order", async () => {
+    const sheet = crypto.randomUUID(),
+      columns = crypto.randomUUID(),
+      col = crypto.randomUUID(),
+      text = crypto.randomUUID();
+    const sheetRaw = JSON.stringify({
+      schemaVersion: 1,
+      id: sheet,
+      rows: ["r"],
+      columns: ["c"],
+      cells: { "r:c": { formula: "=2+3", styleId: "bold" } },
+      styles: { bold: { bold: true, background: "FFEEDD" } },
+    });
+    const child =
+      documentSourceHeader +
+      "\n\n" +
+      documentBlock(text, "## Inside") +
+      documentBlock(sheet, documentFence("multica-sheet", sheetRaw));
+    const body =
+      documentSourceHeader +
+      "\n\n" +
+      documentBlock(
+        columns,
+        documentFence(
+          "multica-columns",
+          JSON.stringify({
+            schemaVersion: 1,
+            id: columns,
+            columns: [{ id: col, body: child }],
+          }),
+        ),
+      );
+    const snap = await snapshot(body);
+    snap.sheets = { [sheet]: { cells: { "r:c": { display: "5" } } } };
+    const reading = await buildReading(snap, new Map(), vi.fn(), signal());
+    expect(reading.root.querySelector("td")?.textContent).toBe("5");
+    expect(reading.root.querySelector("td")?.style.fontWeight).toBe("bold");
+    snap.sheets = undefined;
+    await expect(
+      buildReading(snap, new Map(), vi.fn(), signal()),
+    ).rejects.toThrow(sheet);
+  });
+  it("rejects missing/tampered bytes, external images and unknown blocks instead of reporting partial success", async () => {
+    const id = crypto.randomUUID(),
+      snap = await snapshot("![external](https://example.invalid/a.png)");
+    const render = vi.fn();
+    await expect(
+      buildReading(snap, new Map(), render, signal()),
+    ).rejects.toThrow("example.invalid");
+    snap.resources = [
+      {
+        attachment_id: id,
+        filename: "a.png",
+        content_type: "image/png",
+        size_bytes: png.length,
+        sha256: "0".repeat(64),
+        download_url: "/api/attachments/" + id + "/download",
+      },
+    ];
+    await expect(
+      collectAssets(snap, async () => png, signal()),
+    ).rejects.toThrow(id);
+    const body =
+      documentSourceHeader +
+      "\n\n" +
+      documentBlock(
+        id,
+        documentFence("multica-future", '{"n":9007199254740993}'),
+      );
+    await expect(
+      buildReading(await snapshot(body), new Map(), render, signal()),
+    ).rejects.toThrow(id);
+    const bad = await snapshot(
+      "<script>fetch('https://example.invalid')</script>",
+    );
+    await expect(
+      buildReading(bad, new Map(), render, signal()),
+    ).rejects.toThrow("script");
+  });
+  it("renders each graphic from fixed source and keeps generated bytes in the ZIP", async () => {
+    const id = crypto.randomUUID(),
+      raw = JSON.stringify({
+        schemaVersion: 1,
+        id,
+        kind: "uml",
+        nodes: [],
+        edges: [],
+      });
+    const snap = await snapshot(
+      documentSourceHeader +
+        "\n\n" +
+        documentBlock(id, documentFence("multica-diagram", raw)),
+    );
+    const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
+    const reading = await buildReading(
+      snap,
+      new Map<string, ExportAsset>(),
+      render,
+      signal(),
+    );
+    expect(render).toHaveBeenCalledWith("multica-diagram", raw, reading.assets);
+    expect(reading.assets.get("diagram-1")?.bytes).toEqual(png);
+    const svg = nativeDiagramSVG(
+      JSON.stringify({
+        schemaVersion: 1,
+        id,
+        kind: "uml",
+        nodes: [
+          {
+            id: "a",
+            type: "class",
+            label: "<Account>",
+            position: { x: 0, y: 0 },
+            width: 180,
+            height: 100,
+            fields: ["+ name"],
+            methods: ["+ save()"],
+          },
+        ],
+        edges: [],
+      }),
+      (text) => text.length * 7,
+    );
+    expect(svg.svg).toContain("&lt;Account&gt;");
+    expect(svg.svg).toContain("+ save()");
+  });
+});

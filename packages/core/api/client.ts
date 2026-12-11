@@ -1,5 +1,11 @@
+import { startDocumentMeasure } from "../documents/performance";
 import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
-import { DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions } from "../documents/schema";
+import { DocumentTranslationStartSchema, DocumentTranslationSchema, type DocumentTranslationInput, type DocumentTranslationStart, type DocumentTranslation } from "../documents/schema";
+import {
+  PlantUMLAnalysisSchema, type PlantUMLAnalysis, PlantUMLPreviewSchema, DocumentAccessSchema, DocumentSnapshotSchema, DocumentVersionsSchema, DocumentContentSchema, DocumentExportSnapshotSchema, type DocumentExportSnapshot,
+  type DocumentSharingInput, type DocumentAccess, type DocumentSnapshot, type DocumentVersions,
+  type DocumentContent, type DocumentCommitInput, type DocumentCopyInput,
+} from "../documents/schema";
 import { CollectionSchema, CollectionDetailSchema, CollectionPageSchema, CollectionRecordSchema, CollectionFieldSchema, CollectionTrashSchema, RecordBacklinksSchema, type CollectionFieldInput, type CollectionFieldPatch, type CollectionPatch, type CollectionQuery, type RecordBacklink } from "../collections/schema";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -2192,6 +2198,101 @@ export class ApiClient {
     if (!result) throw new Error("Invalid document sharing response");
     return result;
   }
+  async analyzeDocumentPlantUML(id: string, source: string, options: { workspaceId: string; signal?: AbortSignal }) {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/analyze/plantuml`, {
+      method: "POST", signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId }, body: JSON.stringify({ source }),
+    });
+    const result = parseWithFallback<PlantUMLAnalysis | null>(raw, PlantUMLAnalysisSchema, null, { endpoint: "POST /api/documents/:id/analyze/plantuml" });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    options.signal?.throwIfAborted();
+    if (!result || result.sourceHash !== hash) throw new Error("Invalid PlantUML analysis response");
+    return result;
+  }
+  async renderDocumentPlantUML(id: string, source: string, options: { workspaceId: string; signal?: AbortSignal }) {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/render/plantuml`, {
+      method: "POST", signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId }, body: JSON.stringify({ source }),
+    });
+    const result = parseWithFallback<{ source_hash: string; png: string } | null>(raw, PlantUMLPreviewSchema, null, { endpoint: "POST /api/documents/:id/render/plantuml" });
+    if (!result) throw new Error("Invalid PlantUML preview response");
+    return result;
+  }
+  async getDocumentContent(id: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<DocumentContent> {
+    const finish = startDocumentMeasure("content-fetch-decode");
+    try {
+      const response = await this.fetchRaw(`/api/documents/${id}/content`, {
+        signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId }, extraHeaders: { "Content-Type": "application/json" },
+      });
+      const finishRead = startDocumentMeasure("body-read-json");
+      let raw: unknown;
+      try { raw = response.status === 204 ? undefined : await response.json(); } finally { finishRead(); }
+      const result = parseWithFallback<DocumentContent | null>(raw, DocumentContentSchema, null, {
+        endpoint: "GET /api/documents/:id/content",
+      });
+      if (!result) throw new Error("Invalid document content response");
+      return result;
+    } finally { finish(); }
+  }
+  async createDocumentTranslation(id: string, input: DocumentTranslationInput, workspaceId: string): Promise<DocumentTranslationStart> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/translations`, { method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input) });
+    const result = parseWithFallback<DocumentTranslationStart | null>(raw, DocumentTranslationStartSchema, null, { endpoint: "POST /api/documents/:id/translations" });
+    if (!result) throw new Error("Invalid translation response");
+    return result;
+  }
+
+  async getDocumentExportSnapshot(id: string, version: number, sourceHash: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<DocumentExportSnapshot> {
+    const query = new URLSearchParams({ version: String(version), source_hash: sourceHash });
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/exports/snapshot?${query}`, { signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId } });
+    const result = parseWithFallback<DocumentExportSnapshot | null>(raw, DocumentExportSnapshotSchema, null, { endpoint: "GET /api/documents/:id/exports/snapshot" });
+    if (!result || result.version !== version || result.source_hash !== sourceHash) throw new Error("Invalid document export snapshot");
+    return result;
+  }
+
+  async exportDocumentPDF(id: string, version: number, sourceHash: string, docx: Blob, options: { workspaceId: string; signal?: AbortSignal }): Promise<Blob> {
+    const body = new FormData();
+    body.append("format", "pdf"); body.append("version", String(version)); body.append("source_hash", sourceHash);
+    body.append("file", docx, "document.docx");
+    const response = await this.fetchRaw(`/api/documents/${id}/exports`, { method: "POST", body, signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId } });
+    const pdf = await response.blob();
+    if (pdf.type !== "application/pdf" || pdf.size > 50 * 1024 * 1024 || await pdf.slice(0, 5).text() !== "%PDF-") throw new Error("Invalid document PDF export");
+    return pdf;
+  }
+
+  async getDocumentExportResource(id: string, attachmentId: string, version: number, sourceHash: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<Uint8Array> {
+    const query = new URLSearchParams({ version: String(version), source_hash: sourceHash });
+    const response = await this.fetchRaw(`/api/documents/${id}/exports/resources/${attachmentId}?${query}`, { signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId } });
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  async getDocumentTranslation(id: string, taskId: string, workspaceId: string, signal?: AbortSignal): Promise<DocumentTranslation> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/translations/${taskId}`, { signal, headers: { "X-Workspace-ID": workspaceId } });
+    const result = parseWithFallback<DocumentTranslation | null>(raw, DocumentTranslationSchema, null, { endpoint: "GET /api/documents/:id/translations/:taskId" });
+    if (!result || result.task_id !== taskId) throw new Error("Invalid translation response");
+    return result;
+  }
+  async cancelDocumentTranslation(id: string, taskId: string, workspaceId: string): Promise<DocumentTranslationStart> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/translations/${taskId}/cancel`, { method: "POST", headers: { "X-Workspace-ID": workspaceId } });
+    const result = parseWithFallback<DocumentTranslationStart | null>(raw, DocumentTranslationStartSchema, null, { endpoint: "POST /api/documents/:id/translations/:taskId/cancel" });
+    if (!result || result.task_id !== taskId) throw new Error("Invalid translation cancellation response");
+    return result;
+  }
+  async commitDocumentContent(id: string, input: DocumentCommitInput, workspaceId: string): Promise<DocumentContent> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/content/commit`, {
+      method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input),
+    });
+    const result = parseWithFallback<DocumentContent | null>(raw, DocumentContentSchema, null, {
+      endpoint: "POST /api/documents/:id/content/commit",
+    });
+    if (!result) throw new Error("Invalid document content response");
+    return result;
+  }
+  async copyDocument(id: string, input: DocumentCopyInput, workspaceId: string): Promise<Issue> {
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/copies`, {
+      method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input),
+    });
+    const result = parseWithFallback<Issue | null>(raw, CreateIssueResponseSchema, null, { endpoint: "POST /api/documents/:id/copies" });
+    if (!result || result.kind !== "doc" || result.workspace_id !== workspaceId) throw new Error("Invalid document copy response");
+    return result;
+  }
   async updateDocumentAccess(id: string, input: DocumentSharingInput, workspaceId: string) {
     const raw = await this.fetch<unknown>(`/api/documents/${id}/access`, {method:"PUT",headers:{"X-Workspace-ID":workspaceId},body:JSON.stringify(input)});
     const result = parseWithFallback<DocumentAccess | null>(raw, DocumentAccessSchema, null, {endpoint: "PUT /api/documents/:id/access"});
@@ -2210,8 +2311,8 @@ export class ApiClient {
     if (!result) throw new Error("Invalid document version response");
     return result;
   }
-  async restoreDocumentVersion(id: string, version: number, revision: number) {
-    return this.documentCommand(id, `versions/${version}/restore`, {expected_revision: revision});
+  async restoreDocumentVersion(id: string, version: number, revision: number, documentFormat?: number) {
+    return this.documentCommand(id, `versions/${version}/restore`, {expected_revision: revision, document_format: documentFormat});
   }
 
   async moveDocument(
@@ -2353,11 +2454,13 @@ export class ApiClient {
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
     agentGrants?: CommentAgentGrant[],
+    documentAnchor?: import("../documents/anchors").DocumentAnchor,
   ): Promise<Comment> {
-    return this.fetch(`/api/issues/${issueId}/comments`, {
+    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/comments`, {
       method: "POST",
       body: JSON.stringify({
         content,
+        ...(documentAnchor ? { document_anchor: documentAnchor } : {}),
         type: type ?? "comment",
         ...(parentId ? { parent_id: parentId } : {}),
         ...(attachmentIds?.length ? { attachment_ids: attachmentIds } : {}),
@@ -2366,6 +2469,7 @@ export class ApiClient {
         ...(agentGrants?.length ? { agent_grants: agentGrants } : {}),
       }),
     });
+    return parseWithFallback(raw, CommentSchema, EMPTY_COMMENT, { endpoint: "POST /api/issues/:id/comments" });
   }
 
   async previewCommentTriggers(issueId: string, content: string, parentId?: string, editingCommentId?: string): Promise<CommentTriggerPreview> {
@@ -2418,7 +2522,7 @@ export class ApiClient {
   }
 
   async updateComment(commentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], contentBase?: string, expectedRevision?: number): Promise<Comment> {
-    return this.fetch(`/api/comments/${commentId}`, {
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}`, {
       method: "PUT",
       body: JSON.stringify({
         content,
@@ -2428,6 +2532,7 @@ export class ApiClient {
         ...(expectedRevision !== undefined ? { expected_revision: expectedRevision } : {}),
       }),
     });
+    return parseWithFallback(raw, CommentSchema, EMPTY_COMMENT, { endpoint: "PUT /api/comments/:id" });
   }
 
   /**
@@ -2444,11 +2549,13 @@ export class ApiClient {
   }
 
   async resolveComment(commentId: string): Promise<Comment> {
-    return this.fetch(`/api/comments/${commentId}/resolve`, { method: "POST" });
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/resolve`, { method: "POST" });
+    return parseWithFallback(raw, CommentSchema, EMPTY_COMMENT, { endpoint: "POST /api/comments/:id/resolve" });
   }
 
   async unresolveComment(commentId: string): Promise<Comment> {
-    return this.fetch(`/api/comments/${commentId}/resolve`, { method: "DELETE" });
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/resolve`, { method: "DELETE" });
+    return parseWithFallback(raw, CommentSchema, EMPTY_COMMENT, { endpoint: "DELETE /api/comments/:id/resolve" });
   }
 
   async addReaction(commentId: string, emoji: string): Promise<Reaction> {

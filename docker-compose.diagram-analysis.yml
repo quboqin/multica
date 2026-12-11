@@ -1,0 +1,25 @@
+# Private parser integration topology. No public ports, API credentials or host mounts.
+# All API replicas using this parser must attach to this one network/service.
+services:
+  mermaid:
+    image: ${MULTICA_MERMAID_IMAGE:-multica-mermaid:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.mermaid
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 32
+    cpus: 1.0
+    networks: [diagram-analysis]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+networks:
+  diagram-analysis:
+    internal: true

@@ -73,6 +73,8 @@ Everything other than running it is split like this:
 
 Configuration that may contain credentials, such as environment variables and MCP, has stricter read rules. See [Create and configure an agent](/agents-create#environment-variables-and-credentials).
 
+When you mention an agent in a document comment, an explicit temporary grant applies only to the run handling that comment. If a later comment merges into the same queued run, its selected permission replaces the previous temporary grant; omitting a grant removes it. A new retry does not inherit that grant. Existing document sharing stays unchanged, and access is always limited by the grantor’s current permission.
+
 ## Online, offline, and workload status
 
 The agent list shows two kinds of status side by side:

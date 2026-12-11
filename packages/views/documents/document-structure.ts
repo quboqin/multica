@@ -1,4 +1,6 @@
 import type { Issue } from "@multica/core/types";
+import { documentHeadings } from "@multica/core/documents/headings";
+import { documentFormat } from "@multica/core/documents/source";
 
 export type DocumentLifecycle = "draft" | "reviewing" | "published";
 
@@ -20,7 +22,10 @@ export function documentLifecycle(
 }
 
 export interface OutlineHeading {
-  level: 1 | 2 | 3;
+  level: 1 | 2 | 3 | 4 | 5 | 6;
+  id?: string;
+  scope?: string;
+  parentScope?: string;
   text: string;
   /** Occurrence of this exact text among earlier headings, for DOM lookup. */
   occurrence: number;
@@ -37,34 +42,16 @@ export function plainInline(text: string): string {
     .trim();
 }
 
-/** H1–H3 headings of a Markdown body, skipping fenced code and embeds. */
-export function parseOutline(markdown: string): OutlineHeading[] {
-  const headings: OutlineHeading[] = [];
-  const seen = new Map<string, number>();
-  let fence: string | null = null;
-  for (const line of markdown.split("\n")) {
-    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,}|\${2})/);
-    if (fenceMatch) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length)
-        fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
-    const match = line.match(/^\s{0,3}(#{1,3})\s+(.+?)\s*#*\s*$/);
-    if (!match) continue;
-    const text = plainInline(match[2]!);
-    if (!text) continue;
-    const occurrence = seen.get(text) ?? 0;
-    seen.set(text, occurrence + 1);
-    headings.push({
-      level: match[1]!.length as 1 | 2 | 3,
-      text,
-      occurrence,
-    });
-  }
-  return headings;
+/** Stable source headings, or the legacy H1–H3 outline for plain Markdown. */
+export function parseOutline(markdown: string, parsed?: ReturnType<typeof documentHeadings>): OutlineHeading[] {
+  try {
+    const legacy = documentFormat(markdown) === 0;
+    return (parsed ?? documentHeadings(markdown))
+      .filter(heading => heading.text && (!legacy || heading.level <= 3))
+      .map(({ id, level, text, occurrence, scope, parentScope }) => legacy
+        ? { level, text, occurrence }
+        : { id, level, text, occurrence, scope, parentScope });
+  } catch { return []; }
 }
 
 export interface DocumentReference {
@@ -114,12 +101,18 @@ export function incomingReferences(
 /** Scroll the rendered editor to the heading an outline entry points at. */
 export function scrollToHeading(
   root: ParentNode,
-  heading: Pick<OutlineHeading, "text" | "occurrence">,
+  heading: Pick<OutlineHeading, "text" | "occurrence" | "id">,
 ): boolean {
-  const matches = [...root.querySelectorAll("h1, h2, h3")].filter(
+  if (heading.id) {
+    const targets = [...root.querySelectorAll<HTMLElement>("[data-document-heading-id]")].filter((node) => node.dataset.documentHeadingId === heading.id);
+    if (targets.length !== 1) return false;
+    targets[0]!.scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+  }
+  const matches = [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter(
     (element) => element.textContent?.trim() === heading.text,
   );
-  const target = matches[heading.occurrence] ?? matches[0];
+  const target = matches[heading.occurrence];
   if (!target) return false;
   target.scrollIntoView({ behavior: "smooth", block: "start" });
   return true;

@@ -1,3 +1,4 @@
+import listCodeFixtures from "./code-block-list-fixtures.json";
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
 import { createEditorExtensions } from ".";
@@ -145,4 +146,44 @@ describe("production preprocessing and large-document loading", () => {
       roundTrip(source, content, "markdown");
     },
   );
+});
+
+describe("space-indented fenced code retention", () => {
+  for (const width of [1, 2, 3]) for (const fence of ["```", "~~~"]) {
+    it(`retains ${width}-space ${fence} code after an unrelated edit`, () => {
+      const pad = " ".repeat(width);
+      const source = `Intro\n\n${pad}${fence}typescript\n${pad}const value = 42;\n${pad}${fence}\n\nOutro`;
+      // The upstream tokenizer retains content indentation for tilde fences.
+      roundTrip(source, (fence === "~~~" ? pad : "") + "const value = 42;", "typescript");
+    });
+  }
+});
+
+it.each(listCodeFixtures)("retains actual nested code tokens: $name", fixture => {
+  const editor = load(fixture.body);
+  const code = (instance: Editor) => {
+    const found: unknown[] = [];
+    instance.state.doc.descendants(node => {
+      if (node.type.name === "codeBlock") found.push(node.toJSON());
+    });
+    return found;
+  };
+  const original = code(editor);
+  expect(original).toHaveLength(1);
+  expect(original[0]).toMatchObject({ attrs: { language: "mermaid" } });
+  editor.commands.setTextSelection(3);
+  editor.commands.insertContent("Edited ");
+  const saved = editor.getMarkdown();
+  expect(saved).toContain("flowchart LR");
+  expect(code(load(saved))).toEqual(original);
+});
+
+it("accepts the code token following a loose HTML block in an ordered item", () => {
+  const fixture = listCodeFixtures.find(fixture => fixture.name === "html")!;
+  const editor = load(fixture.body);
+  const languages: string[] = [];
+  editor.state.doc.descendants(node => {
+    if (node.type.name === "codeBlock") languages.push(node.attrs.language);
+  });
+  expect(languages).toEqual(["mermaid"]);
 });

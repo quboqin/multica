@@ -1,0 +1,668 @@
+--- a/net/sourceforge/plantuml/sequencediagram/SequenceDiagram.java
++++ b/net/sourceforge/plantuml/sequencediagram/SequenceDiagram.java
+@@ -97,0 +98,12 @@
++	// Semantic inspection retains author objects even when rendering hides them.
++	private final Set<Participant> semanticParticipants = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++	private final List<ParticipantEnglober> semanticBoxes = new ArrayList<>();
++
++	public Collection<Participant> semanticParticipants() {
++		return java.util.Collections.unmodifiableSet(semanticParticipants);
++	}
++
++	public List<ParticipantEnglober> semanticBoxes() {
++		return java.util.Collections.unmodifiableList(semanticBoxes);
++	}
++
+@@ -182,0 +195 @@
++		semanticParticipants.add(result);
+@@ -510,0 +524,2 @@
++		semanticBoxes.add(participantEnglober);
++
+--- a/net/sourceforge/plantuml/abel/Link.java
++++ b/net/sourceforge/plantuml/abel/Link.java
+@@ -66,0 +67,26 @@
++	private boolean semanticDecoration;
++	private Object semanticIdentity = this;
++	private Object semanticNoteIdentity;
++
++	public Object semanticNoteIdentity() {
++		return semanticNoteIdentity == null ? note : semanticNoteIdentity;
++	}
++
++	public Object semanticIdentity() {
++		return semanticIdentity;
++	}
++
++	public void inheritSemanticIdentity(Link source) {
++		semanticIdentity = source.semanticIdentity();
++		semanticNoteIdentity = source.semanticNoteIdentity();
++	}
++
++	public void markSemanticDecoration() {
++		semanticDecoration = true;
++	}
++
++	public boolean isSemanticDecoration() {
++		return semanticDecoration;
++	}
++
++
+@@ -147,0 +174,3 @@
++		result.semanticIdentity = this.semanticIdentity;
++		result.semanticDecoration = this.semanticDecoration;
++		result.semanticNoteIdentity = this.semanticNoteIdentity();
+@@ -333,0 +363 @@
++		this.semanticNoteIdentity = note;
+@@ -336,0 +367 @@
++		this.semanticNoteIdentity = other.semanticNoteIdentity();
+--- a/net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java
++++ b/net/sourceforge/plantuml/command/note/CommandFactoryNoteOnEntity.java
+@@ -374,0 +375 @@
++		link.markSemanticDecoration();
+--- a/net/sourceforge/plantuml/command/note/CommandFactoryNoteActivity.java
++++ b/net/sourceforge/plantuml/command/note/CommandFactoryNoteActivity.java
+@@ -236,0 +237 @@
++		link.markSemanticDecoration();
+--- a/net/sourceforge/plantuml/activitydiagram3/ActivityDiagram3.java
++++ b/net/sourceforge/plantuml/activitydiagram3/ActivityDiagram3.java
+@@ -500,0 +501,4 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public Instruction semanticRoot() { return swimlanes.semanticRoot(); }
++	public java.util.List<net.sourceforge.plantuml.activitydiagram3.ftile.Swimlane> semanticSwimlanes() { return swimlanes.semanticSwimlanes(); }
+--- a/net/sourceforge/plantuml/activitydiagram3/ftile/Swimlanes.java
++++ b/net/sourceforge/plantuml/activitydiagram3/ftile/Swimlanes.java
+@@ -494,0 +495,4 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public Instruction semanticRoot() { return root; }
++	public java.util.List<Swimlane> semanticSwimlanes() { return java.util.Collections.unmodifiableList(swimlanesRaw); }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionList.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionList.java
+@@ -233,0 +234,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<Instruction> semanticChildren() { return java.util.Collections.unmodifiableList(all); }
+--- a/net/sourceforge/plantuml/activitydiagram3/Branch.java
++++ b/net/sourceforge/plantuml/activitydiagram3/Branch.java
+@@ -267,0 +268,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public InstructionList semanticBody() { return list; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionIf.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionIf.java
+@@ -267,0 +268,4 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<Branch> semanticThenBranches() { return java.util.Collections.unmodifiableList(thens); }
++	public Branch semanticElseBranch() { return elseBranch; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionGroup.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionGroup.java
+@@ -152,0 +153,4 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public InstructionList semanticBody() { return list; }
++	public PositionedNote semanticNote() { return note; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionFork.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionFork.java
+@@ -198,0 +199,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<InstructionList> semanticBranches() { return java.util.Collections.unmodifiableList(forks); }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionSplit.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionSplit.java
+@@ -175,0 +176,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<InstructionList> semanticBranches() { return java.util.Collections.unmodifiableList(splits); }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionSwitch.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionSwitch.java
+@@ -192,0 +193,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public java.util.List<Branch> semanticBranches() { return java.util.Collections.unmodifiableList(switches); }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionWhile.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionWhile.java
+@@ -215,0 +216,6 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public InstructionList semanticBody() { return repeatList; }
++	public boolean semanticHasBackward() { return !Display.isNull(backward); }
++	public Instruction semanticSpecialOut() { return specialOut; }
++	public boolean semanticKilled() { return killed; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionRepeat.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionRepeat.java
+@@ -244,0 +245,5 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public InstructionList semanticBody() { return repeatList; }
++	public java.util.List<PositionedNote> semanticBackwardNotes() { return java.util.Collections.unmodifiableList(backwardNotes); }
++	public boolean semanticKilled() { return killed; }
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionSpot.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionSpot.java
+@@ -105,0 +106,3 @@
++
++	// Read-only semantic model access; rendering remains unchanged.
++	public boolean semanticKilled() { return killed; }
+--- a/net/sourceforge/plantuml/command/note/CommandFactoryTipOnEntity.java
++++ b/net/sourceforge/plantuml/command/note/CommandFactoryTipOnEntity.java
+@@ -239,0 +240 @@
++			link.markSemanticDecoration();
+--- a/net/sourceforge/plantuml/statediagram/command/CommandLinkStateCommon.java
++++ b/net/sourceforge/plantuml/statediagram/command/CommandLinkStateCommon.java
+@@ -330,5 +330,6 @@
+-		// Generate unique ID for the transition node
+-		final String transitionNodeId = generateTransitionNodeId(source, target, label);
+-
+-		// Create the intermediate transition node
+-		final Quark<Entity> transitionQuark = diagram.quarkInContext(true, diagram.cleanId(transitionNodeId));
++		// Repeated transitions can be parsed in one millisecond. Use model identity,
++		// not wall-clock time, and avoid collisions with author-defined entities.
++		Quark<Entity> transitionQuark;
++		do {
++			transitionQuark = diagram.quarkInContext(true, diagram.getUniqueSequence("transition_"));
++		} while (transitionQuark.getData() != null);
+@@ -381,0 +383 @@
++		secondLink.inheritSemanticIdentity(firstLink);
+@@ -388,9 +389,0 @@
+-	private String generateTransitionNodeId(Entity source, Entity target, Display label) {
+-		// Generate a unique ID for the transition node based on source, target, and
+-		// label
+-		final String sourceId = source.getName();
+-		final String targetId = target.getName();
+-		final String labelText = label.toString().replaceAll("[^a-zA-Z0-9_]", "_");
+-		return "transition_" + sourceId + "_" + targetId + "_" + labelText + "_" + System.currentTimeMillis();
+-	}
+-
+--- a/net/sourceforge/plantuml/objectdiagram/AbstractClassOrObjectDiagram.java
++++ b/net/sourceforge/plantuml/objectdiagram/AbstractClassOrObjectDiagram.java
+@@ -80,0 +81,2 @@
++		l1.inheritSemanticIdentity(link);
++		l2.inheritSemanticIdentity(link);
+@@ -173,0 +176,2 @@
++		entity1ToPoint.inheritSemanticIdentity(existingLink1);
++		pointToEntity2.inheritSemanticIdentity(existingLink1);
+@@ -285,0 +290,2 @@
++			entity1ToPoint.inheritSemanticIdentity(existingLink);
++			pointToEntity2.inheritSemanticIdentity(existingLink);
+@@ -321,0 +328,2 @@
++			entity1ToPoint.inheritSemanticIdentity(other.entity1ToPoint);
++			pointToEntity2.inheritSemanticIdentity(other.entity1ToPoint);
+@@ -336,0 +345 @@
++			lnode.markSemanticDecoration();
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionGoto.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionGoto.java
+@@ -51,0 +52,2 @@
++	public String semanticName() { return name; }
++
+--- a/net/sourceforge/plantuml/activitydiagram3/InstructionLabel.java
++++ b/net/sourceforge/plantuml/activitydiagram3/InstructionLabel.java
+@@ -51,0 +52,2 @@
++	public String semanticName() { return name; }
++
+--- a/net/sourceforge/plantuml/mindmap/Branch.java
++++ b/net/sourceforge/plantuml/mindmap/Branch.java
+@@ -128,0 +129,2 @@
++	Idea semanticRoot() { return root; }
++
+--- a/net/sourceforge/plantuml/mindmap/MindMap.java
++++ b/net/sourceforge/plantuml/mindmap/MindMap.java
+@@ -151,0 +152,16 @@
++	public void semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		final Idea root = regular.semanticRoot();
++		if (root == null) return;
++		// Both direction branches have copies of one author root.
++		accept.accept("nodes", root);
++		final java.util.ArrayDeque<Idea> pending = new java.util.ArrayDeque<>();
++		pending.addAll(root.getChildren());
++		pending.addAll(reverse.semanticRoot().getChildren());
++		while (!pending.isEmpty()) {
++			final Idea child = pending.removeFirst();
++			accept.accept("nodes", child);
++			accept.accept("edges", new Object[] {child.getParent(), child});
++			pending.addAll(child.getChildren());
++		}
++	}
++
+--- a/net/sourceforge/plantuml/mindmap/MindMapDiagram.java
++++ b/net/sourceforge/plantuml/mindmap/MindMapDiagram.java
+@@ -158,0 +159,4 @@
++	public void semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		for (MindMap map : mindmaps) map.semanticElements(accept);
++	}
++
+--- a/net/sourceforge/plantuml/wbs/WBSDiagram.java
++++ b/net/sourceforge/plantuml/wbs/WBSDiagram.java
+@@ -256,0 +257,18 @@
++	public void semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		if (root == null) return;
++		final java.util.ArrayDeque<WElement> pending = new java.util.ArrayDeque<>();
++		final java.util.Set<WElement> visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++		pending.add(root);
++		while (!pending.isEmpty()) {
++			final WElement element = pending.removeFirst();
++			// Left root children also occur in the right layout list.
++			if (!visited.add(element)) continue;
++			accept.accept("nodes", element);
++			if (element != root) accept.accept("edges", new Object[] {element.getParent(), element});
++			pending.addAll(element.getChildren(Direction.LEFT));
++			pending.addAll(element.getChildren(Direction.RIGHT));
++		}
++		// The code lookup map aliases tree nodes; author links are separate objects.
++		for (WBSLink link : links) accept.accept("edges", link);
++	}
++
+--- a/net/sourceforge/plantuml/jsondiagram/JsonDiagram.java
++++ b/net/sourceforge/plantuml/jsondiagram/JsonDiagram.java
+@@ -70,0 +71,3 @@
++	private final JsonValue semanticRoot;
++	private List<JsonValue> hclSemanticRoots;
++	private java.util.Set<JsonValue> hclAuxiliaries = java.util.Collections.emptySet();
+@@ -79,0 +83 @@
++		this.semanticRoot = json;
+@@ -99,0 +104,41 @@
++	}
++
++	public void setHclSemanticData(List<JsonValue> roots, java.util.Set<JsonValue> auxiliaries) {
++		hclSemanticRoots = java.util.Collections.unmodifiableList(new ArrayList<>(roots));
++		final java.util.Set<JsonValue> copy = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++		copy.addAll(auxiliaries);
++		hclAuxiliaries = java.util.Collections.unmodifiableSet(copy);
++	}
++
++	private record SemanticVisit(JsonValue value, boolean hasParent) { }
++
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		if (semanticRoot == null) return false;
++		// Keep author data before scalar/empty-container rendering normalization.
++		final java.util.ArrayDeque<SemanticVisit> pending = new java.util.ArrayDeque<>();
++		if (getDiagramType() == DiagramType.HCL) {
++			if (hclSemanticRoots == null) return false;
++			for (JsonValue value : hclSemanticRoots) pending.add(new SemanticVisit(value, false));
++		} else pending.add(new SemanticVisit(semanticRoot, false));
++		while (!pending.isEmpty()) {
++			final SemanticVisit visit = pending.removeLast();
++			final JsonValue value = visit.value();
++			final boolean auxiliary = hclAuxiliaries.contains(value);
++			if (!auxiliary) {
++				// A scalar singleton or equal record can occur in distinct source blocks.
++				accept.accept("nodes", new Object());
++				if (visit.hasParent()) accept.accept("edges", new Object());
++			}
++			// Function wrappers preserve the nearest author parent, without extra nodes or edges.
++			final boolean hasParent = !auxiliary || visit.hasParent();
++			if (value.isObject()) {
++				for (net.sourceforge.plantuml.json.JsonObject.Member member : value.asObject()) {
++					final JsonValue child = member.getValue();
++					if (child.isObject() || child.isArray()) pending.add(new SemanticVisit(child, hasParent));
++				}
++			} else if (value.isArray()) {
++				for (JsonValue child : value.asArray())
++					if (child.isObject() || child.isArray()) pending.add(new SemanticVisit(child, hasParent));
++			}
++		}
++		return true;
+--- a/net/sourceforge/plantuml/hcl/HclParser.java
++++ b/net/sourceforge/plantuml/hcl/HclParser.java
+@@ -55,0 +56,5 @@
++	private List<JsonValue> semanticRoots = java.util.Collections.emptyList();
++	private final java.util.Set<JsonValue> semanticAuxiliaries = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++
++	public List<JsonValue> semanticRoots() { return java.util.Collections.unmodifiableList(semanticRoots); }
++	public java.util.Set<JsonValue> semanticAuxiliaries() { return java.util.Collections.unmodifiableSet(semanticAuxiliaries); }
+@@ -65,0 +71,2 @@
++
++		semanticRoots = new ArrayList<>(map.values());
+@@ -103,0 +111,2 @@
++				semanticAuxiliaries.add(result);
++				semanticAuxiliaries.add(args);
+--- a/net/sourceforge/plantuml/hcl/HclDiagramFactory.java
++++ b/net/sourceforge/plantuml/hcl/HclDiagramFactory.java
+@@ -66,0 +67 @@
++		HclParser parser = null;
+@@ -79 +80 @@
+-			HclParser parser = new HclParser(list);
++			parser = new HclParser(list);
+@@ -85,0 +87 @@
++		if (data != null) result.setHclSemanticData(parser.semanticRoots(), parser.semanticAuxiliaries());
+--- a/net/sourceforge/plantuml/timingdiagram/TimingDiagram.java
++++ b/net/sourceforge/plantuml/timingdiagram/TimingDiagram.java
+@@ -90,0 +91,16 @@
++
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		for (Player player : players.values()) {
++			accept.accept("nodes", player);
++			for (TimingNote note : player.getNotes()) accept.accept("notes", note);
++			if (player instanceof AbstractStatePlayer state) state.semanticEvents(accept);
++			else if (player instanceof AbstractNumericPlayer numeric) numeric.semanticEvents(accept);
++			else if (player instanceof PlayerBinary binary) binary.semanticEvents(accept);
++			else if (!(player instanceof PlayerClock)) return false;
++		}
++		// The clock index aliases players; its generated pulses and the ruler are not author events.
++		for (TimeMessage message : messages) accept.accept("edges", message);
++		for (Highlight highlight : highlights) accept.accept("notes", highlight);
++		return true;
++	}
++
+--- a/net/sourceforge/plantuml/timingdiagram/AbstractStatePlayer.java
++++ b/net/sourceforge/plantuml/timingdiagram/AbstractStatePlayer.java
+@@ -97,0 +98,6 @@
++	public final void semanticEvents(java.util.function.BiConsumer<String, Object> accept) {
++		if (initialState != null) accept.accept("events", new Object());
++		for (ChangeState change : changes) accept.accept("events", change);
++		for (TimeConstraint constraint : constraints) accept.accept("edges", constraint);
++	}
++
+--- a/net/sourceforge/plantuml/timingdiagram/AbstractNumericPlayer.java
++++ b/net/sourceforge/plantuml/timingdiagram/AbstractNumericPlayer.java
+@@ -61,0 +62 @@
++	private boolean semanticExplicitInitial;
+@@ -77 +78 @@
+-		if (now == null)
++		if (now == null) {
+@@ -79 +80,2 @@
+-		else
++			this.semanticExplicitInitial = true;
++		} else
+@@ -107,0 +110,7 @@
++	public final void semanticEvents(java.util.function.BiConsumer<String, Object> accept) {
++		// The first timed sample also initializes rendering; only an authored untimed value adds a datum.
++		if (semanticExplicitInitial) accept.accept("dataItems", new Object());
++		for (var sample : timeSeries.entrySet()) accept.accept("dataItems", sample);
++		for (TimeConstraint constraint : constraints) accept.accept("edges", constraint);
++	}
++
+--- a/net/sourceforge/plantuml/timingdiagram/PlayerBinary.java
++++ b/net/sourceforge/plantuml/timingdiagram/PlayerBinary.java
+@@ -62,0 +63,6 @@
++	public final void semanticEvents(java.util.function.BiConsumer<String, Object> accept) {
++		accept.accept("events", initialState);
++		for (ChangeState change : values.values()) accept.accept("events", change);
++		for (TimeConstraint constraint : constraints) accept.accept("edges", constraint);
++	}
++
+--- a/net/sourceforge/plantuml/gantt/GanttDiagram.java
++++ b/net/sourceforge/plantuml/gantt/GanttDiagram.java
+@@ -112,0 +113,14 @@
++
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> accept) {
++		for (Task task : modelData.getTasks()) {
++			if (task instanceof TaskGroup) accept.accept("containers", task);
++			else if (task instanceof TaskSeparator) accept.accept("events", task);
++			else if (task instanceof TaskImpl concrete) {
++				accept.accept("nodes", task);
++				concrete.semanticDetails(accept);
++			} else return false;
++		}
++		for (Resource resource : modelData.getResources()) accept.accept("nodes", resource);
++		for (GanttConstraint constraint : modelData.getConstraints()) accept.accept("edges", constraint);
++		return true;
++	}
+--- a/net/sourceforge/plantuml/gantt/core/TaskImpl.java
++++ b/net/sourceforge/plantuml/gantt/core/TaskImpl.java
+@@ -84,0 +85,13 @@
++	private final Object semanticNoteIdentity = new Object();
++	private TaskInstant semanticMilestoneDependency;
++
++	public void setSemanticMilestoneDependency(TaskInstant dependency) {
++		this.semanticMilestoneDependency = dependency;
++	}
++
++	public void semanticDetails(java.util.function.BiConsumer<String, Object> accept) {
++		// Percentages update one task-resource assignment; repeated notes replace one attached note.
++		for (var assignment : resources.entrySet()) accept.accept("edges", assignment);
++		if (note != null) accept.accept("notes", semanticNoteIdentity);
++		if (semanticMilestoneDependency != null) accept.accept("edges", semanticMilestoneDependency);
++	}
+@@ -277,0 +291 @@
++		semanticMilestoneDependency = null;
+--- a/net/sourceforge/plantuml/gantt/lang/SubjectTask.java
++++ b/net/sourceforge/plantuml/gantt/lang/SubjectTask.java
+@@ -227,0 +228,2 @@
++				if (task instanceof net.sourceforge.plantuml.gantt.core.TaskImpl concrete && when.isTask())
++					concrete.setSemanticMilestoneDependency(when);
+--- a/net/sourceforge/plantuml/nwdiag/NwDiagram.java
++++ b/net/sourceforge/plantuml/nwdiag/NwDiagram.java
+@@ -87,0 +88,33 @@
++	// Author connections are captured before makeDiagramReady adds layout-only buses and links.
++	private final Map<Network, Map<NServer, Object>> semanticNetworks = new java.util.IdentityHashMap<>();
++	private final Map<Network, Map<NServer, Map<NServer, Object>>> semanticLinks = new java.util.IdentityHashMap<>();
++
++	private void semanticLink(Network network, NServer first, NServer second) {
++		// The same bus and endpoint identities update one undirected relation.
++		// A newly allocated bus retains a distinct relation, even for equal names.
++		final Map<NServer, Map<NServer, Object>> endpoints = semanticLinks.computeIfAbsent(network,
++				ignored -> new java.util.IdentityHashMap<>());
++		final Map<NServer, Object> reverse = endpoints.get(second);
++		if (reverse != null && reverse.containsKey(first))
++			return;
++		endpoints.computeIfAbsent(first, ignored -> new java.util.IdentityHashMap<>())
++				.computeIfAbsent(second, ignored -> new Object());
++	}
++
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> add) {
++		for (NServer server : servers.values())
++			add.accept("nodes", server);
++		for (NwGroup group : groups)
++			add.accept("containers", group);
++		for (Map.Entry<Network, Map<NServer, Object>> entry : semanticNetworks.entrySet()) {
++			add.accept("nodes", entry.getKey());
++			for (Object connection : entry.getValue().values())
++				add.accept("edges", connection);
++		}
++		for (Map<NServer, Map<NServer, Object>> endpoints : semanticLinks.values())
++			for (Map<NServer, Object> targets : endpoints.values())
++				for (Object relation : targets.values())
++					add.accept("edges", relation);
++		return true;
++	}
++
+@@ -145,0 +179 @@
++		semanticNetworks.put(network, new java.util.IdentityHashMap<>());
+@@ -211,0 +246 @@
++		semanticLink(network, server1, server2);
+@@ -228,0 +264,4 @@
++		// The first link's named network is an author endpoint, not a hidden helper.
++		final Map<NServer, Object> attachments = new java.util.IdentityHashMap<>();
++		attachments.put(server2, new Object());
++		semanticNetworks.put(network, attachments);
+@@ -271,0 +311 @@
++				semanticNetworks.get(currentNetwork()).computeIfAbsent(server, ignored -> new Object());
+--- a/net/sourceforge/plantuml/salt/PSystemSalt.java
++++ b/net/sourceforge/plantuml/salt/PSystemSalt.java
+@@ -113,0 +114,5 @@
++	// Use the same factory tree as rendering without measuring or drawing it.
++	public Element semanticElement() {
++		return createElement(manageSprite());
++	}
++
+--- a/net/sourceforge/plantuml/salt/element/ElementPyramid.java
++++ b/net/sourceforge/plantuml/salt/element/ElementPyramid.java
+@@ -68,0 +69,5 @@
++
++	// These are the authored elements retained after merge placeholders are consumed.
++	public java.util.Collection<Element> semanticChildren() {
++		return java.util.Collections.unmodifiableSet(positions1.keySet());
++	}
+--- a/net/sourceforge/plantuml/salt/element/ElementBorder.java
++++ b/net/sourceforge/plantuml/salt/element/ElementBorder.java
+@@ -51,0 +52,4 @@
++
++	public java.util.List<Element> semanticChildren() {
++		return java.util.List.of(north, south, east, west, center);
++	}
+--- a/net/sourceforge/plantuml/salt/element/WrappedElement.java
++++ b/net/sourceforge/plantuml/salt/element/WrappedElement.java
+@@ -45,0 +46,4 @@
++	public Element semanticTarget() {
++		return wrapped;
++	}
++
+--- a/net/sourceforge/plantuml/salt/element/ElementMenuBar.java
++++ b/net/sourceforge/plantuml/salt/element/ElementMenuBar.java
+@@ -130,0 +131,8 @@
++
++	public Collection<ElementMenuEntry> semanticEntries() {
++		return java.util.Collections.unmodifiableCollection(entries);
++	}
++
++	public Collection<ElementMenuPopup> semanticPopups() {
++		return java.util.Collections.unmodifiableCollection(popups.values());
++	}
+--- a/net/sourceforge/plantuml/salt/element/ElementMenuPopup.java
++++ b/net/sourceforge/plantuml/salt/element/ElementMenuPopup.java
+@@ -95,0 +96,4 @@
++
++	public Collection<ElementMenuEntry> semanticEntries() {
++		return java.util.Collections.unmodifiableCollection(entries);
++	}
+--- a/net/sourceforge/plantuml/salt/element/ElementTabBar.java
++++ b/net/sourceforge/plantuml/salt/element/ElementTabBar.java
+@@ -151,0 +152,4 @@
++
++	public Collection<Element> semanticTabs() {
++		return java.util.Collections.unmodifiableCollection(tabs);
++	}
+--- a/net/sourceforge/plantuml/salt/element/ElementTree.java
++++ b/net/sourceforge/plantuml/salt/element/ElementTree.java
+@@ -156,0 +157,4 @@
++
++	public List<ElementTreeEntry> semanticEntries() {
++		return java.util.Collections.unmodifiableList(entries);
++	}
+--- a/net/sourceforge/plantuml/salt/element/ElementTreeEntry.java
++++ b/net/sourceforge/plantuml/salt/element/ElementTreeEntry.java
+@@ -100,0 +101,8 @@
++
++	public int semanticLevel() {
++		return level;
++	}
++
++	public List<Element> semanticOtherCells() {
++		return java.util.Collections.unmodifiableList(otherElements);
++	}
+--- a/net/sourceforge/plantuml/board/BoardDiagram.java
++++ b/net/sourceforge/plantuml/board/BoardDiagram.java
+@@ -61,0 +62,4 @@
++	public List<Activity> semanticActivities() {
++		return java.util.Collections.unmodifiableList(activities);
++	}
++
+--- a/net/sourceforge/plantuml/board/Activity.java
++++ b/net/sourceforge/plantuml/board/Activity.java
+@@ -48,0 +49,4 @@
++	public BNode semanticRoot() {
++		return node;
++	}
++
+--- a/net/sourceforge/plantuml/board/BNode.java
++++ b/net/sourceforge/plantuml/board/BNode.java
+@@ -47,0 +48,4 @@
++	public List<BNode> semanticChildren() {
++		return java.util.Collections.unmodifiableList(children);
++	}
++
+--- a/net/sourceforge/plantuml/wire/WireDiagram.java
++++ b/net/sourceforge/plantuml/wire/WireDiagram.java
+@@ -177,0 +178,7 @@
++
++	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		root.semanticElements(count, true);
++		for (Spot spot : spots) count.accept("nodes", spot);
++		for (WLinkHorizontal link : hlinks) count.accept("edges", link);
++		for (WLinkVertical link : vlinks) count.accept("edges", link);
++	}
+--- a/net/sourceforge/plantuml/wire/WBlock.java
++++ b/net/sourceforge/plantuml/wire/WBlock.java
+@@ -314,0 +315,6 @@
++
++	void semanticElements(java.util.function.BiConsumer<String, Object> count, boolean implicitRoot) {
++		if (!implicitRoot) count.accept(children.isEmpty() ? "nodes" : "containers", this);
++		for (WPrint text : prints) count.accept("notes", text);
++		for (WBlock child : children) child.semanticElements(count, false);
++	}
+--- a/net/sourceforge/plantuml/packetdiag/PacketDiagram.java
++++ b/net/sourceforge/plantuml/packetdiag/PacketDiagram.java
+@@ -538,0 +539,4 @@
++
++	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		for (PacketItem item : packetItems) count.accept("nodes", item);
++	}
+--- a/net/sourceforge/plantuml/gitlog/GitDiagram.java
++++ b/net/sourceforge/plantuml/gitlog/GitDiagram.java
+@@ -52,0 +53 @@
++	private final GNodeBuilder semanticModel;
+@@ -53,0 +55,4 @@
++
++	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		semanticModel.semanticElements(count);
++	}
+@@ -57 +62,2 @@
+-		this.gnodes = new GNodeBuilder(textArea.getAllCommits()).getAllNodes();
++		this.semanticModel = new GNodeBuilder(textArea.getAllCommits());
++		this.gnodes = semanticModel.getAllNodes();
+--- a/net/sourceforge/plantuml/gitlog/GNodeBuilder.java
++++ b/net/sourceforge/plantuml/gitlog/GNodeBuilder.java
+@@ -47,0 +48,9 @@
++	private final List<GNode> semanticNodes = new ArrayList<>();
++	private final List<Object> semanticEdges = new ArrayList<>();
++
++	public void semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		for (GNode node : semanticNodes)
++			count.accept("nodes", node);
++		for (Object edge : semanticEdges)
++			count.accept("edges", edge);
++	}
+@@ -60 +69 @@
+-			for (Commit parent : commit.getAncestors())
++			for (Commit parent : commit.getAncestors()) {
+@@ -61,0 +71,2 @@
++				semanticEdges.add(new Object());
++			}
+@@ -63,0 +75,2 @@
++		// Keep author identities before linear chains are compressed for drawing.
++		this.semanticNodes.addAll(tmp.values());
+--- a/net/sourceforge/plantuml/bpm/BpmDiagram.java
++++ b/net/sourceforge/plantuml/bpm/BpmDiagram.java
+@@ -90,0 +91,8 @@
++	}
++
++	public List<BpmEvent> semanticEvents() {
++		return java.util.Collections.unmodifiableList(events);
++	}
++
++	public BpmElement semanticStart() {
++		return start;
+--- a/net/sourceforge/plantuml/filesdiagram/FilesDiagram.java
++++ b/net/sourceforge/plantuml/filesdiagram/FilesDiagram.java
+@@ -90,0 +91,4 @@
++	public Iterable<FEntry> semanticEntries() {
++		return list.semanticEntries();
++	}
++
+--- a/net/sourceforge/plantuml/filesdiagram/FilesListing.java
++++ b/net/sourceforge/plantuml/filesdiagram/FilesListing.java
+@@ -76,0 +77,4 @@
++	public Iterable<FEntry> semanticEntries() {
++		return root;
++	}
++
+--- a/net/sourceforge/plantuml/filesdiagram/FEntry.java
++++ b/net/sourceforge/plantuml/filesdiagram/FEntry.java
+@@ -119,0 +120,4 @@
++	public FilesType semanticType() {
++		return type;
++	}
++
+--- a/net/sourceforge/plantuml/flowdiagram/FlowDiagram.java
++++ b/net/sourceforge/plantuml/flowdiagram/FlowDiagram.java
+@@ -92,0 +93,9 @@
++	public void semanticElements(java.util.function.BiConsumer<String, Object> consumer) {
++		// The first tile is a real authored activity, not an invisible canvas root.
++		for (ActivityBox box : tilesBoxes.values())
++			consumer.accept("nodes", box);
++		if (field != null)
++			for (Path path : field.getPaths())
++				consumer.accept("edges", path);
++	}
++

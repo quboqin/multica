@@ -25,5 +25,10 @@
   "untitled": "无标题",
   "fields": "字段",
   "true": "是",
-  "false": "否"
+  "false": "否",
+  "unsupported_document": "此文档使用新版格式，当前仅显示只读源码。请在网页或桌面端查看和编辑完整内容。",
+  "unsupported_document_draft": "移动端无法保存此格式。输入仍保留在当前页面，请离开前复制，并在网页或桌面端继续。",
+  "document_editor_required": "请从文档页面编辑。输入仍保留在当前页面，请离开前复制。",
+  "open_document": "打开文档",
+  "replace_input_with_latest": "用最新版本替换输入"
 }

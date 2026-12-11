@@ -126,6 +126,8 @@ type Config struct {
 	CloudURL                 string
 	CloudTimeout             time.Duration
 	OfficePreviewURL         string
+	PlantUMLURL              string
+	MermaidAnalysisURL       string
 	AttachmentDownloadMode   string
 	AttachmentDownloadURLTTL time.Duration
 	// MaxPreviewSizeBytes bounds text-backed attachment previews independently
@@ -580,6 +582,9 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	h.PRRefresh = ghsnapshot.NewManager(ghClient, queries, txStarter, h.broadcastPRSnapshotApplied)
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
 
+	h.IssueService.DocumentStorage = store
+	h.IssueService.MermaidAnalysisURL = cfg.MermaidAnalysisURL
+	h.IssueService.PlantUMLURL = cfg.PlantUMLURL
 	return h
 }
 
@@ -1082,6 +1087,10 @@ func (h *Handler) isWorkspaceEntity(ctx context.Context, userType, userID, works
 }
 
 func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issueID string) (db.Issue, bool) {
+	return h.loadIssueForUserAccess(w, r, issueID, r.Method != http.MethodGet && r.Method != http.MethodHead)
+}
+
+func (h *Handler) loadIssueForUserAccess(w http.ResponseWriter, r *http.Request, issueID string, requireEdit bool) (db.Issue, bool) {
 	if _, ok := requireUserID(w, r); !ok {
 		return db.Issue{}, false
 	}
@@ -1103,7 +1112,7 @@ func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issue
 		if !h.requireProjectVisible(w, r, workspaceID, issue.ProjectID, http.StatusNotFound, "issue not found") {
 			return db.Issue{}, false
 		}
-		return issue, h.checkDocumentAccess(w, r, issue)
+		return issue, h.checkDocumentAccessLevel(w, r, issue, requireEdit)
 	}
 
 	issueUUID, err := util.ParseUUID(issueID)
@@ -1134,7 +1143,7 @@ func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issue
 	if !h.requireProjectVisible(w, r, workspaceID, issue.ProjectID, http.StatusNotFound, "issue not found") {
 		return db.Issue{}, false
 	}
-	return issue, h.checkDocumentAccess(w, r, issue)
+	return issue, h.checkDocumentAccessLevel(w, r, issue, requireEdit)
 }
 
 // resolveIssueByIdentifier tries to look up an issue by "PREFIX-NUMBER" format.

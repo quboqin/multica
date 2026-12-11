@@ -7,22 +7,27 @@ test("calendar lazy loading in issue details, custom properties and date-range f
   const api = await createTestApi();
   try {
     await api.createProperty("Review date", "date");
-    const issue = await api.createIssue("Calendar loading verification", { due_date: "2026-11-05" });
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const initialDate = new Date(now.getFullYear(), now.getMonth(), 5);
+    const changedDate = new Date(now.getFullYear(), now.getMonth(), 6);
+    const label = (date: Date) => date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    const issue = await api.createIssue("Calendar loading verification", { due_date: `${month}-05` });
     const slug = await loginAsDefault(page);
-    await page.goto(`/${slug}/issues/${issue.id}`);
+    await page.goto(`/${slug}/issues/${issue.identifier}`);
     const sidebar = page.locator("[data-right-sidebar-panel]");
-    const date = sidebar.getByRole("button", { name: "Nov 5", exact: true });
+    const date = sidebar.getByRole("button", { name: label(initialDate), exact: true });
     await date.click();
     await expect(page.getByRole("grid")).toBeVisible({ timeout: 15_000 });
     if (process.env.SHOTS_DIR) {
       mkdirSync(process.env.SHOTS_DIR, { recursive: true });
       await page.screenshot({ path: `${process.env.SHOTS_DIR}/calendar-after.png`, animations: "disabled" });
     }
-    const target = new Date(2026, 10, 6).toLocaleDateString("en-US");
+    const target = changedDate.toLocaleDateString("en-US");
     await page.locator(`button[data-day="${target}"]`).click();
     await expect(page.getByRole("grid")).toBeHidden();
-    await expect(sidebar.getByRole("button", { name: "Nov 6", exact: true })).toBeVisible();
-    await sidebar.getByRole("button", { name: "Nov 6", exact: true }).click();
+    await expect(sidebar.getByRole("button", { name: label(changedDate), exact: true })).toBeVisible();
+    await sidebar.getByRole("button", { name: label(changedDate), exact: true }).click();
     await page.getByRole("button", { name: "No due date", exact: true }).click();
     await expect(page.getByRole("grid")).toBeHidden();
 

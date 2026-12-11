@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/events"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -47,6 +49,10 @@ func (h *Handler) documentPermission(ctx context.Context, q *db.Queries, doc db.
 // Document authorization is independent of workspace administrative roles.
 // The shared issue loader also covers comments, timelines and task-shaped URLs.
 func (h *Handler) checkDocumentAccess(w http.ResponseWriter, r *http.Request, doc db.Issue) bool {
+	return h.checkDocumentAccessLevel(w, r, doc, r.Method != http.MethodGet && r.Method != http.MethodHead)
+}
+
+func (h *Handler) checkDocumentAccessLevel(w http.ResponseWriter, r *http.Request, doc db.Issue, requireEdit bool) bool {
 	if doc.Kind != "doc" {
 		return true
 	}
@@ -60,7 +66,7 @@ func (h *Handler) checkDocumentAccess(w http.ResponseWriter, r *http.Request, do
 		writeError(w, 404, "document not found")
 		return false
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && permission == "view" {
+	if requireEdit && permission == "view" {
 		writeError(w, 403, "document is read-only")
 		return false
 	}
@@ -337,7 +343,11 @@ func (h *Handler) GetDocumentVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "version not found")
 		return
 	}
-	writeJSON(w, 200, row)
+	writeJSON(w, 200, struct {
+		db.DocumentVersion
+		SourceHash string                                      `json:"source_hash"`
+		Sheets     map[string]documentcontent.SheetCalculation `json:"sheets"`
+	}{row, documentcontent.Hash(row.Body), documentcontent.SheetCalculations(row.Body)})
 }
 
 func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request) {
@@ -351,10 +361,42 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		Revision int64 `json:"expected_revision"`
+		Revision       int64 `json:"expected_revision"`
+		DocumentFormat *int  `json:"document_format"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
 		writeError(w, 400, "invalid restore request")
+		return
+	}
+	if doc.Revision != req.Revision {
+		writeDocumentConflict(w, doc, "document_conflict")
+		return
+	}
+	snapshot, err := h.Queries.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{IssueID: doc.ID, WorkspaceID: doc.WorkspaceID, Version: version})
+	if err != nil {
+		writeError(w, 404, "version not found")
+		return
+	}
+	if documentcontent.Format(doc.Description.String) != 0 || documentcontent.Format(snapshot.Body) != 0 {
+		if req.DocumentFormat == nil || *req.DocumentFormat != 1 ||
+			documentcontent.Format(doc.Description.String) != 0 && documentcontent.Format(doc.Description.String) != 1 ||
+			documentcontent.Format(snapshot.Body) != 0 && documentcontent.Format(snapshot.Body) != 1 {
+			writeErrorCode(w, 412, "document_format_required", "use a client that preserves the complete document source")
+			return
+		}
+	}
+	source, err := documentcontent.Parse(snapshot.Body)
+	if err == nil {
+		err = documentcontent.ValidateSheets(source)
+	}
+	if err == nil {
+		err = documentcontent.ValidateDiagrams(source)
+	}
+	if err != nil {
+		writeDocumentSourceError(w, err)
+		return
+	}
+	if !h.validateDocumentSourceDiagrams(w, r, doc, documentcontent.SourceDiagrams(source)) {
 		return
 	}
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -370,6 +412,10 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	permission := h.requestDocumentPermission(r, q, doc)
+	if permission == "" {
+		writeError(w, 404, "document not found")
+		return
+	}
 	if permission != "owner" && permission != "edit" {
 		writeError(w, 403, "document is read-only")
 		return
@@ -378,12 +424,30 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 		writeDocumentConflict(w, doc, "document_conflict")
 		return
 	}
-	snapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{IssueID: doc.ID, WorkspaceID: doc.WorkspaceID, Version: version})
+	checkedSnapshot, err := q.GetDocumentVersion(r.Context(), db.GetDocumentVersionParams{IssueID: doc.ID, WorkspaceID: doc.WorkspaceID, Version: version})
 	if err != nil {
 		writeError(w, 404, "version not found")
 		return
 	}
+	if checkedSnapshot.Body != snapshot.Body || checkedSnapshot.Title != snapshot.Title {
+		writeDocumentConflict(w, doc, "document_conflict")
+		return
+	}
+	if documentcontent.Format(doc.Description.String) != 0 || documentcontent.Format(snapshot.Body) != 0 {
+		if err := q.AuthorizeDocumentFormat(r.Context()); err != nil {
+			writeError(w, 500, "failed to authorize document format")
+			return
+		}
+	}
 	kind, actor := h.resolveActor(r, requestUserID(r), uuidToString(doc.WorkspaceID))
+	resourceIDs, resourceErr := documentcontent.DocumentResourceIDs(snapshot.Body)
+	if resourceErr != nil {
+		writeErrorCode(w, 422, "invalid_document_source", resourceErr.Error())
+		return
+	}
+	if _, ok := h.documentCopyAttachments(w, r, q, doc.WorkspaceID, doc.ID, resourceIDs); !ok {
+		return
+	}
 	if err = q.SetDocumentAuditActor(r.Context(), db.SetDocumentAuditActorParams{ActorType: kind, ActorID: actor, Action: "restore", RestoredFrom: strconv.FormatInt(version, 10)}); err != nil {
 		writeError(w, 500, "failed to record restore actor")
 		return
@@ -395,6 +459,10 @@ func (h *Handler) RestoreDocumentVersion(w http.ResponseWriter, r *http.Request)
 	updated, err := q.RestoreDocumentVersion(r.Context(), db.RestoreDocumentVersionParams{ID: doc.ID, WorkspaceID: doc.WorkspaceID, Title: snapshot.Title, Description: pgtype.Text{String: snapshot.Body, Valid: true}})
 	if err != nil {
 		writeError(w, 500, "failed to restore version")
+		return
+	}
+	if err := documentresource.CaptureDocumentResources(r.Context(), q, h.Storage, updated); err != nil {
+		writeErrorCode(w, 422, "document_resource_unavailable", "historical resources are unavailable")
 		return
 	}
 	if err = tx.Commit(r.Context()); err != nil {

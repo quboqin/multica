@@ -1,0 +1,462 @@
+[
+  {
+    "name": "quote-literal-lf",
+    "body": "> $$\n> x\n> \n> ```mermaid\n> flowchart LR\n> A-->B\n> ```\n> \n> ~~~plantuml\n> @startuml\n> A->B\n> @enduml\n> ~~~\n> \n> z\n> $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "quote-literal-crlf",
+    "body": "> $$\r\n> x\r\n> \r\n> ```mermaid\r\n> flowchart LR\r\n> A-->B\r\n> ```\r\n> \r\n> ~~~plantuml\r\n> @startuml\r\n> A->B\r\n> @enduml\r\n> ~~~\r\n> \r\n> z\r\n> $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "quote-mid-paragraph-lf",
+    "body": "> Before\n> $$\n> x\n> \n> ```mermaid\n> flowchart LR\n> A-->B\n> ```\n> \n> z\n> $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "quote-mid-paragraph-crlf",
+    "body": "> Before\r\n> $$\r\n> x\r\n> \r\n> ```mermaid\r\n> flowchart LR\r\n> A-->B\r\n> ```\r\n> \r\n> z\r\n> $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "quote-outside-lf",
+    "body": "> $$\n> x\n> \n> ```mermaid\n> flowchart LR\n> A-->B\n> ```\n> \n> z\n> $$\n> \n> ~~~plantuml\n> @startuml\n> A->B\n> @enduml\n> ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "quote-outside-crlf",
+    "body": "> $$\r\n> x\r\n> \r\n> ```mermaid\r\n> flowchart LR\r\n> A-->B\r\n> ```\r\n> \r\n> z\r\n> $$\r\n> \r\n> ~~~plantuml\r\n> @startuml\r\n> A->B\r\n> @enduml\r\n> ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "quote-unclosed-lf",
+    "body": "> $$\n> x\n> \n> ```mermaid\n> flowchart LR\n> A-->B\n> ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "quote-unclosed-crlf",
+    "body": "> $$\r\n> x\r\n> \r\n> ```mermaid\r\n> flowchart LR\r\n> A-->B\r\n> ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "quote-code-lf",
+    "body": "> ````text\n> $$\n> x\n> \n> ```mermaid\n> flowchart LR\n> A-->B\n> ```\n> \n> z\n> $$\n> ````\n> \n> ~~~plantuml\n> @startuml\n> A->B\n> @enduml\n> ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "quote-code-crlf",
+    "body": "> ````text\r\n> $$\r\n> x\r\n> \r\n> ```mermaid\r\n> flowchart LR\r\n> A-->B\r\n> ```\r\n> \r\n> z\r\n> $$\r\n> ````\r\n> \r\n> ~~~plantuml\r\n> @startuml\r\n> A->B\r\n> @enduml\r\n> ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "list-literal-lf",
+    "body": "- $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  ~~~plantuml\n  @startuml\n  A->B\n  @enduml\n  ~~~\n  \n  z\n  $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "list-literal-crlf",
+    "body": "- $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  \r\n  ~~~plantuml\r\n  @startuml\r\n  A->B\r\n  @enduml\r\n  ~~~\r\n  \r\n  z\r\n  $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "list-mid-paragraph-lf",
+    "body": "- Before\n  $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  z\n  $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "list-mid-paragraph-crlf",
+    "body": "- Before\r\n  $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  \r\n  z\r\n  $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "list-outside-lf",
+    "body": "- $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  z\n  $$\n  \n  ~~~plantuml\n  @startuml\n  A->B\n  @enduml\n  ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "list-outside-crlf",
+    "body": "- $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  \r\n  z\r\n  $$\r\n  \r\n  ~~~plantuml\r\n  @startuml\r\n  A->B\r\n  @enduml\r\n  ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "list-unclosed-lf",
+    "body": "- $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "list-unclosed-crlf",
+    "body": "- $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "list-code-lf",
+    "body": "- ````text\n  $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  z\n  $$\n  ````\n  \n  ~~~plantuml\n  @startuml\n  A->B\n  @enduml\n  ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "list-code-crlf",
+    "body": "- ````text\r\n  $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  \r\n  z\r\n  $$\r\n  ````\r\n  \r\n  ~~~plantuml\r\n  @startuml\r\n  A->B\r\n  @enduml\r\n  ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "quote-list-literal-lf",
+    "body": "> - $$\n>   x\n>   \n>   ```mermaid\n>   flowchart LR\n>   A-->B\n>   ```\n>   \n>   ~~~plantuml\n>   @startuml\n>   A->B\n>   @enduml\n>   ~~~\n>   \n>   z\n>   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "quote-list-literal-crlf",
+    "body": "> - $$\r\n>   x\r\n>   \r\n>   ```mermaid\r\n>   flowchart LR\r\n>   A-->B\r\n>   ```\r\n>   \r\n>   ~~~plantuml\r\n>   @startuml\r\n>   A->B\r\n>   @enduml\r\n>   ~~~\r\n>   \r\n>   z\r\n>   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "quote-list-mid-paragraph-lf",
+    "body": "> - Before\n>   $$\n>   x\n>   \n>   ```mermaid\n>   flowchart LR\n>   A-->B\n>   ```\n>   \n>   z\n>   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "quote-list-mid-paragraph-crlf",
+    "body": "> - Before\r\n>   $$\r\n>   x\r\n>   \r\n>   ```mermaid\r\n>   flowchart LR\r\n>   A-->B\r\n>   ```\r\n>   \r\n>   z\r\n>   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "quote-list-outside-lf",
+    "body": "> - $$\n>   x\n>   \n>   ```mermaid\n>   flowchart LR\n>   A-->B\n>   ```\n>   \n>   z\n>   $$\n>   \n>   ~~~plantuml\n>   @startuml\n>   A->B\n>   @enduml\n>   ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "quote-list-outside-crlf",
+    "body": "> - $$\r\n>   x\r\n>   \r\n>   ```mermaid\r\n>   flowchart LR\r\n>   A-->B\r\n>   ```\r\n>   \r\n>   z\r\n>   $$\r\n>   \r\n>   ~~~plantuml\r\n>   @startuml\r\n>   A->B\r\n>   @enduml\r\n>   ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "quote-list-unclosed-lf",
+    "body": "> - $$\n>   x\n>   \n>   ```mermaid\n>   flowchart LR\n>   A-->B\n>   ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "quote-list-unclosed-crlf",
+    "body": "> - $$\r\n>   x\r\n>   \r\n>   ```mermaid\r\n>   flowchart LR\r\n>   A-->B\r\n>   ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "quote-list-code-lf",
+    "body": "> - ````text\n>   $$\n>   x\n>   \n>   ```mermaid\n>   flowchart LR\n>   A-->B\n>   ```\n>   \n>   z\n>   $$\n>   ````\n>   \n>   ~~~plantuml\n>   @startuml\n>   A->B\n>   @enduml\n>   ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "quote-list-code-crlf",
+    "body": "> - ````text\r\n>   $$\r\n>   x\r\n>   \r\n>   ```mermaid\r\n>   flowchart LR\r\n>   A-->B\r\n>   ```\r\n>   \r\n>   z\r\n>   $$\r\n>   ````\r\n>   \r\n>   ~~~plantuml\r\n>   @startuml\r\n>   A->B\r\n>   @enduml\r\n>   ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "list-quote-literal-lf",
+    "body": "- > $$\n  > x\n  > \n  > ```mermaid\n  > flowchart LR\n  > A-->B\n  > ```\n  > \n  > ~~~plantuml\n  > @startuml\n  > A->B\n  > @enduml\n  > ~~~\n  > \n  > z\n  > $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "list-quote-literal-crlf",
+    "body": "- > $$\r\n  > x\r\n  > \r\n  > ```mermaid\r\n  > flowchart LR\r\n  > A-->B\r\n  > ```\r\n  > \r\n  > ~~~plantuml\r\n  > @startuml\r\n  > A->B\r\n  > @enduml\r\n  > ~~~\r\n  > \r\n  > z\r\n  > $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "list-quote-mid-paragraph-lf",
+    "body": "- > Before\n  > $$\n  > x\n  > \n  > ```mermaid\n  > flowchart LR\n  > A-->B\n  > ```\n  > \n  > z\n  > $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "list-quote-mid-paragraph-crlf",
+    "body": "- > Before\r\n  > $$\r\n  > x\r\n  > \r\n  > ```mermaid\r\n  > flowchart LR\r\n  > A-->B\r\n  > ```\r\n  > \r\n  > z\r\n  > $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "list-quote-outside-lf",
+    "body": "- > $$\n  > x\n  > \n  > ```mermaid\n  > flowchart LR\n  > A-->B\n  > ```\n  > \n  > z\n  > $$\n  > \n  > ~~~plantuml\n  > @startuml\n  > A->B\n  > @enduml\n  > ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "list-quote-outside-crlf",
+    "body": "- > $$\r\n  > x\r\n  > \r\n  > ```mermaid\r\n  > flowchart LR\r\n  > A-->B\r\n  > ```\r\n  > \r\n  > z\r\n  > $$\r\n  > \r\n  > ~~~plantuml\r\n  > @startuml\r\n  > A->B\r\n  > @enduml\r\n  > ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "list-quote-unclosed-lf",
+    "body": "- > $$\n  > x\n  > \n  > ```mermaid\n  > flowchart LR\n  > A-->B\n  > ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "list-quote-unclosed-crlf",
+    "body": "- > $$\r\n  > x\r\n  > \r\n  > ```mermaid\r\n  > flowchart LR\r\n  > A-->B\r\n  > ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "list-quote-code-lf",
+    "body": "- > ````text\n  > $$\n  > x\n  > \n  > ```mermaid\n  > flowchart LR\n  > A-->B\n  > ```\n  > \n  > z\n  > $$\n  > ````\n  > \n  > ~~~plantuml\n  > @startuml\n  > A->B\n  > @enduml\n  > ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "list-quote-code-crlf",
+    "body": "- > ````text\r\n  > $$\r\n  > x\r\n  > \r\n  > ```mermaid\r\n  > flowchart LR\r\n  > A-->B\r\n  > ```\r\n  > \r\n  > z\r\n  > $$\r\n  > ````\r\n  > \r\n  > ~~~plantuml\r\n  > @startuml\r\n  > A->B\r\n  > @enduml\r\n  > ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "double-quote-literal-lf",
+    "body": "> > $$\n> > x\n> > \n> > ```mermaid\n> > flowchart LR\n> > A-->B\n> > ```\n> > \n> > ~~~plantuml\n> > @startuml\n> > A->B\n> > @enduml\n> > ~~~\n> > \n> > z\n> > $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "double-quote-literal-crlf",
+    "body": "> > $$\r\n> > x\r\n> > \r\n> > ```mermaid\r\n> > flowchart LR\r\n> > A-->B\r\n> > ```\r\n> > \r\n> > ~~~plantuml\r\n> > @startuml\r\n> > A->B\r\n> > @enduml\r\n> > ~~~\r\n> > \r\n> > z\r\n> > $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "double-quote-mid-paragraph-lf",
+    "body": "> > Before\n> > $$\n> > x\n> > \n> > ```mermaid\n> > flowchart LR\n> > A-->B\n> > ```\n> > \n> > z\n> > $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "double-quote-mid-paragraph-crlf",
+    "body": "> > Before\r\n> > $$\r\n> > x\r\n> > \r\n> > ```mermaid\r\n> > flowchart LR\r\n> > A-->B\r\n> > ```\r\n> > \r\n> > z\r\n> > $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "double-quote-outside-lf",
+    "body": "> > $$\n> > x\n> > \n> > ```mermaid\n> > flowchart LR\n> > A-->B\n> > ```\n> > \n> > z\n> > $$\n> > \n> > ~~~plantuml\n> > @startuml\n> > A->B\n> > @enduml\n> > ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "double-quote-outside-crlf",
+    "body": "> > $$\r\n> > x\r\n> > \r\n> > ```mermaid\r\n> > flowchart LR\r\n> > A-->B\r\n> > ```\r\n> > \r\n> > z\r\n> > $$\r\n> > \r\n> > ~~~plantuml\r\n> > @startuml\r\n> > A->B\r\n> > @enduml\r\n> > ~~~",
+    "math": 1,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "double-quote-unclosed-lf",
+    "body": "> > $$\n> > x\n> > \n> > ```mermaid\n> > flowchart LR\n> > A-->B\n> > ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "double-quote-unclosed-crlf",
+    "body": "> > $$\r\n> > x\r\n> > \r\n> > ```mermaid\r\n> > flowchart LR\r\n> > A-->B\r\n> > ```",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "double-quote-code-lf",
+    "body": "> > ````text\n> > $$\n> > x\n> > \n> > ```mermaid\n> > flowchart LR\n> > A-->B\n> > ```\n> > \n> > z\n> > $$\n> > ````\n> > \n> > ~~~plantuml\n> > @startuml\n> > A->B\n> > @enduml\n> > ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "double-quote-code-crlf",
+    "body": "> > ````text\r\n> > $$\r\n> > x\r\n> > \r\n> > ```mermaid\r\n> > flowchart LR\r\n> > A-->B\r\n> > ```\r\n> > \r\n> > z\r\n> > $$\r\n> > ````\r\n> > \r\n> > ~~~plantuml\r\n> > @startuml\r\n> > A->B\r\n> > @enduml\r\n> > ~~~",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ]
+  },
+  {
+    "name": "outside-quote",
+    "body": "> $$\n> x\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "outside-list",
+    "body": "- $$\n  x\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "sibling-list",
+    "body": "- $$\n  x\n- ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "sibling-quote",
+    "body": "> $$\n> x\n\ntext\n\n> ```mermaid\n> flowchart LR\n> A-->B\n> ```\n> \n> $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1-rendered-fence-lf",
+    "body": "1. $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1-rendered-fence-crlf",
+    "body": "1. $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12-rendered-fence-lf",
+    "body": "12. $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12-rendered-fence-crlf",
+    "body": "12. $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "indented-list-1-lf",
+    "body": " - $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   ~~~plantuml\n   @startuml\n   A->B\n   @enduml\n   ~~~\n   \n   z\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "indented-list-1-crlf",
+    "body": " - $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   ~~~plantuml\r\n   @startuml\r\n   A->B\r\n   @enduml\r\n   ~~~\r\n   \r\n   z\r\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "indented-list-2-lf",
+    "body": "  - $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    ~~~plantuml\n    @startuml\n    A->B\n    @enduml\n    ~~~\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "indented-list-2-crlf",
+    "body": "  - $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    ~~~plantuml\r\n    @startuml\r\n    A->B\r\n    @enduml\r\n    ~~~\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "indented-list-3-lf",
+    "body": "   - $$\n     x\n     \n     ```mermaid\n     flowchart LR\n     A-->B\n     ```\n     \n     ~~~plantuml\n     @startuml\n     A->B\n     @enduml\n     ~~~\n     \n     z\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "indented-list-3-crlf",
+    "body": "   - $$\r\n     x\r\n     \r\n     ```mermaid\r\n     flowchart LR\r\n     A-->B\r\n     ```\r\n     \r\n     ~~~plantuml\r\n     @startuml\r\n     A->B\r\n     @enduml\r\n     ~~~\r\n     \r\n     z\r\n     $$",
+    "math": 1,
+    "languages": []
+  }
+]

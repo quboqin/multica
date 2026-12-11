@@ -336,7 +336,8 @@ describe("useIssueTimeline", () => {
     expect(cacheUpdates.last).toEqual(queryState.data);
   });
 
-  it("preserves hydrated actor identity when applying a comment update", () => {
+  it("preserves actor identity and an immutable target in receipt-only updates", () => {
+    const anchor = { kind: "diagram" as const, block_id: "11111111-1111-4111-8111-111111111111", base_version: 1, quote: "node", target: { element_id: "n" }, revision: 1, location: { valid: true } };
     queryState.data = [
       {
         type: "comment",
@@ -345,6 +346,7 @@ describe("useIssueTimeline", () => {
         actor_id: "departed-user",
         actor_name: "Former Member",
         actor_avatar_url: "https://profiles.example.com/former.png",
+        document_anchor: anchor,
         content: "before",
         parent_id: null,
         created_at: "2026-05-06T01:00:00Z",
@@ -378,6 +380,7 @@ describe("useIssueTimeline", () => {
     expect(cacheUpdates.last).toMatchObject([
       {
         content: "after",
+        document_anchor: anchor,
         actor_name: "Former Member",
         actor_avatar_url: "https://profiles.example.com/former.png",
       },

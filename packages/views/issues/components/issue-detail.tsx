@@ -1,5 +1,7 @@
 "use client";
 
+import { DocumentCommentInput } from "../../documents/document-comment-input";
+
 import { subIssueCreateDefaults } from "@multica/core/issues";
 import {
   issueBehavesAs,
@@ -14,7 +16,7 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useCallback, useMemo, useRef, useId, Fragment, type ComponentProps, type ReactNode } from "react";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { AppLink, useBackOrReplace } from "../../navigation";
+import { AppLink, useBackOrReplace, useNavigation } from "../../navigation";
 import { IssueDuplicateBanner, IssueDuplicatesSection, isDuplicateIssue } from "./issue-duplicates";
 import {
   AlertTriangle,
@@ -50,6 +52,8 @@ import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { documentAccessOptions } from "@multica/core/documents";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import { DocumentBodyEditor } from "../../documents/document-body-editor";
+import type { ParsedDocumentBody } from "@multica/core/documents/source";
+import { DocumentAnchorBadge } from "../../documents/document-anchor-badge";
 import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
 import {
   WAKEUP_ACTIVITY_ACTIONS,
@@ -1240,11 +1244,9 @@ interface IssueDetailProps {
   /** When set, the issue detail will auto-scroll to this comment and briefly highlight it. */
   highlightCommentId?: string;
   /**
-   * Bump to replay the `highlightCommentId` landing on an already-mounted
-   * detail. A remount replays it by itself (fresh mount, cleared memento
-   * entry); this token is for a host that asks again with neither remount
-   * nor guaranteed re-render. The bump both re-arms the landing guard and
-   * forces the render that re-reads the cleared memento entry.
+   * Bump for an explicit notification selection, including one made on
+   * another route. The destination records the consumed token so a history
+   * return restores reading position while a new click replays the landing.
    */
   highlightRequestToken?: number;
   /** The app confirmation an Inbox notification points at; its card scrolls
@@ -1264,6 +1266,7 @@ interface IssueDetailProps {
    * own meta rows through `documentSlots`.
    */
   variant?: "page" | "peek" | "document";
+  documentSource?: ParsedDocumentBody;
   documentSlots?: {
     beforeTitle?: ReactNode;
     afterTitle?: ReactNode;
@@ -1492,7 +1495,8 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightAppRequestId, leadingAction, variant = "page", trailingActions, documentSlots, notice, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightAppRequestId, leadingAction, variant = "page", trailingActions, documentSlots, documentSource, notice, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+  const navigation = useNavigation();
   const isPeek = variant === "peek";
   const isDocumentVariant = variant === "document";
   const { t } = useT("issues");
@@ -1634,7 +1638,15 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
   // landing already re-runs the effect through another dependency (mount,
   // items arriving, token bump), and the render that precedes it refreshes
   // this ref.
-  const consumedHighlightId = useRestoredViewState(issueHighlightMementoKey(id));
+  const savedHighlightId = useRestoredViewState(issueHighlightMementoKey(id));
+  const requestMementoKey = `${issueHighlightMementoKey(id)}:request`;
+  const savedHighlightRequest = useRestoredViewState(requestMementoKey);
+  // A notification clicked on another route cannot clear this route's
+  // memento. Its new token owns the landing; returning through history keeps
+  // the consumed token and restores the reader's position instead.
+  const newHighlightRequest = !!highlightRequestToken
+    && savedHighlightRequest !== String(highlightRequestToken);
+  const consumedHighlightId = newHighlightRequest ? undefined : savedHighlightId;
   const consumedHighlightRef = useRef(consumedHighlightId);
   consumedHighlightRef.current = consumedHighlightId;
   const writeViewState = useViewStateWriter();
@@ -1765,10 +1777,11 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
     issueId: id,
     draftKey: `new:${id}`,
     sources: [{ id: descriptionSourceId, name: "Description", revision: issue?.revision }],
-    enabled: !!user && !!issue,
+    enabled: !!user && !!issue && issue.kind !== "doc",
     editable: true,
   });
-  const canAnnotateDescription = !!user && !documentReadOnly;
+  const canAnnotateDescription = !!user && !documentReadOnly && issue?.kind !== "doc";
+  const CommentComposer = issue?.kind === "doc" ? DocumentCommentInput : CommentInput;
   const descriptionSelectionAction = useMemo(() => canAnnotateDescription ? {
     label: t(($) => $.reply.annotations.add_comment),
     onSelect: descriptionAnnotations.addSelection,
@@ -1807,10 +1820,12 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
     ),
   );
 
-  // Fire `onDelete` once when the issue transitions from loaded to missing.
+  // Fire `onDelete` once when a previously loaded issue becomes unavailable.
   // Delete goes through a shell-level modal, so the caller (e.g. inbox) can't
   // be notified directly — instead, the detail page observes its own cache
-  // clearing and runs the callback. We navigate via `onDeletedFallbackPath` on
+  // clearing and confirms the unavailable read before running the callback.
+  // A permission refresh may clear data while offline; pending or failed
+  // network reads are not evidence of deletion. We use `onDeletedFallbackPath` on
   // the actions menu when no callback is supplied (standalone routes).
   const hadIssueRef = useRef(false);
   const firedDeleteCallbackRef = useRef(false);
@@ -1822,14 +1837,14 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
     }
     if (
       hadIssueRef.current &&
-      !issueLoading &&
+      issueReadState.notFound &&
       !firedDeleteCallbackRef.current &&
       onDelete
     ) {
       firedDeleteCallbackRef.current = true;
       onDelete();
     }
-  }, [issue, issueLoading, onDelete]);
+  }, [issue, issueReadState.notFound, onDelete]);
 
   // Custom hooks — encapsulate timeline, reactions, subscribers
   const {
@@ -2672,6 +2687,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       onMounted: () => {
         didHighlightRef.current = highlightCommentId;
         writeViewState(issueHighlightMementoKey(id), highlightCommentId);
+        writeViewState(requestMementoKey, String(highlightRequestToken ?? 0));
         // Timer owned outside this effect, so a re-run cannot leave the
         // highlight on.
         flashJumpTarget(landingId, 2500);
@@ -2690,7 +2706,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightRequestToken, activeDeliverableJump, id, writeViewState, items, targetIdx, scrollContainerEl, highlightRootId, expandedResolved, timelineView, toggleResolvedExpand, isFlatTimeline, measuredTimelineId, timelineLoading, commentTasksLoading, flashJumpTarget]);
+  }, [highlightCommentId, highlightTargetId, highlightRequestToken, activeDeliverableJump, id, requestMementoKey, writeViewState, items, targetIdx, scrollContainerEl, highlightRootId, expandedResolved, timelineView, toggleResolvedExpand, isFlatTimeline, measuredTimelineId, timelineLoading, commentTasksLoading, flashJumpTarget]);
 
   const descEditorRef = useRef<ContentEditorRef>(null);
   const descriptionEditingRef = useRef(false);
@@ -2766,6 +2782,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       {
         id: DESCRIPTION_BLOCK_ID,
         content: issue?.description,
+        references: documentSource?.parsed.attachmentReferences,
         attachments: descEditorAttachments,
         standalone: false,
       },
@@ -2774,7 +2791,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       blocks.push({ id: entry.id, content: entry.content, attachments: entry.attachments });
     }
     return collectPreviewSequence(blocks);
-  }, [issue?.description, descEditorAttachments, deliverableSources]);
+  }, [issue?.description, descEditorAttachments, deliverableSources, documentSource]);
 
   // The files this issue has delivered as a whole: the sidebar section, the
   // overview grid, the viewer's info panel and the comments' version badges
@@ -2852,7 +2869,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
 
   const handleDescriptionUpload = useCallback(
     async (file: File) => {
-      const result = await uploadWithToast(file, issue?.kind === "doc" ? {issueId: id} : undefined);
+      const result = await uploadWithToast(file);
       if (result) {
         descPendingAttachmentsRef.current = [
           ...descPendingAttachmentsRef.current,
@@ -2862,7 +2879,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       }
       return result;
     },
-    [uploadWithToast, issue?.kind, id],
+    [uploadWithToast],
   );
 
   useEffect(() => {
@@ -3560,6 +3577,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       return <div className="space-y-3 pb-3" id={`comment-${item.id}`}>
         {[item.entry, ...(timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES)].map(entry => <article key={entry.id} className="rounded-md border p-3">
           <p className="mb-2 text-caption text-muted-foreground">{getActorName(entry.actor_type,entry.actor_id)} · {timeAgo(entry.created_at)}</p>
+          {entry.document_anchor && <DocumentAnchorBadge documentId={id} anchor={entry.document_anchor} readOnly />}
           <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments}/>
         </article>)}
       </div>;
@@ -3994,9 +4012,10 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
             }}
           >
             {descriptionAnnotations.popup}
-            <div data-comment-content={descriptionSourceId} data-document-body={isDocumentVariant ? "" : undefined}>
-              {documentReadOnly ? <ReadonlyContent content={issue.description ?? ""} attachments={issueAttachments}/> : issue.kind === "doc" ? <DocumentBodyEditor
-                key={id} issue={issue}
+            <div data-document-owner={issue.kind === "doc" ? issue.id : undefined} data-comment-content={descriptionSourceId} data-document-body={isDocumentVariant ? "" : undefined}>
+              {issue.kind === "doc" ? <DocumentBodyEditor
+                key={id} issue={issue} readOnly={documentReadOnly} documentSource={documentSource}
+                onCopyCreated={(copyID) => navigation.push(paths.documentDetail(copyID))}
                 attachmentIds={(markdown)=>descPendingAttachmentsRef.current.filter(a=>contentReferencesAttachment(markdown,a)).map(a=>a.id)}
                 onUploadFile={handleDescriptionUpload} debounceMs={1500} flushPendingOnUnmount
                 currentIssueId={id} attachments={descEditorAttachments}
@@ -4442,7 +4461,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
             {stickyComposer && jumpToLatest.visible && (
               <JumpToLatestButton onClick={onJumpToLatest} label={jumpToLatestLabel} hasNew={!!firstNewCommentId} />
             )}
-            {!documentReadOnly && <CommentInput
+            {!documentReadOnly && <CommentComposer
               key={id}
               issueId={id}
               onSubmit={submitComment}
