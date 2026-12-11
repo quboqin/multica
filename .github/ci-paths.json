@@ -114,6 +114,12 @@
     ".github/ci-paths.json"
   ],
   "scripts": [
+    "packages/views/scripts/mermaid-*.mjs",
+    "packages/views/scripts/package-mermaid-runtime.mjs",
+    "packages/views/scripts/patch-mermaid-reset.mjs",
+    "packages/views/scripts/mermaid-element-cases.ts",
+    "scripts/mermaid-batch.test.mjs",
+    "scripts/mermaid-runtime.test.mjs",
     "docker/DiagramBatch.java",
     "docker/DiagramBatchTest.java",
     "scripts/diagram-batch-java.test.mjs",

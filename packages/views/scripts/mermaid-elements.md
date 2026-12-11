@@ -91,3 +91,43 @@ Measure full request latency separately from instrumented startup profiles, and
 include module loading, DOM initialization, parsing and process teardown. Changes
 to batching or interpreter lifetime require the diagram contract's architecture
 review; a compilation-cache experiment is not evidence of a passing save SLA.
+
+## Candidate-local Mermaid batches
+
+The private `/analyze-batch` endpoint accepts the fixed frames and binding headers
+in `docker/diagram-batch-protocol.md`. It shares the existing single slot with
+`/analyze`, with no queue. One fresh process evaluates the language subset in
+order, including duplicates and empty sources. A single 9 second budget includes
+upload, spawn, all model evaluations and teardown. Output is at most 4096 bytes.
+The worker records coverage only after analysis and cleanup, stops on its first
+semantic rejection, and exits. The server responds and releases capacity only
+after child close; cancellation kills/reaps the process group. No fallback to
+single-source requests is used. The Go candidate client and the Java codec exist,
+but the PlantUML batch worker and six document write integrations remain pending.
+This Mermaid endpoint alone does not switch existing writes to batching.
+
+Packaging applies six hash-pinned MIT-source patches only to the private dependency
+copy. `runtime-reset-patches.json` records original/modified SHA-256 and reversible
+replacements; original licenses remain included. The model hook captures the actual
+DB instance before parsing, including getter-created DBs on errors; cleanup calls
+that DB's clear and detaches retained parser yy. Info has a read-only version DB.
+Four clear-method patches reset retained class/timeline/block counters and the
+Gantt task lookup; no renderer is called. The AST hook drops the full Langium parser service graph (tokens, CST builder,
+AST and errors), retaining only loaded grammar/module code. Parser reinitialization
+cost remains in the candidate budget. A reset failure terminates the candidate.
+Fixed strict configuration is reinstated before and after each graph; no SVG is
+rendered. The candidate DOM is closed at completion. These hooks are neither a
+cross-candidate warm worker nor a source/result cache.
+
+Explicit packaged-runtime verification:
+
+```sh
+node packages/views/scripts/package-mermaid-runtime.mjs <new-runtime-directory>
+MULTICA_MERMAID_BATCH_RUNTIME=<runtime-directory> node --test scripts/mermaid-batch.test.mjs
+```
+
+The direct session matrix tests 27 baselines and 27x27 ordered transitions; its
+suite deadline is not a worker deadline or a claim that a 729-pair batch meets 9s.
+Separate actual disposable-worker tests keep the production deadline, source
+binding and per-diagram 1000 boundary. Private HTTP and document-save acceptance
+must be reported separately from direct session/model tests.

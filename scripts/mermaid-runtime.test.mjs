@@ -87,3 +87,43 @@ test("private runtime has a cgroup memory ceiling and no host exposure or egress
   assert.equal(runtime.environment, undefined);
   for (const network of runtime.networks) assert.equal(compose.networks[network].internal, true);
 });
+
+const batchVector = JSON.parse(await readFile(new URL("../server/internal/diagramanalysis/testdata/batch-v1.json", import.meta.url), "utf8")).parts[0];
+const batchHeaders = Object.fromEntries([ ["Content-Type", "application/octet-stream"], ...["protocol", "contract", "parser", "candidateHash", "batchHash", "subsetHash", "totalItems", "assignedItems"].map((key) => ["X-Multica-" + key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()), String(batchVector.response[key])]) ]);
+
+test("batch and single requests share the slot until cancelled worker close", async (t) => {
+  let enter, release, aborted;
+  const entered = new Promise((r) => { enter = r; });
+  const cancelled = new Promise((r) => { aborted = r; });
+  const reaped = new Promise((r) => { release = r; });
+  const server = createMermaidAnalysisServer(async () => ({ count: 3 }), async (bytes, _headers, { signal, timeoutMs }) => {
+    assert.ok(timeoutMs > 0 && timeoutMs <= 9000);
+    assert.deepEqual(bytes, Buffer.from(batchVector.framesHex, "hex"));
+    enter(); signal.addEventListener("abort", aborted, { once: true });
+    await reaped; throw new Error("cancelled");
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); return new Promise((r) => server.close(r)); });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const controller = new AbortController();
+  const first = fetch(url + "/analyze-batch", { method: "POST", headers: batchHeaders, body: Buffer.from(batchVector.framesHex, "hex"), signal: controller.signal }).catch(() => null);
+  const single = () => fetch(url + "/analyze", { method: "POST", body: "flowchart LR\nA-->B" });
+  await entered;
+  const busy = await single(); assert.equal(busy.status, 503); assert.equal(busy.headers.get("Retry-After"), "2");
+  controller.abort(); await first; await cancelled; assert.equal((await single()).status, 503);
+  release(); await reaped; assert.equal((await single()).status, 200);
+});
+
+test("batch rejects malformed binding before launch and bounds output without diagnostics", async (t) => {
+  let calls = 0;
+  const server = createMermaidAnalysisServer(undefined, async () => { calls++; return { source: "PRIVATE".repeat(1000) }; });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); return new Promise((r) => server.close(r)); });
+  const url = `http://127.0.0.1:${server.address().port}/analyze-batch`;
+  const post = (body, headers = batchHeaders) => fetch(url, { method: "POST", headers, body });
+  assert.equal((await post(Buffer.from(batchVector.framesHex, "hex"), {})).status, 400);
+  assert.equal((await post(Buffer.from([0xff]))).status, 400);
+  assert.equal((await post(Buffer.alloc(2097153))).status, 413); assert.equal(calls, 0);
+  const response = await post(Buffer.from(batchVector.framesHex, "hex"));
+  assert.equal(response.status, 503); assert.deepEqual(await response.json(), { error: "parser_unavailable" }); assert.equal(calls, 1);
+});

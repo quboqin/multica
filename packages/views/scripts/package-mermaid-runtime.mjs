@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { patchMermaidReset } from "./patch-mermaid-reset.mjs";
 
 // Export the locked parser dependency closure, retaining every package's license.
 // Never resolve new versions or copy the application's credentials/build output.
@@ -41,6 +42,11 @@ const roots = ["mermaid", "jsdom", "@mermaid-js/parser"];
 for (const name of roots) {
   await link(name, await copyPackage(await locate(name, join(root, "packages/views"))), destination);
 }
+const resetPatches = await patchMermaidReset(
+  packages.get(await locate("mermaid", join(root, "packages/views"))),
+  packages.get(await locate("@mermaid-js/parser", join(root, "packages/views"))),
+);
+await writeFile(join(destination, "runtime-reset-patches.json"), JSON.stringify(resetPatches, null, 2) + "\n");
 // Preserve pnpm's shared resolution for upstream packages importing a transitive
 // dependency (Langium imports vscode-languageserver-protocol directly). Only copy
 // packages already in the locked closure; per-package declared links take priority.
@@ -55,7 +61,9 @@ for (const file of [
   "packages/core/package.json", "packages/core/documents/mermaid-elements.ts",
   "packages/views/package.json", "packages/views/documents/mermaid-element-analysis.ts",
   "packages/views/scripts/mermaid-elements-worker.mjs", "packages/views/scripts/mermaid-elements.mjs",
-  "packages/views/scripts/mermaid-elements-server.mjs", "LICENSE", "NOTICE",
+  "packages/views/scripts/mermaid-elements-server.mjs",
+  "packages/views/scripts/diagram-batch-protocol.mjs", "packages/views/scripts/mermaid-batch-worker.mjs",
+  "packages/views/scripts/mermaid-analysis-session.mjs", "LICENSE", "NOTICE",
 ]) {
   await mkdir(dirname(join(destination, file)), { recursive: true });
   await cp(join(root, file), join(destination, file));

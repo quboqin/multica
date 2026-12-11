@@ -1,6 +1,6 @@
 # Private diagram batch wire protocol
 
-`document-source-batch-v1` is the approved B0 protocol for one exact final document candidate. The semantic contract remains `diagram-elements-v1`. The current implementation supplies the Go client/verifier and Node/Java input decoders. Private service routes, one-shot worker integration/reset and the six write-path connections are not yet enabled. This is not an alternative runtime or a fallback: existing writes still use their existing single-source path until the complete batch lifecycle is connected.
+`document-source-batch-v1` is the approved B0 protocol for one exact final document candidate. The semantic contract remains `diagram-elements-v1`. The current implementation supplies the Go client/verifier and Node/Java input decoders. Mermaid has a private batch route and disposable worker/reset; the PlantUML batch worker and the six write-path connections are not yet enabled. This is not an alternative runtime or a fallback: existing writes still use their existing single-source path until the complete batch lifecycle is connected.
 
 ## Input and binding
 
@@ -53,8 +53,14 @@ Both language requests are joined. Semantic rejections select the smallest globa
 
 Both private services must share their existing single slot across old and new endpoints, with no queue. A candidate gets one fresh process per used language; no warm worker, pool or cross-candidate/tenant cache is authorized. The 9-second worker deadline and existing outer write deadline are not increased. All owned process groups must close/reap before releasing the slot; a normal response cannot precede that cleanup. A canceled client request alone does not prove server-side cleanup.
 
-Actual per-family state/reset and execution-prefix evidence, Java worker integration, response production, HTTP lifecycle tests, and six-write-path receipt/auth/CAS/atomicity tests remain necessary before enabling the client. Success receipts must still replay without requiring analysis. Full private model and real 1000/1001 save tests must use the coordinated candidate and retain the original 500ms/3s/2s budgets.
+The Mermaid runtime has per-family reset, execution-prefix and HTTP lifecycle tests. Java worker/reset and response production, mixed-language cancellation, and six-write-path receipt/auth/CAS/atomicity tests remain necessary before enabling the client. Success receipts must still replay without requiring analysis. Full private model and real 1000/1001 save tests must use the coordinated candidate and retain the original 500ms/3s/2s budgets.
 
 ## Verification commands
 
 Run `go -C server test -race ./internal/diagramanalysis` for binding/forgery and transport tests, `node --test scripts/diagram-batch-protocol.test.mjs` for Node framing, and `MULTICA_BATCH_JAVA_TEST=1 node --test scripts/diagram-batch-java.test.mjs` for the Java codec in the pinned, networkless Java container. The last command compiles only the codec and its harness; it is not actual PlantUML model execution. `pnpm test:scripts` checks CI selection for all shared Go corpora and the cross-language vector. Private runtime opt-ins must be reported separately from default skips.
+
+Mermaid now has a private `/analyze-batch` service and disposable candidate worker
+using this framing. `packages/views/scripts/mermaid-elements.md` describes the
+hash-pinned model/parser reset hooks and test boundaries. PlantUML remains codec
+only; six authoritative document write paths still use their existing analysis
+path. Do not treat codec or Mermaid-only tests as full B0 integration or SLA proof.

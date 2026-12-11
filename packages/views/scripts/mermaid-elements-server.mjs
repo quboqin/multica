@@ -1,13 +1,16 @@
+import { performance } from "node:perf_hooks";
 import { createServer } from "node:http";
 import { Buffer } from "node:buffer";
 import { pathToFileURL } from "node:url";
 import process from "node:process";
 import { TextDecoder } from "node:util";
 import { setTimeout, clearTimeout } from "node:timers";
-import { analyzeMermaidSource } from "./mermaid-elements.mjs";
+import { analyzeMermaidBatch, analyzeMermaidSource } from "./mermaid-elements.mjs";
+
+import { decodeBatchInput } from "./diagram-batch-protocol.mjs";
 
 /** One shared slot across API replicas; no queue or source cache. */
-export function createMermaidAnalysisServer(analyze = analyzeMermaidSource) {
+export function createMermaidAnalysisServer(analyze = analyzeMermaidSource, analyzeBatch = analyzeMermaidBatch) {
   let busy = false;
   const server = createServer(async (request, response) => {
     const send = (status, body) => {
@@ -16,12 +19,14 @@ export function createMermaidAnalysisServer(analyze = analyzeMermaidSource) {
       response.end(JSON.stringify(body));
     };
     if (request.method === "GET" && request.url === "/health") return send(200, { contract: "diagram-elements-v1", parser: "mermaid@11.14.0" });
-    if (request.method !== "POST" || request.url !== "/analyze") return send(404, { error: "not_found" });
+    const batch = request.url === "/analyze-batch";
+    if (request.method !== "POST" || (!batch && request.url !== "/analyze")) return send(404, { error: "not_found" });
     if (busy) {
       response.setHeader("Retry-After", "2");
       return send(503, { error: "parser_busy" });
     }
     busy = true;
+    const started = performance.now();
     const controller = new globalThis.AbortController();
     const cancel = () => controller.abort();
     response.once("close", cancel);
@@ -39,6 +44,16 @@ export function createMermaidAnalysisServer(analyze = analyzeMermaidSource) {
         chunks.push(chunk);
       }
       clearTimeout(uploadDeadline);
+      if (batch) {
+        const input = Buffer.concat(chunks);
+        try { decodeBatchInput(input, request.rawHeaders, "mermaid"); }
+        catch { return send(400, { error: "batch_protocol" }); }
+        const timeoutMs = 9000 - (performance.now() - started);
+        if (timeoutMs <= 0) throw new Error("timeout");
+        const result = await analyzeBatch(input, request.rawHeaders, { signal: controller.signal, timeoutMs });
+        if (Buffer.byteLength(JSON.stringify(result)) > 4096) throw new Error("output_size");
+        return send(200, result);
+      }
       let source;
       try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)); }
       catch { return send(400, { error: "invalid_utf8" }); }

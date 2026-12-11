@@ -6,14 +6,24 @@ import { fileURLToPath, URL } from "node:url";
 
 const worker = fileURLToPath(new URL("./mermaid-elements-worker.mjs", import.meta.url));
 const maxBytes = 2097152;
-const maxOutput = 8192;
+const batchWorker = fileURLToPath(new URL("./mermaid-batch-worker.mjs", import.meta.url));
 
 /** The private container supplies network, filesystem, RSS and PID boundaries. */
 export function analyzeMermaidSource(source, { signal } = {}) {
   if (typeof source !== "string" || Buffer.byteLength(source, "utf8") > maxBytes) return Promise.reject(new Error("source_size"));
   if (signal?.aborted) return Promise.reject(new Error("cancelled"));
+  return runWorker(source, worker, [], 8192, signal);
+}
+
+export function analyzeMermaidBatch(input, rawHeaders, { signal, timeoutMs = 9000 } = {}) {
+  if (!Buffer.isBuffer(input) || input.length > maxBytes) return Promise.reject(new Error("source_size"));
+  return runWorker(input, batchWorker, [JSON.stringify(rawHeaders)], 4096, signal, timeoutMs);
+}
+
+function runWorker(source, path, args, maxOutput, signal, timeoutMs = 9000) {
+  if (signal?.aborted) return Promise.reject(new Error("cancelled"));
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--max-old-space-size=256", worker], {
+    const child = spawn(process.execPath, ["--max-old-space-size=256", path, ...args], {
       stdio: ["pipe", "pipe", "pipe"],
       // Do not forward API credentials or Node injection flags to the parser.
       env: { NODE_NO_WARNINGS: "1" },
@@ -33,7 +43,7 @@ export function analyzeMermaidSource(source, { signal } = {}) {
       terminate();
     };
     const cancel = () => stop("cancelled");
-    const deadline = setTimeout(() => stop("timeout"), 9000);
+    const deadline = setTimeout(() => stop("timeout"), Math.min(9000, timeoutMs));
     signal?.addEventListener("abort", cancel, { once: true });
     if (signal?.aborted) cancel();
     child.stdout.setEncoding("utf8");

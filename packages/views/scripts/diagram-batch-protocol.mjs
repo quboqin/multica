@@ -70,3 +70,31 @@ export function decodeBatchInput(input, rawHeaders, language) {
   if (offset !== input.length || subset.digest("hex") !== headers.get("subset-hash")) fail();
   return Object.freeze({ protocol: batchProtocol, contract, parser: parsers[language], candidateHash: headers.get("candidate-hash"), batchHash: headers.get("batch-hash"), subsetHash: headers.get("subset-hash"), totalItems, assignedItems, items: Object.freeze(items) });
 }
+
+// Call analyze serially. Coverage is appended only after actual model evaluation
+// and its cleanup have completed; exceptions never become a semantic rejection.
+export async function executeBatch(batch, analyze) {
+  const processed = [];
+  let maxCount = -1;
+  let maxIndex;
+  let firstError;
+  for (const item of batch.items) {
+    const result = await analyze(item.source);
+    if (result.contract !== batch.contract || result.parser !== batch.parser || result.sourceHash !== item.sourceHash) fail();
+    if (!["counted", "invalid", "unsupported"].includes(result.status)) fail();
+    if (result.status === "counted") {
+      if (!Number.isSafeInteger(result.count) || result.count < 0) fail();
+      if (result.count > 1000) firstError = { index: item.index, sourceHash: item.sourceHash, kind: result.kind, status: "exceeded", count: result.count, categories: result.categories };
+      else if (result.count > maxCount) { maxCount = result.count; maxIndex = item.index; }
+    } else {
+      if (result.count !== null || result.categories !== null) fail();
+      firstError = { index: item.index, sourceHash: item.sourceHash, kind: result.kind, status: result.status, count: null, categories: null };
+    }
+    processed.push(item);
+    if (firstError) break;
+  }
+  const coverage = createHash("sha256").update(stringField(domain + "coverage")).update(Buffer.from(batch.subsetHash, "hex")).update(u32(processed.length));
+  for (const item of processed) coverage.update(u32(item.index)).update(u32(item.length)).update(Buffer.from(item.sourceHash, "hex"));
+  const { items: _items, ...binding } = batch;
+  return { ...binding, processedItems: processed.length, coverageHash: coverage.digest("hex"), status: firstError ? "rejected" : "complete", ...(firstError ? { firstError } : { maxCount, maxIndex }) };
+}

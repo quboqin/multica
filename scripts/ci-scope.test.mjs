@@ -20,6 +20,9 @@ for (const [name, files, selected] of [
   ["batch Java codec", ["docker/DiagramBatch.java"], ["quality", "scripts"]],
   ["batch cross-language vector", ["server/internal/diagramanalysis/testdata/batch-v1.json"], ["backend", "runtime", "scripts"]],
   ["batch Node codec", ["packages/views/scripts/diagram-batch-protocol.mjs"], ["frontend", "quality", "scripts"]],
+  ["batch Mermaid worker", ["packages/views/scripts/mermaid-batch-worker.mjs"], ["frontend", "quality", "scripts"]],
+  ["batch Mermaid reset", ["packages/views/scripts/patch-mermaid-reset.mjs"], ["frontend", "quality", "scripts"]],
+  ["batch model matrix", ["scripts/mermaid-batch.test.mjs"], ["quality", "scripts"]],
   ["batch wire regression", ["scripts/diagram-batch-protocol.test.mjs"], ["quality", "scripts"]],
   ...["math-diagrams", "container-math-diagrams", "prefix-math-diagrams", "ordered-math-diagrams", "ordered-scope-diagrams", "ordered-tab-diagrams", "typed-list-diagrams"].map((name) => [
     `shared document corpus ${name}`, [`packages/core/documents/testdata/${name}.json`], ["frontend", "backend", "quality"],
