@@ -223,3 +223,29 @@ it("preserves unrelated fields when shortening a stroke and replacing file refer
   });
   expect(scene.appState.gridSize).toBe(15);
 });
+
+it("renews a grouped scene from one tree without rewriting the original file map or future fields", () => {
+  const raw = JSON.stringify({
+    ...JSON.parse(createExcalidrawSource(id)),
+    elements: [
+      { ...rectangle, id: "frame", type: "frame" },
+      { ...rectangle, frameId: "frame", groupIds: ["g1", "g2"], boundElements: [{ type: "arrow", id: "edge", extra: "NUMBER" }] },
+      { ...rectangle, id: "edge", type: "arrow", startBinding: { elementId: "rect", focus: 0, extra: "NUMBER" }, groupIds: ["g1"] },
+      { ...rectangle, id: "picture", type: "image", fileId: "photo", frameId: "frame" },
+    ],
+    files: { photo: { attachmentId, extra: "NUMBER" } },
+  }, null, 2).replaceAll('"NUMBER"', "900719925474099312345").replaceAll("\n", "\r\n");
+  vi.mocked(parseTree).mockClear();
+  vi.mocked(modify).mockClear();
+  const copy = duplicateExcalidrawSource(raw);
+  expect(copy.match(/900719925474099312345/g)).toHaveLength(3);
+  expect(copy).toContain(raw.slice(raw.indexOf('"files"')));
+  const [frame, shape, edge, image] = readExcalidrawSource(copy).elements;
+  expect(frame!.id).not.toBe("frame");
+  expect(image).toMatchObject({ frameId: frame!.id, fileId: "photo" });
+  expect(shape).toMatchObject({ frameId: frame!.id, boundElements: [{ id: edge!.id }] });
+  expect(edge).toMatchObject({ startBinding: { elementId: shape!.id } });
+  expect(shape!.groupIds).toEqual([...(edge!.groupIds as string[]), expect.any(String)]);
+  expect(shape!.groupIds).not.toContain("g2");
+  expect([vi.mocked(parseTree).mock.calls.length, vi.mocked(modify).mock.calls.length]).toEqual([1, 0]);
+});

@@ -133,22 +133,38 @@ export function duplicateExcalidrawSource(raw: string, id: string = crypto.rando
     if (!next) { next = crypto.randomUUID(); identities.set(original, next); }
     return next;
   };
-  let result = patch(raw, ["id"], id);
+  const root = parseTree(raw)!;
+  const edits: Edit[] = [];
+  const replaceId = (path: (string | number)[], next: string) => {
+    const node = findNodeAtLocation(root, path)!;
+    edits.push({ offset: node.offset, length: node.length, content: JSON.stringify(next) });
+  };
+  replaceId(["id"], id);
   scene.elements.forEach((element, index) => {
     const path = ["elements", index];
-    result = patch(result, [...path, "id"], fresh(element.id));
+    replaceId([...path, "id"], fresh(element.id));
     for (const field of ["containerId", "frameId"])
-      if (typeof element[field] === "string") result = patch(result, [...path, field], fresh(element[field]));
-    if (Array.isArray(element.groupIds))
-      result = patch(result, [...path, "groupIds"], element.groupIds.map((group) => typeof group === "string" ? fresh(group) : group));
+      if (typeof element[field] === "string") replaceId([...path, field], fresh(element[field]));
+    if (Array.isArray(element.groupIds)) element.groupIds.forEach((group, groupIndex) => {
+      if (typeof group === "string") replaceId([...path, "groupIds", groupIndex], fresh(group));
+    });
     if (Array.isArray(element.boundElements)) element.boundElements.forEach((bound, boundIndex) => {
-      if (bound && typeof bound.id === "string") result = patch(result, [...path, "boundElements", boundIndex, "id"], fresh(bound.id));
+      if (bound && typeof bound.id === "string") replaceId([...path, "boundElements", boundIndex, "id"], fresh(bound.id));
     });
     for (const field of ["startBinding", "endBinding"]) {
       const binding = element[field];
-      if (binding && typeof binding === "object" && "elementId" in binding && typeof binding.elementId === "string") result = patch(result, [...path, field, "elementId"], fresh(binding.elementId));
+      if (binding && typeof binding === "object" && "elementId" in binding && typeof binding.elementId === "string") replaceId([...path, field, "elementId"], fresh(binding.elementId));
     }
   });
+  // Identity fields are disjoint. Copy intervening source once, in source order.
+  const chunks: string[] = [];
+  let cursor = 0;
+  for (const edit of edits.sort((a, b) => a.offset - b.offset)) {
+    chunks.push(raw.slice(cursor, edit.offset), edit.content);
+    cursor = edit.offset + edit.length;
+  }
+  chunks.push(raw.slice(cursor));
+  const result = chunks.join("");
   readExcalidrawSource(result);
   return result;
 }

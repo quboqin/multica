@@ -157,3 +157,62 @@ test("keeps a continuous stroke and connected shapes across saves and reopening"
     await api.cleanup();
   }
 });
+
+test("copies a whiteboard through the editor clipboard with fresh element and group identities", async ({ page, context }) => {
+  test.setTimeout(180000);
+  const api = await createTestApi();
+  try {
+    const slug = await loginAsDefault(page);
+    const doc = await api.createIssue("Copy a grouped board", { kind: "doc" });
+    const read = async () => (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    const base = await read();
+    const id = crypto.randomUUID();
+    const elements = ["first", "second"].map((name, index) => ({
+      id: name, type: "rectangle", groupIds: ["shared"], x: index * 200, y: 20, width: 100, height: 80, future: "large",
+    }));
+    const raw = JSON.stringify({ schemaVersion: 1, id, kind: "excalidraw", elements, appState: {}, files: {} })
+      .replaceAll('"large"', "900719925474099312345");
+    const block = (key: string, content: string) => `<!-- multica:block ${key} -->\n${content}\n`;
+    const body = "<!-- multica-document:1 -->\n\n" + [
+      block(crypto.randomUUID(), "Start here"),
+      block(id, "```multica-diagram\n" + raw + "\n```"),
+      block(crypto.randomUUID(), "End here"),
+    ].join("\n");
+    const seeded = await api.cortexRequest(`/api/documents/${doc.id}/content/commit`, "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+      body, document_format: 1,
+    });
+    expect(seeded.status).toBe(200);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const boards = page.getByRole("region", { name: "Whiteboard", exact: true });
+    await expect(boards.locator("canvas").first()).toBeVisible();
+    const editor = page.locator('[data-document-body] [contenteditable="true"]').first();
+    await editor.getByText("Start here", { exact: true }).click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+c");
+    await editor.getByText("End here", { exact: true }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Control+v");
+    await expect(boards).toHaveCount(2);
+    await expect.poll(async () => (await read()).version).toBe(base.version + 2);
+    const saved = await read();
+    const sources = saved.body.split("```multica-diagram\n").slice(1).map((text: string) => text.split("\n```")[0]!);
+    expect(sources).toHaveLength(2);
+    expect(sources[0]).toBe(raw);
+    expect(sources[1].match(/900719925474099312345/g)).toHaveLength(2);
+    const copy = JSON.parse(sources[1]);
+    expect(copy.id).not.toBe(id);
+    expect(saved.body).toContain(`<!-- multica:block ${copy.id} -->`);
+    const [a, b] = copy.elements;
+    expect(new Set([a.id, b.id, "first", "second"]).size).toBe(4);
+    expect(a.groupIds).toEqual(b.groupIds);
+    expect(a.groupIds).toHaveLength(1);
+    expect(a.groupIds[0]).not.toBe("shared");
+    await page.reload();
+    await expect(boards).toHaveCount(2);
+    expect((await read()).body).toBe(saved.body);
+  } finally {
+    await api.cleanup();
+  }
+});
