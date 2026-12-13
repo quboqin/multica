@@ -9,6 +9,7 @@ import {
 import type { DocumentExportSnapshot } from "@multica/core/documents/schema";
 import { buildReading, collectAssets, sha256, type ExportAsset } from "./model";
 import { createDOCX, createMarkdownZIP } from "./files";
+import { readDiagram } from "@multica/core/documents/diagram";
 import { nativeDiagramSVG } from "./graphics";
 
 vi.stubGlobal("crypto", webcrypto);
@@ -209,7 +210,7 @@ describe("fixed document exports", () => {
       ],
     };
     const svg = nativeDiagramSVG(
-      JSON.stringify(raw),
+      readDiagram(JSON.stringify(raw)),
       (text) => text.length * 7,
     );
     expect(svg.svg).toContain('d="M180,50 L260,50"');
@@ -495,7 +496,7 @@ describe("fixed document exports", () => {
     expect(render).toHaveBeenCalledWith("multica-diagram", raw, reading.assets);
     expect(reading.assets.get("diagram-1")?.bytes).toEqual(png);
     const svg = nativeDiagramSVG(
-      JSON.stringify({
+      readDiagram(JSON.stringify({
         schemaVersion: 1,
         id,
         kind: "uml",
@@ -512,7 +513,7 @@ describe("fixed document exports", () => {
           },
         ],
         edges: [],
-      }),
+      })),
       (text) => text.length * 7,
     );
     expect(svg.svg).toContain("&lt;Account&gt;");

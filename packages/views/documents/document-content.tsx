@@ -7,9 +7,7 @@ import { api } from "@multica/core/api";
 import { parseDocumentSource, type DocumentSourceBlock } from "@multica/core/documents/source";
 import type { DocumentBlockPreview } from "@multica/core/documents/diff";
 import type { DocumentViewSource } from "./document-view-source";
-import { readDiagram } from "@multica/core/documents/diagram";
 import { DocumentRenderContext } from "./document-render-context";
-import { readExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { NativeExcalidraw } from "./native-excalidraw";
 import { NativeDiagram } from "./native-diagram";
 import { documentContentKey } from "@multica/core/documents/session";
@@ -91,12 +89,8 @@ function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof Readonl
   return (
     <div>
       {blocks.map((block) => {
-        let diagram = false;
-        let canvas = false;
-        if(block.kind === "multica-diagram" && block.payload && !block.readOnly) {
-          try { readDiagram(block.payload); diagram=true; } catch { try { readExcalidrawSource(block.payload); canvas=true; } catch { /* Preserve unsupported source. */ } }
-        }
-        const sheetPayload = block.kind === "multica-sheet" && !block.readOnly && block.payload;
+        const payload = !block.readOnly && block.payload;
+        const diagramKind = block.kind === "multica-diagram" && block.data?.kind;
         const unsupported = block.kind.startsWith("multica-") ? (
           <pre className="overflow-auto whitespace-pre-wrap">{block.content}</pre>
         ) : undefined;
@@ -112,12 +106,12 @@ function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof Readonl
                   ))}
                 </div>
               </div>
-            ) : canvas ? (
-              <NativeExcalidraw raw={block.payload!} />
-            ) : diagram ? (
-              <NativeDiagram raw={block.payload!} />
-            ) : sheetPayload ? (
-              <NativeSheet raw={sheetPayload} fallback={unsupported} />
+            ) : payload && diagramKind === "excalidraw" ? (
+              <NativeExcalidraw raw={payload} fallback={unsupported} />
+            ) : payload && (diagramKind === "uml" || diagramKind === "flowchart") ? (
+              <NativeDiagram raw={payload} fallback={unsupported} />
+            ) : payload && block.kind === "multica-sheet" ? (
+              <NativeSheet raw={payload} fallback={unsupported} />
             ) : unsupported ?? (
               <ReadonlyContent {...props} content={block.content} />
             )}

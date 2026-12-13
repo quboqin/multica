@@ -145,7 +145,7 @@ for (const kind of ["flowchart", "uml"] as const) {
         ).toBeVisible();
       }
       await page.screenshot({
-        path: `.artifacts/MAGI-77/native-${kind}.png`,
+        path: test.info().outputPath(`native-${kind}.png`),
         fullPage: true,
       });
       await page.getByRole("tab", { name: "Versions", exact: true }).click();
@@ -158,6 +158,9 @@ for (const kind of ["flowchart", "uml"] as const) {
       await expect(
         canvas.getByRole("button", { name: shape, exact: true }),
       ).toHaveCount(0);
+      const print = canvas.locator("[data-document-print-graphic] img");
+      await expect(print).toHaveCount(1);
+      await print.evaluate(async (image: HTMLImageElement) => image.decode());
       await page
         .getByRole("button", { name: "Restore this version", exact: true })
         .click();

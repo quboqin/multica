@@ -52,8 +52,36 @@ test("edits whiteboards offline, binds images, reloads and restores historical s
     await page.reload();
     await expect(canvas.locator("canvas").first()).toBeVisible();
     await expect(canvas.getByRole("alert")).toHaveCount(0);
-    await page.screenshot({ path: ".artifacts/MAGI-77/excalidraw-editor.png" });
+    await page.screenshot({ path: test.info().outputPath("excalidraw-editor.png") });
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
+    const compare = page.getByRole("switch", { name: "Compare saved versions" });
+    await compare.click();
+    await page.getByLabel("Left version", { exact: true }).selectOption(String(first.version));
+    await page.getByLabel("Right version", { exact: true }).selectOption(String(saved.version));
+    const comparison = page.getByRole("region", { name: "Version comparison" });
+    const images = comparison.locator("[data-native-excalidraw] [data-document-print-graphic] img");
+    await expect(images).toHaveCount(2);
+    // Only the newer scene includes the solid #ff4040 test attachment.
+    const containsImage = await images.evaluateAll(async (nodes) => Promise.all(nodes.map(async (node) => {
+      const image = node as HTMLImageElement;
+      await image.decode();
+      const output = document.createElement("canvas");
+      output.width = image.naturalWidth;
+      output.height = image.naturalHeight;
+      const ctx = output.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, output.width, output.height).data;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] === 255 && pixels[i + 1] === 64 && pixels[i + 2] === 64 && pixels[i + 3] === 255) return true;
+      }
+      return false;
+    })));
+    expect(containsImage).toEqual([false, true]);
+    await expect(comparison.getByRole("button", { name: "Add image" })).toHaveCount(0);
+    expect(await read()).toMatchObject({
+      body: saved.body, version: saved.version, document_revision: saved.document_revision,
+    });
+    await compare.click();
     await page.getByRole("button", { name: new RegExp(`^v${first.version} ·`) }).click();
     await expect(canvas.locator("canvas").first()).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Add image", exact: true })).toHaveCount(0);

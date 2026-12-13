@@ -10,7 +10,7 @@ import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/t
 import "@excalidraw/excalidraw/index.css";
 import { api } from "@multica/core/api";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
-import { readExcalidrawSource, updateExcalidrawSource } from "@multica/core/documents/excalidraw";
+import { readExcalidrawSource, updateExcalidrawSource, type ExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { Button } from "@multica/ui/components/ui/button";
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
@@ -28,9 +28,12 @@ function identity(elements: readonly ExcalidrawElement[], state: Partial<AppStat
   return JSON.stringify([hashElementsVersion(elements), persistentState(state)]);
 }
 
-export default function NativeExcalidrawCanvas({ raw, onChange }: { raw: string; onChange?: (raw: string) => void }) {
+export default function NativeExcalidrawCanvas({ raw, scene, onChange }: {
+  raw: string;
+  scene: ExcalidrawSource;
+  onChange?: (raw: string) => void;
+}) {
   const { t, i18n } = useT("issues");
-  const scene = useMemo(() => readExcalidrawSource(raw), [raw]);
   const restored = useMemo(() => restoreElements(scene.elements as ExcalidrawElement[], null), [scene]);
   const latest = useRef({ raw, onChange });
   latest.current = { raw, onChange };

@@ -1,5 +1,6 @@
 "use client";
 
+import { useBlockModel } from "./use-block-model";
 import {
   createContext,
   useContext,
@@ -124,16 +125,7 @@ export function NativeSheet({
   onChange,
   fallback,
 }: NativeSheetProps & { fallback?: ReactNode }) {
-  const canFallback = fallback !== undefined;
-  const sheet = useMemo(() => {
-    try {
-      return readSheet(raw);
-    } catch (error) {
-      // Historical readers preserve invalid source. Editing still requires a valid model.
-      if (!canFallback) throw error;
-      return null;
-    }
-  }, [raw, canFallback]);
+  const sheet = useBlockModel(raw, readSheet, fallback !== undefined);
   return sheet ? <SheetGrid raw={raw} sheet={sheet} onChange={onChange} /> : fallback;
 }
 

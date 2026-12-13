@@ -28,7 +28,7 @@ import "@xyflow/react/dist/style.css";
 import {
   addDiagramEdge,
   addDiagramNode,
-  readDiagram,
+  type Diagram,
   removeDiagramElements,
   updateDiagramEdge,
   updateDiagramNode,
@@ -130,17 +130,16 @@ function Shape({
 }
 const nodeTypes = { diagram: Shape };
 
-function Canvas({
-  raw,
-  onChange,
-}: {
+interface CanvasProps {
   raw: string;
+  diagram: Diagram;
   onChange?: (raw: string) => void;
-}) {
+}
+
+function Canvas({ raw, diagram, onChange }: CanvasProps) {
   const { t } = useT("issues");
   const triangleId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const diagram = useMemo(() => readDiagram(raw), [raw]);
-  const printImage = useCallback(async () => new Blob([nativeDiagramSVG(raw).svg], { type: "image/svg+xml" }), [raw]);
+  const printImage = useCallback(async () => new Blob([nativeDiagramSVG(diagram).svg], { type: "image/svg+xml" }), [diagram]);
   const editable = !!onChange;
   const [selected, setSelected] = useState<{
     kind: "node" | "edge";
@@ -471,10 +470,7 @@ function Canvas({
     </section>
   );
 }
-export default function NativeDiagramCanvas(props: {
-  raw: string;
-  onChange?: (raw: string) => void;
-}) {
+export default function NativeDiagramCanvas(props: CanvasProps) {
   return (
     <ReactFlowProvider>
       <Canvas {...props} />

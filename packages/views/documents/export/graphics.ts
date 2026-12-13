@@ -2,7 +2,7 @@ import { renderMermaid } from "../mermaid-browser";
 import type { FileId } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFileData } from "@excalidraw/excalidraw/types";
 import { api } from "@multica/core/api";
-import { readDiagram } from "@multica/core/documents/diagram";
+import { readDiagram, type Diagram } from "@multica/core/documents/diagram";
 import { readExcalidrawSource } from "@multica/core/documents/excalidraw";
 import {
   buildExportSvg,
@@ -62,10 +62,10 @@ function canvasTextMeasure(): TextMeasure {
 }
 
 export function nativeDiagramSVG(
-  raw: string,
+  diagram: Diagram,
   measure: TextMeasure = canvasTextMeasure(),
 ) {
-  const layout = layoutDiagram(readDiagram(raw), measure);
+  const layout = layoutDiagram(diagram, measure);
   const { minX, minY, width, height } = layout;
   if (
     ![minX, minY, width, height].every(Number.isFinite) ||
@@ -181,7 +181,7 @@ export function diagramRenderer(
       /* Native flow/UML use a different validated schema. */
     }
     if (!scene) {
-      const image = nativeDiagramSVG(source);
+      const image = nativeDiagramSVG(readDiagram(source));
       return renderSvgToPngBlob(image.svg, image);
     }
     Reflect.set(

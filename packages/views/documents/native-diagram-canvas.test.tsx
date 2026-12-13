@@ -6,7 +6,7 @@ import {
   updateDiagramEdge, updateDiagramNode,
 } from "@multica/core/documents/diagram";
 import { renderWithI18n } from "../test/i18n";
-import NativeDiagramCanvas from "./native-diagram-canvas";
+import { NativeDiagram } from "./native-diagram";
 
 interface FlowProps {
   nodes: { id: string }[];
@@ -46,9 +46,10 @@ function fixture() {
   raw = updateDiagramEdge(raw, readDiagram(raw).edges[0]!.id, { label: "Full edge label\n第二行" });
   return raw;
 }
-it("lets readers inspect all narrow-node content while preserving read-only controls", () => {
+it("lets readers inspect all narrow-node content while preserving read-only controls", async () => {
   const raw = fixture();
-  renderWithI18n(<NativeDiagramCanvas raw={raw} />);
+  renderWithI18n(<NativeDiagram raw={raw} />);
+  await screen.findByRole("button", { name: "Inspect node" });
   expect(flow.current).toMatchObject({ elementsSelectable: true, nodesFocusable: true, edgesFocusable: true, nodesDraggable: false, nodesConnectable: false });
   fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
   const node = readDiagram(raw).nodes[0]!;
@@ -60,30 +61,30 @@ it("lets readers inspect all narrow-node content while preserving read-only cont
   }
   expect(screen.queryByRole("button", { name: "Delete selected" })).not.toBeInTheDocument();
 });
-it("shows a selected read-only edge's complete label and relation", () => {
-  renderWithI18n(<NativeDiagramCanvas raw={fixture()} />);
-  fireEvent.click(screen.getByRole("button", { name: "Select edge with keyboard" }));
+it("shows a selected read-only edge's complete label and relation", async () => {
+  renderWithI18n(<NativeDiagram raw={fixture()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Select edge with keyboard" }));
   expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Full edge label\n第二行");
   expect(screen.getByRole("textbox", { name: "Label" })).toHaveAttribute("readonly");
   expect(screen.getByText(/Inheritance/)).toBeVisible();
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
 });
-it("keeps the existing author edit path writable", () => {
+it("keeps the existing author edit path writable", async () => {
   const onChange = vi.fn();
-  renderWithI18n(<NativeDiagramCanvas raw={fixture()} onChange={onChange} />);
-  fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
+  renderWithI18n(<NativeDiagram raw={fixture()} onChange={onChange} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Inspect node" }));
   const label = screen.getByRole("textbox", { name: "Label" });
   expect(label).not.toHaveAttribute("readonly");
   fireEvent.change(label, { target: { value: "Updated" } });
   expect(readDiagram(onChange.mock.calls[0]![0]).nodes[0]!.label).toBe("Updated");
 });
 
-it("keeps every oversized draft node editable and announces the save limit", () => {
+it("keeps every oversized draft node editable and announces the save limit", async () => {
   const model = readDiagram(fixture());
   const raw = JSON.stringify({ ...model, nodes: Array.from({ length: 1001 }, (_, i) => ({ ...model.nodes[0]!, id: `n${i}` })), edges: [] });
   const change = vi.fn();
-  renderWithI18n(<NativeDiagramCanvas raw={raw} onChange={change} />);
-  expect(screen.getByRole("alert")).toHaveTextContent("1,000");
+  renderWithI18n(<NativeDiagram raw={raw} onChange={change} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("1,000");
   expect(flow.current?.nodes).toHaveLength(1001);
   fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
   expect(screen.getByRole("textbox", { name: "Label" })).not.toHaveAttribute("readonly");
