@@ -87,6 +87,7 @@ for (const kind of ["flowchart", "uml"] as const) {
         await expect(element).toHaveClass(/\bselected\b/);
         await expect(label).toBeVisible();
         await expect(remove).toBeVisible();
+        await expect(element).toBeFocused();
         if (kind === "uml" && element === first)
           await canvas.screenshot({ path: test.info().outputPath("uml-selected.png") });
         await page.keyboard.press("Escape");

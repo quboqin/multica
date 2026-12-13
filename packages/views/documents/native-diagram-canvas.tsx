@@ -167,12 +167,22 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
         position: model.position,
         style: { width: model.width, height: model.height },
         data: { model, editable },
-        selected: selected?.kind === "node" && selected.id === model.id,
       })),
-    [diagram, editable, selected],
+    [diagram, editable],
   );
-  const [nodes, setNodes] = useState(projected);
-  useEffect(() => setNodes(projected), [projected]);
+  const [layout, setLayout] = useState(projected);
+  useEffect(() => setLayout(projected), [projected]);
+  // Resetting measured nodes on selection briefly unmounts their edges,
+  // taking keyboard focus away from the edge that was just selected.
+  const selectedNodeId = selected?.kind === "node" ? selected.id : undefined;
+  const nodes = useMemo(
+    () =>
+      layout.map((node) => {
+        const active = node.id === selectedNodeId;
+        return !!node.selected === active ? node : { ...node, selected: active };
+      }),
+    [layout, selectedNodeId],
+  );
   const edges = useMemo(
     () =>
       diagram.edges.map((edge) => ({
@@ -332,7 +342,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
             edgesFocusable
             deleteKeyCode={null}
             onNodesChange={(changes: NodeChange<CanvasNode>[]) => {
-              setNodes((current) => applyNodeChanges(changes, current));
+              setLayout((current) => applyNodeChanges(changes, current));
               for (const item of changes)
                 if (item.type === "select")
                   updateSelection("node", item.id, item.selected);
