@@ -3,13 +3,14 @@ import { expect, it, vi } from "vitest";
 import type { DocumentViewSource } from "./document-view-source";
 import { renderWithI18n } from "../test/i18n";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
 import type { Issue } from "@multica/core/types";
 import { DocumentBodyEditor } from "./document-body-editor";
 import { DocumentsPage } from "./documents-page";
 
 vi.mock("mdast-util-from-markdown", { spy: true });
 vi.mock("../editor", () => ({ ContentEditor: ({ value }: { value: string }) => <div data-testid="editor">{value}</div> }));
-vi.mock("./document-content", () => ({ DocumentContent: ({ content }: { content: string }) => <div data-testid="reader">{content}</div> }));
+vi.mock("../editor/readonly-content", () => ({ ReadonlyContent: ({ content }: { content: string }) => <div data-testid="reader">{content}</div> }));
 vi.mock("./document-translation", () => ({ DocumentTranslation: ({ children }: { children: React.ReactNode }) => children }));
 const state = vi.hoisted(() => ({ issue: undefined as undefined | { id: string; description: string },
   actorId: "alice", denied: false, remote: undefined as string | undefined,
@@ -34,6 +35,7 @@ vi.mock("@multica/core/documents", () => ({
   useDocumentPreferences: Object.assign((select: (value: typeof state.preferences) => unknown) => select(state.preferences), { getState: () => state.preferences }),
 }));
 vi.mock("@multica/core/documents/session", () => ({ useDocumentDraftPresence: () => false, useActiveDocumentDraftBody: () => undefined,
+  documentContentKey: (ws: string, doc: string) => ["content", ws, doc],
   useDocumentSession: () => ({ session: state.session, query: { data: { body: state.remote, version: 1 } } }), }));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ id: "ws" }), useWorkspacePaths: () => ({ documents: () => "/ws/documents" }) }));
 vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Author" }) }));
@@ -112,6 +114,52 @@ it.each([true, false])("builds one outline from the visible legacy body (editabl
   } finally {
     state.remote = undefined;
     state.actorId = "alice";
+    state.denied = false;
+    view.unmount();
+  }
+});
+
+it("uses the current reader's validated subtree once per source and rechecks access and identities", () => {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const root = documentSourceHeader + "\n\n";
+  const columns = (n: number, ...bodies: string[]) => root + documentBlock(id(n), documentFence("multica-columns", JSON.stringify({
+    schemaVersion: 1, id: id(n), columns: bodies.map((body, i) => ({ id: id(10 * n + i), body })),
+  })));
+  const leaf = root + documentBlock(id(3), "正文 😀").replaceAll("\n", "\r\n");
+  const inner = columns(2, leaf);
+  const sibling = root + documentBlock(id(4), "neighbor");
+  const body = columns(1, inner, sibling);
+  const calls = vi.mocked(fromMarkdown).mockClear();
+  const counts = (...inputs: string[]) => inputs.map(body => calls.mock.calls.filter(([input]) => input === body).length);
+  state.actorId = "alice";
+  state.access = { can_edit: false, can_manage: false, collaborators: [] };
+  state.issue = { id: "doc", description: body };
+  state.remote = body;
+  const view = renderWithI18n(<DocumentsPage documentId="doc" />);
+  try {
+    expect(screen.getByText("正文 😀").closest("[data-document-column]")).toHaveAttribute("data-document-column", id(20));
+    expect(screen.getByText("neighbor")).toBeVisible();
+    expect(counts(body, inner, leaf, sibling)).toEqual([1, 1, 1, 1]);
+    state.actorId = "bob";
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(counts(body, inner, leaf, sibling)).toEqual([2, 2, 2, 2]);
+    const changed = columns(1, inner, root + documentBlock(id(4), "replacement"));
+    state.remote = changed;
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(screen.getByText("replacement")).toBeVisible();
+    expect(screen.queryByText("neighbor")).toBeNull();
+    expect(counts(changed, inner, leaf, sibling)).toEqual([1, 3, 3, 2]);
+    state.remote = columns(1, inner, leaf);
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(view.container.querySelector("pre")?.textContent).toBe(state.remote);
+    expect(view.container.querySelector("[data-document-column]")).toBeNull();
+    state.denied = true;
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(view.container.querySelector("pre")).toBeNull();
+    expect(screen.getByRole("alert")).toBeVisible();
+  } finally {
+    state.actorId = "alice";
+    state.remote = undefined;
     state.denied = false;
     view.unmount();
   }

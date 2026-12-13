@@ -2,13 +2,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import { api, ApiError } from "@multica/core/api";
+import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { createDocumentAnchorResolver, type DocumentAnchorResponse } from "@multica/core/documents/anchors";
 import { parseDocumentSource, type ParsedDocumentBody } from "@multica/core/documents/source";
 import { documentContentKey, useActiveDocumentDraftBody } from "@multica/core/documents/session";
 import { Button } from "@multica/ui/components/ui/button";
+import { useDocumentReadDenied } from "./document-read-denied";
 import { documentAnchorRange } from "./document-anchor-range";
 import { useT } from "../i18n";
 import { revealDocumentTarget } from "./document-reading-surface";
@@ -43,9 +44,7 @@ function DocumentAnchorSource({
     queryFn: ({ signal }) => api.getDocumentContent(documentId, { workspaceId, signal }),
     enabled,
   });
-  // A rejected refresh can retain the previous successful response in Query.
-  const denied = query.error instanceof ApiError &&
-    (query.error.status === 401 || query.error.status === 403 || query.error.status === 404);
+  const denied = useDocumentReadDenied(query.error);
   const body = enabled && !denied ? (readOnly ? undefined : draftBody) ?? query.data?.body : undefined;
   const parsed = documentSource?.body === body ? documentSource?.parsed : undefined;
   const value = useMemo(() => {

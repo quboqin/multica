@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { ApiError } from "@multica/core/api";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithI18n } from "../test/i18n";
@@ -22,7 +23,9 @@ const api = vi.hoisted(() => ({
   getDocumentVersion: vi.fn(),
   restoreDocumentVersion: vi.fn(),
 }));
-vi.mock("@multica/core/api", () => ({ api }));
+vi.mock("@multica/core/api", async original => ({
+  api, ApiError: (await original<typeof import("@multica/core/api")>()).ApiError,
+}));
 vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "owner" } };
   return { useAuthStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) };
@@ -51,7 +54,7 @@ function mount(child: React.ReactNode) {
   );
   const result = renderWithI18n(wrap(child));
   return {
-    ...result,
+    ...result, client,
     rerender: (node: React.ReactNode) => result.rerender(wrap(node)),
   };
 }
@@ -267,4 +270,33 @@ it("uses the collection endpoint for named collaborators and a shared edit audie
  await waitFor(()=>expect(api.updateCollectionAccess).toHaveBeenCalledWith("table",{scope:"workspace",scope_role:"edit",project_id:null,collaborators:[{user_id:"reader",role:"view"}],expected_revision:4},"ws"));
  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it.each(["preview", "comparison", "list"])("withdraws retained history after a denied %s refetch", async (mode) => {
+  const version = (n: number) => ({ version: n, title: "History", body: `Stored ${n}`, actor_type: "member", actor_id: "owner",
+    action: "edit", restored_from: null, created_at: "2026-09-22T10:00:00Z" });
+  api.listDocumentVersions.mockResolvedValue({ versions: [version(2), version(1)], next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, n) => version(n));
+  const { client } = mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws", title: "Live", revision: 4 } as Issue} />);
+  fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+  await screen.findByText("Stored 1");
+  if (mode === "comparison") {
+    fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
+    await screen.findByText("Stored 2");
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Restore this version" }));
+  expect(screen.getByRole("button", { name: "Confirm restore" })).toBeVisible();
+  const list = mode === "list";
+  const queryKey = ["documents", "ws", list ? "versions" : "version", "doc", ...(list ? [] : [mode === "comparison" ? 2 : 1])];
+  (list ? api.listDocumentVersions : api.getDocumentVersion).mockRejectedValueOnce(new ApiError("Access lost", 403, "Forbidden"));
+  await act(async () => { await client.refetchQueries({ queryKey, exact: true }); });
+  expect(client.getQueryState(queryKey)?.status).toBe("error");
+  expect(client.getQueryData(queryKey)).toBeDefined();
+  await waitFor(() => expect(screen.queryByText("Stored 1")).toBeNull());
+  expect(screen.queryByText("Stored 2")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Confirm restore" })).toBeNull();
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+  await act(async () => { await client.refetchQueries({ queryKey, exact: true }); });
+  await screen.findByText("Stored 1");
+  expect(screen.queryByRole("button", { name: "Confirm restore" })).toBeNull();
 });

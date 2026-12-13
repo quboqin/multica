@@ -1,13 +1,19 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { parseDocumentSource, type DocumentSourceBlock } from "./source";
+import { parseDocumentSource, type DocumentSourceBlock, type ParsedDocumentBody } from "./source";
 import { sequenceChanges } from "./sequence-merge";
+
+/** A comparison displays one block, but its calculations belong to the entire saved side. */
+export interface DocumentBlockPreview {
+  source: ParsedDocumentBody;
+  block: DocumentSourceBlock;
+}
 
 export interface DocumentBlockDifference {
   id: string;
   left?: string;
   right?: string;
-  leftBlock?: DocumentSourceBlock;
-  rightBlock?: DocumentSourceBlock;
+  leftBlock?: DocumentBlockPreview;
+  rightBlock?: DocumentBlockPreview;
   change: "unchanged" | "added" | "removed" | "modified" | "moved";
 }
 
@@ -15,6 +21,8 @@ export interface DocumentBlockDifference {
 export function compareDocumentSources(left: string, right: string): DocumentBlockDifference[] {
   const a = parseDocumentSource(left), b = parseDocumentSource(right);
   if (a.format === 1 && b.format === 1) {
+    const leftSource = { body: left, parsed: a };
+    const rightSource = { body: right, parsed: b };
     const key = (block: DocumentSourceBlock) => block.id.toLowerCase();
     const byLeft = new Map(a.blocks.map((block) => [key(block), block]));
     const byRight = new Map(b.blocks.map((block) => [key(block), block]));
@@ -23,10 +31,10 @@ export function compareDocumentSources(left: string, right: string): DocumentBlo
     const moved = new Set(commonLeft.filter((id, index) => commonRight[index] !== id));
     const rows: DocumentBlockDifference[] = a.blocks.map((block) => {
       const other = byRight.get(key(block));
-      return { id: key(block), left: block.content, right: other?.content, leftBlock: block, rightBlock: other,
+      return { id: key(block), left: block.content, right: other?.content, leftBlock: { source: leftSource, block }, rightBlock: other && { source: rightSource, block: other },
         change: !other ? "removed" : block.content !== other.content ? "modified" : moved.has(key(block)) ? "moved" : "unchanged" };
     });
-    for (const block of b.blocks) if (!byLeft.has(key(block))) rows.push({ id: key(block), right: block.content, rightBlock: block, change: "added" });
+    for (const block of b.blocks) if (!byLeft.has(key(block))) rows.push({ id: key(block), right: block.content, rightBlock: { source: rightSource, block }, change: "added" });
     return rows;
   }
   const blocks = (body: string) => fromMarkdown(body).children.map((node) => body.slice(node.position!.start.offset!, node.position!.end.offset!));

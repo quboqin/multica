@@ -22,6 +22,7 @@ import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
+import { useDocumentReadDenied } from "./document-read-denied";
 import { DocumentContent } from "./document-content";
 import { DocumentVersionComparison } from "./document-version-comparison";
 import { useT } from "../i18n";
@@ -61,6 +62,12 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
     enabled: enabled && compare && !!id && rightVersion !== undefined,
     retry: false,
   });
+  const listDenied = useDocumentReadDenied(versions.error);
+  const previewDenied = useDocumentReadDenied(snapshot.error);
+  const comparisonDenied = useDocumentReadDenied(rightSnapshot.error);
+  const denied = listDenied || previewDenied || (compare && comparisonDenied);
+  // A later successful refresh must not reactivate an old confirmation.
+  if (denied && restoreRevision !== null) setRestoreRevision(null);
   const restore = useMutation({
     mutationFn: () =>
       api.restoreDocumentVersion(id, current!, restoreRevision!, 1),
@@ -73,6 +80,7 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
   });
   return {
     versions,
+    denied, listDenied,
     rows,
     current,
     snapshot,
@@ -103,6 +111,7 @@ export function DocumentVersionList({
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   const { versions, rows, current, compare, setCompare } = history;
+  if (history.listDenied) return <p role="alert">{versions.error?.message}</p>;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <label className="flex shrink-0 cursor-pointer items-center justify-between gap-3 border-b px-3 py-3 text-caption">
@@ -221,7 +230,7 @@ export function DocumentVersionPreview({
         </Button>
         <Button
           size="sm"
-          disabled={!snapshot.data || latest || hasDraft || restore.isPending || !history.formatSupported}
+          disabled={history.denied || !snapshot.data || latest || hasDraft || restore.isPending || !history.formatSupported}
           onClick={history.beginRestore}
         >
           {t(($) => $.cortex_docs.restore_version)}
@@ -232,7 +241,7 @@ export function DocumentVersionPreview({
           </p>
         )}
       </div>
-      {confirming && (
+      {confirming && !history.denied && (
         <div className="space-y-2 border-b px-4 py-3">
           <p className="text-body">
             {t(($) => $.cortex_docs.restore_consequence)}
@@ -270,7 +279,7 @@ export function DocumentVersionPreview({
               : "max-w-[784px]",
           )}
         >
-          {snapshot.data ? (
+          {!history.denied && (snapshot.data ? (
             compare ? rightSnapshot.data ? <DocumentVersionComparison
               left={snapshot.data} right={rightSnapshot.data}
               documentId={issue.id} workspaceId={issue.workspace_id} attachments={attachments}
@@ -289,7 +298,7 @@ export function DocumentVersionPreview({
                 )}
               </p>
             )
-          )}
+          ))}
         </div>
       </div>
     </section>

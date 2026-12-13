@@ -39,7 +39,7 @@ test("edits, reorders and reopens native columns in editor, reader and saved his
     await page.reload();
     await expect(columns.nth(0)).toContainText("Right column original", { timeout: 20000 });
     await expect(columns.nth(1)).toContainText("Left column edited");
-    await page.screenshot({path:".artifacts/MAGI-77/document-columns-editor.png",fullPage:true});
+    await page.screenshot({path: test.info().outputPath("document-columns-editor.png"),fullPage:true});
     await context.addInitScript(token => { localStorage.setItem("multica_token",token!); localStorage.setItem("multica:chat:isOpen","false"); },reader.getToken());
     const viewer=await context.newPage(); viewer.on("pageerror",e=>errors.push(e.message));
     await viewer.goto(`/${slug}/documents/${doc.id}`);
@@ -47,7 +47,7 @@ test("edits, reorders and reopens native columns in editor, reader and saved his
     await expect(readColumns.nth(0)).toContainText("Right column original",{timeout:60000});
     await expect(readColumns.nth(1)).toContainText("Left column edited");
     await expect(viewer.locator('[data-document-body] [contenteditable="true"]')).toHaveCount(0);
-    await viewer.screenshot({path:".artifacts/MAGI-77/document-columns-reader.png",fullPage:true});
+    await viewer.screenshot({path: test.info().outputPath("document-columns-reader.png"),fullPage:true});
     await page.getByRole("tab",{name:/Versions/}).click();
     await page.getByRole("button",{name:new RegExp(`^v${saved.version} ·`)}).click();
     await expect(page.locator('.document-column').filter({hasText:"Left column original"})).toBeVisible();
@@ -76,7 +76,7 @@ test("edits, reorders and reopens native columns in editor, reader and saved his
     await page.reload();
     await expect(nested.nth(0)).toContainText("Nested column");
     await expect(sheet.locator('[data-cell-address="A1"]')).toHaveText("5");
-    await page.screenshot({path:".artifacts/MAGI-77/document-columns-nested-sheet.png",fullPage:true});
+    await page.screenshot({path: test.info().outputPath("document-columns-nested-sheet.png"),fullPage:true});
     expect(errors).toEqual([]);
   } finally {await context.close();await reader.cleanup();await api.cleanup();}
 });

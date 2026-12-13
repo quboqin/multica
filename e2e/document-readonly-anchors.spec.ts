@@ -124,6 +124,67 @@ test("a viewer locates all anchor types in folded nested columns without modifyi
     await expect(viewer.getByText("This document is unavailable or you no longer have access.", { exact: true })).toBeVisible();
     await expect(badges).toHaveCount(0);
     await expect(owner).toHaveCount(0);
+    await viewer.screenshot({ path: test.info().outputPath("reader-revoked.png"), fullPage: true });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    await reader.cleanup();
+    await api.cleanup();
+  }
+});
+
+test("a denied content refresh hides the saved body until the reader can fetch it again", async ({ page, browser }) => {
+  test.setTimeout(120000);
+  const api = await createTestApi();
+  const reader = new TestApiClient();
+  const context = await browser.newContext({ viewport: { width: 1600, height: 1100 } });
+  try {
+    const slug = await loginAsDefault(page);
+    const identity = await reader.login(`snapshot-viewer-${crypto.randomUUID()}@multica.ai`, "Snapshot reader");
+    const text = "Content available to the reader";
+    const doc = await api.createIssue("Saved reading snapshot", { kind: "doc", description: text });
+    await api.addTestWorkspaceMember(doc.workspace_id, identity.user.id);
+    reader.setWorkspaceId(doc.workspace_id);
+    reader.setWorkspaceSlug(slug);
+    await reader.markUserOnboarded();
+    const access = await api.cortexRequest(`/api/documents/${doc.id}/access`, "PUT", {
+      scope: "private", scope_role: "view", expected_revision: 1,
+      collaborators: [{ user_id: identity.user.id, role: "view" }],
+    });
+    expect(access.status).toBe(200);
+    await context.addInitScript((token) => {
+      if (window.top !== window) return;
+      localStorage.setItem("multica_token", token!);
+      localStorage.setItem("multica:chat:isOpen", "false");
+    }, reader.getToken());
+    const viewer = await context.newPage();
+    const errors: string[] = [];
+    viewer.on("pageerror", error => errors.push(error.message));
+    const path = `/api/documents/${doc.id}/content`;
+    const before = await reader.cortexRequest(path);
+    expect(before.status).toBe(200);
+    await viewer.goto(`/${slug}/documents/${doc.id}`);
+    const body = viewer.locator("[data-document-body]");
+    await expect(body).toContainText(text, { timeout: 60000 });
+    // Isolate the content observer while the page and sharing queries still succeed.
+    const response = (status: number) => viewer.waitForResponse(r =>
+      new URL(r.url()).pathname === path && r.request().method() === "GET" && r.status() === status);
+    await viewer.route(`**${path}`, route => route.request().method() === "GET"
+      ? route.fulfill({ status: 403, json: { error: "Read denied" } })
+      : route.continue());
+    await response(403);
+    const unavailable = viewer.getByText("This document is unavailable or you no longer have access.", { exact: true });
+    await expect(unavailable).toBeVisible();
+    await expect(viewer.getByText(text, { exact: true })).toHaveCount(0);
+    await expect(viewer.getByText(doc.title, { exact: true }).first()).toBeVisible();
+    await viewer.screenshot({ path: test.info().outputPath("reader-denied.png"), fullPage: true });
+    await viewer.unroute(`**${path}`);
+    await response(200);
+    await expect(unavailable).toHaveCount(0);
+    await expect(body).toContainText(text);
+    const after = await reader.cortexRequest(path);
+    expect(after.status).toBe(200);
+    expect(after.body).toMatchObject({ body: text, version: before.body.version, document_revision: before.body.document_revision });
     expect(errors).toEqual([]);
   } finally {
     await context.close();

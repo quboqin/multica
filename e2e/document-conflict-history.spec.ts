@@ -38,7 +38,7 @@ test("keeps a conflicting draft through cancellation and a second race, then com
     await dialog.getByRole("button", { name: "Confirm replacement", exact: true }).click();
     await expect(dialog.getByRole("alert")).toBeVisible();
     expect((await api.cortexRequest(`/api/documents/${doc.id}/content`)).body.body).toBe(secondRemote.body);
-    await page.screenshot({ path: ".artifacts/MAGI-77/document-replacement-conflict.png", fullPage: true });
+    await page.screenshot({ path: test.info().outputPath("document-replacement-conflict.png"), fullPage: true });
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Compare latest version", exact: true }).click();
     await expect(page.locator("pre").filter({ hasText: "A later independent paragraph" })).toBeVisible();
@@ -57,7 +57,7 @@ test("keeps a conflicting draft through cancellation and a second race, then com
     await expect(comparison).not.toContainText("Local paragraph");
     await expect(comparison.getByText("Not present in this version", { exact: true })).toBeVisible();
     await comparison.getByRole("button", { name: "Next difference", exact: true }).click();
-    await page.screenshot({ path: ".artifacts/MAGI-77/document-history-comparison.png", fullPage: true });
+    await page.screenshot({ path: test.info().outputPath("document-history-comparison.png"), fullPage: true });
     expect(errors).toEqual([]);
   } finally { await context.setOffline(false); await api.cleanup(); }
 });

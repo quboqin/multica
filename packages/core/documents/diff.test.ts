@@ -8,6 +8,12 @@ const source = (...blocks: [number, string][]) => documentSourceHeader + "\n\n" 
 it("aligns stable identities across additions, deletion and movement without matching identical text", () => {
   const rows = compareDocumentSources(source([1, "Same"], [2, "Same"], [3, "Deleted"]), source([4, "Added"], [2, "Same"], [1, "Edited"]));
   expect(rows.map(({ id: key, change }) => [key, change])).toEqual([[id(1), "modified"], [id(2), "moved"], [id(3), "removed"], [id(4), "added"]]);
+  expect(rows[0]!.leftBlock!.source).toBe(rows[2]!.leftBlock!.source);
+  expect(rows[1]!.rightBlock!.source).toBe(rows[3]!.rightBlock!.source);
+  expect(rows[0]!.leftBlock!.source).not.toBe(rows[0]!.rightBlock!.source);
+  expect(rows[1]!.rightBlock!.block).toBe(rows[1]!.rightBlock!.source.parsed.blocks[1]);
+  expect(rows[2]!.rightBlock).toBeUndefined();
+  expect(rows[3]!.leftBlock).toBeUndefined();
   expect(compareDocumentSources(source([1, "Same"]), source([2, "Before"], [1, "Same"]))[0]?.change).toBe("unchanged");
 });
 it("detects formula, format and unknown field changes even when displayed values agree", () => {

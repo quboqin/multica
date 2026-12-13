@@ -14,6 +14,7 @@ import { DocumentCopyAction } from "./document-copy-action";
 import { DocumentReadingSurface } from "./document-reading-surface";
 import { DocumentTranslation } from "./document-translation";
 import { documentReadingKey } from "@multica/core/documents/reading";
+import { useDocumentReadDenied } from "./document-read-denied";
 import { DocumentContent } from "./document-content";
 import { parseDocumentView } from "./document-view-source";
 import { ensureDocumentHeadingIds } from "@multica/core/documents/headings";
@@ -75,7 +76,8 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   }, [readRecoveries, session]);
   const remote = query.data;
   const body = (readOnly ? undefined : draft?.body) ?? remote?.body ?? "";
-  const hasRemote = !!remote;
+  const denied = useDocumentReadDenied(query.error) && readOnly;
+  const hasRemote = !!remote && !denied;
   const source = useMemo(() => {
     if (!hasRemote) return undefined;
     if (documentSource?.scope === readingScope && documentSource.readOnly === readOnly && documentSource.body === body) {
@@ -129,7 +131,14 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     {recoveries.unreadable > 0 && <p role="alert">{t(($) => $.document_editing.recovery_unreadable)}</p>}
   </>;
   if (readOnly) return <div>
-    <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}><DocumentReadingSurface title={issue.title} scope={readingScope} body={remote.body} headings={headings} readOnly><DocumentContent content={remote.body} documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} /></DocumentReadingSurface></DocumentTranslation>
+    {denied ? <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p> : (
+      <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}>
+        <DocumentReadingSurface title={issue.title} scope={readingScope} body={remote.body} headings={headings} readOnly>
+          <DocumentContent documentSource={source} readingScope={readingScope} content={remote.body}
+            documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} />
+        </DocumentReadingSurface>
+      </DocumentTranslation>
+    )}
     {recoveryPanel}
     {draft && <section className="mt-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
       <p>{t(($) => $.document_editing.read_only_draft)}</p>

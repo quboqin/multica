@@ -675,6 +675,8 @@ Document comment grants belong to one run. A retry or child run needs its own ex
 
 An attachment referenced by a saved document version cannot be deleted individually (409), even after removing it from the latest body. Keep the saved version’s resources available when managing files.
 
+If a refresh denies access, the read-only view hides the saved document. If access to the version list or a displayed version is denied, the preview is hidden and any pending restore confirmation is canceled. Local drafts stay on the device.
+
 After the source task or comment is deleted, retained version resources remain readable through the referencing document’s permissions. View-only access cannot read resources that exist only in history. Missing legacy files are reported rather than recreated.
 
 Plugin document reads and comments use the verified member’s current document permissions. Installation credentials alone do not grant document access. The generic Plugin issue patch endpoint rejects document writes (412); save through the versioned document content endpoint. Translation transcripts remain limited to their requester with current read access.

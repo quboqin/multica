@@ -1,3 +1,4 @@
+import { ApiError } from "@multica/core/api";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -18,7 +19,9 @@ import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
 const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), analyzeDocumentPlantUML: vi.fn(), listAgents: vi.fn().mockResolvedValue([]) }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
-vi.mock("@multica/core/api", () => ({ api }));
+vi.mock("@multica/core/api", async original => ({
+  api, ApiError: (await original<typeof import("@multica/core/api")>()).ApiError,
+}));
 vi.mock("./document-content", () => ({ DocumentContent: ({ content }: { content: string }) => <div aria-label="Saved body">{content}</div> }));
 vi.mock("@multica/core/auth", () => {
   const state = auth;
@@ -361,4 +364,32 @@ it("cancels replacement without clearing a draft and submits the confirmed versi
   await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Local", base_version: 6, expected_document_revision: 2, require_current_version: true }), "ws"));
   await screen.findByText("The version or draft changed, or saving failed. Cancel, compare again, then retry.");
   expect(repository.list(scope).drafts[0]?.body).toBe("Local");
+});
+
+it.each([401, 403, 404])("stops showing a retained reader snapshot after a %i response", async status => {
+  const { client, rerender, ui } = await mount(original, undefined, undefined, true);
+  const queryKey = ["documents", "ws", "content", "doc"];
+  api.getDocumentContent.mockRejectedValueOnce(new ApiError("Access lost", status, "Denied"));
+  await act(async () => { await client.refetchQueries({ queryKey }); });
+  expect(client.getQueryState(queryKey)?.status).toBe("error");
+  expect(client.getQueryData(queryKey)).toMatchObject({ body: "Original" });
+  await waitFor(() => expect(screen.queryByLabelText("Saved body")).toBeNull());
+  api.getDocumentContent.mockRejectedValueOnce(new ApiError("Unavailable", 503, "Temporary"));
+  await act(async () => { await client.refetchQueries({ queryKey }); });
+  rerender(ui(original));
+  expect(client.getQueryState(queryKey)?.error).toMatchObject({ status: 503 });
+  expect(screen.queryByLabelText("Saved body")).toBeNull();
+  api.getDocumentContent.mockResolvedValue(snapshot("Reauthorized", 5));
+  await act(async () => { await client.refetchQueries({ queryKey }); });
+  expect(await screen.findByLabelText("Saved body")).toHaveTextContent("Reauthorized");
+});
+
+it("keeps a retained readable body on a temporary outage", async () => {
+  const { client, rerender, ui } = await mount(original, undefined, undefined, true);
+  const queryKey = ["documents", "ws", "content", "doc"];
+  api.getDocumentContent.mockRejectedValueOnce(new ApiError("Unavailable", 503, "Temporary"));
+  await act(async () => { await client.refetchQueries({ queryKey }); });
+  rerender(ui(original));
+  expect(client.getQueryState(queryKey)?.status).toBe("error");
+  expect(screen.getByLabelText("Saved body")).toHaveTextContent("Original");
 });

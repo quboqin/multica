@@ -18,7 +18,7 @@ export function DocumentVersionComparison({ left, right, documentId, workspaceId
   const comparison = useMemo(() => {
     try { return { rows: compareDocumentSources(left.body, right.body), error: null }; }
     catch (error) { return { rows: [], error: String(error) }; }
-  }, [left.body, right.body]);
+  }, [left, right]);
   const bothStructured = documentFormat(left.body) === 1 && documentFormat(right.body) === 1;
   const titleChanged = left.title !== right.title;
   const changes = comparison.rows.filter((row) => row.change !== "unchanged").length + Number(titleChanged);

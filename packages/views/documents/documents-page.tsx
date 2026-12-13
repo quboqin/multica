@@ -377,6 +377,7 @@ function DocumentView({ documentId }: { documentId: string }) {
         )}
         {historyOpen && issue && (
           <DocumentVersionPreview
+            key={readingScope}
             issue={issue}
             history={history}
             onClose={() => {
