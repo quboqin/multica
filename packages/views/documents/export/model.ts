@@ -11,6 +11,7 @@ import {
   type DocumentSource,
 } from "@multica/core/documents/source";
 import { readSheet, type NativeSheet } from "@multica/core/documents/sheet";
+import { nativeGraphicKind } from "../native-graphic-kind";
 import { sheetBorder, sheetColumnPixels, sheetRowPoints } from "./sheet-format";
 import type { DocumentExportSnapshot } from "@multica/core/documents/schema";
 
@@ -28,8 +29,9 @@ export interface ExportReading {
   assets: Map<string, ExportAsset>;
   sheets: Map<HTMLElement, NativeSheet>;
 }
+type GraphicKind = "mermaid" | "plantuml" | "flowchart" | "uml" | "excalidraw";
 export type DiagramRenderer = (
-  kind: string,
+  kind: GraphicKind,
   source: string,
   assets: Map<string, ExportAsset>,
 ) => Promise<Blob>;
@@ -120,7 +122,7 @@ export async function buildReading(
     0,
   );
   const problems: string[] = [];
-  const diagram = async (kind: string, source: string) => {
+  const diagram = async (kind: GraphicKind, source: string) => {
     signal.throwIfAborted();
     const blob = await render(kind, source, assets);
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -136,7 +138,8 @@ export async function buildReading(
       mime: blob.type,
       sha256: await sha256(bytes),
     });
-    return '<p><img src="' + path + '" alt="' + escaped(kind) + '"></p>';
+    const alt = kind === "mermaid" || kind === "plantuml" ? kind : "multica-diagram";
+    return '<p><img src="' + path + '" alt="' + alt + '"></p>';
   };
   const markdown = async (body: string) => {
     const tree = fromMarkdown(preprocessLinks(body), {
@@ -277,8 +280,8 @@ export async function buildReading(
         case "tableCell":
           return "<td>" + (await children()) + "</td>";
         case "code":
-          return ["mermaid", "plantuml"].includes(node.lang ?? "")
-            ? diagram(node.lang!, node.value)
+          return node.lang === "mermaid" || node.lang === "plantuml"
+            ? diagram(node.lang, node.value)
             : "<pre><code>" + escaped(node.value) + "</code></pre>";
         case "html":
           return node.value;
@@ -338,9 +341,11 @@ export async function buildReading(
           table += "</tr>";
         }
         output.push(table + "</table>");
-      } else if (block.kind === "multica-diagram" && block.payload)
-        output.push(await diagram(block.kind, block.payload));
-      else if (block.kind.startsWith("multica-"))
+      } else if (block.kind === "multica-diagram" && block.payload) {
+        const kind = nativeGraphicKind(block);
+        if (!kind) throw new DocumentExportError([block.id]);
+        output.push(await diagram(kind, block.payload));
+      } else if (block.kind.startsWith("multica-"))
         throw new DocumentExportError([block.id]);
       else output.push(await markdown(block.content));
     }

@@ -9,6 +9,7 @@ import type { DocumentBlockPreview } from "@multica/core/documents/diff";
 import type { DocumentViewSource } from "./document-view-source";
 import { DocumentRenderContext } from "./document-render-context";
 import { NativeExcalidraw } from "./native-excalidraw";
+import { nativeGraphicKind } from "./native-graphic-kind";
 import { NativeDiagram } from "./native-diagram";
 import { documentContentKey } from "@multica/core/documents/session";
 import { ReadonlyContent } from "../editor/readonly-content";
@@ -90,7 +91,7 @@ function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof Readonl
     <div>
       {blocks.map((block) => {
         const payload = !block.readOnly && block.payload;
-        const diagramKind = block.kind === "multica-diagram" && block.data?.kind;
+        const diagramKind = nativeGraphicKind(block);
         const unsupported = block.kind.startsWith("multica-") ? (
           <pre className="overflow-auto whitespace-pre-wrap">{block.content}</pre>
         ) : undefined;
@@ -108,7 +109,7 @@ function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof Readonl
               </div>
             ) : payload && diagramKind === "excalidraw" ? (
               <NativeExcalidraw raw={payload} fallback={unsupported} />
-            ) : payload && (diagramKind === "uml" || diagramKind === "flowchart") ? (
+            ) : payload && diagramKind ? (
               <NativeDiagram raw={payload} fallback={unsupported} />
             ) : payload && block.kind === "multica-sheet" ? (
               <NativeSheet raw={payload} fallback={unsupported} />

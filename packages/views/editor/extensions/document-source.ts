@@ -6,6 +6,7 @@ import { Plugin } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { readSheet, duplicateSheet } from "@multica/core/documents/sheet";
 import { readDiagram, duplicateDiagram } from "@multica/core/documents/diagram";
+import { nativeGraphicKind } from "../../documents/native-graphic-kind";
 import { DocumentDiagramNode, documentDiagramName } from "./document-diagram";
 import { DocumentSheetNode, documentSheetName } from "./document-sheet";
 import {
@@ -32,10 +33,15 @@ const wholeName = "documentSourceUnrecognized";
 function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: string) => JSONContent): JSONContent | null {
   if (block.columns && block.payload && parseMarkdown) return columnsJSON(block.payload, block.columns, (column) =>
     parseDocumentEditorSource(column.body, parseMarkdown, { body: column.body, parsed: column.source }));
-  if(block.kind === "multica-diagram" && !block.readOnly && block.payload) {
-    try { readDiagram(block.payload); return {type:documentDiagramName,attrs:{raw:block.payload}}; }
-    catch {
-      try { readExcalidrawSource(block.payload); return {type:documentExcalidrawName,attrs:{raw:block.payload}}; } catch { return null; }
+  const kind = nativeGraphicKind(block);
+  if (kind && block.payload) {
+    try {
+      const scene = kind === "excalidraw";
+      if (scene) readExcalidrawSource(block.payload);
+      else readDiagram(block.payload);
+      return { type: scene ? documentExcalidrawName : documentDiagramName, attrs: { raw: block.payload } };
+    } catch {
+      return null;
     }
   }
   if (block.kind !== "multica-sheet" || block.readOnly || !block.payload) return null;

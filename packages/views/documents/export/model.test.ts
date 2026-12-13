@@ -493,7 +493,7 @@ describe("fixed document exports", () => {
       render,
       signal(),
     );
-    expect(render).toHaveBeenCalledWith("multica-diagram", raw, reading.assets);
+    expect(render).toHaveBeenCalledWith("uml", raw, reading.assets);
     expect(reading.assets.get("diagram-1")?.bytes).toEqual(png);
     const svg = nativeDiagramSVG(
       readDiagram(JSON.stringify({

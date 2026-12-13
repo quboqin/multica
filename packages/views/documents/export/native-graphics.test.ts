@@ -1,0 +1,86 @@
+import { webcrypto } from "node:crypto";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { createDiagram, readDiagram } from "@multica/core/documents/diagram";
+import { createExcalidrawSource, readExcalidrawSource } from "@multica/core/documents/excalidraw";
+import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
+import type { DocumentExportSnapshot } from "@multica/core/documents/schema";
+import { buildReading, sha256 } from "./model";
+import { diagramRenderer } from "./graphics";
+
+vi.mock("@multica/core/documents/diagram", { spy: true });
+vi.mock("@multica/core/documents/excalidraw", { spy: true });
+vi.mock("../../editor/utils/mermaid-export", () => ({
+  renderSvgToPngBlob: async () => new Blob(["diagram"], { type: "image/png" }),
+}));
+vi.mock("@excalidraw/excalidraw", () => ({
+  getDataURL: vi.fn(),
+  restoreElements: (elements: unknown) => elements,
+  exportToBlob: async () => new Blob(["scene"], { type: "image/png" }),
+}));
+
+vi.stubGlobal("crypto", webcrypto);
+afterAll(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  Reflect.deleteProperty(window, "EXCALIDRAW_ASSET_PATH");
+});
+
+const header = documentSourceHeader + "\n\n";
+const graphic = (raw: string) => documentBlock(JSON.parse(raw).id, documentFence("multica-diagram", raw));
+
+async function exportBody(body: string) {
+  const snapshot: DocumentExportSnapshot = {
+    body, title: "Fixed", version: 3, document_revision: 4, document_format: 1,
+    source_hash: await sha256(new TextEncoder().encode(body)),
+    supported_format_versions: [0, 1], merged: false, missing_resources: [], resources: [],
+  };
+  const signal = new AbortController().signal;
+  return buildReading(snapshot, new Map(), diagramRenderer("doc", "ws", signal), signal);
+}
+
+it("decodes each native graphic once while exporting a fixed nested snapshot in reading order", async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    measureText: (text: string) => ({ width: text.length * 7 }),
+  } as CanvasRenderingContext2D);
+  const flow = createDiagram("flowchart");
+  const uml = createDiagram("uml");
+  const scene = createExcalidrawSource();
+  const id = crypto.randomUUID();
+  const body = header + graphic(flow) + documentBlock(id, documentFence("multica-columns", JSON.stringify({
+    id, schemaVersion: 1, columns: [
+      { id: crypto.randomUUID(), body: header + graphic(scene) },
+      { id: crypto.randomUUID(), body: header + graphic(uml) },
+    ],
+  })));
+  const reading = await exportBody(body);
+  expect(reading.snapshot.body).toBe(body);
+  expect(Array.from(reading.root.querySelectorAll("img"), img => [img.getAttribute("src"), img.alt])).toEqual(
+    [1, 2, 3].map(n => ["assets/diagram-" + n + ".png", "multica-diagram"]),
+  );
+  expect(Array.from(reading.assets.values(), asset => new TextDecoder().decode(asset.bytes))).toEqual(["diagram", "scene", "diagram"]);
+  expect(vi.mocked(readDiagram).mock.calls).toEqual([[flow], [uml]]);
+  expect(vi.mocked(readExcalidrawSource).mock.calls).toEqual([[scene]]);
+});
+
+it("fails on missing image resources without switching decoders", async () => {
+  const attachmentId = crypto.randomUUID();
+  const scene = JSON.stringify({
+    ...JSON.parse(createExcalidrawSource()), files: { image: { attachmentId } },
+    elements: [{ id: "e", type: "image", fileId: "image", x: 0, y: 0, width: 10, height: 10 }],
+  });
+  await expect(exportBody(header + graphic(scene))).rejects.toThrow(attachmentId);
+  expect(readDiagram).not.toHaveBeenCalled();
+});
+
+it("keeps unknown structured kinds out of source renderers and rejects invalid native models", async () => {
+  const id = crypto.randomUUID();
+  for (const kind of ["plantuml", "mermaid", "future"]) {
+    const raw = JSON.stringify({ id, kind, schemaVersion: 1 });
+    await expect(exportBody(header + graphic(raw))).rejects.toThrow(id);
+  }
+  const invalid = JSON.stringify({ id, kind: "excalidraw", schemaVersion: 1, elements: [{}] });
+  await expect(exportBody(header + graphic(invalid))).rejects.toThrow();
+  expect(vi.mocked(readExcalidrawSource).mock.calls).toEqual([[invalid]]);
+  expect(readDiagram).not.toHaveBeenCalled();
+});

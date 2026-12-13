@@ -174,16 +174,11 @@ export function diagramRenderer(
         document.getElementById("d" + id)?.remove();
       }
     }
-    let scene: ReturnType<typeof readExcalidrawSource> | undefined;
-    try {
-      scene = readExcalidrawSource(source);
-    } catch {
-      /* Native flow/UML use a different validated schema. */
-    }
-    if (!scene) {
+    if (kind !== "excalidraw") {
       const image = nativeDiagramSVG(readDiagram(source));
       return renderSvgToPngBlob(image.svg, image);
     }
+    const scene = readExcalidrawSource(source);
     Reflect.set(
       window,
       "EXCALIDRAW_ASSET_PATH",

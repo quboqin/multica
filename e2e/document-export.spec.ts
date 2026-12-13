@@ -64,7 +64,6 @@ test("exports five graphic types and nested columns through the product page", a
       const file = await download;
       const output = info.outputPath("mixed." + extension);
       await file.saveAs(output);
-      await file.saveAs(".artifacts/MAGI-77/mixed-product." + extension);
       const bytes = readFileSync(output);
       expect(bytes.subarray(0, extension === "pdf" ? 5 : 2).toString()).toBe(
         extension === "pdf" ? "%PDF-" : "PK",
@@ -73,13 +72,14 @@ test("exports five graphic types and nested columns through the product page", a
       await expect(page.getByRole("dialog")).toBeHidden();
     }
     await page.screenshot({
-      path: ".artifacts/MAGI-77/mixed-product-page.png",
+      path: info.outputPath("mixed-product-page.png"),
       animations: "disabled",
     });
     const after = (await api.cortexRequest(`/api/documents/${doc.id}/content`))
       .body;
     expect(after.body).toBe(body);
     expect(after.version).toBe(saved.body.version);
+    expect(after.document_revision).toBe(saved.body.document_revision);
     expect(errors).toEqual([]);
   } finally {
     await api.cleanup();
@@ -146,7 +146,7 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       await expect(page.getByRole("dialog")).toBeVisible();
       if (format.extension === "docx")
         await page.screenshot({
-          path: ".artifacts/MAGI-77/document-export-menu.png",
+          path: info.outputPath("document-export-menu.png"),
           animations: "disabled",
         });
       const downloaded = page.waitForEvent("download", { timeout: 120000 });
@@ -159,9 +159,6 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       );
       const path = info.outputPath("document." + format.extension);
       await file.saveAs(path);
-      await file.saveAs(
-        ".artifacts/MAGI-77/export-browser." + format.extension,
-      );
       const bytes = readFileSync(path);
       expect(
         bytes.subarray(0, format.extension === "pdf" ? 5 : 2).toString(),
@@ -172,6 +169,7 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     const after = (await api.cortexRequest(`/api/documents/${doc.id}/content`))
       .body;
     expect(after.version).toBe(saved.body.version);
+    expect(after.document_revision).toBe(saved.body.document_revision);
     expect(after.body).toBe(body);
     expect(errors).toEqual([]);
   } finally {
