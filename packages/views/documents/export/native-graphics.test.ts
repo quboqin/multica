@@ -100,3 +100,29 @@ it("exports all parallel arrows at the native element limit without inflating a 
   expect(arrows).toHaveLength(998);
   expect(new Set(arrows.map(path => path.getAttribute("d"))).size).toBe(998);
 });
+
+it("keeps repeated labels separate and rejects oversized diagrams without dropping text", () => {
+  const diagram = readDiagram(createDiagram("uml"));
+  diagram.nodes = ["a", "b"].map((id, index) => ({
+    id, label: id, type: "class", position: { x: index * 480, y: 0 },
+    width: 128, height: 96,
+  }));
+  diagram.edges = Array.from({ length: 998 }, (_, index) => ({
+    id: String(index), source: "a", target: "b", relation: "implementation", label: "确认 Confirm",
+  }));
+  const measure = (text: string) => text.length * 8;
+  const edges = diagram.edges.slice(0, 80);
+  const { svg } = nativeDiagramSVG({ ...diagram, edges }, measure);
+  const xml = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const labels = Array.from(xml.querySelectorAll("[data-export-edge]"));
+  expect(labels.map(text => [text.getAttribute("data-export-edge"), text.textContent]))
+    .toEqual(edges.map(edge => [edge.id, edge.label]));
+  const rows = labels.map(text => Number(text.getAttribute("y"))).sort((a, b) => a - b);
+  for (let i = 1; i < rows.length; i++) {
+    expect(rows[i]! - rows[i - 1]!).toBeGreaterThanOrEqual(29);
+  }
+
+  const source = JSON.stringify(diagram);
+  expect(() => nativeDiagramSVG(diagram, measure)).toThrow("diagram_limit");
+  expect(JSON.stringify(diagram)).toBe(source);
+});

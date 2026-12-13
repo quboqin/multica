@@ -111,3 +111,36 @@ it.each(["horizontal", "vertical"] as const)("retains separate %s routes for par
     expect(edge.anchor.y).toBeLessThan(layout.minY + layout.height);
   }
 });
+
+describe("edge label clearance in print", () => {
+  function labelWithObstacles(boxes: [number, number][]) {
+    const node = (id: string, x: number, y: number, height: number) => ({
+      id, type: "class" as const, label: id, width: 128, position: { x, y }, height,
+    });
+    const diagram: Diagram = {
+      schemaVersion: 1, id: "d", kind: "uml",
+      nodes: [
+        node("a", 0, 0, 96), node("b", 480, 0, 96),
+        ...boxes.map(([y, height], i) => node(String(i), 240, y, height)),
+      ],
+      edges: [{ id: "e", source: "a", target: "b", label: "X", relation: "association" }],
+    };
+    return layoutDiagram(diagram, measure).edges[0]!;
+  }
+
+  it("clears all simultaneous collisions before checking the next row", () => {
+    const boxes: [number, number][] = [[-1.5, 100], [-3.75, 60], [-3.75, 80]];
+    for (const order of [boxes, [...boxes].reverse()]) {
+      const edge = labelWithObstacles(order);
+      expect(edge.moved).toBe(true);
+      expect(edge.label.y).toBe(-3.75 - 25 - 8);
+    }
+  });
+
+  it("checks a tall box reached only after moving up and preserves exact four unit gaps", () => {
+    // The initial label spans y=17..42. A bottom edge at 13 just clears it.
+    expect(labelWithObstacles([[-87, 100]])).toMatchObject({ moved: false, label: { y: 17 } });
+    const edge = labelWithObstacles([[-3.75, 80], [-164.125, 125], [-301.125, 100]]);
+    expect(edge.label.y).toBe(-197.125);
+  });
+});

@@ -37,13 +37,47 @@ export function wrapDiagramText(
   });
 }
 
-function overlaps(a: Box, b: Box): boolean {
-  return (
-    a.x < b.x + b.width + 4 &&
-    a.x + a.width + 4 > b.x &&
-    a.y < b.y + b.height + 4 &&
-    a.y + a.height + 4 > b.y
-  );
+const clearance = 4;
+
+function bottom(box: Box) {
+  return box.y + box.height;
+}
+
+function insertByBottom(occupied: Box[], box: Box) {
+  let low = 0;
+  let high = occupied.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (bottom(occupied[mid]!) < bottom(box)) low = mid + 1;
+    else high = mid;
+  }
+  occupied.splice(low, 0, box);
+}
+
+// Sweep from the lowest bottom edge upwards. After moving above the
+// highest collision, every box already examined is either below the label
+// or horizontally disjoint. Only newly reachable boxes need a check.
+function placeLabel(occupied: Box[], label: Box) {
+  let index = occupied.length - 1;
+  let moved = false;
+  while (index >= 0) {
+    let top = Infinity;
+    while (index >= 0 && label.y < bottom(occupied[index]!) + clearance) {
+      const box = occupied[index--]!;
+      if (
+        label.x < box.x + box.width + clearance &&
+        label.x + label.width + clearance > box.x &&
+        label.y + label.height + clearance > box.y
+      ) {
+        top = Math.min(top, box.y);
+      }
+    }
+    if (top === Infinity) break;
+    label.y = top - label.height - 8;
+    moved = true;
+  }
+  insertByBottom(occupied, label);
+  return moved;
 }
 
 function boundaryScale(node: DiagramNode, dx: number, dy: number) {
@@ -119,6 +153,7 @@ export function layoutDiagram(diagram: Diagram, measure: TextMeasure) {
     width: node.width,
     height: node.height,
   }));
+  occupied.sort((a, b) => bottom(a) - bottom(b));
   const curveBounds: Box[] = [];
   const labels = diagram.edges.map(edge => {
     const a = byID.get(edge.source)!;
@@ -152,7 +187,7 @@ export function layoutDiagram(diagram: Diagram, measure: TextMeasure) {
       const bottom = y + slot * 0.2;
       anchor = { x: right + 52.5, y: ay + offset };
       path = `M${right},${top} C${right + 70},${top + reach} ${right + 70},${bottom + reach} ${right},${bottom}`;
-      occupied.push({ x: right, y: a.position.y, width: 70, height: a.height });
+      insertByBottom(occupied, { x: right, y: a.position.y, width: 70, height: a.height });
       curveBounds.push({ x: right, y: Math.min(top, top + reach), width: 70, height: bottom - top + Math.abs(reach) });
     } else {
       const bx = ax + dx;
@@ -178,16 +213,7 @@ export function layoutDiagram(diagram: Diagram, measure: TextMeasure) {
       width,
       height,
     };
-    let moved = false;
-    if (lines.length) {
-      let collisions = occupied.filter((box) => overlaps(label, box));
-      while (collisions.length) {
-        label.y = Math.min(...collisions.map((box) => box.y)) - height - 8;
-        moved = true;
-        collisions = occupied.filter((box) => overlaps(label, box));
-      }
-      occupied.push(label);
-    }
+    const moved = lines.length > 0 && placeLabel(occupied, label);
     return { ...edge, path, lines, label, anchor, moved };
   });
   occupied.push(...curveBounds);
