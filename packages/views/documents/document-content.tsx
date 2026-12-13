@@ -16,7 +16,7 @@ import { NativeDiagram } from "./native-diagram";
 import { documentContentKey } from "@multica/core/documents/session";
 import { ReadonlyContent } from "../editor/readonly-content";
 import {
-  DocumentCalculationContext,
+  DocumentCalculationProvider,
   NativeSheet,
   type DocumentCalculationSnapshot,
 } from "./native-sheet";
@@ -73,9 +73,9 @@ export function DocumentContent({
     );
   return (
     <DocumentRenderContext.Provider value={context}>
-      <DocumentCalculationContext.Provider value={{ snapshot: snapshot ?? query.data, currentBody: content, parsedBody }}>
+      <DocumentCalculationProvider snapshot={snapshot ?? query.data} currentBody={content} parsedBody={parsedBody} preview={preview}>
         <DocumentBlocks {...props} blocks={preview ? [preview.block] : parsedBody.parsed.blocks} />
-      </DocumentCalculationContext.Provider>
+      </DocumentCalculationProvider>
     </DocumentRenderContext.Provider>
   );
 }

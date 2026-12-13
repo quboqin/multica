@@ -1,7 +1,7 @@
 import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
+import { documentBlock, documentBlocks, documentFence, documentSourceHeader } from "@multica/core/documents/source";
 import type { Attachment } from "@multica/core/types";
 import type { DocumentSnapshot } from "@multica/core/documents/schema";
 import { renderWithI18n } from "../test/i18n";
@@ -10,6 +10,7 @@ import { DocumentContent } from "./document-content";
 import { DocumentVersionComparison } from "./document-version-comparison";
 
 vi.mock("mdast-util-from-markdown", { spy: true });
+vi.mock("@multica/core/documents/source", { spy: true });
 vi.mock("../editor/readonly-content", () => ({
   ReadonlyContent: ({ content, attachments }: { content: string; attachments?: { id: string }[] }) => <div data-file={attachments?.[0]?.id}>{content}</div>,
 }));
@@ -27,6 +28,7 @@ it("renders each historical block once while keeping each sheet's full calculati
     sheets: { [id]: { cells: { "r:c": { display } } } },
   });
   const parse = vi.mocked(fromMarkdown).mockClear();
+  const scans = vi.mocked(documentBlocks).mockClear();
   const left = snapshot(1, "=1+1", "2"), right = snapshot(2, "=3+1", "4");
   renderWithI18n(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <DocumentVersionComparison left={left} right={right} documentId="doc" workspaceId="ws" />
@@ -39,6 +41,7 @@ it("renders each historical block once while keeping each sheet's full calculati
     "Calculated from saved content", "Calculated from saved content",
   ]);
   expect(within(screen.getByRole("region", { name: "Version comparison" })).getByText("Modified")).toBeVisible();
+  expect(scans.mock.calls.map(([source]) => source.blocks.map(block => block.id))).toEqual([[id], [id]]);
   expect([left, right].map(s => parse.mock.calls.filter(([input]) => input === s.body).length)).toEqual([1, 1]);
 });
 

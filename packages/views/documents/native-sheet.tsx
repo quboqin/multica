@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -26,6 +27,7 @@ import {
   parseDocumentSource,
   type ParsedDocumentBody,
 } from "@multica/core/documents/source";
+import type { DocumentBlockPreview } from "@multica/core/documents/diff";
 import type { DocumentContent } from "@multica/core/documents/schema";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -44,11 +46,50 @@ export type DocumentCalculationSnapshot = Pick<
   DocumentContent,
   "body" | "sheets"
 > & { source_hash?: string };
-export const DocumentCalculationContext = createContext<{
+const DocumentCalculationContext = createContext<{
+  sheets?: DocumentCalculationSnapshot["sheets"];
+  payloads?: ReadonlyMap<string, string>;
+}>({});
+
+export function DocumentCalculationProvider({
+  snapshot, currentBody, parsedBody, preview, children,
+}: {
   snapshot?: DocumentCalculationSnapshot;
   currentBody: string;
   parsedBody?: ParsedDocumentBody;
-}>({ currentBody: "" });
+  preview?: DocumentBlockPreview;
+  children: ReactNode;
+}) {
+  const sheets = snapshot?.sheets;
+  // Pending edits still show the last values, but cannot confirm any sheet.
+  const confirmedBody = snapshot?.source_hash && snapshot.body === currentBody
+    ? currentBody : undefined;
+  const source = parsedBody?.body === confirmedBody ? parsedBody?.parsed : undefined;
+  const row = preview && preview.source === parsedBody ? preview.block : undefined;
+  const payloads = useMemo(() => {
+    if (confirmedBody === undefined || !sheets) return;
+    // Comparisons mount one provider per row. Avoid scanning the whole side per row.
+    if (row ? !row.columns && row.kind !== "multica-sheet" : Object.keys(sheets).length === 0) return;
+    let saved = source;
+    if (!saved) {
+      try {
+        saved = parseDocumentSource(confirmedBody);
+      } catch {
+        return undefined;
+      }
+    }
+    const blocks = documentBlocks(row ? { ...saved, blocks: [row] } : saved);
+    const result = new Map<string, string>();
+    for (const block of blocks) {
+      if (block.kind === "multica-sheet" && block.payload && sheets[block.id]) {
+        result.set(block.id, block.payload);
+      }
+    }
+    return result;
+  }, [confirmedBody, source, row, sheets]);
+  const value = useMemo(() => ({ sheets, payloads }), [sheets, payloads]);
+  return <DocumentCalculationContext.Provider value={value}>{children}</DocumentCalculationContext.Provider>;
+}
 
 function cellStyle(style?: SheetStyle): CSSProperties {
   const color = (value?: string) =>
@@ -83,27 +124,9 @@ export function NativeSheet({
   const { t } = useT("issues");
   const sheet = useMemo(() => readSheet(raw), [raw]);
   const printing = useDocumentPrinting();
-  const { snapshot, currentBody, parsedBody } = useContext(DocumentCalculationContext);
-  const savedBody = snapshot?.body;
-  const savedSource = parsedBody && parsedBody.body === savedBody ? parsedBody.parsed : undefined;
-  const savedRaw = useMemo(() => {
-    try {
-      return (
-        savedBody !== undefined &&
-        documentBlocks(savedSource ?? parseDocumentSource(savedBody)).find(
-          (block) => block.id === sheet.id,
-        )?.payload
-      );
-    } catch {
-      return undefined;
-    }
-  }, [savedBody, sheet.id, savedSource]);
-  const calculation = snapshot?.sheets?.[sheet.id];
-  const pending =
-    !calculation ||
-    !snapshot?.source_hash ||
-    snapshot.body !== currentBody ||
-    savedRaw !== raw;
+  const { sheets, payloads } = useContext(DocumentCalculationContext);
+  const calculation = sheets?.[sheet.id];
+  const pending = !calculation || payloads?.get(sheet.id) !== raw;
   const [selection, setSelection] = useState<[string, string]>([
     sheet.rows[0]!,
     sheet.columns[0]!,

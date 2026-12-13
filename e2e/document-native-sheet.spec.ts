@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
 import { TestApiClient } from "./fixtures";
+import { documentBlock, documentFence, documentSourceHeader } from "../packages/core/documents/source";
 
 test.use({ actionTimeout: 15000, viewport: { width: 1600, height: 1100 } });
 
@@ -143,7 +144,7 @@ test("reopens and restores the formal formula, error, Unicode and formatting sam
     expect(restored.body).toBe(source);
     expect(reloadWarnings).toEqual([]);
     await page.screenshot({
-      path: ".artifacts/MAGI-77/document-sheet-restored-samples.png",
+      path: test.info().outputPath("document-sheet-restored-samples.png"),
       fullPage: true,
     });
   } finally {
@@ -182,7 +183,7 @@ test("edits a native sheet, recalculates after reconnect, and preserves shifted 
     await page.getByRole("button", { name: "Bold", exact: true }).click();
     await page.getByLabel("Row height (pt)", { exact: true }).fill("30");
     await page.screenshot({
-      path: ".artifacts/MAGI-77/document-sheet-format.png",
+      path: test.info().outputPath("document-sheet-format.png"),
       fullPage: true,
     });
     await sheet.getByRole("button", { name: "Format", exact: true }).click();
@@ -216,7 +217,7 @@ test("edits a native sheet, recalculates after reconnect, and preserves shifted 
     await expect(sheet).toHaveAttribute("data-native-sheet", id!);
     await expect(sheet.locator('[data-cell-address="B2"]')).toHaveText("$7.00");
     await page.screenshot({
-      path: ".artifacts/MAGI-77/document-native-sheet.png",
+      path: test.info().outputPath("document-native-sheet.png"),
       fullPage: true,
     });
 
@@ -238,6 +239,88 @@ test("edits a native sheet, recalculates after reconnect, and preserves shifted 
       "=#REF!+3",
     );
   } finally {
+    await api.cleanup();
+  }
+});
+
+test("keeps both sheets pending when the first commit acknowledges only one edit", async ({ page }) => {
+  test.setTimeout(120000);
+  const api = await createTestApi();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  let sendFirst = () => {}, sendSecond = () => {};
+  const firstGate = new Promise<void>(resolve => { sendFirst = resolve; });
+  const secondGate = new Promise<void>(resolve => { sendSecond = resolve; });
+  try {
+    const slug = await loginAsDefault(page);
+    const doc = await api.createIssue("Two sheet snapshots", { kind: "doc", description: "Before" });
+    const path = `/api/documents/${doc.id}/content`;
+    const base = (await api.cortexRequest(path)).body;
+    const root = documentSourceHeader + "\n\n";
+    const first = crypto.randomUUID(), nested = crypto.randomUUID(), columns = crypto.randomUUID();
+    const sheetBlock = (id: string, value: number) => documentBlock(id, documentFence("multica-sheet", JSON.stringify({
+      schemaVersion: 1, id, rows: ["r"], columns: ["a", "b"],
+      cells: { "r:a": { type: "number", value }, "r:b": { formula: "=A1+3" } },
+    })));
+    const body = root + sheetBlock(first, 2) + documentBlock(columns, documentFence("multica-columns", JSON.stringify({
+      schemaVersion: 1, id: columns, columns: [{ id: crypto.randomUUID(), body: root + sheetBlock(nested, 8) }],
+    })));
+    const seed = await api.cortexRequest(`${path}/commit`, "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+      document_format: 1, body,
+    });
+    expect(seed.status).toBe(200);
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const outer = page.locator(`[data-document-body] [data-native-sheet="${first}"]`);
+    const inner = page.locator(`[data-document-body] .document-column [data-native-sheet="${nested}"]`);
+    const check = async (pending: boolean, left: string, right: string) => {
+      for (const [sheet, result] of [[outer, left], [inner, right]] as const) {
+        await expect(sheet.getByRole("status")).toHaveText(pending ? "Pending calculation" : "Calculated from saved content");
+        await expect(sheet.locator('[data-cell-address="B1"]')).toHaveText(result);
+      }
+    };
+    await expect(outer).toBeVisible({ timeout: 15000 });
+    await check(false, "5", "11");
+    let submissions = 0;
+    const endpoint = `**${path}/commit`;
+    await page.route(endpoint, async route => {
+      if (route.request().method() === "POST") {
+        submissions++;
+        if (submissions === 1) await firstGate;
+        if (submissions === 2) await secondGate;
+      }
+      await route.continue();
+    });
+    const firstSent = page.waitForRequest(endpoint);
+    await outer.getByLabel("Cell A1", { exact: true }).fill("4");
+    await firstSent;
+    await inner.getByLabel("Cell A1", { exact: true }).fill("9");
+    await check(true, "5", "11");
+    const secondSent = page.waitForRequest(endpoint);
+    const firstResponse = page.waitForResponse(endpoint);
+    sendFirst();
+    expect((await firstResponse).status()).toBe(200);
+    await secondSent;
+    await check(true, "7", "11");
+    await expect(inner.getByLabel("Cell A1", { exact: true })).toHaveValue("9");
+    const intermediate = (await api.cortexRequest(path)).body;
+    expect(intermediate.version).toBe(seed.body.version + 1);
+    expect(intermediate.sheets[nested].cells["r:b"].display).toBe("11");
+    const secondResponse = page.waitForResponse(endpoint);
+    sendSecond();
+    expect((await secondResponse).status()).toBe(200);
+    await check(false, "7", "12");
+    await page.reload();
+    await check(false, "7", "12");
+    const saved = (await api.cortexRequest(path)).body;
+    expect(saved.version).toBe(seed.body.version + 2);
+    expect(saved.sheets[first].cells["r:b"].display).toBe("7");
+    expect(saved.sheets[nested].cells["r:b"].display).toBe("12");
+    expect(submissions).toBe(2);
+    expect(errors).toEqual([]);
+  } finally {
+    sendFirst();
+    sendSecond();
     await api.cleanup();
   }
 });

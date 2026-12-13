@@ -1,8 +1,10 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { useState } from "react";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   documentBlock,
+  documentBlocks,
   documentFence,
   documentSourceHeader,
   parseDocumentSource,
@@ -10,10 +12,13 @@ import {
 import { readSheet } from "@multica/core/documents/sheet";
 import { renderWithI18n } from "../test/i18n";
 import {
-  DocumentCalculationContext,
+  DocumentCalculationProvider,
   NativeSheet,
   type DocumentCalculationSnapshot,
 } from "./native-sheet";
+
+vi.mock("mdast-util-from-markdown", { spy: true });
+vi.mock("@multica/core/documents/source", { spy: true });
 
 const id = "019abcde-1111-7111-8111-111111111111";
 const original = JSON.stringify({
@@ -53,11 +58,11 @@ function Harness({
   const [raw, setRaw] = useState(original);
   latest = raw;
   return (
-    <DocumentCalculationContext.Provider
-      value={{ snapshot: saved, currentBody: body(raw) }}
+    <DocumentCalculationProvider
+      snapshot={saved} currentBody={body(raw)}
     >
       <NativeSheet raw={raw} onChange={readOnly ? undefined : setRaw} />
-    </DocumentCalculationContext.Provider>
+    </DocumentCalculationProvider>
   );
 }
 afterEach(cleanup);
@@ -65,13 +70,13 @@ it("never uses a draft parse as the acknowledged calculation source", () => {
   const changed = original.replace('"=A1+3"', '"=A1+4"');
   const parsedBody = { body: body(changed), parsed: parseDocumentSource(body(changed)) };
   const saved = snapshot(original, "5");
-  const view = renderWithI18n(<DocumentCalculationContext.Provider value={{ snapshot: saved, currentBody: saved.body, parsedBody }}>
+  const view = renderWithI18n(<DocumentCalculationProvider snapshot={saved} currentBody={saved.body} parsedBody={parsedBody}>
     <NativeSheet raw={original} />
-  </DocumentCalculationContext.Provider>);
+  </DocumentCalculationProvider>);
   expect(screen.getByRole("status")).toHaveTextContent("Calculated from saved content");
-  view.rerender(<DocumentCalculationContext.Provider value={{ snapshot: saved, currentBody: parsedBody.body, parsedBody }}>
+  view.rerender(<DocumentCalculationProvider snapshot={saved} currentBody={parsedBody.body} parsedBody={parsedBody}>
     <NativeSheet raw={changed} />
-  </DocumentCalculationContext.Provider>);
+  </DocumentCalculationProvider>);
   expect(screen.getByRole("status")).not.toHaveTextContent("Calculated from saved content");
   expect(screen.getByRole("gridcell", { name: "B1: 5" })).toBeVisible();
 });
@@ -86,9 +91,9 @@ it("prints all cells beyond the virtual viewport and releases the projection wit
   const raw = JSON.stringify({ schemaVersion: 1, id, rows, columns, cells });
   const changed = vi.fn();
   const view = renderWithI18n(
-    <DocumentCalculationContext.Provider value={{ currentBody: body(raw) }}>
+    <DocumentCalculationProvider currentBody={body(raw)}>
       <NativeSheet raw={raw} onChange={changed} />
-    </DocumentCalculationContext.Provider>,
+    </DocumentCalculationProvider>,
   );
   expect(
     view.container.querySelectorAll("[data-cell-address]").length,
@@ -155,5 +160,90 @@ it("renders a saved sheet read-only with no write controls", () => {
   expect(
     screen.queryByRole("button", { name: "Delete row" }),
   ).not.toBeInTheDocument();
+  expect(screen.getByRole("gridcell", { name: "B1: 5" })).toBeVisible();
+});
+
+it("checks two confirmed sheets together and never rebuilds the previous version during edits", () => {
+  const second = "019abcde-1111-7111-8111-222222222222";
+  const container = "019abcde-1111-7111-8111-333333333333";
+  const column = "019abcde-1111-7111-8111-444444444444";
+  const nested = original.replace(id, second);
+  const suffix = documentBlock(container, documentFence("multica-columns", JSON.stringify({
+    schemaVersion: 1, id: container, columns: [{ id: column, body: body(original).replaceAll(id, second) }],
+  })));
+  const version = (raw: string, result: string) => {
+    const saved = snapshot(raw, result);
+    const text = saved.body + suffix;
+    const sheets = { ...saved.sheets, [second]: { cells: { "r1:b": { display: "5" } } } };
+    return { raw, parsedBody: { body: text, parsed: parseDocumentSource(text) }, snapshot: { ...saved, body: text, sheets } };
+  };
+  const initial = version(original, "5");
+  const edit = version(original.replace('"value":2', '"value":4'), "7");
+  const later = version(original.replace('"value":2', '"value":6'), "9");
+  const ui = (current: typeof initial, saved: typeof initial) => (
+    <DocumentCalculationProvider
+      currentBody={current.parsedBody.body} parsedBody={current.parsedBody} snapshot={saved.snapshot}
+    >
+      <NativeSheet raw={current.raw} onChange={vi.fn()} />
+      <NativeSheet raw={nested} onChange={vi.fn()} />
+    </DocumentCalculationProvider>
+  );
+  const parses = vi.mocked(fromMarkdown).mockClear();
+  const scans = vi.mocked(documentBlocks).mockClear();
+  const costs: number[][] = [];
+  function check(pending: boolean, value: string) {
+    costs.push([parses.mock.calls.length, scans.mock.calls.length]);
+    parses.mockClear();
+    scans.mockClear();
+    const states = screen.getAllByRole("status");
+    expect(states).toHaveLength(2);
+    for (const status of states) {
+      expect(status).toHaveTextContent(pending ? "Pending calculation" : "Calculated from saved content");
+    }
+    expect(screen.getAllByRole("gridcell", { name: /B1:/ }).map(cell => cell.textContent)).toEqual([value, "5"]);
+  }
+  const view = renderWithI18n(ui(initial, initial));
+  check(false, "5");
+  view.rerender(ui(edit, initial));
+  check(true, "5");
+  view.rerender(ui(later, initial));
+  check(true, "5");
+  view.rerender(ui(later, edit));
+  check(true, "7");
+  view.rerender(ui(edit, edit));
+  check(false, "7");
+  view.rerender(ui(later, later));
+  check(false, "9");
+  expect(costs).toEqual([[0, 1], [0, 0], [0, 0], [0, 0], [0, 1], [0, 1]]);
+});
+
+it.each(["hash", "result"])("does not parse an unconfirmed snapshot missing its %s", missing => {
+  const saved = snapshot(original, "5");
+  if (missing === "hash") saved.source_hash = undefined;
+  else saved.sheets = {};
+  const parses = vi.mocked(fromMarkdown).mockClear();
+  renderWithI18n(<Harness saved={saved} readOnly />);
+  expect(screen.getByRole("status")).toHaveTextContent("Pending calculation");
+  expect(parses).not.toHaveBeenCalled();
+});
+
+it("requires the exact saved payload even when the sheet identity and document body match", () => {
+  const saved = snapshot(original, "5");
+  const changed = original.replace('"=A1+3"', '"=A1+4"');
+  const ui = (raw: string, version: DocumentCalculationSnapshot) => (
+    <DocumentCalculationProvider snapshot={version} currentBody={version.body}>
+      <NativeSheet raw={raw} />
+    </DocumentCalculationProvider>
+  );
+  const view = renderWithI18n(ui(changed, saved));
+  expect(screen.getByRole("status")).toHaveTextContent("Pending calculation");
+  expect(screen.getByRole("gridcell", { name: "B1: 5" })).toBeVisible();
+  view.rerender(ui(changed, snapshot(changed, "6")));
+  expect(screen.getByRole("status")).toHaveTextContent("Calculated from saved content");
+  expect(screen.getByRole("gridcell", { name: "B1: 6" })).toBeVisible();
+  view.rerender(ui(original, { ...saved, body: saved.body + documentBlock(id, "Duplicate") }));
+  expect(screen.getByRole("status")).toHaveTextContent("Pending calculation");
+  view.rerender(ui(original, saved));
+  expect(screen.getByRole("status")).toHaveTextContent("Calculated from saved content");
   expect(screen.getByRole("gridcell", { name: "B1: 5" })).toBeVisible();
 });

@@ -21,7 +21,7 @@ import { ensureDocumentHeadingIds } from "@multica/core/documents/headings";
 import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
-import { DocumentCalculationContext } from "./native-sheet";
+import { DocumentCalculationProvider } from "./native-sheet";
 import { preflightDocumentDiagrams } from "./source-preflight";
 import { MermaidPreflightError } from "./mermaid-browser";
 import { DiagramCapacityError } from "@multica/core/documents/capacity";
@@ -152,7 +152,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
   </div>;
 
-  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body,parsedBody:source}}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source} version={remote.version} save={async () => {
+  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationProvider snapshot={remote} currentBody={body} parsedBody={source}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source} version={remote.version} save={async () => {
       editorRef.current?.flushPendingUpdate();
       await session.flush();
       if (session.store.getState().draft) return null;
@@ -222,5 +222,5 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       retrying={!!draft?.copyOperation && !draft.copyOperation.rejected} refused={!!draft?.copyOperation?.rejected}
       needsRepair={!!draft?.copyOperation?.rejected && draft.generation === draft.copyOperation.generation}
       copy={() => { editorRef.current?.flushPendingUpdate(); return session.copy(remote.title); }} onCreated={onCopyCreated} />
-  </div></DocumentAnchorPicker></DocumentCalculationContext.Provider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
+  </div></DocumentAnchorPicker></DocumentCalculationProvider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
 }
