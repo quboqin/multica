@@ -1,4 +1,3 @@
-import { diagramBlockMathRanges } from "@multica/core/documents/block-math";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfm } from "micromark-extension-gfm";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -8,7 +7,9 @@ import { isAllowedFileCardHref } from "@multica/ui/markdown/file-cards";
 import type { Nodes as MarkdownNode } from "mdast";
 type HtmlNode = ReturnType<typeof fromHtml>["children"][number];
 import {
+  markdownDiagramFences,
   parseDocumentSource,
+  type DocumentSourceBlock,
   type DocumentSource,
 } from "@multica/core/documents/source";
 import { readSheet, type NativeSheet } from "@multica/core/documents/sheet";
@@ -41,6 +42,44 @@ export class DocumentExportError extends Error {
     super(problems.join("\n"));
   }
 }
+function readingMarkdown(
+  body: string,
+  fences: ReadonlyMap<number, ReturnType<typeof markdownDiagramFences>[number]>,
+) {
+  const parse = (markdownSource: string) => ({
+    markdownSource,
+    tree: fromMarkdown(markdownSource, {
+      extensions: [gfm()],
+      mdastExtensions: [gfmFromMarkdown()],
+    }),
+  });
+  const reading = parse(preprocessLinks(body));
+  if (!fences.size) return reading;
+  // Typed lists and GFM can disagree on both ends of a fence. A one-line
+  // block placeholder cannot swallow the following item. Identify it only
+  // by its physical line, leaving real thematic breaks untouched.
+  const hidden = new Map(fences);
+  function visit(node: MarkdownNode) {
+    if (node.type === "code" && node.position) {
+      const { start, end } = node.position;
+      const fence = hidden.get(start.line);
+      if (fence && fence.language === node.lang && fence.endLine === end.line)
+        hidden.delete(start.line);
+    } else if ("children" in node) node.children.forEach(visit);
+  }
+  visit(reading.tree);
+  if (!hidden.size) return reading;
+  const lines = reading.markdownSource.split(/\r\n?|\n/);
+  for (const { startLine, endLine } of hidden.values()) {
+    const indent = /^[ >\t]*/.exec(lines[startLine - 1]!)![0];
+    const quoteEnd = indent.lastIndexOf(">") + 1;
+    const prefix = indent.slice(0, quoteEnd) + indent.slice(quoteEnd).replaceAll("\t", "").slice(0, 3);
+    lines[startLine - 1] = prefix + "***";
+    lines.fill(prefix, startLine, endLine);
+  }
+  return parse(lines.join("\n"));
+}
+
 export async function sha256(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
   return [...new Uint8Array(digest)]
@@ -142,17 +181,9 @@ export async function buildReading(
     const alt = kind === "mermaid" || kind === "plantuml" ? kind : "multica-diagram";
     return '<p><img src="' + path + '" alt="' + alt + '"></p>';
   };
-  const markdown = async (body: string) => {
-    const markdownSource = preprocessLinks(body);
-    const tree = fromMarkdown(markdownSource, {
-      extensions: [gfm()],
-      mdastExtensions: [gfmFromMarkdown()],
-    });
-    // Offsets must refer to the same linkified source as the export tree.
-    const formulas = markdownSource.includes("$$")
-      ? diagramBlockMathRanges(markdownSource, tree.children)
-      : [];
-    let formulaIndex = 0;
+  const markdown = async (body: string, derived?: DocumentSourceBlock["sourceDiagrams"]) => {
+    const fences = new Map(markdownDiagramFences(body, derived).map(f => [f.startLine, f]));
+    const { markdownSource, tree } = readingMarkdown(body, fences);
     const definitions = new Map(
       tree.children
         .filter((n) => n.type === "definition")
@@ -202,8 +233,13 @@ export async function buildReading(
           return "<code>" + escaped(node.value) + "</code>";
         case "break":
           return "<br>";
-        case "thematicBreak":
-          return "<hr>";
+        case "thematicBreak": {
+          const line = node.position!.start.line;
+          const fence = fences.get(line);
+          if (!fence) return "<hr>";
+          fences.delete(line);
+          return diagram(fence.language, fence.source);
+        }
         case "blockquote":
           return "<blockquote>" + (await children()) + "</blockquote>";
         case "list":
@@ -289,15 +325,16 @@ export async function buildReading(
         case "code": {
           if (node.lang !== "mermaid" && node.lang !== "plantuml")
             return "<pre><code>" + escaped(node.value) + "</code></pre>";
-          const start = node.position!.start.offset!;
-          while (formulas[formulaIndex] && formulas[formulaIndex]!.end <= start)
-            formulaIndex++;
-          const formula = formulas[formulaIndex];
-          if (formula && formula.start <= start) {
-            const literal = markdownSource.slice(start, node.position!.end.offset);
+          const { start, end } = node.position!;
+          const fence = fences.get(start.line);
+          if (!fence) {
+            const literal = markdownSource.slice(start.offset, end.offset);
             return "<pre><code>" + escaped(literal) + "</code></pre>";
           }
-          return diagram(node.lang, node.value);
+          if (fence.language !== node.lang || fence.endLine !== end.line)
+            throw new DocumentExportError([node.lang]);
+          fences.delete(start.line);
+          return diagram(fence.language, fence.source);
         }
         case "html":
           return node.value;
@@ -307,7 +344,9 @@ export async function buildReading(
           throw new DocumentExportError([node.type]);
       }
     };
-    return nodeHTML(tree);
+    const result = await nodeHTML(tree);
+    if (fences.size) throw new DocumentExportError([...fences.values()].map(f => f.language));
+    return result;
   };
   const sheetStyles = new Map<
     string,
@@ -363,7 +402,7 @@ export async function buildReading(
         output.push(await diagram(kind, block.payload));
       } else if (block.kind.startsWith("multica-"))
         throw new DocumentExportError([block.id]);
-      else output.push(await markdown(block.content));
+      else output.push(await markdown(block.content, block.sourceDiagrams));
     }
     return output.join("\n");
   };

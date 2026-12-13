@@ -70,6 +70,62 @@ describe("fixed document exports", () => {
       );
     }
   }
+  for (const nl of ["\n", "\r\n"]) {
+    it.each(["a.", "IV)", "mix."])(
+      "preserves equal diagrams around a formula in a %s list " + JSON.stringify(nl),
+      async (marker) => {
+        const code = ["\t~~~mermaid", "\tflowchart LR", "\tA-->B", "\t~~~"];
+        const section = [
+          "中文 https://example.org", "", marker + " First [link][ref]", ...code,
+          marker + " Middle", " $$", " x", " ~~~plantuml", " formula-only", " ~~~", " $$",
+          marker + " Last", ...code, "", "tail", "", "[ref]: https://example.org/list",
+        ].join(nl);
+        const id = crypto.randomUUID();
+        const child = [documentSourceHeader, "", documentBlock(crypto.randomUUID(), section)].join(nl);
+        const body = [documentSourceHeader, "", documentBlock(id, documentFence("multica-columns", JSON.stringify({
+          schemaVersion: 1, id, columns: [{ id: crypto.randomUUID(), body: child }],
+        })))].join(nl);
+        const snap = await snapshot(body);
+        const calls: string[][] = [];
+        const reading = await buildReading(snap, new Map(), async (kind, source) => {
+          calls.push([kind, source]);
+          return new Blob([png], { type: "image/png" });
+        }, signal());
+        expect(calls).toEqual(Array(2).fill(["mermaid", "flowchart LR\nA-->B"]));
+        expect(reading.root.querySelector('a[href="https://example.org/list"]')?.textContent).toBe("link");
+        const zip = unzipSync(new Uint8Array(await (await createMarkdownZIP(reading, signal())).arrayBuffer()));
+        expect(strFromU8(zip["document.source.md"]!)).toBe(body);
+        expect(strFromU8(zip["document.md"]!)).toMatch(/First[\s\S]*diagram-1.png[\s\S]*Middle[\s\S]*formula-only[\s\S]*Last[\s\S]*diagram-2.png[\s\S]*tail/);
+        const file = await createDOCX(reading, async () => ({
+          blob: new Blob([png], { type: "image/png" }), width: 1, height: 1,
+        }));
+        const docx = unzipSync(new Uint8Array(await file.arrayBuffer()));
+        expect(strFromU8(docx["word/document.xml"]!)).toMatch(/First[\s\S]*<w:drawing>[\s\S]*Middle[\s\S]*formula-only[\s\S]*Last[\s\S]*<w:drawing>[\s\S]*tail/);
+      },
+    );
+    it.each([
+      ["1. Before", "   ", " "],
+      ["- Before\n\n  a. Before", "  \t", "  "],
+      ["> - Before\n>\n>   IV) Before", ">   \t", " "],
+    ])("retains projected PlantUML whitespace under %s " + JSON.stringify(nl), async (prefix, indent, spaces) => {
+      const lines = ["@startuml", "X -> Y", "@enduml"];
+      const body = [prefix, ...["~~~plantuml", ...lines, "~~~"].map(line => indent + line)].join("\n").replaceAll("\n", nl);
+      const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
+      await buildReading(await snapshot(body), new Map(), render, signal());
+      expect(render).toHaveBeenCalledExactlyOnceWith("plantuml", lines.map(line => spaces + line).join("\n"), expect.any(Map));
+    });
+  }
+  it.each(["", " flowchart LR\n A-->B\n"])(
+    "ends an open fence at the next typed item and keeps real dividers (%j)",
+    async (content) => {
+      const body = "a. First\n ~~~mermaid\n" + content + "b. Second\n\n***\n\nTail";
+      const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
+      const reading = await buildReading(await snapshot(body), new Map(), render, signal());
+      expect(render).toHaveBeenCalledExactlyOnceWith("mermaid", content ? "flowchart LR\nA-->B" : "", expect.any(Map));
+      expect(reading.root.innerHTML).toMatch(/First.*diagram-1.png.*Second.*<hr>.*Tail/s);
+      expect(reading.root.querySelectorAll("hr")).toHaveLength(1);
+    },
+  );
   it("keeps a real diagram after an unmatched math opener", async () => {
     const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
     await buildReading(await snapshot("$$\nx\n~~~mermaid\nreal\n~~~"), new Map(), render, signal());

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import contract from "./testdata/source-contract.json";
-import { documentBlock, documentFence, documentSourceHeader, encodeDocumentSource, parseDocumentSource } from "./source";
+import { documentBlock, documentFence, documentSourceHeader, encodeDocumentSource, markdownDiagramFences, parseDocumentSource } from "./source";
 
 const id = "019abcde-1111-7111-8111-111111111111";
 const source = (content: string) => documentSourceHeader + "\n\n" + documentBlock(id, content);
@@ -18,6 +18,24 @@ it.each(["\n", "\r\n"])("retains block-relative list and reference ranges with %
   const reference = ranges.find(range => block.content.slice(range.start, range.end).startsWith("Read [Guide].") && block.content.slice(range.start, range.end).includes("[guide]:"));
   expect(reference).toBeDefined();
   expect(encodeDocumentSource(parseDocumentSource(body))).toBe(body);
+});
+
+it.each(["\n", "\r\n"])("maps each projected fence to its own block with %j newlines", newline => {
+  const first = "019abcde-2222-7111-8111-111111111111";
+  const item = ["a. 文字", "", "   ", "\t~~~mermaid", "\tfirst", "\t~~~"];
+  const body = (source("前文 😀") + "\n" + documentBlock(first, [
+    ...item, "IV) $$", "   ~~~plantuml", "   second", "   ~~~",
+  ].join("\n"))).replaceAll("\n", newline);
+  const parsed = parseDocumentSource(body);
+  const { content, sourceDiagrams } = parsed.blocks[1]!;
+  const fences = markdownDiagramFences(content, sourceDiagrams);
+  expect(fences).toEqual([
+    { language: "mermaid", source: "first", startLine: 4, endLine: 6 },
+    { language: "plantuml", source: "second", startLine: 8, endLine: 10 },
+  ]);
+  expect(markdownDiagramFences(content)).toEqual(fences);
+  expect(markdownDiagramFences(content.replace("first", "new"), sourceDiagrams)[0]?.source).toBe("new");
+  expect(encodeDocumentSource(parsed)).toBe(body);
 });
 
 describe("document source", () => {

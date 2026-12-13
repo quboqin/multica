@@ -112,7 +112,7 @@ function parseDocumentSourceMeasured(body: string, identities: Set<string>): Doc
     // Root marker boundaries already delimit these nodes in the parsed document.
     const nodes = children.slice(marker.nodeIndex + 1, markers[index + 1]?.nodeIndex);
     block.markdownRanges = markdownSourceRanges(content, { nodes, offset: end - content.length });
-    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(body.slice(0, end), nodes, diagramMathRanges) : [] };
+    block.sourceDiagrams = { body: content, fences: hasCodeFence(content) ? renderedDiagramFences(body.slice(0, end), nodes, diagramMathRanges, -children[marker.nodeIndex]!.position!.end.line) : [] };
     const fence = nodes[0];
     if (nodes.length !== 1 || fence?.type !== "code" || !fence.lang) {
       block.headings = markdownHeadings(content, { nodes, offset: end - content.length });
@@ -158,8 +158,8 @@ export function documentBlocks(source: DocumentSource): DocumentSourceBlock[] {
 
 const hasCodeFence = (body: string) => body.includes("```") || body.includes("~~~");
 
-function renderedDiagramFences(body: string, nodes: ReturnType<typeof fromMarkdown>["children"], mathRanges: ReturnType<typeof rootBlockMathRanges>) {
-  const fences: { language: "mermaid" | "plantuml"; source: string }[] = [];
+function renderedDiagramFences(body: string, nodes: ReturnType<typeof fromMarkdown>["children"], mathRanges: ReturnType<typeof rootBlockMathRanges>, lineOffset = 0) {
+  const fences: { language: "mermaid" | "plantuml"; source: string; startLine: number; endLine: number }[] = [];
   const projections = typedListProjections(body, nodes).filter(item => !mathRanges.some(range => item.start >= range.start && item.start < range.end));
   let projectionIndex = 0;
   let mathIndex = 0;
@@ -169,9 +169,9 @@ function renderedDiagramFences(body: string, nodes: ReturnType<typeof fromMarkdo
     if (mathRanges[mathIndex] && position >= mathRanges[mathIndex]!.start) return;
     while (projections[projectionIndex] && projections[projectionIndex]!.start <= position) {
       const projection = projections[projectionIndex++]!;
-      for (const content of projection.bodies) {
+      for (const { content, firstLine } of projection.bodies) {
         const localNodes = fromMarkdown(content).children;
-        fences.push(...renderedDiagramFences(content, localNodes, diagramBlockMathRanges(content, localNodes)));
+        fences.push(...renderedDiagramFences(content, localNodes, diagramBlockMathRanges(content, localNodes), lineOffset + firstLine - 1));
       }
     }
     if (projectionIndex > 0 && position < projections[projectionIndex - 1]!.end) {
@@ -181,24 +181,31 @@ function renderedDiagramFences(body: string, nodes: ReturnType<typeof fromMarkdo
       return;
     }
     if (node.type === "code" && (node.lang === "mermaid" || node.lang === "plantuml")) {
-      fences.push({ language: node.lang, source: node.value });
+      fences.push({
+        language: node.lang, source: node.value,
+        startLine: lineOffset + node.position!.start.line, endLine: lineOffset + node.position!.end.line,
+      });
     } else if ("children" in node) node.children.forEach(visit);
   }
   nodes.forEach(visit);
   return fences;
 }
 
+/** Physical lines identify each occurrence even when the editor strips list prefixes. */
+export function markdownDiagramFences(body: string, derived?: DocumentSourceBlock["sourceDiagrams"]) {
+  if (!hasCodeFence(body)) return [];
+  if (derived?.body === body) return derived.fences;
+  const nodes = fromMarkdown(body).children;
+  return renderedDiagramFences(body, nodes, diagramBlockMathRanges(body, nodes));
+}
+
 /** Visit rendered fences, including legacy Markdown and typed column children. */
 export function documentSourceDiagrams(source: DocumentSource) {
   const diagrams: { blockId: string; language: "mermaid" | "plantuml"; source: string }[] = [];
   function markdown(body: string, blockId: string, derived?: DocumentSourceBlock["sourceDiagrams"]) {
-    if (!hasCodeFence(body)) return;
-    let fences = derived?.body === body ? derived.fences : undefined;
-    if (!fences) {
-      const nodes = fromMarkdown(body).children;
-      fences = renderedDiagramFences(body, nodes, diagramBlockMathRanges(body, nodes));
+    for (const { language, source } of markdownDiagramFences(body, derived)) {
+      diagrams.push({ blockId, language, source });
     }
-    for (const fence of fences) diagrams.push({ blockId, ...fence });
   }
   function visit(current: DocumentSource) {
     markdown(current.preamble, "");

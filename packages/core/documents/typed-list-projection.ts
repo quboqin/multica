@@ -4,9 +4,11 @@ const marker = /^([ \t]*)(\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)][ \t]+(.*)$/;
 const interrupt = /^(?:#{1,6}(?:\s|$)|[-+*]\s+|```|~~~|\$\$|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/;
 const block = /^(?:[-+*]\s+|(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+|#{1,6}(?:\s|$)|>|```|~~~|\$\$|(?:\*\s*){3,}$|(?:_\s*){3,}$)/;
 
+type ProjectedBody = { content: string; firstLine: number };
+
 /** Project only AST-confirmed block starts into the editor's typed-list lexer view. */
 export function typedListProjections(body: string, nodes: ReturnType<typeof fromMarkdown>["children"]) {
-  const projections: { start: number; end: number; bodies: string[] }[] = [];
+  const projections: { start: number; end: number; bodies: ProjectedBody[] }[] = [];
   for (const node of nodes) {
     if ((node.position?.start.offset ?? -1) < (projections.at(-1)?.end ?? 0)) continue;
     if (node.type === "blockquote" || (node.type === "list" && !node.ordered)) {
@@ -17,8 +19,10 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
         const end = container.position?.end.offset;
         if (start === undefined || end === undefined) continue;
         const lines = body.slice(start, end).replace(/\r\n?/g, "\n").split("\n");
+        const firstLine = container.position!.start.line;
         if (container.type === "blockquote") {
-          projections.push({ start, end, bodies: [lines.map(line => line.replace(/^ {0,3}>[ \t]?/, "")).join("\n")] });
+          const content = lines.map(line => line.replace(/^ {0,3}>[ \t]?/, "")).join("\n");
+          projections.push({ start, end, bodies: [{ content, firstLine }] });
         } else {
           const prefix = /^[*+-]( +)/.exec(lines[0]!);
           if (!prefix || prefix[1]!.length > 4) continue;
@@ -29,7 +33,7 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
             const expanded = line.replace(/\t/g, "    ");
             return !line.trim() || expanded.search(/\S/) >= indent ? expanded.slice(indent) : line;
           }).join("\n");
-          projections.push({ start, end, bodies: [content] });
+          projections.push({ start, end, bodies: [{ content, firstLine }] });
         }
       }
       continue;
@@ -46,13 +50,16 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
     const first = marker.exec(lineAt(start));
     if (!first) continue;
     let consumed = start;
-    const bodies: string[] = [];
+    let lineNumber = node.position!.start.line;
+    const bodies: ProjectedBody[] = [];
     while (consumed < body.length) {
       const match = marker.exec(lineAt(consumed));
       if (!match) break;
+      const itemLine = lineNumber;
       const content = [match[3]!];
       const indent = match[1]!.length + match[2]!.length + 1;
       const advance = () => {
+        lineNumber++;
         const newline = body.indexOf("\n", consumed);
         consumed = newline < 0 ? body.length : newline + 1;
       };
@@ -69,8 +76,11 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
       // buildNestedStructure always inline-tokenizes the first segment.
       const boundary = content.findIndex((line, i) => !line.trim() || (i > 0 && block.test(line.trimStart())));
       if (boundary >= 0) {
-        const additional = content.slice(boundary).join("\n").trim();
-        if (additional) bodies.push(additional);
+        let first = boundary;
+        while (first < content.length && !content[first]!.trim()) first++;
+        if (first < content.length) {
+          bodies.push({ content: content.slice(first).join("\n").trim(), firstLine: itemLine + first });
+        }
       }
     }
     projections.push({ start, end: consumed, bodies });
