@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
 
@@ -204,10 +205,18 @@ test("inserts editable Mermaid source, shows syntax failure and restores a saved
       code = block.locator(":scope > pre code"),
       preview = block.locator(".mermaid-diagram-preview");
     await expect(preview.locator("iframe")).toBeVisible({ timeout: 20000 });
-    await code.click();
-    await page.keyboard.press("Control+End");
-    await page.keyboard.press("Shift+Home");
-    await page.keyboard.insertText("  A[客户] --> B[Approved]");
+    const replaceEdge = async (previous: string, next: string) => {
+      await code.click({ position: { x: 8, y: 8 } });
+      await expect(page.locator('[data-document-body] [contenteditable="true"]').first()).toBeFocused();
+      await page.keyboard.press("Home");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Shift+End");
+      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(previous);
+      await page.keyboard.insertText(next);
+      await expect(code).toHaveText(`flowchart LR\n${next}`);
+    };
+    await replaceEdge("  A[Start] --> B[End]", "  A[客户] --> B[Approved]");
     await expect(preview.frameLocator("iframe").locator("body")).toContainText(
       "Approved",
     );
@@ -216,16 +225,51 @@ test("inserts editable Mermaid source, shows syntax failure and restores a saved
       .body;
     expect(saved.document_format).toBe(1);
     expect(saved.body).toContain("A[客户]");
-    await code.click();
-    await page.keyboard.press("Control+End");
-    await page.keyboard.press("Shift+Home");
-    await page.keyboard.insertText("  A[Unclosed");
+    const path = `/api/documents/${doc.id}/content`;
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (new URL(request.url()).pathname === `${path}/commit` && request.method() === "POST") {
+        writes.push(request.postDataJSON().body);
+      }
+    });
+    const invalid = saved.body.replace("A[客户] --> B[Approved]", "A[Unclosed");
+    const unchanged = async () => {
+      const current = await api.cortexRequest(path);
+      expect(current.status).toBe(200);
+      expect(current.body).toMatchObject({
+        body: saved.body, version: saved.version, document_revision: saved.document_revision,
+      });
+      expect(writes).toEqual([]);
+    };
+    await replaceEdge("  A[客户] --> B[Approved]", "  A[Unclosed");
     await expect(preview.locator(".mermaid-diagram-error")).toBeVisible();
     await expect(preview.locator("iframe")).toHaveCount(0);
-    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect(page.getByText("Saved locally · not yet synced", { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Resolve document conflict" })).toContainText("Parse error");
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download source", exact: true }).click();
+    const file = test.info().outputPath("mermaid-draft.md");
+    await (await download).saveAs(file);
+    expect(await readFile(file, "utf8")).toBe(invalid);
+    await unchanged();
     await page.reload();
+    await page.getByRole("button", { name: /^Recover local drafts / }).click();
     await expect(code).toContainText("A[Unclosed");
     await expect(preview.locator(".mermaid-diagram-error")).toBeVisible();
+    await unchanged();
+
+    const repaired = saved.body.replace("B[Approved]", "B[Repaired]");
+    await replaceEdge("  A[Unclosed", "  A[客户] --> B[Repaired]");
+    await expect(preview.frameLocator("iframe").locator("body")).toContainText("Repaired");
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(writes).toEqual([repaired]);
+    expect((await api.cortexRequest(path)).body).toMatchObject({ body: repaired, version: saved.version + 1 });
+    // Recovery forks the draft. Remove this test's original only after verifying its repaired copy.
+    const recoveries = page.getByRole("region", { name: "Recover local drafts" });
+    await expect(recoveries.getByRole("button", { name: /^Recover local drafts / })).toHaveCount(1);
+    await recoveries.screenshot({ path: test.info().outputPath("recovery-after-save.png") });
+    await recoveries.getByRole("button", { name: "Discard this local draft", exact: true }).click();
+    await expect(recoveries).toHaveCount(0);
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     await page
       .getByRole("button", { name: new RegExp(`^v${saved.version} ·`) })

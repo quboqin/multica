@@ -17,7 +17,7 @@ import { parseDocumentView } from "./document-view-source";
 import { documentReadingKey } from "@multica/core/documents/reading";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
-const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), analyzeDocumentPlantUML: vi.fn(), listAgents: vi.fn().mockResolvedValue([]) }));
+const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), analyzeDocumentPlantUML: vi.fn(), listAgents: vi.fn() }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
 vi.mock("@multica/core/api", async original => ({
   api, ApiError: (await original<typeof import("@multica/core/api")>()).ApiError,
@@ -42,6 +42,7 @@ const repository = new DocumentDraftRepository(defaultStorage);
 const snapshot = (body: string, version = 1, documentRevision = version): DocumentContent => ({ title: "Document", body, version, document_revision: documentRevision, source_hash: "a".repeat(64), document_format: 0, supported_format_versions: [0, 1], merged: false });
 beforeEach(() => {
   vi.resetAllMocks();
+  api.listAgents.mockResolvedValue([]);
   auth.user = { id: "alice" };
   localStorage.clear();
   api.getDocumentContent.mockResolvedValue(snapshot("Original", 4, 1));
@@ -392,4 +393,29 @@ it("keeps a retained readable body on a temporary outage", async () => {
   rerender(ui(original));
   expect(client.getQueryState(queryKey)?.status).toBe("error");
   expect(screen.getByLabelText("Saved body")).toHaveTextContent("Original");
+});
+
+it("offers only the original recovery after the current tab saves its repaired fork", async () => {
+  const id = crypto.randomUUID();
+  repository.save({
+    scope, id, generation: 1, body: "Original offline edit",
+    base: { body: "Original", version: 4, documentRevision: 1 },
+    attachmentIds: [], operation: null, updatedAt: Date.now(),
+  });
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: /^Recover local drafts / }));
+  const editor = screen.getByLabelText("Body");
+  expect(editor).toHaveValue("Original offline edit");
+  fireEvent.change(editor, { target: { value: "Repaired offline edit" } });
+  fireEvent(window, new Event("focus"));
+  fireEvent.blur(editor);
+  await waitFor(() => expect(editor).toHaveValue("Repaired offline edit"));
+  await screen.findByText("Saved", { exact: true });
+  expect(api.commitDocumentContent).toHaveBeenCalledTimes(1);
+  expect(repository.list(scope).drafts.map(draft => draft.id)).toEqual([id]);
+  expect(screen.getAllByRole("button", { name: /^Recover local drafts / })).toHaveLength(1);
+  expect(screen.getByText("Original offline edit")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Discard this local draft" }));
+  expect(repository.list(scope).drafts).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: /^Recover local drafts / })).toBeNull();
 });
