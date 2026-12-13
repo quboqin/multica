@@ -108,3 +108,37 @@ describe("file card block boundaries", () => {
     }
   });
 });
+
+describe("list continuation paragraphs", () => {
+  it.each(["\n", "\r\n"])("keeps the parsed blocks through seven saves with %j", (eol) => {
+    const editor = new Editor({ extensions: createEditorExtensions({ disableMentions: true }) });
+    const load = (source: string) => {
+      editor.commands.setContent(preprocessMarkdown(source, { cdnDomain: "" }), { contentType: "markdown" });
+      editor.state.doc.check();
+      return editor.getJSON();
+    };
+    try {
+      for (const lines of [
+        ["- [ ] Item", "  **After**"],
+        ["- [x] Item", "", "  **After**", "", "  More"],
+        ["> - [x] Item", ">   **After**"],
+        ["- Item", "", "  **After**"],
+        ["- Item", "", "   **Leading space**"],
+        ["1. Item", "", "   **After**"],
+        ["10. Item", "", "    **After**"],
+        ["- [ ] Item", "  - [x] Child", "    **After**"],
+        ["- Item", "", "  **After**", "", "  1. One", "     1. Two"],
+        ["- [x] Item", "", "      **Code**"],
+        ["- Item", "", "  ~~~text", "  **Code**", "  ~~~", "", "  **After**"],
+      ]) {
+        const source = [...lines, "", "End"].join(eol);
+        const original = load(source);
+        for (let pass = 1; pass <= 7; pass++) {
+          expect(load(editor.getMarkdown()), source + " on reload " + pass).toEqual(original);
+        }
+      }
+    } finally {
+      editor.destroy();
+    }
+  });
+});

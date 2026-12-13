@@ -120,7 +120,36 @@ function listItemKeymap(editor: Editor, name: string) {
   };
 }
 
+// The task and bullet parsers consume two columns from continuation
+// paragraphs. The configured three-column indent otherwise adds one space
+// on each save until the paragraph becomes indented code.
+const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node, helpers, context) => {
+  const render = node.type === "taskItem"
+    ? TaskItem.config.renderMarkdown!
+    : ListItem.config.renderMarkdown!;
+  if (
+    context.parentType === "orderedList" ||
+    !node.content?.some((child, index) => index > 0 && child.type === "paragraph")
+  ) {
+    return render(node, helpers, context);
+  }
+
+  // Tiptap renders each child before indenting its lines. Keep its original
+  // indent for nested lists, code fences and other blocks in the same item.
+  let paragraph = false;
+  return render(node, {
+    ...helpers,
+    renderChild(child, index) {
+      paragraph = child.type === "paragraph";
+      return helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
+    },
+    indent: (line) => (paragraph ? "  " + line : helpers.indent(line)),
+  }, context);
+};
+
 export const PatchedListItem = ListItem.extend({
+  renderMarkdown: renderListItem,
+
   addKeyboardShortcuts() {
     return listItemKeymap(this.editor, this.name);
   },
@@ -141,6 +170,8 @@ export const PatchedListItem = ListItem.extend({
  * sibling items in the same list are left untouched (lift then re-wrap).
  */
 export const PatchedTaskItem = TaskItem.extend({
+  renderMarkdown: renderListItem,
+
   addKeyboardShortcuts() {
     return listItemKeymap(this.editor, this.name);
   },
