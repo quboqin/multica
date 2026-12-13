@@ -203,6 +203,9 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     await expect(item.locator(":scope > blockquote")).toHaveText("QUOTED_TAIL");
     await expect(item.locator(":scope > ol > li > blockquote")).toHaveCount(1);
     await item.scrollIntoViewIfNeeded();
+    const graphic = item.locator(":scope > ol > li > blockquote .mermaid-diagram-frame");
+    await expect(graphic).toBeVisible();
+    await expect(graphic).toHaveAttribute("srcdoc", /<svg/);
     await item.screenshot({ path: info.outputPath("typed-list.png"), animations: "disabled" });
     const after = (await api.cortexRequest(`/api/documents/${doc.id}/content`))
       .body;

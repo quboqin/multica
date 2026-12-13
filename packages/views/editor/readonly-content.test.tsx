@@ -87,6 +87,7 @@ Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
 });
 
 import mermaid from "mermaid";
+import * as mermaidBrowser from "../documents/mermaid-browser";
 import { DocumentRenderContext } from "../documents/document-render-context";
 import { ReadonlyContent } from "./readonly-content";
 import { composeAnnotatedReply } from "@multica/core/drafts/reply-annotation";
@@ -113,6 +114,27 @@ it("shows a typed document list with its original label, child and parent quote"
   expect(item?.style.listStyleType).toBe("none");
   rerender(<ReadonlyContent content={content} />);
   expect(container.querySelector("pre code")?.textContent).toContain("1. Child");
+});
+
+it("draws a closed Mermaid diagram inside the child quote of a typed document item", async () => {
+  const renderDiagram = vi.spyOn(mermaidBrowser, "renderMermaid").mockResolvedValue({
+    diagramType: "flowchart-v2",
+    svg: '<svg viewBox="0 0 123 45"><g><text>diagram</text></g></svg>',
+  });
+  const content = [
+    "IV) Item", "", "    1. Child", "", "       > ~~~mermaid", "       > flowchart LR",
+    "       >   C-->D", "       > ~~~", "", "    > Parent",
+  ].join("\n");
+  const { container } = render(
+    <DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws" }}>
+      <ReadonlyContent content={content} />
+    </DocumentRenderContext.Provider>,
+  );
+  await waitFor(() => {
+    expect(container.querySelector("ol ol blockquote .mermaid-diagram-frame")).not.toBeNull();
+  });
+  expect(renderDiagram.mock.calls[0]?.[1]).toBe("flowchart LR\n  C-->D");
+  expect(container.querySelector("ol")?.querySelector(":scope > li > blockquote")?.textContent?.trim()).toBe("Parent");
 });
 
 describe("ReadonlyContent math rendering", () => {
