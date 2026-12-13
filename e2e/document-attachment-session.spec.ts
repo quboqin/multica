@@ -72,6 +72,7 @@ test("document images wait for authenticated bytes and disappear on reader revoc
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   try {
+    await page.setViewportSize({ width: 1600, height: 1100 });
     const slug = await loginAsDefault(page);
     const identity = await reader.login(`images-${randomUUID()}@e2e.test`, "Image reader");
     const doc = await api.createIssue("Document images", { kind: "doc", description: "Initial" });
@@ -143,8 +144,13 @@ test("document images wait for authenticated bytes and disappear on reader revoc
     const owner = page.locator(`[data-document-owner="${doc.id}"]`);
     await expect(owner.locator('[contenteditable="true"]').first()).toBeVisible();
     await owner.screenshot({ path: test.info().outputPath("attachment-pending.png") });
+    const placeholders = await images(page).evaluateAll(nodes => nodes.map(node => ({
+      hidden: getComputedStyle(node).opacity === "0",
+      reserved: node.clientWidth > 0 && node.clientHeight > 0,
+    })));
     release();
     await decode(images(page));
+    await expect(images(page).first()).toHaveCSS("opacity", "1");
     await owner.screenshot({ path: test.info().outputPath("attachment-loaded.png") });
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^v${saved.body.version} ·`) }).click();
@@ -172,6 +178,7 @@ test("document images wait for authenticated bytes and disappear on reader revoc
     expect([after.body, after.version, after.document_revision]).toEqual([body, saved.body.version, saved.body.document_revision]);
     console.log(JSON.stringify({ pending, ownerRequests, readerRequests }));
     expect(pending).toEqual([false, false]);
+    expect(placeholders).toEqual(Array(2).fill({ hidden: true, reserved: true }));
     for (const requests of [ownerRequests, readerRequests])
       expect(requests.sort()).toEqual(["0-fetch-200", "1-fetch-200"]);
   } finally {
