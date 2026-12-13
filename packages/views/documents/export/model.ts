@@ -185,6 +185,9 @@ export async function buildReading(
     const alt = kind === "mermaid" || kind === "plantuml" ? kind : "multica-diagram";
     return '<p><img src="' + path + '" alt="' + alt + '"></p>';
   };
+  // Only the GFM parser can mark a task. Literal brackets and authored
+  // HTML travel through the same intermediate HTML as the generated list.
+  let taskMarker: string | undefined;
   const markdown = async (body: string, derived?: DocumentSourceBlock["sourceDiagrams"]) => {
     const fences = new Map(markdownDiagramFences(body, derived).map(f => [f.startLine, f]));
     const { markdownSource, tree } = readingMarkdown(body, fences);
@@ -195,11 +198,11 @@ export async function buildReading(
         .filter((n) => n.type === "definition")
         .map((n) => [n.identifier, n.url]),
     );
-    const nodeHTML = async (node: MarkdownNode): Promise<string> => {
+    const nodeHTML = async (node: MarkdownNode, parent?: MarkdownNode): Promise<string> => {
       const children = async () => {
         let result = "";
         if ("children" in node)
-          for (const child of node.children) result += await nodeHTML(child);
+          for (const child of node.children) result += await nodeHTML(child, node);
         return result;
       };
       switch (node.type) {
@@ -208,13 +211,23 @@ export async function buildReading(
         case "text":
           return escaped(node.value);
         case "paragraph": {
+          // GFM removes the checkbox from the first paragraph. A file link
+          // on that same line is still inline, just as it is in the editor.
+          const [prefix, link] = node.children;
+          const inlineTaskLink =
+            parent?.type === "listItem" &&
+            typeof parent.checked === "boolean" &&
+            parent.position?.start.line === link?.position?.start.line &&
+            prefix?.type === "text" && prefix.value === "!file";
           // Keep soft lines on either side of a card in the same container.
           // In particular, don't reparse the rest of a list or quote.
           let result = "";
           let prose = "";
           for (let i = 0; i < node.children.length; i++) {
             const current = node.children[i]!;
-            const card = paragraphFileCard(markdownSource, node, i);
+            const card = inlineTaskLink && i === 0
+              ? undefined
+              : paragraphFileCard(markdownSource, node, i);
             if (card && current.type === "text" && !math.some(r => r.start <= card.offset && card.offset < r.end)) {
               prose += escaped(current.value.slice(0, -5).replace(/\r?\n$/, ""));
               if (prose) result += "<p>" + prose + "</p>";
@@ -227,8 +240,8 @@ export async function buildReading(
             }
           }
           if (result) return result + (prose ? "<p>" + prose + "</p>" : "");
-          const [prefix, link] = node.children;
           if (
+            !inlineTaskLink &&
             node.children.length === 2 &&
             prefix?.type === "text" &&
             prefix.value === "!file" &&
@@ -280,6 +293,8 @@ export async function buildReading(
             content = content.startsWith("<p>")
               ? "<p>" + mark + content.slice(3)
               : mark + content;
+            taskMarker ??= crypto.randomUUID();
+            return '<li data-gfm-task="' + taskMarker + '">' + content + "</li>";
           }
           return "<li>" + content + "</li>";
         }
@@ -331,7 +346,7 @@ export async function buildReading(
                     ' data-table-align="' +
                     (node.align?.[column] ?? "left") +
                     '">' +
-                    (await Promise.all(cell.children.map(nodeHTML))).join("") +
+                    (await Promise.all(cell.children.map(child => nodeHTML(child)))).join("") +
                     "</" +
                     tag +
                     ">"
@@ -514,6 +529,8 @@ export async function buildReading(
       return;
     }
     const element = inert.createElement(node.tagName);
+    if (node.tagName === "li" && taskMarker && node.properties.dataGfmTask === taskMarker)
+      element.dataset.gfmTask = "";
     const nativeSheet = nativeSheets.get(
       String(node.properties.dataNativeSheet ?? ""),
     );

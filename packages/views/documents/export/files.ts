@@ -393,11 +393,13 @@ export function readingMarkdown(root: HTMLElement): string {
       let index = Number(node.getAttribute("start")) || 1;
       return (
         [...node.children]
-          .map(
-            (item) =>
-              (tag === "ol" ? index++ + ". " : "- ") +
-              visit(item).trim().replaceAll("\n", "\n  "),
-          )
+          .map((item) => {
+            const prefix = tag === "ol" ? index++ + ". " : "- ";
+            let content = visit(item).trim();
+            if (item.hasAttribute("data-gfm-task"))
+              content = content.replace(/^\\\[([ x])\\\](?=\s|$)/, "[$1]");
+            return prefix + content.replaceAll("\n", "\n" + " ".repeat(prefix.length));
+          })
           .join("\n") + "\n\n"
       );
     }

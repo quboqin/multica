@@ -188,8 +188,8 @@ export function preprocessFileCards(
         } else if (!first && lines[index - 1]?.trim()) {
           open = blank + prefix
         }
-        if (target === 'editor' && !quote) {
-          alignListContinuation(lines, index, item, node)
+        if (target === 'editor') {
+          alignListContinuation(lines, index, item, node, quote)
         }
       }
       const end = lines[index + 1]?.trim() ? '\n' + quote + eol : ''
@@ -203,7 +203,7 @@ export function preprocessFileCards(
 // Tiptap serializes continuations with three spaces per level but consumes
 // only the marker width plus one. Limit the adjustment to following prose
 // in this item, never an indented code block or the next item.
-function alignListContinuation(lines: string[], index: number, item: ListItem, paragraph: Paragraph) {
+function alignListContinuation(lines: string[], index: number, item: ListItem, paragraph: Paragraph, quote: string) {
   const start = item.position!.start
   let next = index + 1
   if (next >= paragraph.position!.end.line) {
@@ -213,7 +213,9 @@ function alignListContinuation(lines: string[], index: number, item: ListItem, p
   }
   const line = lines[next]!
   const marker = /^(?:[-+*]|\d+[.)])/.exec(lines[start.line - 1]!.slice(start.column - 1))
-  if (!marker || !/^ +\S/.test(line) || line.trimStart().startsWith('!file[')) return
+  if (!marker || !line.startsWith(quote)) return
+  const prose = line.slice(quote.length)
+  if (!/^ +\S/.test(prose) || prose.trimStart().startsWith('!file[')) return
   const indent = start.column + marker[0].replace(/[.)]$/, '').length
-  if (line.length - line.trimStart().length === indent + 1) lines[next] = line.slice(1)
+  if (line.length - prose.trimStart().length === indent + 1) lines[next] = quote + prose.slice(1)
 }

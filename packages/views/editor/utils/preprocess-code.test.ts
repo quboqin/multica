@@ -54,6 +54,9 @@ describe("file card block boundaries", () => {
         ["Intro", card, "**After**"],
         ["> Intro", "> " + card, "> **After**"],
         ["- Intro", "  " + card, "  **After**"],
+        ["- [ ] Intro", "  " + card, "  **After**"],
+        ["> - [x] Intro", ">   " + card, ">   **After**"],
+        ["> > - [ ] Intro", "> >   " + card, "> >   **After**"],
         ["1. Intro", "   " + card, "   **After**"],
         ["- a", "  - b", "    " + card, "    **After**"],
         ["- " + card],
@@ -72,7 +75,9 @@ describe("file card block boundaries", () => {
           return editor.getMarkdown();
         };
         const saved = parse(lines.join(eol));
-        expect(parse(saved)).toBe(saved);
+        const reloaded = parse(saved);
+        expect(reloaded).toBe(saved);
+        expect(parse(reloaded)).toBe(saved);
       }
     } finally {
       editor.destroy();

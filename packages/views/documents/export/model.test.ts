@@ -295,6 +295,44 @@ describe("fixed document exports", () => {
       ),
     ).rejects.toThrow("javascript:");
   });
+  it.each(["\n", "\r\n"])("reopens ZIP tasks, nested attachments and literal brackets with %j", async eol => {
+    const id = crypto.randomUUID();
+    const body = [
+      "10. [X] Parent",
+      "    - [ ] Child",
+      "      !file[预算(甲)__原文__.txt](/api/attachments/" + id + "/download)",
+      "      **After**",
+      "11. \\[x\\] Literal",
+      "",
+      "> - [x] !file[inline.txt](/api/attachments/" + id + "/download)",
+      "> - [ ] \\[x\\] Unchecked",
+      "",
+      '<ul><li data-gfm-task="true">[x] HTML text</li></ul>',
+    ].join(eol);
+    const file = { path: "assets/test.txt", bytes: new Uint8Array([65]), mime: "text/plain", sha256: "" };
+    const reading = await buildReading(await snapshot(body), new Map([[id, file]]), vi.fn(), signal());
+    const zip = unzipSync(new Uint8Array(await (await createMarkdownZIP(reading, signal())).arrayBuffer()));
+    expect(strFromU8(zip["document.source.md"]!)).toBe(body);
+    const md = strFromU8(zip["document.md"]!);
+    const tree = fromMarkdown(md, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+    const tasks: [number, boolean | null][] = [];
+    const links: [number, string, string][] = [];
+    function visit(node: import("mdast").Nodes, depth: number) {
+      if (node.type === "listItem") {
+        depth++;
+        tasks.push([depth, node.checked ?? null]);
+      }
+      if (node.type === "link" && node.children[0]?.type === "text")
+        links.push([depth, node.url, node.children[0].value]);
+      if ("children" in node) for (const child of node.children) visit(child, depth);
+    }
+    visit(tree, 0);
+    expect(tasks).toEqual([[1, true], [2, false], [1, null], [1, true], [1, false], [1, null]]);
+    expect(links).toEqual([[2, file.path, "预算(甲)__原文__.txt"], [1, file.path, "inline.txt"]]);
+    expect(md).toContain("> - [x] !file[inline.txt]");
+    expect(md).toContain("**After**");
+    expect(md).toContain("- [ ] \\[x\\] Unchecked");
+  });
   it("preserves GFM deleted text, checklist state and table alignment in reading and Office files", async () => {
     const reading = await buildReading(
       await snapshot(
