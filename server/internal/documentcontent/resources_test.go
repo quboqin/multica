@@ -80,3 +80,21 @@ func TestDocumentResourcesAutolinksAndHTML(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentResourcesMixedFileCards(t *testing.T) {
+	old := "11111111-1111-4111-8111-111111111111"
+	next := "22222222-2222-4222-8222-222222222222"
+	card := "!file[预算__甲__.txt](/api/attachments/" + old + "/download)"
+	for _, newline := range []string{"\n", "\r\n"} {
+		visible := strings.Join([]string{"Intro", card, "After", "", "> Quote", "> " + card, "> Tail", "", "- Item", "  " + card, "  Tail"}, newline)
+		examples := strings.Join([]string{"", "", "~~~text", card, "~~~", "", "    " + card, "", "`open", card, "close`"}, newline)
+		ids, err := DocumentResourceIDs(examples)
+		if err != nil || len(ids) != 0 {
+			t.Fatalf("code references: %v %v", ids, err)
+		}
+		copied, err := RewriteDocumentResources(visible+examples, map[string]string{old: next})
+		if err != nil || copied != strings.ReplaceAll(visible, old, next)+examples {
+			t.Fatalf("rewrite: %q %v", copied, err)
+		}
+	}
+}

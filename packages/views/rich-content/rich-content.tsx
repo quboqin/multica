@@ -577,7 +577,7 @@ export const RichContent = memo(function RichContent({
   const processed = useMemo(
     () =>
       highlightToHtml(
-        preprocessMarkdown(content, { cdnDomain, autolinkIssueIdentifiers: true }),
+        preprocessMarkdown(content, { cdnDomain, autolinkIssueIdentifiers: true, target: "markdown" }),
       ),
     [content, cdnDomain],
   );

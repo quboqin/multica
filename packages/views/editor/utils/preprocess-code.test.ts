@@ -41,3 +41,65 @@ describe("code boundaries in editor and read-only preprocessing", () => {
       .toContain("[MUL-123](mention://issue/MUL-123)");
   });
 });
+
+describe("file card block boundaries", () => {
+  const card = "!file[预算__甲__.txt](/uploads/report.txt)";
+
+  it.each(["\n", "\r\n"])("round-trips lists, quotes and following prose with %j", (eol) => {
+    const editor = new Editor({
+      extensions: createEditorExtensions({ disableMentions: true }),
+    });
+    try {
+      for (const lines of [
+        ["Intro", card, "**After**"],
+        ["> Intro", "> " + card, "> **After**"],
+        ["- Intro", "  " + card, "  **After**"],
+        ["1. Intro", "   " + card, "   **After**"],
+        ["- a", "  - b", "    " + card, "    **After**"],
+        ["- " + card],
+        ["> - " + card],
+        ["1. " + card, "2. Next"],
+      ]) {
+        const parse = (value: string) => {
+          editor.commands.setContent(preprocessMarkdown(value, { cdnDomain: "" }), { contentType: "markdown" });
+          editor.state.doc.check();
+          const cards: string[] = [];
+          editor.state.doc.descendants(node => {
+            if (node.type.name === "fileCard") cards.push(node.attrs.filename);
+          });
+          expect(cards, value).toEqual(["预算__甲__.txt"]);
+          if (value.includes("After")) expect(editor.getHTML()).toContain("<strong>After</strong>");
+          return editor.getMarkdown();
+        };
+        const saved = parse(lines.join(eol));
+        expect(parse(saved)).toBe(saved);
+      }
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("keeps literal file examples outside the card tokenizer", () => {
+    const editor = new Editor({
+      extensions: createEditorExtensions({ disableMentions: true }),
+    });
+    try {
+      for (const input of [
+        "~~~md\n" + card + "\n~~~", "    " + card, "> ~~~\n> " + card + "\n> ~~~",
+        "`open\n" + card + "\nclose`", "<pre>\n" + card + "\n</pre>",
+        "$$\n" + card + "\n$$", card + " inline", "prefix " + card, "x" + card,
+      ]) {
+        expect(preprocessMarkdown(input, { cdnDomain: "" })).toBe(input);
+        editor.commands.setContent(input, { contentType: "markdown" });
+        expect(editor.getHTML()).not.toContain('data-type="fileCard"');
+      }
+      // Structured blocks bypass preprocessing, including when the first
+      // character omitted by marked is the inline code delimiter.
+      editor.commands.setContent("`open\n" + card + "\nclose`\n" + card, { contentType: "markdown" });
+      expect(editor.getHTML()).toContain("<code>open " + card + " close</code>");
+      expect(editor.getHTML().match(/data-type="fileCard"/g)).toHaveLength(1);
+    } finally {
+      editor.destroy();
+    }
+  });
+});

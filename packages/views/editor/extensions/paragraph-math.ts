@@ -3,7 +3,14 @@ type InlineRules = { tag: RegExp; autolink: RegExp };
 // marked calls startBlock with the first UTF-16 unit removed. Work on the
 // original paragraph and return the offset relative to that sliced input.
 export function paragraphMathStart(paragraph: string, rules: InlineRules): number {
-  const candidates = paragraph.slice(1).matchAll(/^\$\$/gm);
+  return paragraphBlockStart(paragraph, rules, paragraph.slice(1).matchAll(/^\$\$/gm));
+}
+
+export function paragraphBlockStart(
+  paragraph: string,
+  rules: InlineRules,
+  candidates: Iterator<RegExpExecArray>,
+): number {
   let current = candidates.next();
   if (current.done) return -1;
   if (!paragraph.slice(0, current.value.index + 1).includes("`")) return current.value.index;

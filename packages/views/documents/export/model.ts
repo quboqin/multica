@@ -5,7 +5,7 @@ import { fromHtml } from "hast-util-from-html";
 import { preprocessLinks } from "@multica/ui/markdown/linkify";
 import {
   isAllowedFileCardHref,
-  parseFileCardLine,
+  paragraphFileCard,
 } from "@multica/ui/markdown/file-cards";
 import type { Nodes as MarkdownNode } from "mdast";
 type HtmlNode = ReturnType<typeof fromHtml>["children"][number];
@@ -15,6 +15,7 @@ import {
   type DocumentSourceBlock,
   type DocumentSource,
 } from "@multica/core/documents/source";
+import { diagramBlockMathRanges } from "@multica/core/documents/block-math";
 import { readSheet, type NativeSheet } from "@multica/core/documents/sheet";
 import { nativeGraphicKind } from "../native-graphic-kind";
 import { sheetBorder, sheetColumnPixels, sheetRowPoints } from "./sheet-format";
@@ -187,6 +188,8 @@ export async function buildReading(
   const markdown = async (body: string, derived?: DocumentSourceBlock["sourceDiagrams"]) => {
     const fences = new Map(markdownDiagramFences(body, derived).map(f => [f.startLine, f]));
     const { markdownSource, tree } = readingMarkdown(body, fences);
+    const math = markdownSource.includes("!file[") && markdownSource.includes("$$")
+      ? diagramBlockMathRanges(markdownSource, tree.children) : [];
     const definitions = new Map(
       tree.children
         .filter((n) => n.type === "definition")
@@ -205,19 +208,25 @@ export async function buildReading(
         case "text":
           return escaped(node.value);
         case "paragraph": {
-          // GFM groups consecutive cards into one paragraph and interprets
-          // formatting in filenames. Leave mixed prose and code to the AST.
-          const range = node.position;
-          if (range && markdownSource.startsWith("!file[", range.start.offset)) {
-            const cards = markdownSource
-              .slice(range.start.offset, range.end.offset)
-              .split(/\r\n?|\n/)
-              .map(line => parseFileCardLine(line.trim()));
-            if (cards.every(card => card !== undefined))
-              return cards.map(({ href, filename }) =>
-                `<p><a href="${escaped(href)}">${escaped(filename)}</a></p>`
-              ).join("");
+          // Keep soft lines on either side of a card in the same container.
+          // In particular, don't reparse the rest of a list or quote.
+          let result = "";
+          let prose = "";
+          for (let i = 0; i < node.children.length; i++) {
+            const current = node.children[i]!;
+            const card = paragraphFileCard(markdownSource, node, i);
+            if (card && current.type === "text" && !math.some(r => r.start <= card.offset && card.offset < r.end)) {
+              prose += escaped(current.value.slice(0, -5).replace(/\r?\n$/, ""));
+              if (prose) result += "<p>" + prose + "</p>";
+              result += `<p><a href="${escaped(card.href)}">${escaped(card.filename)}</a></p>`;
+              prose = "";
+              i++;
+            } else {
+              const part = await nodeHTML(current);
+              prose += result && !prose ? part.replace(/^\r?\n/, "") : part;
+            }
           }
+          if (result) return result + (prose ? "<p>" + prose + "</p>" : "");
           const [prefix, link] = node.children;
           if (
             node.children.length === 2 &&
@@ -227,7 +236,7 @@ export async function buildReading(
             isAllowedFileCardHref(link.url)
           )
             return "<p>" + (await nodeHTML(link)) + "</p>";
-          return "<p>" + (await children()) + "</p>";
+          return "<p>" + prose + "</p>";
         }
         case "heading":
           return (

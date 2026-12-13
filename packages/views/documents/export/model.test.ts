@@ -184,6 +184,34 @@ describe("fixed document exports", () => {
     expect(xml).toContain('w:w="480"');
     expect(reading.root.querySelectorAll("td")).toHaveLength(10000);
   }, 30000);
+  it("keeps literal filenames inside quotes and lists without consuming surrounding lines", async () => {
+    const id = crypto.randomUUID();
+    const url = `/api/attachments/${id}/download`;
+    const name = "预算(甲)__原名__.txt";
+    const card = `!file[预算\\(甲\\)__原名__.txt](${url})`;
+    const body = [
+      "Intro", card, "**After**", "",
+      "> Quote", "> " + card, "> Tail", "",
+      "- Item", "  " + card, "  Tail", "",
+      "~~~txt", card, "~~~", "", "    " + card, "",
+      "prefix " + card + " inline",
+    ].join("\r\n");
+    const bytes = new TextEncoder().encode("file");
+    const path = `assets/${id}.txt`;
+    const asset = { path, bytes, mime: "text/plain", sha256: await sha256(bytes) };
+    const reading = await buildReading(await snapshot(body), new Map([[id, asset]]), vi.fn(), signal());
+    expect(reading.root.querySelector("blockquote a")?.textContent).toBe(name);
+    expect(reading.root.querySelector("li a")?.textContent).toBe(name);
+    expect(reading.root.querySelector("strong")?.textContent).toBe("After");
+    expect(reading.root.textContent).toContain("prefix !file");
+    const archive = unzipSync(new Uint8Array(await (await createMarkdownZIP(reading, signal())).arrayBuffer()));
+    expect(strFromU8(archive["document.source.md"]!)).toBe(body);
+    const md = strFromU8(archive["document.md"]!);
+    expect(md.split("预算(甲)\\_\\_原名\\_\\_.txt")).toHaveLength(4);
+    expect(fromMarkdown(md).children.filter(node => node.type === "code").map(node => node.value))
+      .toEqual([card, card]);
+  });
+
   it.each([
     "预算[甲](终)__归档__.txt",
     "~~原件~~ &copy; <draft>.txt",
