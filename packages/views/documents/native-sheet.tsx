@@ -114,15 +114,31 @@ function cellStyle(style?: SheetStyle): CSSProperties {
   };
 }
 
+interface NativeSheetProps {
+  raw: string;
+  onChange?: (raw: string) => void;
+}
+
 export function NativeSheet({
   raw,
   onChange,
-}: {
-  raw: string;
-  onChange?: (raw: string) => void;
-}) {
+  fallback,
+}: NativeSheetProps & { fallback?: ReactNode }) {
+  const canFallback = fallback !== undefined;
+  const sheet = useMemo(() => {
+    try {
+      return readSheet(raw);
+    } catch (error) {
+      // Historical readers preserve invalid source. Editing still requires a valid model.
+      if (!canFallback) throw error;
+      return null;
+    }
+  }, [raw, canFallback]);
+  return sheet ? <SheetGrid raw={raw} sheet={sheet} onChange={onChange} /> : fallback;
+}
+
+function SheetGrid({ raw, sheet, onChange }: NativeSheetProps & { sheet: ReturnType<typeof readSheet> }) {
   const { t } = useT("issues");
-  const sheet = useMemo(() => readSheet(raw), [raw]);
   const printing = useDocumentPrinting();
   const { sheets, payloads } = useContext(DocumentCalculationContext);
   const calculation = sheets?.[sheet.id];

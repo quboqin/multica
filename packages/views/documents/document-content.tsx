@@ -7,7 +7,6 @@ import { api } from "@multica/core/api";
 import { parseDocumentSource, type DocumentSourceBlock } from "@multica/core/documents/source";
 import type { DocumentBlockPreview } from "@multica/core/documents/diff";
 import type { DocumentViewSource } from "./document-view-source";
-import { readSheet } from "@multica/core/documents/sheet";
 import { readDiagram } from "@multica/core/documents/diagram";
 import { DocumentRenderContext } from "./document-render-context";
 import { readExcalidrawSource } from "@multica/core/documents/excalidraw";
@@ -74,7 +73,11 @@ export function DocumentContent({
   return (
     <DocumentRenderContext.Provider value={context}>
       <DocumentCalculationProvider snapshot={snapshot ?? query.data} currentBody={content} parsedBody={parsedBody} preview={preview}>
-        <DocumentBlocks {...props} blocks={preview ? [preview.block] : parsedBody.parsed.blocks} />
+        <DocumentBlocks
+          key={readingScope ?? JSON.stringify([workspaceId, documentId])}
+          {...props}
+          blocks={preview ? [preview.block] : parsedBody.parsed.blocks}
+        />
       </DocumentCalculationProvider>
     </DocumentRenderContext.Provider>
   );
@@ -88,24 +91,15 @@ function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof Readonl
   return (
     <div>
       {blocks.map((block) => {
-        let sheet = false;
         let diagram = false;
         let canvas = false;
         if(block.kind === "multica-diagram" && block.payload && !block.readOnly) {
           try { readDiagram(block.payload); diagram=true; } catch { try { readExcalidrawSource(block.payload); canvas=true; } catch { /* Preserve unsupported source. */ } }
         }
-        if (
-          block.kind === "multica-sheet" &&
-          block.payload &&
-          !block.readOnly
-        ) {
-          try {
-            readSheet(block.payload);
-            sheet = true;
-          } catch {
-            /* Preserve invalid historical source for inspection. */
-          }
-        }
+        const sheetPayload = block.kind === "multica-sheet" && !block.readOnly && block.payload;
+        const unsupported = block.kind.startsWith("multica-") ? (
+          <pre className="overflow-auto whitespace-pre-wrap">{block.content}</pre>
+        ) : undefined;
         return (
           <div key={block.id} data-document-block-id={block.id}>
             {block.columns ? (
@@ -118,13 +112,13 @@ function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof Readonl
                   ))}
                 </div>
               </div>
-            ) : canvas ? <NativeExcalidraw raw={block.payload!} /> : diagram ? <NativeDiagram raw={block.payload!} /> : sheet ? (
-              <NativeSheet raw={block.payload!} />
-            ) : block.kind.startsWith("multica-") ? (
-              <pre className="overflow-auto whitespace-pre-wrap">
-                {block.content}
-              </pre>
-            ) : (
+            ) : canvas ? (
+              <NativeExcalidraw raw={block.payload!} />
+            ) : diagram ? (
+              <NativeDiagram raw={block.payload!} />
+            ) : sheetPayload ? (
+              <NativeSheet raw={sheetPayload} fallback={unsupported} />
+            ) : unsupported ?? (
               <ReadonlyContent {...props} content={block.content} />
             )}
           </div>
