@@ -52,7 +52,7 @@ for (const format of [0, 1]) {
         await expect(blocks).toHaveCount(4);
         expect.soft(await blocks.evaluateAll(nodes => nodes.map(node => [
           node.tagName, node.closest("li")?.closest("ol")?.closest("li") !== null,
-          node.textContent?.replace(/\s+/g, " "),
+          node.textContent?.replace(/\s+/g, " ").trim(),
         ]))).toEqual([
           ["BLOCKQUOTE", true, "Inner quote"], ["BLOCKQUOTE", false, "Outer quote continued"],
           ["H3", true, "Inner title"], ["H3", false, "Outer title"],
