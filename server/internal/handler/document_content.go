@@ -120,7 +120,8 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	}
 	requestBytes, _ := json.Marshal(input)
 	requestHash := documentcontent.Hash(string(requestBytes))
-	resourceIDs := append(append([]string{}, input.AttachmentIDs...), documentcontent.SceneAttachmentIDs(source)...)
+	sceneIDs := documentcontent.SceneAttachmentIDs(source)
+	resourceIDs := append(append([]string{}, input.AttachmentIDs...), sceneIDs...)
 	attachmentIDs, ok := parseUUIDSliceOrBadRequest(w, resourceIDs, "attachment_ids")
 	if !ok {
 		return
@@ -129,8 +130,8 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	for _, id := range documentcontent.SceneAttachmentIDs(source) {
-		att, err := h.Queries.GetAttachment(r.Context(), db.GetAttachmentParams{ID: parseUUID(id), WorkspaceID: doc.WorkspaceID})
+	for _, id := range sceneIDs {
+		att, err := h.documentAttachment(r.Context(), h.Queries, doc.WorkspaceID, doc.ID, parseUUID(id))
 		if err != nil {
 			writeError(w, 404, "attachment not found")
 			return

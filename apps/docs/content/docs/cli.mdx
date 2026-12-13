@@ -657,6 +657,8 @@ When a document image needs authentication, the editor shows a placeholder while
 
 **Insert whiteboard** opens an editable Excalidraw scene. Shapes, text, drawings and image attachment IDs are saved with the document; zoom and selection remain local. Use **Add image** to upload a picture before saving its reference. Offline drawing remains in the local draft, while images require an upload connection. Reading and restoring history uses that version’s scene. Web and desktop package the canvas fonts, including CJK fonts, locally.
 
+If the issue that supplied an image is deleted, the document keeps the image for later edits and version history. Viewers can only access images from the current version.
+
 When you add an image, the editor keeps the latest whiteboard text, including dollar signs. If you remove the whiteboard before the upload finishes, the image is not inserted.
 
 If an edit exceeds 2 MiB or temporarily contains invalid block identities, the complete local draft remains available through **Download source**, including after reopening the document. Invalid source cannot be saved or copied; repair it before submitting it again.

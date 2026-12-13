@@ -259,3 +259,41 @@ func TestDocumentResourceLiveSourcePermissionStillRequired(t *testing.T) {
 	shareDocument(t, owner.ID, "private", "view", nil, nil, 2, 200)
 	exportSnapshot(t, viewer, doc.ID, saved.Version, saved.SourceHash, 404)
 }
+
+func TestDocumentResourceRetainedWhiteboardCommit(t *testing.T) {
+	store := documentResourceStorage(t)
+	owner := createTestIssue(t, "Image upload", "todo", "none")
+	id := documentResourceUpload(t, store, owner, documentResourcePNG(t))
+	doc := createTestDocument(t, "")
+	scene := uuidToString(dbid.NewV7())
+	body := documentcontent.Header + "\n\n<!-- multica:block " + scene + " -->\n" + documentcontent.Fence("multica-diagram",
+		`{"schemaVersion":1,"id":"`+scene+`","kind":"excalidraw","elements":[{"id":"image","type":"image","x":0,"y":0,"width":100,"height":100,"fileId":"file"}],"appState":{},"files":{"file":{"attachmentId":"`+id+`"}}}`)
+	original := contentInput(readContent(t, doc.ID), body)
+	saved := commitContent(t, doc.ID, original, 200)
+	testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+owner, nil), "id", owner)).Want(204)
+
+	unrelated := createTestDocument(t, "")
+	commitContent(t, unrelated.ID, contentInput(readContent(t, unrelated.ID), body), 404)
+	move := contentInput(saved, strings.Replace(body, `"x":0`, `"x":80`, 1))
+	move.AttachmentIDs = []string{id}
+	viewer := newWorkspaceMember(t, "retained-board-viewer")
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": viewer, "role": "view"}}, 1, 200)
+	path := "/api/documents/" + doc.ID + "/content/commit"
+	testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequestAs(viewer, "POST", path, move), "id", doc.ID)).Want(403)
+	shareDocument(t, doc.ID, "private", "view", nil, nil, 2, 200)
+	testutil.Call(t, testHandler.CommitDocumentContent, withURLParam(newRequestAs(viewer, "POST", path, move), "id", doc.ID)).Want(404)
+	moved := commitContent(t, doc.ID, move, 200)
+	if moved.Body != move.Body || moved.Version != saved.Version+1 || moved.DocumentRevision != saved.DocumentRevision+1 {
+		t.Fatal("moving a retained image did not persist the expected version")
+	}
+	if replay := commitContent(t, doc.ID, original, 200); replay.Version != saved.Version || replay.Body != saved.Body {
+		t.Fatal("replaying the original receipt changed the saved result")
+	}
+	stale := contentInput(saved, body)
+	stale.RequireCurrentVersion = true
+	commitContent(t, doc.ID, stale, 409)
+	current := readContent(t, doc.ID)
+	if current.Body != moved.Body || current.Version != moved.Version || current.DocumentRevision != moved.DocumentRevision {
+		t.Fatal("receipt replay or stale write changed the moved image")
+	}
+}

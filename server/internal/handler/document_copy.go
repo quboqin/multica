@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
-	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -267,13 +266,7 @@ func (h *Handler) respondCopiedDocument(w http.ResponseWriter, r *http.Request, 
 func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request, q *db.Queries, workspaceID, sourceIssueID pgtype.UUID, ids []string) ([]db.Attachment, bool) {
 	result := make([]db.Attachment, 0, len(ids))
 	for _, id := range ids {
-		att, err := q.GetAttachment(r.Context(), db.GetAttachmentParams{WorkspaceID: workspaceID, ID: parseUUID(id)})
-		if errors.Is(err, pgx.ErrNoRows) && sourceIssueID.Valid && h.Storage != nil {
-			retained, retainedErr := q.FindDocumentResourceInIssue(r.Context(), db.FindDocumentResourceInIssueParams{WorkspaceID: workspaceID, IssueID: sourceIssueID, AttachmentID: parseUUID(id)})
-			if retainedErr == nil {
-				att, err = documentresource.SnapshotAttachment(retained, h.Storage), nil
-			}
-		}
+		att, err := h.documentAttachment(r.Context(), q, workspaceID, sourceIssueID, parseUUID(id))
 		if err != nil {
 			writeError(w, 404, "attachment not found")
 			return nil, false

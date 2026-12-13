@@ -53,9 +53,19 @@ export default function NativeExcalidrawCanvas({ raw, scene, onChange }: {
       const attachment = await api.getAttachment(reference.attachmentId);
       const url = resolvePublicFileUrl(attachment.download_url);
       if (!url || !/^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(attachment.content_type)) throw new Error("Image unavailable");
-      const response = await fetch(url, { signal, credentials: "omit" });
-      if (!response.ok) throw new Error("Image unavailable");
-      return { id: id as FileId, dataURL: await getDataURL(await response.blob()), mimeType: attachment.content_type as BinaryFileData["mimeType"], created: 0 };
+      // Proxy capabilities require a live upload. The authenticated download
+      // also resolves files pinned by a document after the upload is gone.
+      const path = attachment.download_url.split("?", 1)[0];
+      const prefix = `/api/attachments/${attachment.id}`;
+      let blob: Blob;
+      if (path === prefix + "/signed-download" || path === prefix + "/download") {
+        blob = await api.getAttachmentBlob(reference.attachmentId, signal);
+      } else {
+        const response = await fetch(url, { signal, credentials: "omit" });
+        if (!response.ok) throw new Error("Image unavailable");
+        blob = await response.blob();
+      }
+      return { id: id as FileId, dataURL: await getDataURL(blob), mimeType: attachment.content_type as BinaryFileData["mimeType"], created: 0 };
     })),
   });
   useEffect(() => {

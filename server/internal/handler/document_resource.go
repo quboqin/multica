@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
@@ -8,6 +10,22 @@ import (
 	"github.com/multica-ai/multica/server/internal/documentresource"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+// Writes may reuse a retained file only within the document that pinned it.
+// Callers still check the attachment owner and document permissions.
+func (h *Handler) documentAttachment(ctx context.Context, q *db.Queries, workspaceID, issueID, attachmentID pgtype.UUID) (db.Attachment, error) {
+	att, err := q.GetAttachment(ctx, db.GetAttachmentParams{WorkspaceID: workspaceID, ID: attachmentID})
+	if !errors.Is(err, pgx.ErrNoRows) || !issueID.Valid || h.Storage == nil {
+		return att, err
+	}
+	retained, err := q.FindDocumentResourceInIssue(ctx, db.FindDocumentResourceInIssueParams{
+		WorkspaceID: workspaceID, IssueID: issueID, AttachmentID: attachmentID,
+	})
+	if err != nil {
+		return db.Attachment{}, err
+	}
+	return documentresource.SnapshotAttachment(retained, h.Storage), nil
+}
 
 // Called only after the live attachment lookup returned no rows. Existing
 // uploads keep their original project/document permission boundary.
