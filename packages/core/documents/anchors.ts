@@ -2,7 +2,7 @@ import { z } from "zod";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import { documentBlocks, parseDocumentSource, type DocumentSource } from "./source";
+import { documentBlocks, parseDocumentSource, type DocumentSource, type DocumentSourceBlock } from "./source";
 
 const offset = z.number().int().nonnegative();
 const common = { block_id: z.string().uuid(), base_version: z.number().int().positive(), quote: z.string().refine((value) => new TextEncoder().encode(value).length <= 4096) };
@@ -25,23 +25,67 @@ const markdown = unified().use(remarkParse).use(remarkGfm);
 type TextNode = { type: string; value?: string; alt?: string | null; children?: TextNode[] };
 const boundaries = new Set(["paragraph", "heading", "list", "listItem", "blockquote", "code", "break", "thematicBreak", "tableRow", "tableCell"]);
 export function anchorText(source: string): string {
+  return projectedText(markdown.parse(source));
+}
+
+function projectedText(tree: TextNode): string {
   const text = (node: TextNode): string => {
     if (node.type === "html" || node.type === "definition") return "";
     if (node.type === "image" || node.type === "imageReference") return node.alt ?? "";
     const value = node.value ?? node.children?.map(text).join("") ?? "";
     return boundaries.has(node.type) ? ` ${value} ` : value;
   };
-  return text(markdown.parse(source)).replace(/\s+/gu, " ").trim();
+  return text(tree).replace(/\s+/gu, " ").trim();
+}
+
+function projectMarkdown(content: string) {
+  const tree = markdown.parse(content);
+  const definitions = new Map(tree.children.flatMap((node) => node.type === "definition" ? [[node.identifier, node.url] as const] : []));
+  const images = new Map<string, number>();
+  const walk = (node: {type: string; url?: string; identifier?: string; children?: typeof tree.children}) => {
+    const url = node.type === "imageReference" ? definitions.get(node.identifier ?? "") : node.type === "image" ? node.url : undefined;
+    if (url) {
+      try {
+        const path = new URL(url, "https://document.invalid").pathname;
+        images.set(path, (images.get(path) ?? 0) + 1);
+      } catch { /* Not an attachment URL. */ }
+    }
+    node.children?.forEach(walk);
+  };
+  walk(tree);
+  return { text: projectedText(tree), images };
+}
+
+/** One visible source snapshot. Only mounted text and image targets need a GFM projection. */
+export function createDocumentAnchorResolver(source: DocumentSource) {
+  const blocks = new Map(documentBlocks(source).map(block => [block.id.toLowerCase(), block]));
+  const projections = new Map<DocumentSourceBlock, ReturnType<typeof projectMarkdown>>();
+  const project = (block: DocumentSourceBlock) => {
+    let projection = projections.get(block);
+    if (!projection) {
+      projection = projectMarkdown(block.content);
+      projections.set(block, projection);
+    }
+    return projection;
+  };
+  return (anchor: DocumentAnchor) => locateAnchor(blocks.get(anchor.block_id.toLowerCase()), anchor, project);
 }
 
 export function resolveDocumentAnchor(source: DocumentSource, anchor: DocumentAnchor): AnchorLocation {
-  const block = documentBlocks(source).find((block) => block.id.toLowerCase() === anchor.block_id.toLowerCase());
+  return createDocumentAnchorResolver(source)(anchor);
+}
+
+function locateAnchor(
+  block: DocumentSourceBlock | undefined,
+  anchor: DocumentAnchor,
+  project: (block: DocumentSourceBlock) => ReturnType<typeof projectMarkdown>,
+): AnchorLocation {
   if (!block) return { valid: false, reason: "block_deleted" };
   if (block.readOnly) return { valid: false, reason: "unsupported_block" };
   const invalid = (reason: string): AnchorLocation => ({ valid: false, reason });
   if (anchor.kind === "text") {
     if (block.kind !== "markdown") return invalid("target_changed");
-    const text = anchorText(block.content);
+    const { text } = project(block);
     const matches: number[] = [];
     for (let from = 0; from <= text.length;) {
       const start = text.indexOf(anchor.quote, from);
@@ -54,15 +98,7 @@ export function resolveDocumentAnchor(source: DocumentSource, anchor: DocumentAn
   }
   if (anchor.kind === "image") {
     if (block.kind !== "markdown") return invalid("target_changed");
-    let count = 0;
-    const tree = markdown.parse(block.content);
-    const definitions = new Map(tree.children.flatMap((node) => node.type === "definition" ? [[node.identifier, node.url] as const] : []));
-    const walk = (node: {type: string; url?: string; identifier?: string; children?: typeof tree.children}) => {
-      const url = node.type === "imageReference" ? definitions.get(node.identifier ?? "") : node.type === "image" ? node.url : undefined;
-      if (url) { try { if (new URL(url, "https://document.invalid").pathname === `/api/attachments/${anchor.target.attachment_id}/download`) count++; } catch { /* Not an attachment URL. */ } }
-      node.children?.forEach(walk);
-    };
-    walk(tree);
+    const count = project(block).images.get(`/api/attachments/${anchor.target.attachment_id}/download`) ?? 0;
     return count === 1 ? { valid: true } : invalid(count ? "ambiguous_image" : "image_deleted");
   }
   if (anchor.kind === "diagram") {

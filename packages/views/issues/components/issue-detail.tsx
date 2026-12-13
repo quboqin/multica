@@ -53,7 +53,7 @@ import { documentAccessOptions } from "@multica/core/documents";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import { DocumentBodyEditor } from "../../documents/document-body-editor";
 import type { ParsedDocumentBody } from "@multica/core/documents/source";
-import { DocumentAnchorBadge } from "../../documents/document-anchor-badge";
+import { DocumentAnchorBadge, DocumentAnchorProvider } from "../../documents/document-anchor-badge";
 import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
 import {
   WAKEUP_ACTIVITY_ACTIONS,
@@ -1853,6 +1853,10 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
     editComment, deleteComment, toggleResolveComment, toggleReaction: handleToggleReaction,
   } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
 
+  const hasDocumentAnchors = useMemo(
+    () => issue?.kind === "doc" && timeline.some(entry => entry.document_anchor),
+    [issue?.kind, timeline],
+  );
   const { data: commentTasks, isLoading: commentTasksLoading } = useQuery(issueTasksOptions(id));
   const enteringRunIds = useNewRunIds(id, commentTasks);
   const previousCommentRuns = useRef(new Map<string, CommentRun[]>());
@@ -3577,7 +3581,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
       return <div className="space-y-3 pb-3" id={`comment-${item.id}`}>
         {[item.entry, ...(timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES)].map(entry => <article key={entry.id} className="rounded-md border p-3">
           <p className="mb-2 text-caption text-muted-foreground">{getActorName(entry.actor_type,entry.actor_id)} · {timeAgo(entry.created_at)}</p>
-          {entry.document_anchor && <DocumentAnchorBadge documentId={id} anchor={entry.document_anchor} readOnly />}
+          {entry.document_anchor && <DocumentAnchorBadge documentId={id} anchor={entry.document_anchor} />}
           <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments}/>
         </article>)}
       </div>;
@@ -4364,60 +4368,67 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
                 The per-task timeline + past runs live in the right panel
                 via ExecutionLogSection. */}
 
-            {/* Timeline entries — virtualized via react-virtuoso to keep
-                first-paint cost O(viewport) instead of O(N). On a 500-comment
-                issue the unvirtualized .map froze the page for several
-                seconds (markdown parse + lowlight code highlight runs per
-                CommentCard on mount).
+            <DocumentAnchorProvider
+              documentId={issue.kind === "doc" ? id : undefined}
+              readOnly={documentReadOnly}
+              documentSource={documentSource}
+              enabled={hasDocumentAnchors}
+            >
+              {/* Timeline entries — virtualized via react-virtuoso to keep
+                  first-paint cost O(viewport) instead of O(N). On a 500-comment
+                  issue the unvirtualized .map froze the page for several
+                  seconds (markdown parse + lowlight code highlight runs per
+                  CommentCard on mount).
 
-                customScrollParent guard: callback ref populates after the
-                first commit. Without this null guard Virtuoso falls back to
-                its own scroller, grabs 0 height inside overflow-y-auto, and
-                miscomputes total-height on first paint. */}
-            {timelineLoading && timelineView.groups.length === 0 ? (
-              <TimelineSkeleton />
-            ) : (
-              // Only in-page find needs every row mounted for DOM text search.
-              // Browsing and comment deep links keep viewport-sized rendering.
-              !isFlatTimeline ? (
-                !scrollContainerEl ? (
-                  // Skeleton while the callback ref populates so the gap
-                  // between IssueDetail mount and Virtuoso mount doesn't
-                  // flash empty.
-                  <TimelineSkeleton />
+                  customScrollParent guard: callback ref populates after the
+                  first commit. Without this null guard Virtuoso falls back to
+                  its own scroller, grabs 0 height inside overflow-y-auto, and
+                  miscomputes total-height on first paint. */}
+              {timelineLoading && timelineView.groups.length === 0 ? (
+                <TimelineSkeleton />
+              ) : (
+                // Only in-page find needs every row mounted for DOM text search.
+                // Browsing and comment deep links keep viewport-sized rendering.
+                !isFlatTimeline ? (
+                  !scrollContainerEl ? (
+                    // Skeleton while the callback ref populates so the gap
+                    // between IssueDetail mount and Virtuoso mount doesn't
+                    // flash empty.
+                    <TimelineSkeleton />
+                  ) : (
+                    <div ref={virtualTimelineRef} className="mt-4">
+                      <Virtuoso
+                        key={`${wsId}:${id}`}
+                        ref={virtuosoRef}
+                        customScrollParent={scrollContainerEl}
+                        data={items}
+                        initialScrollTop={readingAnchor ? undefined : restoredScrollTop}
+                        increaseViewportBy={{ top: 800, bottom: 800 }}
+                        totalListHeightChanged={handleTimelineHeightChange}
+                        rangeChanged={handleTimelineRangeChanged}
+                        computeItemKey={(_i, item) => `${item.kind}:${item.kind === "run" ? item.run.task.id : item.id}`}
+                        // Also load-bearing for long threads: keepThreadRowAnchored
+                        // corrects after Virtuoso's resize handling in the same frame.
+                        skipAnimationFrameInResizeObserver
+                        // followOutput intentionally NOT set. Virtuoso treats
+                        // it as a sticky "is at bottom" flag and resets
+                        // scrollTop to maxScrollTop on every height-change
+                        // tick — issue-detail is document-shaped, not chat.
+                        itemContent={renderItem}
+                      />
+                    </div>
+                  )
                 ) : (
-                  <div ref={virtualTimelineRef} className="mt-4">
-                    <Virtuoso
-                      key={`${wsId}:${id}`}
-                      ref={virtuosoRef}
-                      customScrollParent={scrollContainerEl}
-                      data={items}
-                      initialScrollTop={readingAnchor ? undefined : restoredScrollTop}
-                      increaseViewportBy={{ top: 800, bottom: 800 }}
-                      totalListHeightChanged={handleTimelineHeightChange}
-                      rangeChanged={handleTimelineRangeChanged}
-                      computeItemKey={(_i, item) => `${item.kind}:${item.kind === "run" ? item.run.task.id : item.id}`}
-                      // Also load-bearing for long threads: keepThreadRowAnchored
-                      // corrects after Virtuoso's resize handling in the same frame.
-                      skipAnimationFrameInResizeObserver
-                      // followOutput intentionally NOT set. Virtuoso treats
-                      // it as a sticky "is at bottom" flag and resets
-                      // scrollTop to maxScrollTop on every height-change
-                      // tick — issue-detail is document-shaped, not chat.
-                      itemContent={renderItem}
-                    />
+                  <div className="mt-4">
+                    {items.map((item, i) => (
+                      <Fragment key={`${item.kind}:${item.kind === "run" ? item.run.task.id : item.id}`}>
+                        {renderItem(i, item)}
+                      </Fragment>
+                    ))}
                   </div>
                 )
-              ) : (
-                <div className="mt-4">
-                  {items.map((item, i) => (
-                    <Fragment key={`${item.kind}:${item.kind === "run" ? item.run.task.id : item.id}`}>
-                      {renderItem(i, item)}
-                    </Fragment>
-                  ))}
-                </div>
-              )
-            )}
+              )}
+            </DocumentAnchorProvider>
 
           </div>
 

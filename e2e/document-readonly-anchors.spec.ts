@@ -104,7 +104,7 @@ test("a viewer locates all anchor types in folded nested columns without modifyi
     const after = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
     expect(after.body).toBe(saved.body);
     expect(after.version).toBe(saved.version);
-    await viewer.screenshot({ path: ".artifacts/MAGI-77/document-readonly-anchors.png", fullPage: true });
+    await viewer.screenshot({ path: test.info().outputPath("document-readonly-anchors.png"), fullPage: true });
     await commit("<!-- multica-document:1 -->\n");
     await viewer.reload();
     const badges = viewer.locator("[data-document-comment-anchor]");
@@ -114,6 +114,15 @@ test("a viewer locates all anchor types in folded nested columns without modifyi
     await viewer.reload();
     await expect(badges).toHaveCount(anchors.length);
     for (const badge of await badges.all()) await expect(badge.getByRole("button", { name: "Locate source" })).toBeEnabled();
+
+    const revoked = await api.cortexRequest(`/api/documents/${doc.id}/access`, "PUT", {
+      scope: "private", scope_role: "view", expected_revision: access.body.revision, collaborators: [],
+    });
+    expect(revoked.status).toBe(200);
+    expect((await reader.cortexRequest(`/api/documents/${doc.id}/content`)).status).toBe(404);
+    await expect(viewer.getByText("This document is unavailable or you no longer have access.", { exact: true })).toBeVisible();
+    await expect(badges).toHaveCount(0);
+    await expect(owner).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

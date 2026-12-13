@@ -1,7 +1,8 @@
 // @vitest-environment node
 import projections from "./testdata/anchor-text.json";
-import { expect, it } from "vitest";
-import { anchorText, DocumentAnchorSchema, resolveDocumentAnchor, textSelectionAnchor, type DocumentAnchor } from "./anchors";
+import { unified } from "unified";
+import { expect, it, vi } from "vitest";
+import { anchorText, createDocumentAnchorResolver, DocumentAnchorSchema, resolveDocumentAnchor, textSelectionAnchor, type DocumentAnchor } from "./anchors";
 import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "./source";
 import { anchorDraftKey, useDocumentAnchorDraft } from "./anchor-draft";
 import { CommentSchema, TimelineEntriesSchema } from "../api/schemas";
@@ -67,3 +68,19 @@ it("isolates pending targets by actor/workspace/document and preserves a newer s
 });
 
 it.each(projections)("matches shared Go projection: $markdown", ({ markdown, text }) => { expect(anchorText(markdown)).toBe(text); });
+
+it("projects text and image occurrences in a shared Markdown block only once", () => {
+  const raw = source(`**hello** world ![alt][pic]\n\n[pic]: /api/attachments/${other}/download`);
+  const parsed = parseDocumentSource(raw);
+  const first = textSelectionAnchor(raw, 1, id, "hello")!;
+  const second = textSelectionAnchor(raw, 1, id, "world")!;
+  const image: DocumentAnchor = { kind: "image", block_id: id, quote: "", base_version: 1, target: { attachment_id: other } };
+  const parse = vi.spyOn(Object.getPrototypeOf(unified()), "parse");
+  try {
+    const resolve = createDocumentAnchorResolver(parsed);
+    expect(resolve(first)).toEqual({ valid: true, start: 0, end: 5 });
+    expect(resolve(second)).toEqual({ valid: true, start: 6, end: 11 });
+    expect(resolve(image)).toEqual({ valid: true });
+    expect(parse).toHaveBeenCalledTimes(1);
+  } finally { parse.mockRestore(); }
+});

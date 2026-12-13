@@ -53,7 +53,7 @@ test("creates four anchored root comments, inherits replies, and disables delete
     expect(reply.status).toBe(201);
     expect(reply.body.document_anchor).toBeUndefined();
     expect((await api.cortexRequest(`/api/issues/${doc.id}/comments`, "POST", { content: "Cannot retarget a reply", parent_id: root.id, document_anchor: root.document_anchor })).status).toBe(400);
-    await page.screenshot({ path: ".artifacts/MAGI-77/document-anchors.png", fullPage: true });
+    await page.screenshot({ path: test.info().outputPath("document-anchors.png"), fullPage: true });
     await commit(body.replace(textBlock, ""));
     await page.reload();
     await expect(page.locator('[data-document-comment-anchor="text"]').getByRole("button", { name: "Locate source" })).toBeDisabled();
