@@ -4,9 +4,9 @@ import {
   modify,
   parseTree,
   type Edit,
-  type Node,
 } from "jsonc-parser";
 import { z } from "zod";
+import { applySourceEdits, replaceNode } from "./source-edits";
 
 const identity = z
   .string()
@@ -76,26 +76,6 @@ function patch(raw: string, path: (string | number)[], value: unknown): string {
   if (value === undefined && !findNodeAtLocation(parseTree(raw)!, path))
     return raw;
   return applyEdits(raw, modify(raw, path, value, {}));
-}
-
-function replaceNode(node: Node, value: unknown): Edit {
-  return {
-    offset: node.offset,
-    length: node.length,
-    content: JSON.stringify(value),
-  };
-}
-
-// Apply disjoint AST edits in one pass, avoiding repeated parsing/copying on large sheets.
-function applySourceEdits(raw: string, edits: Edit[]): string {
-  const parts: string[] = [];
-  let offset = 0;
-  for (const edit of edits.sort((a, b) => a.offset - b.offset)) {
-    parts.push(raw.slice(offset, edit.offset), edit.content);
-    offset = edit.offset + edit.length;
-  }
-  parts.push(raw.slice(offset));
-  return parts.join("");
 }
 
 export function duplicateSheet(raw: string, id: string): string {

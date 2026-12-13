@@ -1,5 +1,6 @@
 import { type Edit, applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser";
 import { z } from "zod";
+import { applySourceEdits, replaceNode } from "./source-edits";
 import { rewriteDiagramIdentities } from "./diagram-identities";
 
 const identity = z.string().min(1);
@@ -98,13 +99,25 @@ export function updateDiagramNode(
 ): string {
   const index = readDiagram(raw).nodes.findIndex((node) => node.id === id);
   if (index < 0) throw new Error("Unknown diagram node");
-  for (const [field, value] of Object.entries(changes)) {
-    // Position can acquire additional fields in future versions too.
-    if (field === "position" && value && typeof value === "object") {
-      for (const [axis, coordinate] of Object.entries(value))
-        raw = patch(raw, ["nodes", index, "position", axis], coordinate);
-    } else raw = patch(raw, ["nodes", index, field], value);
+  // A drag or resize updates required scalars. Keep unknown position fields
+  // and use offsets only while the input is unchanged.
+  let remaining = changes;
+  if (changes.position) {
+    const { position, width, height, ...other } = changes;
+    const node = findNodeAtLocation(parseTree(raw)!, ["nodes", index])!;
+    const edits = [
+      replaceNode(findNodeAtLocation(node, ["position", "x"])!, position.x),
+      replaceNode(findNodeAtLocation(node, ["position", "y"])!, position.y),
+    ];
+    if ("width" in changes)
+      edits.push(replaceNode(findNodeAtLocation(node, ["width"])!, width));
+    if ("height" in changes)
+      edits.push(replaceNode(findNodeAtLocation(node, ["height"])!, height));
+    raw = applySourceEdits(raw, edits);
+    remaining = other;
   }
+  for (const [field, value] of Object.entries(remaining))
+    raw = patch(raw, ["nodes", index, field], value);
   return checked(raw);
 }
 export function addDiagramEdge(

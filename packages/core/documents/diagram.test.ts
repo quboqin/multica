@@ -175,3 +175,35 @@ it("keeps unrelated routes in order when pruning a hub and a separate edge", () 
     JSON.stringify({ ...original, nodes: [], edges: [] }),
   );
 });
+
+it.each(["move", "resize"])("writes one %s from a single source tree and keeps all other bytes", (gesture) => {
+  const source = (x: number, y: number, width: number, height: number) =>
+    JSON.stringify({
+      schemaVersion: 1, id: "graph", kind: "uml",
+      nodes: ["a", "b"].map((id, index) => ({
+        id, type: "class", label: "账户", height: index ? height : 80,
+        position: { y: index ? y : 30, future: "large", x: index ? x : 10 },
+        width: index ? width : 120, extra: { width: "large" },
+      })),
+      edges: [{ id: "link", source: "b", target: "a", label: "→", relation: "inheritance" }],
+    }, null, 2).replaceAll('"large"', "900719925474099312345").replaceAll("\n", "\r\n");
+  const raw = source(200, 30, 180, 90);
+  const size = gesture === "resize" ? { width: 224, height: 117 } : {};
+  vi.mocked(parseTree).mockClear();
+  vi.mocked(modify).mockClear();
+  const next = updateDiagramNode(raw, "b", { position: { x: -12.25, y: 6.5 }, ...size });
+  expect(next).toBe(source(-12.25, 6.5, size.width ?? 180, size.height ?? 90));
+  expect([vi.mocked(parseTree).mock.calls.length, vi.mocked(modify).mock.calls.length]).toEqual([1, 0]);
+});
+
+it("validates node updates before and after rewriting geometry alongside optional fields", () => {
+  const raw = addDiagramNode(createDiagram("uml"), "class", "Before").replace(',"fields":[]', "");
+  const id = readDiagram(raw).nodes[0]!.id;
+  const position = { x: 17, y: -21 };
+  const changed = updateDiagramNode(raw, id, { label: "After", position, fields: ["+value"], height: 70 });
+  expect(readDiagram(changed).nodes[0]).toMatchObject({ label: "After", position, fields: ["+value"], height: 70 });
+  expect(() => updateDiagramNode(raw, "missing", { position })).toThrow("Unknown diagram node");
+  expect(() => updateDiagramNode(raw, id, { position, width: 0 })).toThrow();
+  expect(() => updateDiagramNode(raw, id, { position: { x: NaN, y: 1 } })).toThrow();
+  expect(() => updateDiagramNode(raw.replace('"width":180', '"width":0'), id, { position, width: 100 })).toThrow();
+});
