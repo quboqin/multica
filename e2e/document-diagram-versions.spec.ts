@@ -53,11 +53,11 @@ test("fits the selected diagram version without changing the other comparison pa
       await picker.selectOption(version);
       await expect(nodes).toHaveText(["Base", label]);
       await expect(nodes.last()).toBeInViewport({ ratio: 0.99 });
-      await expect(right.getByLabel("Label", { exact: true })).toHaveCount(0);
+      await expect(right.getByRole("textbox", { name: "Label", exact: true })).toHaveCount(0);
       await nodes.last().focus();
       await page.keyboard.press("Enter");
-      await expect(right.getByLabel("Label", { exact: true })).toHaveValue(label);
-      await expect(left.getByLabel("Label", { exact: true })).toHaveValue("Base");
+      await expect(right.getByRole("textbox", { name: "Label", exact: true })).toHaveValue(label);
+      await expect(left.getByRole("textbox", { name: "Label", exact: true })).toHaveValue("Base");
     }
     await comparison.screenshot({ path: test.info().outputPath("comparison.png") });
     const current = (await api.cortexRequest(path)).body;
