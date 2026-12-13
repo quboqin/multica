@@ -168,3 +168,38 @@ it("keeps literal code and a genuine continuation on the child before returning 
     expect(parent.child(2).textContent).toBe("Parent");
   });
 });
+
+it.each(["1.", "10.", "a.", "IV)"])("keeps code before, inside and after a nested list under %s", marker => {
+  const pad = " ".repeat(marker.length + 1);
+  roundTrip([
+    marker + " Heading", "", pad + "~~~text", pad + "  before", pad + "~~~", "",
+    pad + "10. Child", "", pad + "    *Detail*", "",
+    pad + "    ~~~text", pad + "      same", pad + "    ~~~", "",
+    pad + "```text", pad + "  same", pad + "```", "",
+    pad + "**Parent**", "", pad + "~~~js", pad + "  first  ", "", pad + "\tlast", pad + "~~~", "", "End",
+  ].join("\r\n"), editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    const child = parent.child(2).firstChild!;
+    expect(parent.child(1).textContent).toBe("  before");
+    expect(child.childCount).toBe(3);
+    expect(child.child(2).textContent).toBe("  same");
+    expect(parent.child(3).type.name).toBe("codeBlock");
+    expect(parent.child(3).textContent).toBe("  same");
+    expect(parent.child(4).textContent).toBe("Parent");
+    expect(parent.child(5).textContent).toBe("  first  \n\n\tlast");
+  });
+});
+
+it("returns literal fences to successive ancestors without a blank line before the fence", () => {
+  roundTrip([
+    "1. First", "   1. Second", "      1. Third", "", "         ~~~js", "           code", "         ~~~",
+    "      ~~~js", "        code", "      ~~~", "   ~~~js", "     code", "   ~~~", "", "End",
+  ].join("\n"), editor => {
+    let item = editor.state.doc.firstChild!.firstChild!;
+    for (let level = 1; level <= 3; level++) {
+      expect(item.lastChild!.type.name).toBe("codeBlock");
+      expect(item.lastChild!.textContent).toBe("  code");
+      if (level < 3) item = item.child(1).firstChild!;
+    }
+  });
+});

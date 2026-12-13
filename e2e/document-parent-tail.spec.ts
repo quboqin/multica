@@ -8,7 +8,7 @@ import { createTestApi, loginAsDefault } from "./helpers";
 test.use({ trace: "off" });
 
 for (const format of [0, 1]) {
-  test("returns to the parent paragraph after a nested ordered list in format " + format, async ({ page, browser }, info) => {
+  test("returns to parent paragraphs and code after a nested ordered list in format " + format, async ({ page, browser }, info) => {
     test.setTimeout(180000);
     const api = await createTestApi();
     const reader = new TestApiClient();
@@ -20,8 +20,11 @@ for (const format of [0, 1]) {
       const base = (await api.cortexRequest(path)).body;
       const ids = [randomUUID(), randomUUID()];
       const list = [
-        "1. Heading", "", "   1. Child", "", "      *Child detail*", "", "   **Parent tail**",
-        "2. Second", "", "   10. Subitem", "", "   **Second tail**",
+        "1. Heading", "", "   1. Child", "", "      *Child detail*", "",
+        "      ~~~text", "        inner", "      ~~~", "",
+        "   ~~~text", "     outer", "   end", "   ~~~", "", "   **Parent tail**",
+        "2. Second", "", "   10. Subitem", "", "   **Second tail**", "",
+        "   ```text", "     after", "", "   end", "   ```",
       ].join("\n");
       const original = documentBlock(ids[0]!, list);
       const adjacent = documentBlock(ids[1]!, "End");
@@ -41,6 +44,13 @@ for (const format of [0, 1]) {
         await expect(root).toContainText(target, { timeout: 60000 });
         const parents = root.locator("ol").first().locator(":scope > li");
         await expect(parents).toHaveCount(2);
+        const code = parents.locator("pre code");
+        await expect(code).toHaveCount(3);
+        // Keep leading spaces and check list ownership, including after reload.
+        expect.soft(await code.evaluateAll(blocks => blocks.map(block => [
+          block.closest("li")?.closest("ol")?.closest("li") !== null,
+          block.textContent,
+        ]))).toEqual([[true, "  inner"], [false, "  outer\nend"], [false, "  after\n\nend"]]);
         const tails = await parents.evaluateAll(items => items.map(item =>
           Array.from(item.querySelectorAll("strong")).filter(el => el.closest("li") === item)
             .map(el => el.textContent)));
@@ -64,6 +74,9 @@ for (const format of [0, 1]) {
         await writeFile(info.outputPath("save-" + pass + ".md"), saved.body);
         expect.soft(saved.body).toContain("\n   **Parent tail**");
         expect.soft(saved.body).toContain("\n   **Second tail**");
+        expect.soft(saved.body).toContain("\n        inner\n");
+        expect.soft(saved.body).toContain("\n     outer\n   end\n");
+        expect.soft(saved.body).toContain("\n     after\n");
         if (format) {
           const parsed = parseDocumentSource(saved.body);
           expect(parsed.blocks.map(block => block.id)).toEqual(ids);

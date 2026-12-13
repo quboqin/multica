@@ -33,12 +33,19 @@ function literalBlocks(raw: string) {
   return { lines, blocks: list.children[0]?.children.filter(block => block.type === "code") };
 }
 
+function ordinaryFence(token: MarkdownToken) {
+  return token.type === "code" && fence.test(token.raw ?? "") && !isSourceDiagram(splitFenceInfo(token.lang).language);
+}
+
 function restoreItem(item: MarkdownToken, helpers: MarkdownParseHelpers): MarkdownToken {
   const { raw, tokens } = item;
   if (!raw || !tokens?.length) return item;
-  const codes = tokens.filter(token => token.type === "code");
+  // Only tokens before the first nested list come from this item's raw.
+  // Later fences were collected with the child and restored at that boundary.
+  const nested = tokens.findIndex(token => token.ordered);
+  const codes = tokens.filter((token, i) => token.type === "code" && (nested < 0 || i < nested));
   if (!codes.length && tokens.length === 1) return item;
-  const literal = codes.some(token => fence.test(token.raw ?? "") && !isSourceDiagram(splitFenceInfo(token.lang).language))
+  const literal = codes.some(ordinaryFence)
     ? literalBlocks(raw)
     : undefined;
 
@@ -71,7 +78,7 @@ function restoreItem(item: MarkdownToken, helpers: MarkdownParseHelpers): Markdo
       const diagram = fromMarkdown(token.raw).children[0];
       return diagram?.type === "code" && diagram.lang === language ? { ...token, text: diagram.value } : token;
     }
-    if (!literal || literal.blocks?.length !== codes.length) return token;
+    if (!literal || index >= codes.length || literal.blocks?.length !== codes.length) return token;
     const { lines, blocks } = literal;
     const block = blocks[index]!;
     if (!block.position || block.lang !== language) return token;
@@ -133,7 +140,7 @@ type ItemScope = { width: number; blocks: MarkdownToken[]; parent?: ItemScope };
 // the last child. Match whole blocks to physical lines, not text alone:
 // an identical paragraph can occur at several levels in the same item.
 function restoreParentBlocks(scope: ItemScope, raw: string, lexer: MarkdownLexerConfiguration) {
-  if (!scope.parent || !/\n[ \t]*\n /.test(raw)) return;
+  if (!scope.parent || (!/\n[ \t]*\n /.test(raw) && !scope.blocks.some(ordinaryFence))) return;
   const lines = raw.trimEnd().split("\n");
   let line = 0;
   let owner = scope;
@@ -145,7 +152,9 @@ function restoreParentBlocks(scope: ItemScope, raw: string, lexer: MarkdownLexer
     while (line < lines.length && !lines[line]!.trim()) line++;
     const body = block.raw?.trimEnd().split("\n");
     if (!body || line + body.length > lines.length) return;
-    if (line > start && block.type === "paragraph") {
+    // A fence can interrupt the preceding block without a blank line.
+    const code = ordinaryFence(block);
+    if (code || (line > start && block.type === "paragraph")) {
       const width = /^ +(?=\S)/.exec(lines[line]!)?.[0].length;
       if (width !== undefined && width < owner.width) {
         let target = owner;
@@ -156,11 +165,20 @@ function restoreParentBlocks(scope: ItemScope, raw: string, lexer: MarkdownLexer
     if (owner !== scope) {
       cut = Math.min(cut, index);
       let moved = block;
-      if (block.type === "paragraph") {
+      if (code || block.type === "paragraph") {
         const source = lines.slice(line, line + body.length);
         if (!body.every((text, i) => text.trim() === source[i]!.trim())) return;
         const text = source.map(value => value.slice(Math.min(owner.width, /^ */.exec(value)![0].length))).join("\n");
-        moved = { type: "paragraph", raw: text, tokens: lexer.inlineTokens(text) };
+        if (code) {
+          // The child collector may already have stripped literal whitespace.
+          // Read the matched physical lines relative to their actual owner.
+          const literal = fromMarkdown(text).children[0];
+          if (literal?.type !== "code" || literal.lang !== splitFenceInfo(block.lang).language ||
+              literal.position?.end.line !== body.length) return;
+          moved = { ...block, text: literal.value };
+        } else {
+          moved = { type: "paragraph", raw: text, tokens: lexer.inlineTokens(text) };
+        }
       }
       moves.push({ owner, block: moved });
     }
@@ -193,7 +211,7 @@ function restoreListScope(item: MarkdownToken, lexer: MarkdownLexerConfiguration
   const children = nested.items;
   let start = 0;
   for (const [index, child] of children.entries()) {
-    // A paragraph returned to this item separates two child lists.
+    // A block returned to this item separates two child lists.
     if (blocks.at(-1) !== group) {
       group.items = children.slice(start, index);
       start = index;
