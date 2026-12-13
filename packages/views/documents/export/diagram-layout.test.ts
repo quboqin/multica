@@ -84,3 +84,30 @@ describe("document reading layouts", () => {
     ]);
   });
 });
+
+it.each(["horizontal", "vertical"] as const)("retains separate %s routes for parallel, reverse and loop relationships", (axis) => {
+  const raw: Diagram = {
+    schemaVersion: 1, id: "d", kind: "uml",
+    nodes: ["a", "b"].map((id, index) => ({
+      id, type: "class", label: id, width: 150, height: 120,
+      position: { x: axis === "horizontal" ? index * 500 : 0, y: axis === "vertical" ? index * 500 : 0 },
+    })),
+    edges: ["a", "a", "b", "a", "a"].map((source, i) => ({
+      id: String(i), source, target: i < 2 ? "b" : "a",
+      relation: i === 1 ? "implementation" : "inheritance",
+      label: i < 2 ? "相同\nLabel" : i === 2 ? "" : "Retry",
+    })),
+  };
+  const copy = structuredClone(raw);
+  const layout = layoutDiagram(raw, measure);
+  expect(raw).toEqual(copy);
+  expect(layout.edges.map(edge => edge.id)).toEqual(["0", "1", "2", "3", "4"]);
+  expect(new Set(layout.edges.map(edge => edge.path)).size).toBe(5);
+  expect(new Set(layout.edges.map(edge => JSON.stringify(edge.anchor))).size).toBe(5);
+  for (const edge of layout.edges) {
+    expect(edge.anchor.x).toBeGreaterThan(layout.minX);
+    expect(edge.anchor.x).toBeLessThan(layout.minX + layout.width);
+    expect(edge.anchor.y).toBeGreaterThan(layout.minY);
+    expect(edge.anchor.y).toBeLessThan(layout.minY + layout.height);
+  }
+});

@@ -5,7 +5,7 @@ import { createExcalidrawSource, readExcalidrawSource } from "@multica/core/docu
 import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
 import type { DocumentExportSnapshot } from "@multica/core/documents/schema";
 import { buildReading, sha256 } from "./model";
-import { diagramRenderer } from "./graphics";
+import { diagramRenderer, nativeDiagramSVG } from "./graphics";
 
 vi.mock("@multica/core/documents/diagram", { spy: true });
 vi.mock("@multica/core/documents/excalidraw", { spy: true });
@@ -83,4 +83,20 @@ it("keeps unknown structured kinds out of source renderers and rejects invalid n
   await expect(exportBody(header + graphic(invalid))).rejects.toThrow();
   expect(vi.mocked(readExcalidrawSource).mock.calls).toEqual([[invalid]]);
   expect(readDiagram).not.toHaveBeenCalled();
+});
+
+it("exports all parallel arrows at the native element limit without inflating a small scene past the image limit", () => {
+  const diagram = readDiagram(createDiagram("flowchart"));
+  diagram.nodes = ["a", "b"].map((id, index) => ({
+    id, label: id, type: "rectangle", position: { x: index * 450, y: 0 },
+    width: 160, height: 80,
+  }));
+  diagram.edges = Array.from({ length: 998 }, (_, index) => ({
+    id: String(index), label: "", relation: "arrow", source: "a", target: "b",
+  }));
+  const { svg } = nativeDiagramSVG(diagram, text => text.length * 12);
+  const xml = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const arrows = Array.from(xml.querySelectorAll("path[marker-end]"));
+  expect(arrows).toHaveLength(998);
+  expect(new Set(arrows.map(path => path.getAttribute("d"))).size).toBe(998);
 });

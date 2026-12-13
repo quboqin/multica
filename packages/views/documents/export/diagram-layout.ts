@@ -1,4 +1,5 @@
 import type { Diagram, DiagramNode } from "@multica/core/documents/diagram";
+import { curveThrough, edgeLanes } from "../diagram-edge-lanes";
 
 export type TextMeasure = (text: string, fontSize: number) => number;
 type Box = { x: number; y: number; width: number; height: number };
@@ -43,6 +44,15 @@ function overlaps(a: Box, b: Box): boolean {
     a.y < b.y + b.height + 4 &&
     a.y + a.height + 4 > b.y
   );
+}
+
+function boundaryScale(node: DiagramNode, dx: number, dy: number) {
+  return node.type === "decision"
+    ? 1 / (Math.abs(dx) / (node.width / 2) + Math.abs(dy) / (node.height / 2) || 1)
+    : Math.min(
+        node.width / 2 / (Math.abs(dx) || 1),
+        node.height / 2 / (Math.abs(dy) || 1),
+      );
 }
 
 export function layoutDiagram(diagram: Diagram, measure: TextMeasure) {
@@ -109,47 +119,62 @@ export function layoutDiagram(diagram: Diagram, measure: TextMeasure) {
     width: node.width,
     height: node.height,
   }));
-  const edges = diagram.edges.map((edge) => {
-    const a = byID.get(edge.source)!,
-      b = byID.get(edge.target)!;
-    const ax = a.position.x + a.width / 2,
-      ay = a.position.y + a.height / 2;
-    const bx = b.position.x + b.width / 2,
-      by = b.position.y + b.height / 2;
-    const dx = bx - ax,
-      dy = by - ay;
-    const scale = (node: DiagramNode) =>
-      node.type === "decision"
-        ? 1 /
-          (Math.abs(dx) / (node.width / 2) + Math.abs(dy) / (node.height / 2) ||
-            1)
-        : Math.min(
-            node.width / 2 / (Math.abs(dx) || 1),
-            node.height / 2 / (Math.abs(dy) || 1),
-          );
-    const x1 = ax + dx * scale(a),
-      y1 = ay + dy * scale(a);
-    const x2 = bx - dx * scale(b),
-      y2 = by - dy * scale(b);
-    const loop = a.id === b.id,
-      right = a.position.x + a.width;
-    const anchor = {
-      x: loop ? right + 52.5 : (x1 + x2) / 2,
-      y: loop ? ay : (y1 + y2) / 2,
-    };
-    const path = loop
-      ? `M${right},${a.position.y + a.height * 0.3} C${right + 70},${a.position.y + a.height * 0.3} ${right + 70},${a.position.y + a.height * 0.7} ${right},${a.position.y + a.height * 0.7}`
-      : `M${x1},${y1} L${x2},${y2}`;
-    if (loop)
-      occupied.push({ x: right, y: a.position.y, width: 70, height: a.height });
-    const lines = edge.label
-      ? wrapDiagramText(edge.label, 240, 13, measure)
-      : [];
-    const width = Math.max(0, ...lines.map((line) => measure(line, 13))) + 12;
+  const curveBounds: Box[] = [];
+  const labels = diagram.edges.map(edge => {
+    const a = byID.get(edge.source)!;
+    const b = byID.get(edge.target)!;
+    const dx = b.position.x + b.width / 2 - (a.position.x + a.width / 2);
+    const dy = b.position.y + b.height / 2 - (a.position.y + a.height / 2);
+    const horizontal = Math.abs(dx) >= Math.abs(dy);
+    const lines = edge.label ? wrapDiagramText(edge.label, 240, 13, measure) : [];
+    const width = Math.max(0, ...lines.map(line => measure(line, 13))) + 12;
     const height = lines.length * 17 + 8;
+    return { a, b, dx, dy, horizontal, lines, width, height };
+  });
+  const lanes = edgeLanes(diagram.edges, labels.map(({ horizontal, width, height }) =>
+    (horizontal ? height : width) + 18,
+  ), "print");
+  const edges = diagram.edges.map((edge, index) => {
+    const { a, b, dx, dy, horizontal, lines, width, height } = labels[index]!;
+    const { offset, count, index: lane } = lanes[index]!;
+    const ax = a.position.x + a.width / 2;
+    const ay = a.position.y + a.height / 2;
+    const loop = a.id === b.id;
+    const right = a.position.x + a.width;
+    let anchor: { x: number; y: number };
+    let path: string;
+    if (loop) {
+      // Each loop gets its own interval on the right side of the node.
+      const slot = a.height / count;
+      const y = a.position.y + slot * (lane + 0.5);
+      const reach = (ay + offset - y) * 4 / 3;
+      const top = y - slot * 0.2;
+      const bottom = y + slot * 0.2;
+      anchor = { x: right + 52.5, y: ay + offset };
+      path = `M${right},${top} C${right + 70},${top + reach} ${right + 70},${bottom + reach} ${right},${bottom}`;
+      occupied.push({ x: right, y: a.position.y, width: 70, height: a.height });
+      curveBounds.push({ x: right, y: Math.min(top, top + reach), width: 70, height: bottom - top + Math.abs(reach) });
+    } else {
+      const bx = ax + dx;
+      const by = ay + dy;
+      const sx = horizontal ? 0 : offset;
+      const sy = horizontal ? offset : 0;
+      const start = boundaryScale(a, dx + 2 * sx, dy + 2 * sy);
+      const end = boundaryScale(b, -dx + 2 * sx, -dy + 2 * sy);
+      const x1 = ax + (dx + 2 * sx) * start;
+      const y1 = ay + (dy + 2 * sy) * start;
+      const x2 = bx + (-dx + 2 * sx) * end;
+      const y2 = by + (-dy + 2 * sy) * end;
+      anchor = { x: (x1 + x2) / 2 + sx, y: (y1 + y2) / 2 + sy };
+      path = offset === 0
+        ? `M${x1},${y1} L${x2},${y2}`
+        : curveThrough(x1, y1, x2, y2, anchor.x, anchor.y);
+      if (offset !== 0)
+        curveBounds.push({ x: anchor.x + sx, y: anchor.y + sy, width: 0, height: 0 });
+    }
     const label = {
-      x: loop ? right + 62 : anchor.x - width / 2,
-      y: anchor.y - height - 6,
+      x: loop ? right + (count > 1 ? 76 : 62) : anchor.x - width / 2,
+      y: count > 1 ? anchor.y - height / 2 : anchor.y - height - 6,
       width,
       height,
     };
@@ -165,6 +190,7 @@ export function layoutDiagram(diagram: Diagram, measure: TextMeasure) {
     }
     return { ...edge, path, lines, label, anchor, moved };
   });
+  occupied.push(...curveBounds);
   const minX = Math.min(0, ...occupied.map((box) => box.x)) - 24;
   const minY = Math.min(0, ...occupied.map((box) => box.y)) - 24;
   const width =

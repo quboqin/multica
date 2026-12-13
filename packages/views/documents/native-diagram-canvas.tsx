@@ -44,9 +44,11 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useT } from "../i18n";
+import { curveThrough, edgeLanes, type EdgeLane } from "./diagram-edge-lanes";
 import { editedMembers, memberText } from "./diagram-members";
 import { DocumentPrintImage } from "./document-print-image";
 
+const handleSize = 12;
 type CanvasNode = Node<{ model: DiagramNode; editable: boolean }, "diagram">;
 const ResizeContext = createContext<
   (id: string, changes: Partial<DiagramNode>) => void
@@ -74,7 +76,7 @@ function Shape({
         type="target"
         position={Position.Left}
         isConnectable={editable}
-        style={{ zIndex: 20, width: 12, height: 12 }}
+        style={{ zIndex: 20, width: handleSize, height: handleSize }}
       />
       <div
         className={
@@ -128,7 +130,7 @@ function Shape({
         type="source"
         position={Position.Right}
         isConnectable={editable}
-        style={{ zIndex: 20, width: 12, height: 12 }}
+        style={{ zIndex: 20, width: handleSize, height: handleSize }}
       />
     </>
   );
@@ -136,29 +138,50 @@ function Shape({
 const nodeTypes = { diagram: Shape };
 
 type Connection = Edge<
-  { sourceHeight: number; targetHeight: number },
+  { start: DiagramNode; end: DiagramNode; lane: EdgeLane },
   "connection"
 >;
 
+// React Flow reports the outer tips of the drag handles. Parallel lines
+// terminate on the shape itself, leaving the handles available for new links.
+function sideInset(node: DiagramNode, shift: number) {
+  if (shift === 0) return 0;
+  const slope = node.type === "decision" ? node.width / node.height : 0;
+  return handleSize / 2 + Math.abs(shift) * slope;
+}
+
 function DiagramConnection(props: EdgeProps<Connection>) {
-  const { sourceX, sourceY, targetX, targetY, data, label } = props;
+  const { label } = props;
+  const { start, end, lane } = props.data!;
   const lines = typeof label === "string" ? label.split(/\r\n?|\n/) : [];
-  const sourceRadius = (data?.sourceHeight ?? 0) / 2;
-  const targetRadius = (data?.targetHeight ?? 0) / 2;
-  // Right-to-left edges in the same row pass through their own nodes and
-  // share a midpoint with the outgoing edge. Route loops above, returns below.
-  const around =
-    sourceX >= targetX && Math.abs(sourceY - targetY) < sourceRadius + targetRadius;
-  // Allow half the label height (14px per line) plus clearance for the bend.
-  const gap = 12 + lines.length * 7;
+  const step = Math.min(32, Math.min(start.height, end.height) * 0.7 / lane.count);
+  const shift = (lane.index - (lane.count - 1) / 2) * step;
+  const sourceX = props.sourceX - sideInset(start, shift);
+  const targetX = props.targetX + sideInset(end, shift);
+  const sourceY = props.sourceY + shift;
+  const targetY = props.targetY + shift;
+  // Right-to-left edges in the same row would cross their own nodes.
+  // Stack loops above the node and return paths below both endpoints.
+  const around = props.sourceX >= props.targetX &&
+    Math.abs(props.sourceY - props.targetY) < (start.height + end.height) / 2;
+  const gap = 12 + lines.length * 7 + lane.preceding;
+  const dx = targetX - sourceX;
+  const dy = targetY - sourceY;
+  const side = dx * dy > 0 ? -1 : 1;
+  const midX = (sourceX + targetX) / 2 +
+    (Math.abs(dx) < Math.abs(dy) ? side * lane.offset : 0);
+  const midY = (props.sourceY + props.targetY) / 2 + lane.offset;
+  const points = { ...props, sourceX, sourceY, targetX, targetY };
   const [path, labelX, labelY] = around
     ? getSmoothStepPath({
-        ...props,
+        ...points,
         centerY: props.source === props.target
-          ? sourceY - sourceRadius - gap
-          : Math.max(sourceY + sourceRadius, targetY + targetRadius) + gap,
+          ? props.sourceY - start.height / 2 - gap
+          : Math.max(props.sourceY + start.height / 2, props.targetY + end.height / 2) + gap,
       })
-    : getBezierPath(props);
+    : lane.offset === 0
+      ? getBezierPath(points)
+      : [curveThrough(sourceX, sourceY, targetX, targetY, midX, midY), midX, midY] as const;
   return (
     <BaseEdge
       path={path}
@@ -276,17 +299,24 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
       }),
     [layout, selectedNodeId],
   );
-  const heights = useMemo(
-    () => new Map(diagram.nodes.map((node) => [node.id, node.height])),
+  const endpoints = useMemo(
+    () => new Map(diagram.nodes.map((node) => [node.id, node])),
     [diagram.nodes],
+  );
+  const lanes = useMemo(
+    () => edgeLanes(diagram.edges, diagram.edges.map(edge =>
+      18 + 14 * edge.label.split(/\r\n?|\n/).length,
+    ), "canvas"),
+    [diagram.edges],
   );
   const edges = useMemo(
     (): Connection[] =>
-      diagram.edges.map((edge) => ({
+      diagram.edges.map((edge, index) => ({
         type: "connection",
         data: {
-          sourceHeight: heights.get(edge.source)!,
-          targetHeight: heights.get(edge.target)!,
+          lane: lanes[index]!,
+          start: endpoints.get(edge.source)!,
+          end: endpoints.get(edge.target)!,
         },
         id: edge.id,
         source: edge.source,
@@ -312,7 +342,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
         },
         labelBgStyle: { fill: "var(--background)" },
       })),
-    [diagram, heights, selected, triangleId],
+    [diagram, endpoints, lanes, selected, triangleId],
   );
   const change = (edit: (raw: string) => string) => {
     if (!onChange) return;
