@@ -156,7 +156,16 @@ test("fits both self-loops above a single class on mount and after zoom", async 
       for (const key of ["retry", "check"]) {
         const edge = canvas.locator(`.react-flow__edge[data-id="${key}"]`);
         const label = edge.locator(".react-flow__edge-textbg");
-        await expect(label).toBeInViewport({ ratio: 1 });
+        // IntersectionObserver rounds fractional SVG areas. Check each
+        // border against the actual clipping rectangle before clicking.
+        await expect.poll(() => label.evaluate(rect => {
+          const view = rect.closest(".react-flow")!.getBoundingClientRect();
+          const box = rect.getBoundingClientRect();
+          return Math.min(
+            box.top - view.top, view.bottom - box.bottom,
+            box.left - view.left, view.right - box.right,
+          );
+        })).toBeGreaterThan(0);
         await label.click();
         await expect(edge).toHaveClass(/\bselected\b/);
       }
