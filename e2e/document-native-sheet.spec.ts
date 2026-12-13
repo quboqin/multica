@@ -275,7 +275,7 @@ test("keeps both sheets pending when the first commit acknowledges only one edit
     const inner = page.locator(`[data-document-body] .document-column [data-native-sheet="${nested}"]`);
     const check = async (pending: boolean, left: string, right: string) => {
       for (const [sheet, result] of [[outer, left], [inner, right]] as const) {
-        await expect(sheet.getByRole("status")).toHaveText(pending ? "Pending calculation" : "Calculated from saved content");
+        await expect(sheet.getByRole("status")).toHaveText(pending ? "Pending calculation · showing last saved values" : "Calculated from saved content");
         await expect(sheet.locator('[data-cell-address="B1"]')).toHaveText(result);
       }
     };
