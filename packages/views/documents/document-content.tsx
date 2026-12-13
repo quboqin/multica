@@ -24,6 +24,7 @@ export function DocumentContent({
   documentId,
   workspaceId,
   snapshot,
+  historyVersion,
   documentSource,
   readingScope,
   block: preview,
@@ -32,6 +33,7 @@ export function DocumentContent({
   documentId?: string;
   workspaceId?: string;
   snapshot?: DocumentCalculationSnapshot;
+  historyVersion?: number;
   documentSource?: DocumentViewSource;
   readingScope?: string;
   block?: DocumentBlockPreview;
@@ -75,6 +77,7 @@ export function DocumentContent({
         <DocumentBlocks
           key={readingScope ?? JSON.stringify([workspaceId, documentId])}
           {...props}
+          historyVersion={historyVersion}
           blocks={preview ? [preview.block] : parsedBody.parsed.blocks}
         />
       </DocumentCalculationProvider>
@@ -84,8 +87,9 @@ export function DocumentContent({
 
 // Columns already passed the root's document-wide identity checks. Keep the
 // root calculation snapshot and render only the validated child blocks.
-function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof ReadonlyContent>, "content"> & {
+function DocumentBlocks({ blocks, historyVersion, ...props }: Omit<ComponentProps<typeof ReadonlyContent>, "content"> & {
   blocks: DocumentSourceBlock[];
+  historyVersion?: number;
 }) {
   return (
     <div>
@@ -102,7 +106,7 @@ function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof Readonl
                 <div data-document-columns="" className="document-columns-grid" style={{ gridTemplateColumns: `repeat(${block.columns.length}, minmax(0, 1fr))` }}>
                   {block.columns.map((column) => (
                     <div key={column.id} data-document-column={column.id} className="document-column">
-                      <DocumentBlocks {...props} blocks={column.source.blocks} />
+                      <DocumentBlocks {...props} blocks={column.source.blocks} historyVersion={historyVersion} />
                     </div>
                   ))}
                 </div>
@@ -110,7 +114,8 @@ function DocumentBlocks({ blocks, ...props }: Omit<ComponentProps<typeof Readonl
             ) : payload && diagramKind === "excalidraw" ? (
               <NativeExcalidraw raw={payload} fallback={unsupported} />
             ) : payload && diagramKind ? (
-              <NativeDiagram raw={payload} fallback={unsupported} />
+              // Identical block and node IDs can occupy distant coordinates in different versions.
+              <NativeDiagram key={historyVersion} raw={payload} fallback={unsupported} />
             ) : payload && block.kind === "multica-sheet" ? (
               <NativeSheet raw={payload} fallback={unsupported} />
             ) : unsupported ?? (

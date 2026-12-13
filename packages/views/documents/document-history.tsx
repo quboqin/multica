@@ -286,7 +286,7 @@ export function DocumentVersionPreview({
             /> : <p role="status">{t(($) => $.cortex_docs.loading)}</p> : <article className="min-w-0">
               <p className="mb-3 text-caption text-muted-foreground">{t(($) => $.deliverables.version_short, { version: snapshot.data.version })} · {new Date(snapshot.data.created_at).toLocaleString()}</p>
               <h1 className="mb-4 break-words text-title-lg font-semibold">{snapshot.data.title}</h1>
-              <DocumentContent content={snapshot.data.body} documentId={issue.id} workspaceId={issue.workspace_id} snapshot={snapshot.data} attachments={attachments} />
+              <DocumentContent content={snapshot.data.body} documentId={issue.id} workspaceId={issue.workspace_id} historyVersion={snapshot.data.version} snapshot={snapshot.data} attachments={attachments} />
             </article>
           ) : (
             !snapshot.error && (

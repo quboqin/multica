@@ -49,7 +49,7 @@ export function DocumentVersionComparison({ left, right, documentId, workspaceId
             {row[side] === undefined ? <p className="text-caption text-muted-foreground">{t(($) => $.document_history.absent)}</p> : <DocumentContent
               content={bothStructured ? snapshot.body : row[side]}
               block={bothStructured ? (side === "left" ? row.leftBlock : row.rightBlock) : undefined}
-              documentId={documentId} workspaceId={workspaceId} snapshot={snapshot} attachments={attachments}
+              documentId={documentId} workspaceId={workspaceId} historyVersion={snapshot.version} snapshot={snapshot} attachments={attachments}
             />}
           </article>;
         })}

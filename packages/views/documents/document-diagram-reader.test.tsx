@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -22,8 +22,13 @@ vi.mock("@excalidraw/excalidraw", () => ({
 }));
 vi.mock("@xyflow/react", () => ({
   ReactFlowProvider: ({ children }: { children: ReactNode }) => children,
-  ReactFlow: ({ nodesDraggable, nodes }: { nodesDraggable: boolean; nodes: { ariaLabel: string }[] }) =>
-    <div>{!nodesDraggable && "Read-only diagram"} {nodes[0]?.ariaLabel}</div>,
+  ReactFlow: ({ nodesDraggable, nodes, onNodeClick }: {
+    nodesDraggable: boolean;
+    nodes: { id: string; ariaLabel: string }[];
+    onNodeClick: (event: unknown, node: { id: string }) => void;
+  }) => <button onClick={event => nodes[0] && onNodeClick(event, nodes[0])}>
+    {!nodesDraggable && "Read-only diagram"} {nodes[0]?.ariaLabel}
+  </button>,
   useReactFlow: () => ({ fitView: vi.fn(), zoomIn: vi.fn(), zoomOut: vi.fn() }),
   MarkerType: { ArrowClosed: "arrowclosed" },
   Position: { Left: "left", Right: "right" },
@@ -123,4 +128,26 @@ it("keeps malformed, unknown and future diagrams as source without mounting an e
     expect(view.container.querySelector("pre")?.textContent).toContain(fence.trimEnd());
     expect(screen.queryByText(/Read-only/)).toBeNull();
   }
+});
+
+it("resets a nested flowchart selection only when the preview changes version", async () => {
+  const client = new QueryClient();
+  const columns = "019abcde-1111-7111-8111-111111111112";
+  const column = "019abcde-1111-7111-8111-111111111113";
+  const preview = (version: number, label: string) => {
+    const inner = bodyOf(JSON.stringify({ ...diagram, nodes: [{ ...node, label }] }));
+    const body = documentSourceHeader + "\n\n" + documentBlock(columns, documentFence("multica-columns", JSON.stringify({
+      schemaVersion: 1, id: columns, columns: [{ id: column, body: inner }],
+    })));
+    return <QueryClientProvider client={client}>
+      <DocumentContent content={body} snapshot={{ body }} historyVersion={version} />
+    </QueryClientProvider>;
+  };
+  const view = renderWithI18n(preview(2, "Start"));
+  fireEvent.click(await screen.findByRole("button", { name: "Read-only diagram Start" }));
+  view.rerender(preview(2, "Start"));
+  expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Start");
+  view.rerender(preview(1, "Before"));
+  expect(screen.getByText("Read-only diagram Before")).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "Label" })).toBeNull();
 });
