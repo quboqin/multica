@@ -53,13 +53,17 @@ test("keeps multiline relationship labels readable on the canvas and in print", 
         first: text.getStartPositionOfChar(0).y,
         last: text.getStartPositionOfChar(text.getNumberOfChars() - 1).y,
         scale: text.getScreenCTM()!.a,
-        enclosed: bg.x <= box.x && bg.y <= box.y && bg.x + bg.width >= box.x + box.width && bg.y + bg.height >= box.y + box.height,
+        enclosed:
+          bg.x <= box.x && bg.y < box.y &&
+          bg.x + bg.width >= box.x + box.width &&
+          bg.y + bg.height > box.y + box.height,
       };
     }));
     await expect(texts.first()).toBeVisible();
     await canvas.scrollIntoViewIfNeeded();
     const checkLines = async () => {
       const rows = await measure();
+      expect(rows).toHaveLength(links.length);
       for (const [key, , , label] of links) {
         const row = rows.find(item => item.id === key)!;
         expect(row.hit, key).toBe(key);

@@ -167,11 +167,16 @@ function DiagramConnection(props: EdgeProps<Connection>) {
       labelY={labelY}
       labelStyle={props.labelStyle}
       labelBgStyle={props.labelBgStyle}
-      label={lines.length <= 1 ? label : lines.map((line, index) => (
-        <tspan key={index} x={0} y={`${1 + index * 1.4}em`} xmlSpace="preserve">
-          {line || " "}
-        </tspan>
-      ))}
+      label={
+        lines.length <= 1
+          ? label
+          : lines.map((line, index) => (
+              // Override EdgeText's first-glyph dy so every row has equal leading.
+              <tspan key={index} x={0} y={`${1 + index * 1.4}em`} dy={0} xmlSpace="preserve">
+                {line || " "}
+              </tspan>
+            ))
+      }
     />
   );
 }
