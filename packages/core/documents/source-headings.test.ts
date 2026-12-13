@@ -24,3 +24,14 @@ it.each(["\n", "\r\n"])("keeps block-relative heading offsets and math/fence exc
   expect(headings.map(({level,text,start,id,markerStart,markerEnd}) => ({level,text,start,id,markerStart,markerEnd}))).toEqual(expected);
   expect(headings.map(h => h.text)).toEqual(["Visible code", "Tail"]);
 });
+
+it.each(["\n", "\r\n"])("keeps headings and chunk offsets after multiline code before math (%j)", eol => {
+  const content = ["文😀 ``a", "$$ literal ` b``", "", "## Visible", "", "$$", "# hidden", "$$", "", "Tail"].join(eol);
+  const body = documentSourceHeader + eol + eol + documentBlock(id, content);
+  const parsed = parseDocumentSource(body);
+  expect(encodeDocumentSource(parsed)).toBe(body);
+  expect(documentHeadings(body)).toMatchObject([{ text: "Visible", start: content.indexOf("## Visible") }]);
+  const formulas = parsed.blocks[0]!.markdownRanges!.filter(range => content.startsWith("$$", range.start));
+  expect(formulas.map(range => content.slice(range.start, range.end).trim())).toContain(["$$", "# hidden", "$$"].join(eol));
+  expect(formulas.every(range => range.start > content.indexOf("## Visible"))).toBe(true);
+});

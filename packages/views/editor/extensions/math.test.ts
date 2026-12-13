@@ -193,3 +193,22 @@ describe("math editor extension", () => {
     expect(parseMarkdownChunked(editor.markdown!, markdown)).toEqual(whole);
   });
 });
+
+it.each(["\n", "\r\n"])("separates an inline dollar example from the following long formula (%j)", eol => {
+  editor = makeEditor();
+  const example = "示例 😀 ``a" + eol + "$$ x ` y``";
+  const padding = ("paragraph ".repeat(40) + eol + eol).repeat(24);
+  const expression = ("x + y +" + eol + eol).repeat(650) + "z";
+  const body = example + eol + eol + padding + "$$" + eol + expression + eol + "$$" + eol + eol + "Tail";
+  const chunks: string[] = [];
+  const parsed = parseMarkdownChunked({ parse(chunk) {
+    chunks.push(chunk);
+    return editor!.markdown!.parse(chunk);
+  } }, body);
+  expect(chunks.length).toBeGreaterThan(2);
+  expect(chunks[0]).toContain(example);
+  expect(chunks[0]).not.toContain(expression);
+  expect(chunks.filter(chunk => chunk.includes(expression))).toHaveLength(1);
+  expect(findAll(parsed, "blockMath").map(node => node.attrs?.expression)).toEqual([expression.replaceAll("\r\n", "\n")]);
+  expect(parsed).toEqual(editor.markdown!.parse(body));
+});

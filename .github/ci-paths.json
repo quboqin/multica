@@ -42,6 +42,7 @@
     "packages/core/documents/testdata/ordered-scope-diagrams.json",
     "packages/core/documents/testdata/ordered-tab-diagrams.json",
     "packages/core/documents/testdata/typed-list-diagrams.json",
+    "packages/core/documents/testdata/inline-code-diagrams.json",
     ".multica/environments.toml",
     "examples/plugins/**",
     ".env.example",

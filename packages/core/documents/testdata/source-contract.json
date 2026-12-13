@@ -96,5 +96,61 @@
     "name": "prefix marker 'xx' '\\r\\n'",
     "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\nxx$$\r\nx\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n\r\nz\r\n$$\r\n\r\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\r\nTail",
     "error": true
+  },
+  {
+    "name": "inline leading LF duplicate",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n`$$ literal $$`\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\nTail\n\n$$\nx+y\n$$\n",
+    "error": true
+  },
+  {
+    "name": "inline leading LF visible",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n`$$ literal $$`\n\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\nTail\n\n$$\nx+y\n$$\n",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "inline multiline LF duplicate",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n中文 😀 ``x\n$$ y` z``\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\nTail\n\n$$\nx+y\n$$\n",
+    "error": true
+  },
+  {
+    "name": "inline multiline LF visible",
+    "body": "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n中文 😀 ``x\n$$ y` z``\n\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\nTail\n\n$$\nx+y\n$$\n",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "inline leading CRLF duplicate",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n`$$ literal $$`\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\nTail\r\n\r\n$$\r\nx+y\r\n$$\r\n",
+    "error": true
+  },
+  {
+    "name": "inline leading CRLF visible",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n`$$ literal $$`\r\n\r\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\r\nTail\r\n\r\n$$\r\nx+y\r\n$$\r\n",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
+  },
+  {
+    "name": "inline multiline CRLF duplicate",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n中文 😀 ``x\r\n$$ y` z``\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\nTail\r\n\r\n$$\r\nx+y\r\n$$\r\n",
+    "error": true
+  },
+  {
+    "name": "inline multiline CRLF visible",
+    "body": "<!-- multica-document:1 -->\r\n\r\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\r\n中文 😀 ``x\r\n$$ y` z``\r\n\r\n<!-- multica:block 019abcde-2222-7111-8111-111111111111 -->\r\nTail\r\n\r\n$$\r\nx+y\r\n$$\r\n",
+    "format": 1,
+    "ids": [
+      "019abcde-1111-7111-8111-111111111111",
+      "019abcde-2222-7111-8111-111111111111"
+    ]
   }
 ]

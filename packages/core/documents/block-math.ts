@@ -2,11 +2,18 @@
 export const blockMathPattern = /^\$\$[ \t]*(?:\r?\n)?([\s\S]+?)(?:\r?\n)?\$\$(?:\r?\n|$)/;
 
 /** Root formulas can contain HTML-looking text without introducing block IDs. */
-export function rootBlockMathRanges(body: string, nodes: readonly {
-  type: string;
-  position?: { start: { offset?: number }; end: { offset?: number } };
-}[], positionOffset = 0) {
+export function rootBlockMathRanges(body: string, nodes: readonly MathNode[], positionOffset = 0) {
   const ranges: { start: number; end: number }[] = [];
+  const code: { start: number; end: number }[] = [];
+  const collect = (node: MathNode) => {
+    if (node.type === "inlineCode" && node.position?.start.offset !== undefined && node.position.end.offset !== undefined) {
+      code.push({ start: node.position.start.offset - positionOffset, end: node.position.end.offset - positionOffset });
+    } else node.children?.forEach(collect);
+  };
+  if (body.includes("`") && body.includes("$$")) {
+    for (const node of nodes) if (node.type === "paragraph" || node.type === "heading") collect(node);
+  }
+  let codeIndex = 0;
   let nodeIndex = 0;
   for (const start of blockMathStarts(body, nodes, positionOffset)) {
     if (start < (ranges.at(-1)?.end ?? 0)) continue;
@@ -15,6 +22,8 @@ export function rootBlockMathRanges(body: string, nodes: readonly {
     // Container contents and code/HTML literals have their own parser context.
     if (!node || !["paragraph", "heading"].includes(node.type)
       || start < (node.position?.start.offset ?? Infinity) - positionOffset) continue;
+    while (code[codeIndex] && code[codeIndex]!.end <= start) codeIndex++;
+    if (code[codeIndex] && code[codeIndex]!.start <= start) continue;
     const match = blockMathPattern.exec(body.slice(start));
     if (!match) break;
     ranges.push({ start, end: start + match[0].length });

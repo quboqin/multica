@@ -118,3 +118,38 @@ it.each(["\n", "\r\n"])("keeps authored code and an adjacent formula inside colu
   expect(documentSourceDiagrams(parsed)).toHaveLength(1);
   expect(reloaded.getMarkdown()).toBe(saved);
 });
+
+it.each(["\n", "\r\n"])("reads a leading code span before real display math and retains both after editing (%j)", newline => {
+  const source = ["`$$ literal $$`", "", "$$", "x + y", "$$", "", "Tail"].join(newline);
+  const editor = load(source);
+  expect(editor.state.doc.firstChild!.firstChild!.marks.map(mark => mark.type.name)).toEqual(["code"]);
+  expect(editor.state.doc.firstChild!.textContent).toBe("$$ literal $$");
+  expect(editor.getJSON().content?.map(node => node.type)).toEqual(["paragraph", "blockMath", "paragraph"]);
+  expect(editor.state.doc.child(1).attrs.expression).toBe("x + y");
+  editor.commands.insertContentAt(editor.state.doc.content.size - 1, " edited");
+  expect(load(editor.getMarkdown()).getJSON()).toEqual(editor.getJSON());
+});
+
+it.each(["\n", "\r\n"])("keeps inline code and formulas local to a column during initial parsing (%j)", newline => {
+  const id = (n: number) => `019abcde-6666-7111-8111-${String(n).padStart(12, "0")}`;
+  const column = (n: number, text: string) => ({
+    id: id(n),
+    body: (documentSourceHeader + "\n\n" + documentBlock(id(n + 1), text)).replaceAll("\n", newline),
+  });
+  const source = documentSourceHeader + "\n\n" + documentBlock(id(1), documentFence("multica-columns", JSON.stringify({
+    schemaVersion: 1, id: id(1), columns: [
+      column(2, "`$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$\n\nleft `"),
+      column(4, "right`\n\n$$\nz\n$$\n\nTail"),
+    ],
+  })));
+  const editor = load(source, true);
+  expect(editor.getMarkdown()).toBe(source);
+  const code: string[] = [], formulas: string[] = [];
+  editor.state.doc.descendants(node => {
+    if (node.isText && node.marks.some(mark => mark.type.name === "code")) code.push(node.textContent);
+    if (node.type.name === "blockMath") formulas.push(node.attrs.expression);
+  });
+  expect(code).toEqual(["$$ literal $$"]);
+  expect(formulas).toEqual(["x+y", "z"]);
+  expect(documentSourceDiagrams(parseDocumentSource(source))).toHaveLength(1);
+});

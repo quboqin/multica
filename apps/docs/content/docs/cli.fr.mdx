@@ -655,6 +655,8 @@ Le texte littéral `$$` en début de paragraphe est échappé à l’enregistrem
 
 Le contenu des colonnes utilisant des fins de ligne CRLF interprète les blocs de code comme avec LF, y compris dans les listes numérotées. Ouvrir un document sans le modifier conserve les octets de la source originale.
 
+À l’ouverture du Markdown, l’éditeur conserve `$$` comme texte littéral dans le code en ligne délimité par des accents graves appariés. Le code peut couvrir plusieurs lignes du même paragraphe. Un délimiteur isolé ne masque pas les formules ou diagrammes qui suivent.
+
 Si le code en début de paragraphe commence par `$$`, la sauvegarde utilise un délimiteur composé de davantage d’accents graves pour préserver le texte du code et la formule qui suit. Les expressions des formules existantes restent inchangées.
 
 Les lignes de continuation d’une liste numérique peuvent être moins indentées que la largeur du marqueur. Les formules complètes reconnues dans ces blocs conservent leurs clôtures de code comme texte de formule ; un nouvel élément numéroté ou un bloc extérieur termine cette portée.

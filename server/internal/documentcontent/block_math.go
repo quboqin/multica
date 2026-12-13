@@ -17,12 +17,40 @@ var blockMathStart = regexp.MustCompile(`(?m)^\$\$`)
 
 type mathRange struct{ start, end int }
 
+// Goldmark keeps the original byte segments of complete spans. In particular,
+// their normalized text length need not match the distance between delimiters.
+func inlineCodeRanges(block ast.Node) []mathRange {
+	var spans []mathRange
+	_ = ast.Walk(block, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering && node.Kind() == ast.KindCodeSpan {
+			first, ok := node.FirstChild().(*ast.Text)
+			last, lastOK := node.LastChild().(*ast.Text)
+			if ok && lastOK {
+				spans = append(spans, mathRange{first.Segment.Start, last.Segment.Stop})
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return spans
+}
+
+func insideCode(spans []mathRange, start int) bool {
+	i := sort.Search(len(spans), func(i int) bool { return spans[i].end > start })
+	return i < len(spans) && spans[i].start <= start
+}
+
 func rootBlockMathRanges(raw []byte, root ast.Node) []mathRange {
 	var ranges []mathRange
 	var paragraphs []int
+	var code []mathRange
+	hasCode := bytes.Contains(raw, []byte("$$")) && bytes.IndexByte(raw, '`') >= 0
 	for node := root.FirstChild(); node != nil; node = node.NextSibling() {
 		if node.Kind() == ast.KindParagraph || node.Kind() == ast.KindHeading {
 			paragraphs = append(paragraphs, node.Pos())
+			if hasCode {
+				code = append(code, inlineCodeRanges(node)...)
+			}
 		}
 	}
 	node := root.FirstChild()
@@ -33,7 +61,7 @@ func rootBlockMathRanges(raw []byte, root ast.Node) []mathRange {
 		for node != nil && (node.Lines().Len() == 0 || node.Lines().At(node.Lines().Len()-1).Stop <= start) {
 			node = node.NextSibling()
 		}
-		if node == nil || start < node.Pos() {
+		if node == nil || start < node.Pos() || insideCode(code, start) {
 			continue
 		}
 		if node.Kind() != ast.KindParagraph && node.Kind() != ast.KindHeading {

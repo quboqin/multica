@@ -279,8 +279,6 @@ func TestDocumentRootMathPrivateCommit(t *testing.T) {
 				}
 				return documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n```multica-columns\n" + string(payload) + "\n```\n"
 			}
-			doc := createTestDocument(t, "")
-			base := readContent(t, doc.ID)
 			literal := "```mermaid\nthis is not Mermaid\n```"
 			formula := "$$\nx\n\n" + literal + "\n\nz\n$$\n\n"
 			var graph strings.Builder
@@ -288,18 +286,37 @@ func TestDocumentRootMathPrivateCommit(t *testing.T) {
 			for i := 0; i < 1000; i++ {
 				graph.WriteString("n" + strconv.Itoa(i) + "\n")
 			}
-			body := wrap(formula + graph.String() + "```\n")
-			started := time.Now()
-			saved := commitContent(t, doc.ID, contentInput(base, body), 200)
-			t.Logf("formula plus 1000 real elements committed in %s", time.Since(started))
-			if saved.Body != body || saved.Version != base.Version+1 {
-				t.Fatal("formula source or version changed")
-			}
-			commitContent(t, doc.ID, contentInput(saved, wrap(formula+graph.String()+"extra\n```\n")), 413)
-			commitContent(t, doc.ID, contentInput(saved, wrap(literal)), 422)
-			current := readContent(t, doc.ID)
-			if current.Body != saved.Body || current.Version != saved.Version || current.DocumentRevision != saved.DocumentRevision {
-				t.Fatal("rejected outside diagram changed the document")
+			for _, scenario := range []struct {
+				name    string
+				source  func(string) string
+				invalid string
+			}{
+				{"formula", func(diagram string) string { return wrap(formula + diagram) }, wrap(literal)},
+				{"inline-code", func(diagram string) string {
+					return wrap(strings.ReplaceAll("`$$ literal $$`\n\n"+diagram+"\n$$\nx+y\n$$\n", "\n", "\r\n"))
+				}, wrap("`$$ literal $$`\n\n" + literal + "\n\n$$\nx+y\n$$\n")},
+			} {
+				t.Run(scenario.name, func(t *testing.T) {
+					doc := createTestDocument(t, "")
+					base := readContent(t, doc.ID)
+					body := scenario.source(graph.String() + "```\n")
+					started := time.Now()
+					saved := commitContent(t, doc.ID, contentInput(base, body), 200)
+					t.Logf("1000 real elements committed in %s", time.Since(started))
+					if saved.Body != body || saved.Version != base.Version+1 {
+						t.Fatal("source or version changed")
+					}
+					for _, rejected := range []struct {
+						body   string
+						status int
+					}{{scenario.source(graph.String() + "extra\n```\n"), 413}, {scenario.invalid, 422}} {
+						commitContent(t, doc.ID, contentInput(saved, rejected.body), rejected.status)
+						current := readContent(t, doc.ID)
+						if current.Body != saved.Body || current.Version != saved.Version || current.DocumentRevision != saved.DocumentRevision {
+							t.Fatalf("rejection %d changed the document", rejected.status)
+						}
+					}
+				})
 			}
 		})
 	}

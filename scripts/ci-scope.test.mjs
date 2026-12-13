@@ -25,7 +25,7 @@ for (const [name, files, selected] of [
   ["batch Mermaid reset", ["packages/views/scripts/patch-mermaid-reset.mjs"], ["frontend", "quality", "scripts"]],
   ["batch model matrix", ["scripts/mermaid-batch.test.mjs"], ["quality", "scripts"]],
   ["batch wire regression", ["scripts/diagram-batch-protocol.test.mjs"], ["quality", "scripts"]],
-  ...["math-diagrams", "container-math-diagrams", "prefix-math-diagrams", "ordered-math-diagrams", "ordered-scope-diagrams", "ordered-tab-diagrams", "typed-list-diagrams"].map((name) => [
+  ...["math-diagrams", "container-math-diagrams", "prefix-math-diagrams", "ordered-math-diagrams", "ordered-scope-diagrams", "ordered-tab-diagrams", "typed-list-diagrams", "inline-code-diagrams"].map((name) => [
     `shared document corpus ${name}`, [`packages/core/documents/testdata/${name}.json`], ["frontend", "backend", "quality"],
   ]),
   ["readme only", ["README.md"], []],

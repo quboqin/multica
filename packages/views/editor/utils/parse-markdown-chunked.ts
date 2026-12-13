@@ -1,6 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
 import { markdownSourceRanges, type MarkdownSourceRange } from "@multica/core/documents/markdown-ranges";
-import { blockMathPattern } from "@multica/core/documents/block-math";
 
 /**
  * Above this source size, ContentEditor parses markdown in chunks instead of in
@@ -44,14 +43,8 @@ export function parseMarkdownChunked(
   // scope. Keep each definition and all its uses in the same parse, without
   // copying definitions into chunks or changing the source before parsing.
   const ranges: { start: number; end: number }[] = [];
-  // CommonMark does not recognize the editor's display math. Conservatively
-  // protect matching source spans even inside code; the real parser still owns
-  // whether a match is math or literal text.
-  const mathRanges = Array.from(markdown.matchAll(new RegExp(blockMathPattern.source, "gm")), match => ({
-    start: match.index,
-    end: match.index + match[0].length,
-  }));
-  for (const range of [...(sourceRanges ?? markdownSourceRanges(markdown)), ...mathRanges].sort((a, b) => a.start - b.start)) {
+  // The parsed ranges already include display math outside inline code.
+  for (const range of [...(sourceRanges ?? markdownSourceRanges(markdown))].sort((a, b) => a.start - b.start)) {
     const previous = ranges.at(-1);
     if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
     else ranges.push({ ...range });
@@ -72,6 +65,9 @@ export function parseMarkdownChunked(
     // Cut only at a root boundary (blank line) outside a block, once the
     // accumulated chunk is large enough.
     if (currentLen >= chunkSize && !inBlock && line.trim() === "" && offset < contentEnd) {
+      // The split consumes LF. Leaving its CR at the cut would make marked
+      // see another newline and insert an empty paragraph on every rejoin.
+      if (line.endsWith("\r")) current[current.length - 1] = line.slice(0, -1);
       chunks.push(current.join("\n"));
       current = [];
       currentLen = 0;

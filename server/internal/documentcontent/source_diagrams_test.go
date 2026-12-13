@@ -49,7 +49,7 @@ func TestRootMathDiagramContract(t *testing.T) {
 	if err := json.Unmarshal(data, &fixtures); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"container-math-diagrams.json", "prefix-math-diagrams.json", "ordered-math-diagrams.json", "ordered-scope-diagrams.json", "ordered-tab-diagrams.json", "typed-list-diagrams.json"} {
+	for _, name := range []string{"container-math-diagrams.json", "prefix-math-diagrams.json", "ordered-math-diagrams.json", "ordered-scope-diagrams.json", "ordered-tab-diagrams.json", "typed-list-diagrams.json", "inline-code-diagrams.json"} {
 		additional, err := os.ReadFile("../../../packages/core/documents/testdata/" + name)
 		if err != nil {
 			t.Fatal(err)

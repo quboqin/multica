@@ -8,8 +8,8 @@ export const ParagraphExtension = Paragraph.extend({
       const text = first.text;
       const span = `\`${text}\``;
       if (rendered.startsWith(span)) {
-        // A single opening backtick exposes $$ to marked's block-start probe.
-        // Use a longer code delimiter, including when the code contains backticks.
+        // Keep a longer delimiter for readers that probe block math after
+        // the first backtick, and for code containing its own backticks.
         let width = 2;
         for (const match of text.matchAll(/`+/g)) width = Math.max(width, match[0].length + 1);
         const delimiter = "`".repeat(width);

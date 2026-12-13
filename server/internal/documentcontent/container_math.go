@@ -12,12 +12,17 @@ type mathNode struct {
 	kind       ast.NodeKind
 	start, end int
 	children   []mathNode
+	code       []mathRange
 }
 
 func diagramBlockMathRanges(raw []byte, root ast.Node) []mathRange {
+	hasCode := bytes.Contains(raw, []byte("$$")) && bytes.IndexByte(raw, '`') >= 0
 	var convert func(ast.Node) mathNode
 	convert = func(node ast.Node) mathNode {
 		result := mathNode{kind: node.Kind(), start: node.Pos(), end: node.Pos()}
+		if hasCode && (node.Kind() == ast.KindParagraph || node.Kind() == ast.KindTextBlock || node.Kind() == ast.KindHeading) {
+			result.code = inlineCodeRanges(node)
+		}
 		if node.Type() == ast.TypeBlock {
 			for i := 0; i < node.Lines().Len(); i++ {
 				result.end = max(result.end, node.Lines().At(i).Stop)
@@ -112,7 +117,7 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 			break
 		}
 		node := nodes[index]
-		if start < node.start || (node.kind != ast.KindParagraph && node.kind != ast.KindTextBlock && node.kind != ast.KindHeading) {
+		if start < node.start || insideCode(node.code, start) || (node.kind != ast.KindParagraph && node.kind != ast.KindTextBlock && node.kind != ast.KindHeading) {
 			continue
 		}
 		match := blockMathPattern.FindIndex(raw[start:])
@@ -232,6 +237,9 @@ func containerMathRanges(raw []byte, nodes []mathNode) []mathRange {
 		var mapNode func(mathNode) mathNode
 		mapNode = func(child mathNode) mathNode {
 			mapped := mathNode{kind: child.kind, start: max(0, toLocal(child.start)-blockStart), end: max(0, toLocal(child.end)-blockStart)}
+			for _, span := range child.code {
+				mapped.code = append(mapped.code, mathRange{toLocal(span.start) - blockStart, toLocal(span.end) - blockStart})
+			}
 			for _, item := range child.children {
 				mapped.children = append(mapped.children, mapNode(item))
 			}
