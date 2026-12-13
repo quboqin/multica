@@ -7,7 +7,7 @@ import { createTestApi, loginAsDefault } from "./helpers";
 test.use({ trace: "off" });
 
 for (const format of [0, 1]) {
-  test("preserves ordered list code indentation in format " + format, async ({ page }, info) => {
+  test("preserves ordered list paragraphs and code indentation in format " + format, async ({ page }, info) => {
     test.setTimeout(180000);
     const api = await createTestApi();
     try {
@@ -19,6 +19,8 @@ for (const format of [0, 1]) {
       const list = [
         "1. Item", "", "   ~~~text", "   **Code**", "", "     Inner", "   ~~~",
         "", "2. Second", "", "   ```text", "     Indented", "   ```",
+        "", "3. Review", "", "   **Ready**", "", "   **Approved**", "", "   **Published**",
+        "", "   $$", "   x +", "     y", "   $$",
       ].join("\n");
       const original = documentBlock(ids[0]!, list);
       const adjacent = documentBlock(ids[1]!, "End");
@@ -36,6 +38,10 @@ for (const format of [0, 1]) {
       let target = format ? "Item" : "End";
       const check = async (root: Locator) => {
         await expect(root).toContainText(target, { timeout: 60000 });
+        await expect(root.locator("ol strong")).toHaveText(["Ready", "Approved", "Published"]);
+        if (root === editor) {
+          await expect(root.locator('ol [data-type="block-math"]')).toHaveAttribute("data-expression", "x +\n  y");
+        }
         const code = root.locator("ol pre code");
         await expect(code).toHaveCount(2);
         // toHaveText with strings would normalize significant whitespace.
@@ -58,6 +64,8 @@ for (const format of [0, 1]) {
         expect(saved.body).toContain("\n   **Code**\n");
         expect(saved.body).toContain("\n     Inner\n");
         expect(saved.body).toContain("\n     Indented\n");
+        expect(saved.body).toContain("\n   **Ready**\n\n   **Approved**\n\n   **Published**\n");
+        expect(saved.body).toContain("\n   $$\n   x +\n     y\n   $$");
         if (format) {
           const parsed = parseDocumentSource(saved.body);
           expect(parsed.blocks.map(block => block.id)).toEqual(ids);

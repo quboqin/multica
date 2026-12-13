@@ -1,6 +1,7 @@
-import type { MarkdownToken } from "@tiptap/core";
+import type { MarkdownParseHelpers, MarkdownToken } from "@tiptap/core";
 import { OrderedList, ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { blockMathPattern } from "@multica/core/documents/block-math";
 import { splitFenceInfo } from "./code-block";
 
 const marker = new RegExp(`^([ \\t]*)(${ORDERED_LIST_MARKER_PATTERN})[.)]\\s`);
@@ -32,17 +33,33 @@ function literalBlocks(raw: string) {
   return { lines, blocks: list.children[0]?.children.filter(block => block.type === "code") };
 }
 
-function restoreCode(item: MarkdownToken): MarkdownToken {
+function restoreItem(item: MarkdownToken, helpers: MarkdownParseHelpers): MarkdownToken {
   const { raw, tokens } = item;
-  if (!raw || !tokens) return item;
+  if (!raw || !tokens?.length) return item;
   const codes = tokens.filter(token => token.type === "code");
-  if (!codes.length) return item;
+  if (!codes.length && tokens.length === 1) return item;
   const literal = codes.some(token => fence.test(token.raw ?? "") && !isSourceDiagram(splitFenceInfo(token.lang).language))
     ? literalBlocks(raw)
     : undefined;
 
   let index = -1;
-  const restored = tokens.map(token => {
+  const restored = tokens.map((token, position) => {
+    // Only the first continuation block loses the leftover marker column
+    // in Tiptap. Its list writer adds the full prefix to every physical line.
+    if (position > 0 && token.type === "paragraph" && token.text && helpers.tokenizeInline) {
+      const text = token.text.replace(/(^|\n) /g, "$1");
+      if (text !== token.text) {
+        return { ...token, raw: text, text, tokens: helpers.tokenizeInline(text) };
+      }
+    }
+    if (token.type === "blockMath" && token.raw?.includes("\n ")) {
+      // Remove the list column before matching the existing formula again.
+      // Otherwise the closing delimiter's indent becomes a new expression line.
+      const expression = blockMathPattern.exec(token.raw.replace(/\n /g, "\n"))?.[1];
+      if (expression !== undefined) {
+        return { ...token, attributes: { ...token.attributes, expression } };
+      }
+    }
     if (token.type !== "code") return token;
     index++;
     if (!token.raw || !fence.test(token.raw)) return token;
@@ -74,7 +91,9 @@ function restoreCode(item: MarkdownToken): MarkdownToken {
 
 export const DocumentOrderedList = OrderedList.extend({
   parseMarkdown(token, helpers) {
-    const ordered = token.ordered && token.items ? { ...token, items: token.items.map(restoreCode) } : token;
+    const ordered = token.ordered && token.items
+      ? { ...token, items: token.items.map(item => restoreItem(item, helpers)) }
+      : token;
     return OrderedList.config.parseMarkdown!(ordered, helpers);
   },
 });
