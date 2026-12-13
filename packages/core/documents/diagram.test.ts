@@ -141,3 +141,37 @@ it("validates both the original graph and the new identity", () => {
   expect(() => duplicateDiagram(raw.replace(/"target":"[^"]+"/, '"target":"missing"'))).toThrow("endpoint");
   expect(() => duplicateDiagram(raw, "")).toThrow();
 });
+
+it.each([0, 2])("deletes the final node and incident final edges without changing retained source (indent %i)", (indent) => {
+  const diagram = readDiagram(example());
+  const hub = { ...diagram.nodes[1]!, id: "hub" };
+  const edges = [diagram.edges[0]!, ...["hub", diagram.nodes[1]!.id, diagram.nodes[0]!.id].map((id, i) => ({
+    ...diagram.edges[0]!, id: String(i), source: id, target: "hub",
+  }))];
+  const serialize = (model: typeof diagram) => JSON.stringify(model, null, indent)
+    .replaceAll('"label"', '"future":900719925474099312345,"label"').replaceAll("\n", "\r\n");
+  const raw = serialize({ ...diagram, nodes: [...diagram.nodes, hub], edges });
+  vi.mocked(parseTree).mockClear();
+  vi.mocked(modify).mockClear();
+  expect(removeDiagramElements(raw, ["hub"], [])).toBe(serialize(diagram));
+  expect([vi.mocked(parseTree).mock.calls.length, vi.mocked(modify).mock.calls.length]).toEqual([1, 0]);
+  expect(removeDiagramElements(raw, [], ["2"])).toBe(serialize({ ...diagram, nodes: [...diagram.nodes, hub], edges: edges.slice(0, -1) }));
+  expect(removeDiagramElements(raw, [diagram.nodes[0]!.id, "hub"], [])).toBe(serialize({ ...diagram, nodes: [diagram.nodes[1]!], edges: [] }));
+  expect(removeDiagramElements(raw, ["missing"], [])).toBe(raw);
+});
+
+it("keeps unrelated routes in order when pruning a hub and a separate edge", () => {
+  const original = readDiagram(example());
+  const nodes = ["a", "hub", "b", "c"].map(id => ({ ...original.nodes[0]!, id }));
+  const edges = ["a:b", "b:hub", "a:c", "c:c", "hub:c", "b:a"].map(id => {
+    const [source, target] = id.split(":");
+    return { ...original.edges[0], id, source, target };
+  });
+  const raw = JSON.stringify({ ...original, nodes, edges });
+  expect(removeDiagramElements(raw, ["hub"], ["a:c"])).toBe(JSON.stringify({
+    ...original, nodes: [nodes[0], nodes[2], nodes[3]], edges: [edges[0], edges[3], edges[5]],
+  }));
+  expect(removeDiagramElements(raw, nodes.map(node => node.id), [])).toBe(
+    JSON.stringify({ ...original, nodes: [], edges: [] }),
+  );
+});

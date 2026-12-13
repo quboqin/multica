@@ -49,8 +49,12 @@ test("copies flowchart and UML graphs through the clipboard and edits only the n
       const html = await (await item.getType("text/html")).text();
       return ids.every(id => html.includes(id));
     }, original.map(({ id }) => id))).toBe(true);
-    await editor.getByText("End here", { exact: true }).click();
-    await page.keyboard.press("End");
+    await page.keyboard.press("Control+End");
+    await expect.poll(() => editor.evaluate(root => {
+      const selection = window.getSelection();
+      return document.activeElement === root && selection?.isCollapsed &&
+        selection.anchorNode?.textContent === "End here" && selection.anchorOffset === "End here".length;
+    })).toBe(true);
     await page.keyboard.press("Control+v");
     await expect(graphs).toHaveCount(4);
     await expect.poll(async () => (await read()).version).toBe(base.version + 2);
@@ -76,6 +80,19 @@ test("copies flowchart and UML graphs through the clipboard and edits only the n
     await expect.poll(async () => (await read()).version).toBe(base.version + 3);
     const updated = sources((await read()).body);
     expect(updated).toEqual([...raw.slice(0, 3), raw[3]!.replace('"label":"left"', '"label":"客户副本"')]);
+
+    const last = JSON.parse(updated[3]!);
+    await copy.locator(`.react-flow__node[data-id="${last.nodes[1].id}"]`).click();
+    await copy.getByRole("button", { name: "Delete selected", exact: true }).click();
+    await expect(copy.locator(".react-flow__node")).toHaveCount(1);
+    await expect(copy.locator(".react-flow__edge")).toHaveCount(0);
+    await expect.poll(async () => (await read()).version).toBe(base.version + 4);
+    const trimmed = sources((await read()).body);
+    expect(trimmed).toEqual([...updated.slice(0, 3), JSON.stringify({ ...last, nodes: [last.nodes[0]], edges: [] })]);
+    await page.reload();
+    await expect(copy.locator(".react-flow__node")).toHaveCount(1);
+    await expect(copy.getByText("客户副本", { exact: true })).toBeVisible();
+    await copy.screenshot({ path: test.info().outputPath("native-copy-trimmed.png") });
     expect(errors).toEqual([]);
   } finally {
     await api.cleanup();

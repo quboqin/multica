@@ -1,4 +1,4 @@
-import { applyEdits, modify } from "jsonc-parser";
+import { type Edit, applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser";
 import { z } from "zod";
 import { rewriteDiagramIdentities } from "./diagram-identities";
 
@@ -141,20 +141,38 @@ export function removeDiagramElements(
   edgeIds: string[],
 ): string {
   const diagram = readDiagram(raw);
-  for (let index = diagram.edges.length - 1; index >= 0; index--) {
+  const nodes = new Set(nodeIds);
+  const edges = new Set(edgeIds);
+  const root = parseTree(raw)!;
+  const edits: Edit[] = [];
+
+  // Keep each surviving object verbatim, including extension fields. Take the
+  // comma before a survivor only when another survivor precedes it.
+  function filterArray(key: "edges" | "nodes", remove: (index: number) => boolean) {
+    const array = findNodeAtLocation(root, [key])!;
+    const children = array.children!;
+    const parts: string[] = [];
+    children.forEach((child, index) => {
+      if (remove(index)) return;
+      const previous = children[index - 1];
+      const start = parts.length && previous
+        ? previous.offset + previous.length
+        : child.offset;
+      parts.push(raw.slice(start, child.offset + child.length));
+    });
+    if (parts.length === children.length) return;
+    const last = children[children.length - 1]!;
+    const offset = parts.length ? children[0]!.offset : array.offset + 1;
+    const end = parts.length ? last.offset + last.length : array.offset + array.length - 1;
+    edits.push({ offset, length: end - offset, content: parts.join("") });
+  }
+
+  filterArray("edges", (index) => {
     const edge = diagram.edges[index]!;
-    if (
-      edgeIds.includes(edge.id) ||
-      nodeIds.includes(edge.source) ||
-      nodeIds.includes(edge.target)
-    )
-      raw = patch(raw, ["edges", index], undefined);
-  }
-  for (let index = diagram.nodes.length - 1; index >= 0; index--) {
-    if (nodeIds.includes(diagram.nodes[index]!.id))
-      raw = patch(raw, ["nodes", index], undefined);
-  }
-  return checked(raw);
+    return edges.has(edge.id) || nodes.has(edge.source) || nodes.has(edge.target);
+  });
+  filterArray("nodes", (index) => nodes.has(diagram.nodes[index]!.id));
+  return checked(applyEdits(raw, edits));
 }
 export function duplicateDiagram(
   raw: string,
