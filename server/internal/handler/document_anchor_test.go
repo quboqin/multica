@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -65,6 +66,10 @@ func TestDocumentAnchorPermissionChanges(t *testing.T) {
 	response := testutil.Call(t, testHandler.ListComments, withURLParam(newRequestAs(member, "GET", "/api/issues/"+doc.ID+"/comments", nil), "id", doc.ID)).Want(404)
 	if strings.Contains(response.Body.String(), "private quote") {
 		t.Fatal("revoked reader received private anchor text")
+	}
+	response = testutil.Call(t, testHandler.ListTimeline, withURLParam(newRequestAs(member, "GET", "/api/issues/"+doc.ID+"/timeline", nil), "id", doc.ID)).Want(404)
+	if strings.Contains(response.Body.String(), "private quote") {
+		t.Fatal("revoked reader received private anchor text in timeline")
 	}
 	var count int
 	dbfx.QueryRow(t, "SELECT count(*) FROM comment WHERE issue_id=$1", doc.ID).Scan(&count)
@@ -195,4 +200,78 @@ func TestDocumentAnchorValidatesSavedBaseAndCurrentSource(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("unexpected comment count after invalid selections: %d", count)
 	}
+}
+
+func TestDocumentAnchorListAndTimelineResolveCurrentColumns(t *testing.T) {
+	doc := createTestDocument(t, "")
+	nextID := func() string { return uuidToString(dbid.NewV7()) }
+	root, left, right, col1, col2 := nextID(), nextID(), nextID(), nextID(), nextID()
+	block := func(id, content string) string {
+		return documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n" + content + "\n"
+	}
+	body := func(first, second string) string {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"id": root, "schemaVersion": 1, "columns": []map[string]string{
+			{"id": col1, "body": block(left, first)},
+			{"id": col2, "body": block(right, second)},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return block(root, documentcontent.Fence("multica-columns", string(data)))
+	}
+	original := body("😀**red** blue", "red")
+	base := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), original), 200)
+	path := "/api/issues/" + doc.ID + "/comments"
+	post := func(id, quote string, start, end int) string {
+		t.Helper()
+		a := documentcontent.Anchor{Kind: "text", BlockID: id, BaseVersion: base.Version, Quote: quote, Target: documentcontent.AnchorTarget{Start: &start, End: &end}}
+		var c CommentResponse
+		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest("POST", path, map[string]any{"content": "review", "document_anchor": a}), "id", doc.ID)).Want(201).JSON(&c)
+		return c.ID
+	}
+	a, b, c := post(left, "red", 2, 5), post(right, "red", 0, 3), post(left, "blue", 6, 10)
+	check := func(want map[string]string) {
+		t.Helper()
+		var comments []CommentResponse
+		testutil.Call(t, testHandler.ListComments, withURLParam(newRequest("GET", path, nil), "id", doc.ID)).Want(200).JSON(&comments)
+		entries, status := fetchTimeline(t, doc.ID)
+		if status != 200 {
+			t.Fatalf("timeline status=%d", status)
+		}
+		list, timeline := map[string]*documentAnchorResponse{}, map[string]*documentAnchorResponse{}
+		for _, item := range comments {
+			list[item.ID] = item.DocumentAnchor
+		}
+		for _, item := range entries {
+			if item.Type == "comment" {
+				timeline[item.ID] = item.DocumentAnchor
+			}
+		}
+		for route, items := range map[string]map[string]*documentAnchorResponse{"list": list, "timeline": timeline} {
+			for id, expected := range want {
+				anchor := items[id]
+				if anchor == nil || anchor.BaseVersion != base.Version {
+					t.Fatalf("%s comment %s missing its original anchor: %+v", route, id, anchor)
+				}
+				loc := anchor.Location
+				got := loc.Reason
+				if loc.Valid {
+					if loc.Start == nil || loc.End == nil {
+						t.Fatalf("%s comment %s missing offsets", route, id)
+					}
+					got = fmt.Sprintf("%d-%d", *loc.Start, *loc.End)
+				}
+				if got != expected {
+					t.Errorf("%s comment %s: got %q, want %q", route, id, got, expected)
+				}
+			}
+		}
+	}
+	initial := map[string]string{a: "2-5", b: "0-3", c: "6-10"}
+	check(initial)
+	changed := commitContent(t, doc.ID, contentInput(base, body("red red blue", "gone")), 200)
+	check(map[string]string{a: "ambiguous_text", b: "text_changed", c: "8-12"})
+	commitContent(t, doc.ID, contentInput(changed, original), 200)
+	check(initial)
 }

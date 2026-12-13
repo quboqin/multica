@@ -146,119 +146,173 @@ func AnchorText(markdown string) string {
 	return strings.Join(strings.Fields(out.String()), " ")
 }
 
-func utf16Length(s string) int { return len(utf16.Encode([]rune(s))) }
+func utf16Length(s string) int {
+	units := 0
+	for _, r := range s {
+		units += utf16.RuneLen(r)
+	}
+	return units
+}
+
+func ResolveAnchor(source Source, a Anchor) AnchorLocation {
+	for _, block := range source.AllBlocks() {
+		if strings.EqualFold(block.ID, a.BlockID) {
+			var projection anchorProjection
+			return projection.resolve(block, a)
+		}
+	}
+	return AnchorLocation{Reason: "block_deleted"}
+}
+
+// ResolveAnchors returns locations in input order. Stable IDs are unique across
+// columns, so each block's projections can be discarded before visiting the next.
+func ResolveAnchors(source Source, anchors []Anchor) []AnchorLocation {
+	if len(anchors) == 0 {
+		return nil
+	}
+	if len(anchors) == 1 {
+		return []AnchorLocation{ResolveAnchor(source, anchors[0])}
+	}
+	locations := make([]AnchorLocation, len(anchors))
+	byBlock := make(map[string][]int)
+	for i, a := range anchors {
+		id := strings.ToLower(a.BlockID)
+		byBlock[id] = append(byBlock[id], i)
+		locations[i].Reason = "block_deleted"
+	}
+	for _, block := range source.AllBlocks() {
+		var projection anchorProjection
+		for _, i := range byBlock[strings.ToLower(block.ID)] {
+			locations[i] = projection.resolve(block, anchors[i])
+		}
+	}
+	return locations
+}
+
+type anchorProjection struct {
+	plain  *string
+	images map[string]int
+}
+
+// Image anchors use Markdown image destinations, independently of the GFM
+// rendering used for text offsets.
+func imagePathCounts(markdown string) map[string]int {
+	counts := make(map[string]int)
+	content := []byte(markdown)
+	tree := goldmark.New().Parser().Parse(text.NewReader(content))
+	_ = ast.Walk(tree, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if img, ok := node.(*ast.Image); ok && entering {
+			u, err := url.Parse(string(img.Destination))
+			if err == nil {
+				counts[u.Path]++
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return counts
+}
 
 // Offsets are evidence at creation, never a fallback when a quote becomes
 // ambiguous. A restored stable ID is eligible again without mutating the anchor.
-func ResolveAnchor(source Source, a Anchor) AnchorLocation {
+func (p *anchorProjection) resolve(b Block, a Anchor) AnchorLocation {
 	invalid := func(reason string) AnchorLocation { return AnchorLocation{Reason: reason} }
-	for _, b := range source.AllBlocks() {
-		if !strings.EqualFold(b.ID, a.BlockID) {
-			continue
+	if b.ReadOnly {
+		return invalid("unsupported_block")
+	}
+	switch a.Kind {
+	case "text":
+		if b.Kind != "markdown" {
+			return invalid("target_changed")
 		}
-		if b.ReadOnly {
-			return invalid("unsupported_block")
+		if p.plain == nil {
+			rendered := AnchorText(b.Content)
+			p.plain = &rendered
 		}
-		switch a.Kind {
-		case "text":
-			if b.Kind != "markdown" {
-				return invalid("target_changed")
+		plain := *p.plain
+		match := -1
+		for from := 0; from <= len(plain); {
+			index := strings.Index(plain[from:], a.Quote)
+			if index < 0 || a.Quote == "" {
+				break
 			}
-			plain := AnchorText(b.Content)
-			match := -1
-			for from := 0; from <= len(plain); {
-				index := strings.Index(plain[from:], a.Quote)
-				if index < 0 || a.Quote == "" {
-					break
+			index += from
+			end := index + len(a.Quote)
+			if strings.HasSuffix(plain[:index], a.Target.Prefix) && strings.HasPrefix(plain[end:], a.Target.Suffix) {
+				if match >= 0 {
+					return invalid("ambiguous_text")
 				}
-				index += from
-				end := index + len(a.Quote)
-				if strings.HasSuffix(plain[:index], a.Target.Prefix) && strings.HasPrefix(plain[end:], a.Target.Suffix) {
-					if match >= 0 {
-						return invalid("ambiguous_text")
-					}
-					match = index
-				}
-				from = index + 1
+				match = index
 			}
-			if match < 0 {
-				return invalid("text_changed")
-			}
-			start := utf16Length(plain[:match])
-			end := start + utf16Length(a.Quote)
-			return AnchorLocation{Valid: true, Start: &start, End: &end}
-		case "image":
-			if b.Kind != "markdown" {
-				return invalid("target_changed")
-			}
-			count := 0
-			content := []byte(b.Content)
-			tree := goldmark.New().Parser().Parse(text.NewReader(content))
-			_ = ast.Walk(tree, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-				if img, ok := node.(*ast.Image); ok && entering {
-					u, err := url.Parse(string(img.Destination))
-					if err == nil && u.Path == "/api/attachments/"+a.Target.AttachmentID+"/download" {
-						count++
-					}
-				}
-				return ast.WalkContinue, nil
-			})
-			if count == 1 {
-				return AnchorLocation{Valid: true}
-			}
-			if count > 1 {
-				return invalid("ambiguous_image")
-			}
-			return invalid("image_deleted")
-		case "diagram":
-			if b.Kind != "multica-diagram" && b.Kind != "mermaid" && b.Kind != "plantuml" {
-				return invalid("target_changed")
-			}
-			if a.Target.ElementID == "" {
-				return AnchorLocation{Valid: true}
-			}
-			count := 0
-			for _, key := range []string{"nodes", "edges", "elements"} {
-				var items []struct {
-					ID      string `json:"id"`
-					Deleted bool   `json:"isDeleted"`
-				}
-				_ = json.Unmarshal(b.Data[key], &items)
-				for _, item := range items {
-					if item.ID == a.Target.ElementID && !item.Deleted {
-						count++
-					}
-				}
-			}
-			if count == 1 {
-				return AnchorLocation{Valid: true}
-			}
-			if count > 1 {
-				return invalid("ambiguous_element")
-			}
-			return invalid("element_deleted")
-		case "cell":
-			var id string
-			_ = json.Unmarshal(b.Data["id"], &id)
-			if b.Kind != "multica-sheet" || id != a.Target.SheetID {
-				return invalid("target_changed")
-			}
-			has := func(key, want string) bool {
-				var ids []string
-				_ = json.Unmarshal(b.Data[key], &ids)
-				for _, id := range ids {
-					if id == want {
-						return true
-					}
-				}
-				return false
-			}
-			if !has("rows", a.Target.RowID) || !has("columns", a.Target.ColumnID) {
-				return invalid("cell_deleted")
-			}
+			from = index + 1
+		}
+		if match < 0 {
+			return invalid("text_changed")
+		}
+		start := utf16Length(plain[:match])
+		end := start + utf16Length(a.Quote)
+		return AnchorLocation{Valid: true, Start: &start, End: &end}
+	case "image":
+		if b.Kind != "markdown" {
+			return invalid("target_changed")
+		}
+		if p.images == nil {
+			p.images = imagePathCounts(b.Content)
+		}
+		count := p.images["/api/attachments/"+a.Target.AttachmentID+"/download"]
+		if count == 1 {
 			return AnchorLocation{Valid: true}
 		}
-		return invalid("unsupported_anchor")
+		if count > 1 {
+			return invalid("ambiguous_image")
+		}
+		return invalid("image_deleted")
+	case "diagram":
+		if b.Kind != "multica-diagram" && b.Kind != "mermaid" && b.Kind != "plantuml" {
+			return invalid("target_changed")
+		}
+		if a.Target.ElementID == "" {
+			return AnchorLocation{Valid: true}
+		}
+		count := 0
+		for _, key := range []string{"nodes", "edges", "elements"} {
+			var items []struct {
+				ID      string `json:"id"`
+				Deleted bool   `json:"isDeleted"`
+			}
+			_ = json.Unmarshal(b.Data[key], &items)
+			for _, item := range items {
+				if item.ID == a.Target.ElementID && !item.Deleted {
+					count++
+				}
+			}
+		}
+		if count == 1 {
+			return AnchorLocation{Valid: true}
+		}
+		if count > 1 {
+			return invalid("ambiguous_element")
+		}
+		return invalid("element_deleted")
+	case "cell":
+		var id string
+		_ = json.Unmarshal(b.Data["id"], &id)
+		if b.Kind != "multica-sheet" || id != a.Target.SheetID {
+			return invalid("target_changed")
+		}
+		has := func(key, want string) bool {
+			var ids []string
+			_ = json.Unmarshal(b.Data[key], &ids)
+			for _, id := range ids {
+				if id == want {
+					return true
+				}
+			}
+			return false
+		}
+		if !has("rows", a.Target.RowID) || !has("columns", a.Target.ColumnID) {
+			return invalid("cell_deleted")
+		}
+		return AnchorLocation{Valid: true}
 	}
-	return invalid("block_deleted")
+	return invalid("unsupported_anchor")
 }

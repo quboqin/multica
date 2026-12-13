@@ -104,14 +104,19 @@ func (h *Handler) addDocumentAnchors(w http.ResponseWriter, r *http.Request, wor
 		writeError(w, 500, "failed to parse document anchor content")
 		return false
 	}
-	byID := make(map[string]*documentAnchorResponse, len(anchors))
-	for _, row := range anchors {
+	targets := make([]documentcontent.Anchor, len(anchors))
+	for i, row := range anchors {
 		a := documentcontent.Anchor{Kind: row.Kind, BlockID: uuidToString(row.BlockID), BaseVersion: row.BaseVersion, Quote: row.Quote}
 		if err = json.Unmarshal(row.Target, &a.Target); err != nil {
 			writeError(w, 500, "failed to parse document anchor")
 			return false
 		}
-		byID[uuidToString(row.CommentID)] = &documentAnchorResponse{Anchor: a, Revision: row.Revision, Location: documentcontent.ResolveAnchor(source, a)}
+		targets[i] = a
+	}
+	locations := documentcontent.ResolveAnchors(source, targets)
+	byID := make(map[string]*documentAnchorResponse, len(anchors))
+	for i, row := range anchors {
+		byID[uuidToString(row.CommentID)] = &documentAnchorResponse{Anchor: targets[i], Revision: row.Revision, Location: locations[i]}
 	}
 	for i := range responses {
 		responses[i].DocumentAnchor = byID[responses[i].ID]
