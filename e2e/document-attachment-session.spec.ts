@@ -146,11 +146,13 @@ test("document images wait for authenticated bytes and disappear on reader revoc
     await owner.screenshot({ path: test.info().outputPath("attachment-pending.png") });
     const placeholders = await images(page).evaluateAll(nodes => nodes.map(node => ({
       hidden: getComputedStyle(node).opacity === "0",
-      reserved: node.clientWidth > 0 && node.clientHeight > 0,
+      size: [node.clientWidth, node.clientHeight],
     })));
     release();
     await decode(images(page));
     await expect(images(page).first()).toHaveCSS("opacity", "1");
+    expect(await images(page).evaluateAll(nodes => nodes.map(node => [node.clientWidth, node.clientHeight])))
+      .toEqual([[24, 24], [24, 24]]);
     await owner.screenshot({ path: test.info().outputPath("attachment-loaded.png") });
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^v${saved.body.version} ·`) }).click();
@@ -178,7 +180,7 @@ test("document images wait for authenticated bytes and disappear on reader revoc
     expect([after.body, after.version, after.document_revision]).toEqual([body, saved.body.version, saved.body.document_revision]);
     console.log(JSON.stringify({ pending, ownerRequests, readerRequests }));
     expect(pending).toEqual([false, false]);
-    expect(placeholders).toEqual(Array(2).fill({ hidden: true, reserved: true }));
+    expect(placeholders).toEqual(Array(2).fill({ hidden: true, size: [24, 24] }));
     for (const requests of [ownerRequests, readerRequests])
       expect(requests.sort()).toEqual(["0-fetch-200", "1-fetch-200"]);
   } finally {

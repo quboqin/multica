@@ -89,6 +89,8 @@
 }
 
 .image-figure > .image-content:not([src]) {
+  min-height: 0;
+  overflow: hidden;
   opacity: 0;
 }
 
