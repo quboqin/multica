@@ -49,6 +49,8 @@ export async function loginAsDefault(page: Page): Promise<string> {
   }
 
   await page.addInitScript((t) => {
+    // Diagram previews run in sandboxed frames without storage access.
+    if (window.top !== window) return;
     localStorage.setItem("multica_token", t);
     localStorage.setItem("multica:chat:isOpen", "false");
   }, token);
