@@ -144,6 +144,11 @@ test("document images wait for authenticated bytes and disappear on reader revoc
     const owner = page.locator(`[data-document-owner="${doc.id}"]`);
     await expect(owner.locator('[contenteditable="true"]').first()).toBeVisible();
     await owner.screenshot({ path: test.info().outputPath("attachment-pending.png") });
+    const imageLayout = () => images(page).evaluateAll(nodes => nodes.map(node => {
+      const box = node.getBoundingClientRect();
+      return [box.width, box.height, box.top - nodes[0]!.getBoundingClientRect().top];
+    }));
+    const reserved = await imageLayout();
     const placeholders = await images(page).evaluateAll(nodes => nodes.map(node => ({
       hidden: getComputedStyle(node).opacity === "0",
       size: [node.clientWidth, node.clientHeight],
@@ -151,8 +156,7 @@ test("document images wait for authenticated bytes and disappear on reader revoc
     release();
     await decode(images(page));
     await expect(images(page).first()).toHaveCSS("opacity", "1");
-    expect(await images(page).evaluateAll(nodes => nodes.map(node => [node.clientWidth, node.clientHeight])))
-      .toEqual([[24, 24], [24, 24]]);
+    expect(await imageLayout()).toEqual(reserved);
     await owner.screenshot({ path: test.info().outputPath("attachment-loaded.png") });
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^v${saved.body.version} ·`) }).click();
