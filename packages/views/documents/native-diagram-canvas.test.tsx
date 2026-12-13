@@ -36,7 +36,21 @@ vi.mock("@xyflow/react", () => ({
   Handle: () => null,
   NodeResizer: () => null,
 }));
-vi.mock("./document-print-image", () => ({ DocumentPrintImage: () => null }));
+const printing = vi.hoisted(() => ({
+  loaded: vi.fn(),
+  create: null as (() => Promise<Blob>) | null,
+}));
+vi.mock("./export/graphics", async (importOriginal) => {
+  printing.loaded();
+  const actual = await importOriginal<typeof import("./export/graphics")>();
+  return { ...actual, nativeDiagramSVG: () => ({ svg: "<svg/>" }) };
+});
+vi.mock("./document-print-image", () => ({
+  DocumentPrintImage: ({ create }: { create: () => Promise<Blob> }) => {
+    printing.create = create;
+    return null;
+  },
+}));
 afterEach(cleanup);
 function fixture() {
   let raw = addDiagramNode(createDiagram("uml"), "class", "完整标签 Full multiline class label\nsecond line");
@@ -90,4 +104,12 @@ it("keeps every oversized draft node editable and announces the save limit", asy
   expect(screen.getByRole("textbox", { name: "Label" })).not.toHaveAttribute("readonly");
   fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
   expect(readDiagram(change.mock.calls.at(-1)![0]).nodes).toHaveLength(1000);
+});
+
+it("loads export graphics only when the print image is requested", async () => {
+  renderWithI18n(<NativeDiagram raw={fixture()} />);
+  await screen.findByRole("button", { name: "Inspect node" });
+  expect(printing.loaded).not.toHaveBeenCalled();
+  expect((await printing.create!()).type).toBe("image/svg+xml");
+  expect(printing.loaded).toHaveBeenCalledTimes(1);
 });

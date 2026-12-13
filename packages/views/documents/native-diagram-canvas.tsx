@@ -40,7 +40,6 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useT } from "../i18n";
 import { DocumentPrintImage } from "./document-print-image";
-import { nativeDiagramSVG } from "./export/graphics";
 
 type CanvasNode = Node<{ model: DiagramNode; editable: boolean }, "diagram">;
 const ResizeContext = createContext<
@@ -139,7 +138,10 @@ interface CanvasProps {
 function Canvas({ raw, diagram, onChange }: CanvasProps) {
   const { t } = useT("issues");
   const triangleId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const printImage = useCallback(async () => new Blob([nativeDiagramSVG(diagram).svg], { type: "image/svg+xml" }), [diagram]);
+  const printImage = useCallback(async () => {
+    const { nativeDiagramSVG } = await import("./export/graphics");
+    return new Blob([nativeDiagramSVG(diagram).svg], { type: "image/svg+xml" });
+  }, [diagram]);
   const editable = !!onChange;
   const [selected, setSelected] = useState<{
     kind: "node" | "edge";
