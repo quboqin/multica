@@ -156,6 +156,12 @@ export function cellInput(cell?: SheetCell): string {
   );
 }
 
+function insertEmptyCell(raw: string, sheet: NativeSheet, key: string): string {
+  if (Object.keys(sheet.cells).length >= maxSheetCells)
+    throw new Error("Sheet exceeds 10,000 used cells");
+  return patch(raw, ["cells", key], {});
+}
+
 export function editSheetCell(
   raw: string,
   row: string,
@@ -168,10 +174,8 @@ export function editSheetCell(
   if (!sheet.rows.includes(row) || !sheet.columns.includes(column))
     throw new Error("Cell no longer exists");
   if (input === "" && type === undefined && !sheet.cells[key]) return raw;
-  if (!sheet.cells[key] && Object.keys(sheet.cells).length >= maxSheetCells)
-    throw new Error("Sheet exceeds 10,000 used cells");
   const path = ["cells", key];
-  if (!sheet.cells[key]) raw = patch(raw, path, {});
+  if (!sheet.cells[key]) raw = insertEmptyCell(raw, sheet, key);
 
   // jsonc-parser builds a tree per modification. Patch only the cell slice
   // so extensions keep their exact lexemes even when clearing a value.
@@ -232,34 +236,38 @@ export function styleSheetCell(
   if (!sheet.rows.includes(row) || !sheet.columns.includes(column))
     throw new Error("Cell no longer exists");
   const cell = sheet.cells[key];
-  if (!cell) raw = editSheetCell(raw, row, column, "", "text");
-  // Clone the raw style when shared: formatting one cell must not restyle its peers.
+  if (!cell) raw = insertEmptyCell(raw, sheet, key);
+
   const previous = cell?.styleId;
   const shared =
-    previous &&
-    Object.values(sheet.cells).filter((item) => item.styleId === previous)
-      .length > 1;
+    previous && Object.values(sheet.cells).some(
+      (other) => other !== cell && other.styleId === previous,
+    );
   const id = previous && !shared ? previous : crypto.randomUUID();
-  if (previous && sheet.styles[previous] && id !== previous) {
-    // Copy the exact value through AST offsets, including unknown fields.
-    raw = copyRawStyle(raw, previous, id);
-  } else if (!sheet.styles[id]) raw = patch(raw, ["styles", id], {});
-  for (const [field, value] of Object.entries(changes))
-    raw = patch(raw, ["styles", id, field], value);
-  return patch(raw, ["cells", key, "styleId"], id);
-}
+  if (!sheet.styles[id]) raw = patch(raw, ["styles", id], {});
 
-function copyRawStyle(raw: string, from: string, to: string): string {
-  const node = findNodeAtLocation(parseTree(raw)!, ["styles", from]);
-  if (!node) return patch(raw, ["styles", to], {});
-  const original = raw.slice(node.offset, node.offset + node.length);
-  raw = patch(raw, ["styles", to], null);
-  const target = findNodeAtLocation(parseTree(raw)!, ["styles", to])!;
-  return (
-    raw.slice(0, target.offset) +
-    original +
-    raw.slice(target.offset + target.length)
-  );
+  // All insertions must precede offset lookup. A shared style is copied from
+  // the original slice, including fields and numbers outside the schema.
+  const tree = parseTree(raw)!;
+  const target = findNodeAtLocation(tree, ["styles", id])!;
+  const source = previous && shared && sheet.styles[previous]
+    ? findNodeAtLocation(tree, ["styles", previous])!
+    : target;
+  let style = raw.slice(source.offset, source.offset + source.length);
+  for (const [field, value] of Object.entries(changes))
+    style = patch(style, [field], value);
+
+  const node = findNodeAtLocation(tree, ["cells", key])!;
+  let payload = raw.slice(node.offset, node.offset + node.length);
+  if (!cell) {
+    payload = patch(payload, ["type"], "text");
+    payload = patch(payload, ["value"], "");
+  }
+  payload = patch(payload, ["styleId"], id);
+  return applySourceEdits(raw, [
+    { offset: target.offset, length: target.length, content: style },
+    { offset: node.offset, length: node.length, content: payload },
+  ]);
 }
 
 export function resizeSheet(

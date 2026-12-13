@@ -9,7 +9,7 @@ import {
   documentSourceHeader,
   parseDocumentSource,
 } from "@multica/core/documents/source";
-import { readSheet } from "@multica/core/documents/sheet";
+import { readSheet, styleSheetCell } from "@multica/core/documents/sheet";
 import { renderWithI18n } from "../test/i18n";
 import {
   DocumentCalculationProvider,
@@ -19,6 +19,7 @@ import {
 
 vi.mock("mdast-util-from-markdown", { spy: true });
 vi.mock("@multica/core/documents/source", { spy: true });
+vi.mock("@multica/core/documents/sheet", { spy: true });
 
 const id = "019abcde-1111-7111-8111-111111111111";
 const original = JSON.stringify({
@@ -246,4 +247,41 @@ it("requires the exact saved payload even when the sheet identity and document b
   view.rerender(ui(original, saved));
   expect(screen.getByRole("status")).toHaveTextContent("Calculated from saved content");
   expect(screen.getByRole("gridcell", { name: "B1: 5" })).toBeVisible();
+});
+
+it("formats a shared formula from the toolbar and keeps the neighboring cell unchanged", async () => {
+  const initial = JSON.stringify({
+    ...JSON.parse(original),
+    cells: {
+      "r1:a": { type: "number", value: 2, styleId: "shared" },
+      "r1:b": { formula: "=A1+3", styleId: "shared" },
+    },
+    styles: { shared: { numberFormat: "0.00" } },
+  });
+  const changes = vi.fn();
+  function Editor() {
+    const [raw, setRaw] = useState(initial);
+    return <NativeSheet raw={raw} onChange={value => { changes(value); setRaw(value); }} />;
+  }
+  const format = vi.mocked(styleSheetCell).mockClear();
+  renderWithI18n(<Editor />);
+  fireEvent.click(screen.getByRole("gridcell", { name: "B1: =A1+3" }));
+  fireEvent.click(screen.getByRole("button", { name: "Format" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Borders" }));
+  fireEvent.change(screen.getByLabelText("Text color"), { target: { value: "#112233" } });
+  fireEvent.click(screen.getByRole("button", { name: "Borders" }));
+  expect(format.mock.calls.map(call => call[3])).toEqual([
+    { borders: ["left", "right", "top", "bottom"].map(type => ({ type, style: 1, color: "888888" })) },
+    { color: "#112233" },
+    { borders: [] },
+  ]);
+  expect(changes).toHaveBeenCalledTimes(3);
+  const fork = readSheet(changes.mock.calls[0]![0]);
+  const id = fork.cells["r1:b"]!.styleId!;
+  expect(id).not.toBe("shared");
+  const edited = readSheet(changes.mock.calls[2]![0]);
+  expect(edited.cells["r1:b"]).toEqual({ formula: "=A1+3", styleId: id });
+  expect(edited.styles[id]).toEqual({ numberFormat: "0.00", color: "#112233", borders: [] });
+  expect(edited.styles.shared).toEqual({ numberFormat: "0.00" });
+  expect(edited.cells["r1:a"]?.styleId).toBe("shared");
 });

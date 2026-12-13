@@ -156,3 +156,58 @@ it("inserts a first formula when the optional cells object is absent", () => {
   expect(next).toContain('"opaque":90071992547409931234');
   expect(next).toContain('{"formula": "=1"}');
 });
+
+it.each([
+  ["shared", raw, "r1", "b", 2],
+  ["exclusive", raw.replace(',"styleId":"money"', ""), "r1", "b", 1],
+  ["unstyled", raw, "r2", "a", 2],
+  ["empty", raw, "r2", "b", 3],
+] as const)("bounds whole-sheet JSON operations when formatting cells (%s)", (_, source, row, column, limit) => {
+  vi.mocked(parseTree).mockClear();
+  vi.mocked(modify).mockClear();
+  const next = styleSheetCell(source, row, column, {
+    borders: [{ type: "left", style: 1, color: "888888" }],
+  });
+  const sheet = readSheet(next);
+  const target = sheet.cells[row + ":" + column]!;
+  expect(sheet.styles[target.styleId!]?.borders).toEqual([
+    { type: "left", style: 1, color: "888888" },
+  ]);
+  expect(target.formula).toBe(readSheet(source).cells[row + ":" + column]?.formula);
+  const whole = [...vi.mocked(parseTree).mock.calls, ...vi.mocked(modify).mock.calls]
+    .filter(([text]) => text.includes('"schemaVersion"'));
+  expect(whole.length).toBeLessThanOrEqual(limit);
+});
+
+it("forks the exact shared style and edits the copy without changing its peer", () => {
+  const money = '{"numberFormat":"0.00","future":1.00000000000000000009}';
+  const spaced = money.replace(',"future"', ',\r\n  "future"');
+  const source = raw.replace(money, spaced);
+  const next = styleSheetCell(source, "r1", "a", { color: "#113355", bold: true });
+  const id = readSheet(next).cells["r1:a"]!.styleId!;
+  expect(next).toContain('"money":' + spaced);
+  expect(next).toContain(spaced.slice(0, -1) + ',"color": "#113355","bold": true}');
+  const again = styleSheetCell(next, "r1", "a", { color: undefined, italic: true });
+  const model = readSheet(again);
+  expect(model.cells["r1:a"]).toEqual({ type: "number", value: 2, styleId: id });
+  expect(model.styles[id]).toEqual({ numberFormat: "0.00", bold: true, italic: true });
+  expect(model.cells["r1:b"]).toEqual({ formula: "=$A$1+3", styleId: "money" });
+  expect(again).toContain('"money":' + spaced);
+  expect(again.match(/1\.00000000000000000009/g)).toHaveLength(2);
+  expect(again).toContain('"future":90071992547409931234');
+});
+
+it("formats the first empty cell but refuses stale coordinates or an extra used cell", () => {
+  const empty = '{"schemaVersion":1,"id":"sheet","rows":["r"],"columns":["c"]}';
+  const first = readSheet(styleSheetCell(empty, "r", "c", { italic: true }));
+  const cell = first.cells["r:c"]!;
+  expect(cell).toMatchObject({ type: "text", value: "" });
+  expect(first.styles[cell.styleId!]).toEqual({ italic: true });
+  expect(() => styleSheetCell(empty, "gone", "c", { bold: true })).toThrow("Cell no longer exists");
+  const columns = Array.from({ length: 10001 }, (_, i) => String(i));
+  const full = JSON.stringify({
+    schemaVersion: 1, id: "sheet", rows: ["r"], columns,
+    cells: Object.fromEntries(columns.slice(0, -1).map(c => ["r:" + c, { value: 1 }])),
+  });
+  expect(() => styleSheetCell(full, "r", "10000", { bold: true })).toThrow("10,000 used cells");
+});

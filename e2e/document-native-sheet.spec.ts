@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
 import { TestApiClient } from "./fixtures";
-import { documentBlock, documentFence, documentSourceHeader } from "../packages/core/documents/source";
+import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "../packages/core/documents/source";
+import { readSheet } from "../packages/core/documents/sheet";
 
 test.use({ actionTimeout: 15000, viewport: { width: 1600, height: 1100 } });
 
@@ -321,6 +322,87 @@ test("keeps both sheets pending when the first commit acknowledges only one edit
   } finally {
     sendFirst();
     sendSecond();
+    await api.cleanup();
+  }
+});
+
+test("forks a shared formula style and restores its original identity on undo", async ({ page }) => {
+  test.setTimeout(120000);
+  const api = await createTestApi();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    const slug = await loginAsDefault(page);
+    const doc = await api.createIssue("Shared sheet formatting", { kind: "doc", description: "Before" });
+    const path = `/api/documents/${doc.id}/content`;
+    const base = (await api.cortexRequest(path)).body;
+    const id = crypto.randomUUID();
+    const raw = JSON.stringify({
+      schemaVersion: 1, id, rows: ["r"], columns: ["a", "b"],
+      cells: {
+        "r:a": { type: "number", value: 2, styleId: "shared" },
+        "r:b": { formula: "=A1+3", styleId: "shared" },
+      },
+      styles: { shared: { numberFormat: "0.00", future: "opaque" } },
+    }).replace('"opaque"', "90071992547409931234");
+    const body = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-sheet", raw))
+      + documentBlock(crypto.randomUUID(), "Formatting history");
+    const seed = await api.cortexRequest(`${path}/commit`, "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+      document_format: 1, body,
+    });
+    expect(seed.status).toBe(200);
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const sheet = page.locator(`[data-document-body] [data-native-sheet="${id}"]`);
+    const left = sheet.locator('[data-cell-address="A1"]');
+    const right = sheet.locator('[data-cell-address="B1"]');
+    const menu = sheet.getByRole("button", { name: "Format", exact: true });
+    const saved = async (version: number, forked: boolean) => {
+      await expect(sheet.getByRole("status")).toHaveText("Calculated from saved content");
+      await expect(left).toHaveText("2.00");
+      await expect(right).toHaveText("5.00");
+      await expect(left).toHaveCSS("border-top-width", "0px");
+      await expect(right).toHaveCSS("border-top-width", forked ? "1px" : "0px");
+      const current = await api.cortexRequest(path);
+      expect(current.status).toBe(200);
+      expect(current.body.version).toBe(version);
+      const payload = parseDocumentSource(current.body.body).blocks.find(block => block.id === id)!.payload!;
+      expect(payload.match(/90071992547409931234/g)).toHaveLength(forked ? 2 : 1);
+      const model = readSheet(payload);
+      const style = model.cells["r:b"]!.styleId!;
+      expect(model.cells["r:b"]?.formula).toBe("=A1+3");
+      expect(model.cells["r:a"]?.styleId).toBe("shared");
+      expect(model.styles.shared).toEqual({ numberFormat: "0.00" });
+      if (forked) {
+        expect(style).not.toBe("shared");
+        expect(model.styles[style]?.borders).toHaveLength(4);
+      } else {
+        expect(payload).toBe(raw);
+      }
+      return style;
+    };
+    await expect(sheet).toBeVisible({ timeout: 15000 });
+    await saved(seed.body.version, false);
+    const commit = async (action: () => Promise<void>) => {
+      const response = page.waitForResponse(`**${path}/commit`);
+      await action();
+      expect((await response).status()).toBe(200);
+    };
+    await right.click();
+    await menu.click();
+    await commit(() => page.getByRole("button", { name: "Borders", exact: true }).click());
+    await menu.click();
+    const fork = await saved(seed.body.version + 1, true);
+    await page.locator('[data-document-body] .tiptap').getByText("Formatting history", { exact: true }).click();
+    await commit(() => page.keyboard.press("Control+z"));
+    await saved(seed.body.version + 2, false);
+    await commit(() => page.keyboard.press("Control+Shift+z"));
+    expect(await saved(seed.body.version + 3, true)).toBe(fork);
+    await page.reload();
+    await expect(sheet).toBeVisible({ timeout: 15000 });
+    expect(await saved(seed.body.version + 3, true)).toBe(fork);
+    expect(errors).toEqual([]);
+  } finally {
     await api.cleanup();
   }
 });
