@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   addDiagramEdge, addDiagramNode, createDiagram, readDiagram,
@@ -17,6 +17,7 @@ interface FlowProps {
   nodesDraggable: boolean;
   nodesConnectable: boolean;
   onNodeClick: (event: unknown, node: { id: string }) => void;
+  onNodesChange: (changes: { type: "select"; id: string; selected: boolean }[]) => void;
   onEdgesChange?: (changes: { type: "select"; id: string; selected: boolean }[]) => void;
 }
 const flow = vi.hoisted(() => ({ current: null as FlowProps | null }));
@@ -112,4 +113,31 @@ it("loads export graphics only when the print image is requested", async () => {
   expect(printing.loaded).not.toHaveBeenCalled();
   expect((await printing.create!()).type).toBe("image/svg+xml");
   expect(printing.loaded).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])("clears only the matching inspector on deselection (editable %s)", async (editable) => {
+  const onChange = vi.fn();
+  renderWithI18n(<NativeDiagram raw={fixture()} onChange={editable ? onChange : undefined} />);
+  await screen.findByRole("button", { name: "Inspect node" });
+  const { nodes, edges } = flow.current!;
+  const node = { type: "select" as const, id: nodes[0]!.id, selected: true };
+  const edge = { type: "select" as const, id: edges[0]!.id, selected: true };
+  const label = () => screen.queryByRole("textbox", { name: "Label" });
+  const remove = () => screen.queryByRole("button", { name: "Delete selected" });
+  act(() => flow.current!.onNodesChange([node]));
+  expect(label()).toBeVisible();
+  expect(!!remove()).toBe(editable);
+  act(() => flow.current!.onNodesChange([{ ...node, selected: false }]));
+  expect(label()).toBeNull();
+  expect(remove()).toBeNull();
+  act(() => {
+    flow.current!.onNodesChange([node]);
+    flow.current!.onEdgesChange!([edge]);
+    flow.current!.onNodesChange([{ ...node, selected: false }]);
+  });
+  expect(label()).toHaveDisplayValue(/Full edge label/);
+  act(() => flow.current!.onEdgesChange!([{ ...edge, selected: false }]));
+  expect(label()).toBeNull();
+  expect(remove()).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
 });

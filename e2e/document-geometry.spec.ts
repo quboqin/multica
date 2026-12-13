@@ -6,7 +6,7 @@ import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource
 test.use({ viewport: { width: 1600, height: 1100 }, actionTimeout: 15000 });
 
 for (const kind of ["flowchart", "uml"] as const) {
-  test(`moves and resizes a ${kind} node without losing its extensions on undo and redo`, async ({ page }) => {
+  test(`moves and resizes the ${kind} node without losing its extensions on undo and redo`, async ({ page }) => {
     test.setTimeout(180000);
     const api = await createTestApi();
     const errors: string[] = [];
@@ -77,7 +77,25 @@ for (const kind of ["flowchart", "uml"] as const) {
       expect(redo.raw).toBe(resized.raw);
       await page.reload();
       await expect(first).toBeVisible();
-      await expect(canvas.locator(".react-flow__edge")).toHaveCount(1);
+      const edge = canvas.locator(".react-flow__edge");
+      await expect(edge).toHaveCount(1);
+      const label = canvas.getByLabel("Label", { exact: true });
+      const remove = canvas.getByRole("button", { name: "Delete selected" });
+      for (const element of [first, edge]) {
+        await element.focus();
+        await page.keyboard.press("Enter");
+        await expect(element).toHaveClass(/\bselected\b/);
+        await expect(label).toBeVisible();
+        await expect(remove).toBeVisible();
+        if (kind === "uml" && element === first)
+          await canvas.screenshot({ path: test.info().outputPath("uml-selected.png") });
+        await page.keyboard.press("Escape");
+        await expect(element).not.toHaveClass(/\bselected\b/);
+        await expect(label).toHaveCount(0);
+        await expect(remove).toHaveCount(0);
+        if (kind === "uml" && element === first)
+          await canvas.screenshot({ path: test.info().outputPath("uml-deselected.png") });
+      }
       const current = await read();
       expect(current.body).toBe(redo.current.body);
       expect(current.version).toBe(redo.current.version);

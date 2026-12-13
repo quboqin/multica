@@ -147,6 +147,12 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
     kind: "node" | "edge";
     id: string;
   } | null>(null);
+  const updateSelection = (kind: "node" | "edge", id: string, active: boolean) => {
+    if (active) setSelected({ kind, id });
+    else setSelected((current) =>
+      current?.kind === kind && current.id === id ? null : current,
+    );
+  };
   const [error, setError] = useState(false);
   const [relation, setRelation] = useState<DiagramEdge["relation"]>(
     diagram.kind === "uml" ? "association" : "arrow",
@@ -328,8 +334,8 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
             onNodesChange={(changes: NodeChange<CanvasNode>[]) => {
               setNodes((current) => applyNodeChanges(changes, current));
               for (const item of changes)
-                if (item.type === "select" && item.selected)
-                  setSelected({ kind: "node", id: item.id });
+                if (item.type === "select")
+                  updateSelection("node", item.id, item.selected);
               const positions = changes.filter(
                 (item) =>
                   item.type === "position" &&
@@ -354,8 +360,8 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
             }
             onEdgesChange={(changes) => {
               for (const item of changes)
-                if (item.type === "select" && item.selected)
-                  setSelected({ kind: "edge", id: item.id });
+                if (item.type === "select")
+                  updateSelection("edge", item.id, item.selected);
             }}
             onEdgeClick={(_, edge) =>
               setSelected({ kind: "edge", id: edge.id })
