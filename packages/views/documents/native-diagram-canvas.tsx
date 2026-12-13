@@ -135,6 +135,44 @@ interface CanvasProps {
   onChange?: (raw: string) => void;
 }
 
+// A textarea exposes LF even when the stored label uses CRLF or CR.
+// Breaks before the edit keep their index, those after it align from the end.
+function editedLabel(previous: string, field: HTMLTextAreaElement) {
+  const { value, selectionEnd } = field;
+  if (!previous.includes("\r")) return value;
+  const endings = previous.match(/\r\n?|\n/g)!;
+  const shift = endings.length - (value.match(/\n/g)?.length ?? 0);
+  let index = 0;
+  let afterLoneCR = -1;
+  return value.replace(/\n/g, (_, offset: number) => {
+    const original = index++ + (offset < selectionEnd ? 0 : shift);
+    const ending = endings[original] ?? endings[0]!;
+    if (ending === "\r") afterLoneCR = offset + 1;
+    // Adjacent CR and LF would otherwise collapse into one break on reload.
+    return ending === "\n" && offset === afterLoneCR ? "\r\n" : ending;
+  });
+}
+
+function LabelField({ value, readOnly, onChange }: {
+  value: string;
+  readOnly: boolean;
+  onChange: (label: string) => void;
+}) {
+  // Deleting the final line break must not replace the focused control.
+  const [editingLines, setEditingLines] = useState(false);
+  if (!readOnly && !editingLines && !/[\r\n]/.test(value))
+    return <Input value={value} onChange={(event) => onChange(event.currentTarget.value)} />;
+  return (
+    <Textarea
+      readOnly={readOnly}
+      value={value.replace(/\r\n?/g, "\n")}
+      onFocus={() => setEditingLines(true)}
+      onBlur={() => setEditingLines(false)}
+      onChange={(event) => onChange(editedLabel(value, event.currentTarget))}
+    />
+  );
+}
+
 function Canvas({ raw, diagram, onChange }: CanvasProps) {
   const { t } = useT("issues");
   const triangleId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -225,7 +263,6 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
     selected?.kind === "edge"
       ? diagram.edges.find((e) => e.id === selected.id)
       : undefined;
-  const LabelField = editable ? Input : Textarea;
   const edgeRelation = edge?.relation;
   const kinds: DiagramNode["type"][] =
     diagram.kind === "uml"
@@ -411,14 +448,11 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
           <label className="text-label">
             {t(($) => $.native_diagram.label)}
             <LabelField
+              key={node.id}
               readOnly={!editable}
               value={node.label}
-              onChange={(event) =>
-                change((source) =>
-                  updateDiagramNode(source, node.id, {
-                    label: event.target.value,
-                  }),
-                )
+              onChange={(label) =>
+                change((source) => updateDiagramNode(source, node.id, { label }))
               }
             />
           </label>
@@ -461,14 +495,11 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
           <label className="text-label">
             {t(($) => $.native_diagram.label)}
             <LabelField
+              key={edge.id}
               readOnly={!editable}
               value={edge.label}
-              onChange={(event) =>
-                change((source) =>
-                  updateDiagramEdge(source, edge.id, {
-                    label: event.target.value,
-                  }),
-                )
+              onChange={(label) =>
+                change((source) => updateDiagramEdge(source, edge.id, { label }))
               }
             />
           </label>

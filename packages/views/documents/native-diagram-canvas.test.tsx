@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -140,4 +140,60 @@ it.each([true, false])("clears only the matching inspector on deselection (edita
   expect(label()).toBeNull();
   expect(remove()).toBeNull();
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it("edits multiline node and edge labels without normalizing stored line endings", async () => {
+  const original = fixture().replaceAll("\\n", "\\r\\n");
+  const onChange = vi.fn();
+  renderWithI18n(<NativeDiagram raw={original} onChange={onChange} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Inspect node" }));
+  const label = () => screen.getByRole("textbox", { name: "Label" });
+  expect(label()).toHaveValue("完整标签 Full multiline class label\nsecond line");
+  fireEvent.change(label(), { target: { value: "完整标签 Full multiline class label\nsecond line新" } });
+  expect(onChange).toHaveBeenLastCalledWith(original.replace("second line", "second line新"));
+  fireEvent.click(screen.getByRole("button", { name: "Select edge with keyboard" }));
+  expect(label()).toHaveValue("Full edge label\n第二行");
+  fireEvent.change(label(), { target: { value: "Full edge label\n第二行新" } });
+  expect(onChange).toHaveBeenLastCalledWith(original.replace("第二行", "第二行新"));
+});
+
+it("keeps mixed line endings on either side of a removed or inserted line", async () => {
+  const raw = fixture().replace("Full edge label\\n第二行", "甲\\r\\n乙\\n丙\\r\\n丁");
+  const onChange = vi.fn();
+  renderWithI18n(<NativeDiagram raw={raw} onChange={onChange} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Select edge with keyboard" }));
+  const label = screen.getByRole("textbox", { name: "Label" });
+  fireEvent.change(label, { target: { value: "甲\n乙丙\n丁", selectionEnd: 3 } });
+  expect(readDiagram(onChange.mock.calls[0]![0]).edges[0]!.label).toBe("甲\r\n乙丙\r\n丁");
+  fireEvent.change(label, { target: { value: "甲\n新\n乙\n丙\n丁", selectionEnd: 4 } });
+  expect(readDiagram(onChange.mock.calls[1]![0]).edges[0]!.label).toBe("甲\r\n新\n乙\n丙\r\n丁");
+});
+
+it("keeps focus when deleting the last line break and reverts to single-line editing on blur", async () => {
+  function Editor() {
+    const [raw, setRaw] = useState(fixture);
+    return <NativeDiagram raw={raw} onChange={setRaw} />;
+  }
+  renderWithI18n(<Editor />);
+  fireEvent.click(await screen.findByRole("button", { name: "Inspect node" }));
+  const label = screen.getByRole("textbox", { name: "Label" });
+  act(() => label.focus());
+  fireEvent.change(label, { target: { value: "Joined" } });
+  expect(label).toHaveFocus();
+  fireEvent.change(label, { target: { value: "Joined新" } });
+  act(() => label.blur());
+  const single = screen.getByRole("textbox", { name: "Label" });
+  expect(single.tagName).toBe("INPUT");
+  expect(single).toHaveValue("Joined新");
+});
+
+it("keeps the blank line when deleting text between a lone CR and LF", async () => {
+  const raw = fixture().replace("Full edge label\\n第二行", "甲\\r乙\\n丙");
+  const onChange = vi.fn();
+  renderWithI18n(<NativeDiagram raw={raw} onChange={onChange} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Select edge with keyboard" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Label" }), {
+    target: { value: "甲\n\n丙", selectionEnd: 2 },
+  });
+  expect(readDiagram(onChange.mock.calls[0]![0]).edges[0]!.label.replace(/\r\n?/g, "\n")).toBe("甲\n\n丙");
 });
