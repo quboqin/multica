@@ -1,3 +1,4 @@
+import { markdownDiagramFences } from "@multica/core/documents/source";
 import listCodeFixtures from "./code-block-list-fixtures.json";
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
@@ -186,4 +187,115 @@ it("accepts the code token following a loose HTML block in an ordered item", () 
     if (node.type.name === "codeBlock") languages.push(node.attrs.language);
   });
   expect(languages).toEqual(["mermaid"]);
+});
+
+describe("ordered list fences", () => {
+  it.each(["\n", "\r\n"])("preserves code columns through repeated saves with %j", (eol) => {
+    const editor = load("");
+    for (const [marker, prefix] of [["1.", ""], ["10.", ""], ["a.", ""], ["iv.", ""], ["1.", "   "]] as const) {
+      const pad = prefix + " ".repeat(marker.length + 1);
+      const lines = [
+        ...(prefix ? ["1. Parent"] : []),
+        prefix + marker + " Item",
+        "",
+        pad + "~~~text",
+        pad + "Hello",
+        "",
+        pad + "  indented",
+        pad + "~~~",
+        "",
+        pad + "```js",
+        pad + "  same",
+        pad + "```",
+        "",
+        "End",
+      ];
+      let body = lines.join(eol);
+      for (let i = 0; i < 4; i++) {
+        editor.commands.setContent(preprocessMarkdown(body, { cdnDomain: "" }), { contentType: "markdown" });
+        editor.state.doc.check();
+        const values: string[] = [];
+        editor.state.doc.descendants(node => {
+          if (node.type.name === "codeBlock") values.push(node.textContent);
+        });
+        expect(values, body).toEqual(["Hello\n\n  indented", "  same"]);
+        body = editor.getMarkdown();
+      }
+    }
+  });
+
+  it("keeps a second paragraph, a deeper opening fence and a literal shorter run", () => {
+    const source = "1. First\n\n   Next\n\n    ~~~~text\n    **plain**\n      ~~~\n    ~~~~\n\nEnd";
+    const editor = load(source);
+    for (let i = 0; i < 4; i++) {
+      editor.state.doc.check();
+      const item = editor.state.doc.firstChild!.firstChild!;
+      expect(item.child(2).textContent).toBe("**plain**\n  ~~~");
+      editor.commands.setContent(editor.getMarkdown(), { contentType: "markdown" });
+    }
+  });
+
+  it("preserves tabs, trailing code spaces and blank lines before a padded closer", () => {
+    const editor = load("1. Item\n\n   ~~~ts\n      data  \n   \ttext\n     \n   ~~~  \n\nEnd");
+    for (let i = 0; i < 3; i++) {
+      expect(editor.state.doc.firstChild!.firstChild!.child(1).textContent).toBe("   data  \n\ttext\n  ");
+      editor.commands.setContent(editor.getMarkdown(), { contentType: "markdown" });
+    }
+  });
+
+  it("keeps the literal indentation when the same fence occurs twice", () => {
+    const fence = "   ```text\n     identical\n   ```";
+    const editor = load("1. First\n\n" + fence + "\n\n" + fence + "\n\nEnd");
+    for (let i = 0; i < 3; i++) {
+      const item = editor.state.doc.firstChild!.firstChild!;
+      expect(item.child(1).textContent).toBe("  identical");
+      expect(item.child(2).textContent).toBe("  identical");
+      editor.commands.setContent(editor.getMarkdown(), { contentType: "markdown" });
+    }
+  });
+
+  it.each(["```", "~~~"])("keeps an indented %s diagram after literal code in the same item", run => {
+    const body = "10. Item\n\n    ```text\n      note\n    ```\n\n    " + run + "mermaid\n    flowchart LR\n      A-->B\n    " + run + "\n\nEnd";
+    const editor = load(body);
+    expect(markdownDiagramFences(body).map(fence => fence.source)).toEqual(["flowchart LR\n  A-->B"]);
+    for (let i = 0; i < 3; i++) {
+      const item = editor.state.doc.firstChild!.firstChild!;
+      expect(item.child(1).textContent).toBe("  note");
+      expect(item.child(2).textContent).toBe("flowchart LR\n  A-->B");
+      const saved = editor.getMarkdown();
+      expect(markdownDiagramFences(saved).map(fence => fence.source)).toEqual([item.child(2).textContent]);
+      editor.commands.setContent(saved, { contentType: "markdown" });
+    }
+  });
+
+  it("keeps relative indentation when a new diagram has no shared prefix", () => {
+    const editor = load("1. First\n\n   ```mermaid\n   flowchart LR\n     A-->B\n   ```\n\nEnd");
+    const first = editor.state.doc.firstChild!.firstChild!.child(1);
+    let start = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node === first) start = pos + 1;
+    });
+    editor.commands.insertContentAt({ from: start, to: start + first.content.size }, {
+      type: "text", text: "flowchart LR\n  X-->Y",
+    });
+    const saved = editor.getMarkdown();
+    expect(saved).toContain("   flowchart LR\n     X-->Y");
+    editor.commands.setContent(saved, { contentType: "markdown" });
+    expect(editor.getMarkdown()).toBe(saved);
+  });
+
+  it.each(["mermaid", "plantuml"])("retains preflight and editor source for %s", language => {
+    const source = language === "mermaid" ? "flowchart LR\n   A-->B" : "@startuml\n   A -> B\n   @enduml";
+    const body = "1. First\n\n   ```" + language + "\n   " + source + "\n   ```\n\nEnd";
+    const editor = load(body);
+    const original = markdownDiagramFences(body).map(fence => fence.source);
+    expect(original).toHaveLength(1);
+    for (let i = 0; i < 4; i++) {
+      editor.state.doc.check();
+      expect(editor.state.doc.firstChild!.firstChild!.child(1).textContent).toBe(original[0]);
+      const saved = editor.getMarkdown();
+      expect(markdownDiagramFences(saved).map(fence => fence.source)).toEqual(original);
+      editor.commands.setContent(saved, { contentType: "markdown" });
+    }
+  });
 });

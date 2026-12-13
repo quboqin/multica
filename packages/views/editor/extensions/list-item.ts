@@ -3,6 +3,7 @@ import { ListItem, TaskItem } from "@tiptap/extension-list";
 import { sinkListItem as pmSinkListItem } from "@tiptap/pm/schema-list";
 import { type Command, TextSelection } from "@tiptap/pm/state";
 import type { NodeType } from "@tiptap/pm/model";
+import { isSourceDiagram } from "./ordered-list";
 
 /**
  * Tab indent that also works for a multi-item selection whose first item is the
@@ -127,6 +128,26 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
   const render = node.type === "taskItem"
     ? TaskItem.config.renderMarkdown!
     : ListItem.config.renderMarkdown!;
+  const firstBlock = node.content?.[1];
+  if (
+    context.parentType === "orderedList" &&
+    firstBlock?.type === "codeBlock" &&
+    isSourceDiagram(firstBlock.attrs?.language)
+  ) {
+    // The list renderer restores the first diagram's structural column.
+    // Only offset a shared column, never relative indentation in new code.
+    return render(node, {
+      ...helpers,
+      renderChild(child, index) {
+        const value = helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
+        if (index !== 1) return value;
+        const lines = value.split("\n");
+        const body = lines.slice(1, -1);
+        if (body.some(line => line && !line.startsWith(" "))) return value;
+        return [lines[0], ...body.map(line => line.slice(1)), lines.at(-1)].join("\n");
+      },
+    }, context);
+  }
   if (
     context.parentType === "orderedList" ||
     !node.content?.some((child, index) => index > 0 && child.type === "paragraph")
