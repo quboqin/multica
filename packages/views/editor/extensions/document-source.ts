@@ -1,3 +1,4 @@
+import { preprocessFileCards } from "@multica/ui/markdown/file-cards";
 import { startDocumentMeasure } from "@multica/core/documents/performance";
 import { Node, type AnyExtension, type JSONContent, type MarkdownToken } from "@tiptap/core";
 import { columnsWithId } from "@multica/core/documents/columns";
@@ -43,9 +44,15 @@ const documentContainerView: NodeViewConstructor = (node, view) => {
   };
 };
 
-function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: string) => JSONContent): JSONContent | null {
-  if (block.columns && block.payload && parseMarkdown) return columnsJSON(block.payload, block.columns, (column) =>
-    parseDocumentEditorSource(column.body, parseMarkdown, { body: column.body, parsed: column.source }));
+type ParseBlock = (body: string, block?: DocumentSourceBlock) => JSONContent;
+
+function editorMarkdown(body: string) {
+  return body.includes("!file[") ? preprocessFileCards(body, null, "editor") : body;
+}
+
+function structuredChild(block: DocumentSourceBlock, parseBlock: ParseBlock): JSONContent | null {
+  if (block.columns && block.payload) return columnsJSON(block.payload, block.columns, (column) =>
+    convertSource(column.body, parseBlock, { body: column.body, parsed: column.source }));
   const kind = nativeGraphicKind(block);
   if (kind && block.payload) {
     try {
@@ -64,21 +71,30 @@ function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: stri
 
 /** Bypass marked's newline normalization for the enclosing, authoritative source. */
 export function parseDocumentEditorSource(source: string, parseMarkdown: (body: string) => JSONContent, parsedBody?: ParsedDocumentBody): JSONContent {
-  const finish = startDocumentMeasure("editor-convert");
-  try { return parseDocumentEditorSourceMeasured(source, parseMarkdown, parsedBody); } finally { finish(); }
+  // Ranges belong to the original bytes. Only project cards once the chunk is isolated.
+  const parse = (body: string) => parseMarkdown(editorMarkdown(body));
+  return convertSource(source, (body, block) => {
+    if (!block) return parseMarkdown(body);
+    return body.length > MARKDOWN_CHUNK_THRESHOLD
+      ? parseMarkdownChunked({ parse }, body, undefined, block.markdownRanges)
+      : parse(body);
+  }, parsedBody);
 }
 
-function parseDocumentEditorSourceMeasured(source: string, parseMarkdown: (body: string) => JSONContent, parsedBody?: ParsedDocumentBody): JSONContent {
+function convertSource(source: string, parseBlock: ParseBlock, parsedBody?: ParsedDocumentBody): JSONContent {
+  const finish = startDocumentMeasure("editor-convert");
+  try { return parseDocumentEditorSourceMeasured(source, parseBlock, parsedBody); } finally { finish(); }
+}
+
+function parseDocumentEditorSourceMeasured(source: string, parseBlock: ParseBlock, parsedBody?: ParsedDocumentBody): JSONContent {
   const parsed = parsedBody?.body === source ? parsedBody.parsed : parseDocumentSource(source);
-  if (parsed.format === 0) return parseMarkdown(source);
+  if (parsed.format === 0) return parseBlock(source);
   if (parsed.format !== 1) return { type: "doc", content: [{ type: wholeName, attrs: { raw: source } }] };
   const blocks: JSONContent[] = parsed.blocks.map((block) => {
-    const sheet = structuredChild(block, parseMarkdown);
+    const sheet = structuredChild(block, parseBlock);
     const children = sheet ? [sheet] : block.kind.startsWith("multica-")
       ? [{ type: opaqueName, attrs: { raw: block.content } }]
-      : (block.content.length > MARKDOWN_CHUNK_THRESHOLD
-          ? parseMarkdownChunked({ parse: parseMarkdown }, block.content, undefined, block.markdownRanges)
-          : parseMarkdown(block.content)).content ?? [];
+      : parseBlock(block.content, block).content ?? [];
     const headings = block.headings ?? markdownHeadings(block.content);
     let index = 0;
     for (const child of children) if (child.type === "heading") child.attrs = { ...child.attrs, headingId: headings[index++]?.id ?? null };
@@ -178,7 +194,7 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
           markdownTokens: Object.fromEntries(documentBlocks(parsed).filter((block) => !block.kind.startsWith("multica-")).map((block) => [
             block.content,
             // blockTokens bypasses marked's lex newline normalization; keep the source key and raw baseline intact.
-            lexer.blockTokens(block.content.replace(/\r\n|\r/g, "\n")),
+            lexer.blockTokens(editorMarkdown(block.content).replace(/\r\n|\r/g, "\n")),
           ])),
         };
       },
@@ -187,9 +203,11 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
       const source = token.source as ReturnType<typeof parseDocumentSource>;
       if (source.format !== 1) return helpers.createNode(wholeName, { raw: token.raw });
       const markdownTokens = token.markdownTokens as Record<string, MarkdownToken[]>;
-      const body = source.preamble + source.blocks.map((block) => block.raw).join("");
-      return parseDocumentEditorSource(body, (body) => ({ type: "doc", content: helpers.parseChildren(markdownTokens[body] ?? []) }), { body, parsed: source }).content!;
-
+      // The lexer produced one token list per block, including long blocks.
+      const raw = token.raw!; // Set from the same source as the parsed block index above.
+      return convertSource(raw, body => ({
+        type: "doc", content: helpers.parseChildren(markdownTokens[body]!),
+      }), { body: raw, parsed: source }).content!;
     },
   });
 

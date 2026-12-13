@@ -131,16 +131,17 @@ export function paragraphFileCard(source: string, paragraph: Paragraph, index: n
  *
  * @param target The editor requires a paragraph at the start of a list item.
  * @param markdown  Raw markdown string
- * @param cdnDomain CDN hostname for legacy link detection (e.g. "multica-static.copilothub.ai")
+ * @param cdnDomain CDN hostname for legacy link detection, or null for explicit cards only
  */
 export function preprocessFileCards(
   markdown: string,
-  cdnDomain: string,
+  cdnDomain: string | null,
   target: 'markdown' | 'editor' = 'markdown',
 ): string {
   if (!markdown.includes('](')) return markdown
   const lines = markdown.split('\n')
   const legacy = (line: string) => {
+    if (cdnDomain === null) return
     const match = line.trim().match(FILE_LINK_LINE)
     if (!match || !isFileCardUrl(match[2]!, cdnDomain)) return
     return { filename: match[1]!, href: match[2]! }

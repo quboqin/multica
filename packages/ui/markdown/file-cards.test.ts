@@ -17,3 +17,12 @@ it('keeps cards within their quote and leaves inline, escaped and disallowed lin
     literal + '\r\n\r\n> Text\r\n> <div data-type="fileCard" data-href="/uploads/file.txt" data-filename="name"></div>\r\n>\r\n> **Tail**',
   )
 })
+
+it('leaves standalone storage links alone when projecting explicit cards only', () => {
+  const link = '[ordinary](https://example.s3.amazonaws.com/readme.txt)'
+  const source = link + '\n\n!file[report.txt](/uploads/report.txt)'
+  const result = preprocessFileCards(source, null, 'editor')
+  expect(result).toContain(link)
+  expect(result.match(/data-type="fileCard"/g)).toHaveLength(1)
+  expect(result).toContain('data-filename="report.txt"')
+})
