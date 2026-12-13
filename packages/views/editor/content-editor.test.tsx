@@ -103,6 +103,7 @@ vi.mock("@tiptap/react", async (importOriginal) => ({
     latestEditorOptions.current = options;
     if (!editorRef.current) {
       editorRef.current = {
+        storage: { markdown: { manager: { parse: chunkParse } } },
         get isFocused() {
           return editorState.isFocused;
         },
@@ -155,9 +156,44 @@ vi.mock("@tiptap/react", async (importOriginal) => ({
   ),
 }));
 
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { parseDocumentView } from "../documents/document-view-source";
+
+vi.mock("mdast-util-from-markdown", { spy: true });
+const chunkParse = vi.hoisted(() => vi.fn((_text: string) => ({ type: "doc", content: [] })));
+
 import { ContentEditor, type ContentEditorRef } from "./content-editor";
 
 describe("ContentEditor", () => {
+  it("reuses only exact legacy boundaries on mount and later remote adoption", async () => {
+    const body = "# First\n\n[read][k]\n\n" + "long line\n\n".repeat(900) + "[k]: /help";
+    const next = body.replace("First", "Updated");
+    const parse = vi.mocked(fromMarkdown).mockClear();
+    const calls = (text: string) => parse.mock.calls.filter(([input]) => input === text).length;
+    const source = parseDocumentView(body, "scope", false);
+    editorState.markdown = body;
+    const view = render(<ContentEditor documentMode documentReadingScope="scope" value={body} documentSource={source} />);
+    await act(async () => {});
+    expect(calls(body)).toBe(1);
+    expect(chunkParse.mock.calls[0]![0]).toContain("[k]: /help");
+    const updated = parseDocumentView(next, "scope", false);
+    view.rerender(<ContentEditor documentMode documentReadingScope="scope" value={next} documentSource={updated} />);
+    await act(async () => {});
+    expect(calls(next)).toBe(1);
+    expect(chunkParse.mock.calls.at(-1)![0]).toContain("Updated");
+  });
+
+  it("rebuilds legacy boundaries when preprocessing changes the input", () => {
+    const body = "# First\n\n" + "long line\n\n".repeat(900);
+    const processed = "[read][k]\n\n" + body + "[k]: /help";
+    preprocessMarkdownMock.mockReturnValue(processed);
+    const source = parseDocumentView(body, "scope", false);
+    const parse = vi.mocked(fromMarkdown).mockClear();
+    render(<ContentEditor documentMode documentReadingScope="scope" value={body} documentSource={source} />);
+    expect(parse.mock.calls.filter(([text]) => text === processed)).toHaveLength(1);
+    expect(chunkParse.mock.calls[0]![0]).toContain("[k]: /help");
+  });
+
   it("defers document NodeView sync and cancels superseded or unmounted updates", async () => {
     editorState.markdown = "old";
     const view = render(<ContentEditor documentMode value="old" />);

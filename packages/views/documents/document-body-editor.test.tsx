@@ -11,7 +11,9 @@ import { DocumentBodyEditor } from "./document-body-editor";
 import { useContext } from "react";
 import { DocumentImageContext } from "./document-image-context";
 import { createExcalidrawSource, updateExcalidrawSource } from "@multica/core/documents/excalidraw";
-import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "@multica/core/documents/source";
+import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
+import { parseDocumentView } from "./document-view-source";
+import { documentReadingKey } from "@multica/core/documents/reading";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
 const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), analyzeDocumentPlantUML: vi.fn(), listAgents: vi.fn().mockResolvedValue([]) }));
@@ -94,7 +96,7 @@ it("does not let a route's older parse make a newer unknown source editable", as
   api.getDocumentContent.mockResolvedValue(snapshot(future));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithI18n(<QueryClientProvider client={client}><DocumentBodyEditor issue={original}
-    attachmentIds={() => []} documentSource={{ body: "Original", parsed: parseDocumentSource("Original") }}
+    attachmentIds={() => []} documentSource={parseDocumentView("Original", documentReadingKey(scope), false)}
   /></QueryClientProvider>);
   expect((await screen.findByText(/Future source/)).textContent).toBe(future);
   expect(screen.queryByLabelText("Body")).not.toBeInTheDocument();

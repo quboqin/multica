@@ -52,7 +52,7 @@ import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { documentAccessOptions } from "@multica/core/documents";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import { DocumentBodyEditor } from "../../documents/document-body-editor";
-import type { ParsedDocumentBody } from "@multica/core/documents/source";
+import type { DocumentViewSource } from "../../documents/document-view-source";
 import { DocumentAnchorBadge, DocumentAnchorProvider } from "../../documents/document-anchor-badge";
 import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
 import {
@@ -1266,7 +1266,7 @@ interface IssueDetailProps {
    * own meta rows through `documentSlots`.
    */
   variant?: "page" | "peek" | "document";
-  documentSource?: ParsedDocumentBody;
+  documentSource?: DocumentViewSource;
   documentSlots?: {
     beforeTitle?: ReactNode;
     afterTitle?: ReactNode;

@@ -60,7 +60,8 @@ import type { MentionItem } from "./extensions/mention-suggestion";
 import type { IssueIdentifierResolver } from "./extensions/issue-identifier-autolink";
 import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command-suggestion";
 import { createEditorExtensions } from "./extensions";
-import { documentFormat, type ParsedDocumentBody } from "@multica/core/documents/source";
+import type { DocumentViewSource } from "../documents/document-view-source";
+import { documentFormat } from "@multica/core/documents/source";
 import { parseDocumentEditorSource } from "./extensions/document-source";
 import { insertDocumentExcalidraw } from "./extensions/document-excalidraw";
 import { insertDocumentColumns } from "./extensions/document-columns";
@@ -132,11 +133,17 @@ function isInNodeViewChrome(target: HTMLElement): boolean {
   return wrapper !== null && !(content !== null && wrapper.contains(content));
 }
 
+// Link and attachment preprocessing can change offsets before Tiptap sees the text.
+function chunkRanges(source: DocumentViewSource | undefined, markdown: string, scope: string | undefined) {
+  return source && source.scope === scope && !source.readOnly && source.body === markdown
+    ? source.markdownRanges : undefined;
+}
+
 // Types
 
 interface ContentEditorBaseProps {
   documentMode?: boolean;
-  documentSource?: ParsedDocumentBody;
+  documentSource?: DocumentViewSource;
   documentReadingScope?: string;
   /** Called only when a source becomes this editor's base, after dirty guards. */
   onContentAdopt?: (source: string) => void;
@@ -638,7 +645,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           ).markdown?.manager;
           if (manager) {
             ed.commands.setContent(
-              parseMarkdownChunked(manager, initialContent),
+              parseMarkdownChunked(manager, initialContent, undefined, chunkRanges(documentSourceRef.current, initialContent, documentReadingScope)),
               { emitUpdate: false },
             );
           } else {
@@ -893,7 +900,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         if (structured && editor.markdown) {
           editor.commands.setContent(parseDocumentEditorSource(incoming, (body) => editor.markdown!.parse(body), documentSourceRef.current), { emitUpdate: false });
         } else if (manager) {
-          editor.commands.setContent(parseMarkdownChunked(manager, incoming), {
+          editor.commands.setContent(parseMarkdownChunked(manager, incoming, undefined, chunkRanges(documentSourceRef.current, incoming, documentReadingScope)), {
             emitUpdate: false,
           });
         } else {
@@ -918,7 +925,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
 
         lastEmittedRef.current = normalizeEditorMarkdown(editor);
       },
-      [editor, documentMode],
+      [editor, documentMode, documentReadingScope],
     );
 
     // Sync explicit external `value` changes into the editor. `defaultValue`

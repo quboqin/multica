@@ -1,6 +1,9 @@
 // @vitest-environment node
-import { expect, it } from "vitest";
-import { documentHeadings, ensureDocumentHeadingIds } from "./headings";
+import { expect, it, vi } from "vitest";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { parseDocumentSource, encodeDocumentSource } from "./source";
+import { markdownSourceRanges } from "./markdown-ranges";
+import { documentHeadings, documentOutline, ensureDocumentHeadingIds } from "./headings";
 
 it.each(["\n", "\r\n"])("matches complete display-math delimiters when assigning headings (%j)", (newline) => {
   const formula = "$$ x + y\n\n# formula text\n\nz $$".replaceAll("\n", newline);
@@ -47,4 +50,22 @@ it("treats duplicate source identities as ambiguous and repairs them only on exp
   const duplicate = body.replace(b!.id!, a!.id!);
   expect(documentHeadings(duplicate).every((h) => !h.id)).toBe(true);
   expect(new Set(documentHeadings(ensureDocumentHeadingIds(duplicate)).map((h) => h.id)).size).toBe(2);
+});
+
+vi.mock("mdast-util-from-markdown", { spy: true });
+
+it.each(["\n", "\r\n"])("shares the original legacy syntax but still masks math for headings (%j)", (newline) => {
+  const formula = "$$ x\n\n# formula text\n\ny $$";
+  const body = ["# 重复", "[guide][id]", "正文 😀\n\n".repeat(1200), formula, "## 重复", "[id]: /guide"].join("\n\n").replaceAll("\n", newline);
+  const parse = vi.mocked(fromMarkdown).mockClear();
+  const source = parseDocumentSource(body);
+  expect(parse).not.toHaveBeenCalled();
+  const outline = documentOutline(body, source, true);
+  expect(parse.mock.calls.filter(([input]) => input === body)).toHaveLength(1);
+  expect(parse.mock.calls.filter(([input]) => input !== body)).toHaveLength(1);
+  expect(outline.headings.map(h => [h.text, h.occurrence])).toEqual([["重复", 0], ["重复", 1]]);
+  expect(outline.headings[1]!.start).toBe(body.indexOf("## 重复"));
+  expect(outline.markdownRanges).toEqual(markdownSourceRanges(body));
+  expect(documentOutline(body, source, false).markdownRanges).toBeUndefined();
+  expect(encodeDocumentSource(source)).toBe(body);
 });

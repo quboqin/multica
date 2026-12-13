@@ -9,6 +9,44 @@ test.describe("Document source sessions", () => {
   test.beforeEach(async ({ page }) => { api = await createTestApi(); slug = await loginAsDefault(page); });
   test.afterEach(async () => { await api.cleanup(); });
 
+  test("preserves a long legacy document's outline, distant reference and formula on edit", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const paragraphs = Array.from({ length: 100 }, (_, i) => `Paragraph ${i} ${"text ".repeat(22)}end.`);
+    const expression = "x + y\n\n+ z";
+    const body = ["# Introduction", "Read [the manual][guide].", ...paragraphs, "[guide]: /guide",
+      `$$\n${expression}\n$$`, "## Conclusion", "Final paragraph"].join("\n\n");
+    expect(body.length).toBeGreaterThan(8000);
+    const doc = await api.createIssue("Legacy outline and references", { kind: "doc", description: body });
+    const url = `/api/documents/${doc.id}/content`;
+    const base = (await api.cortexRequest(url)).body;
+    expect(base).toMatchObject({ body, document_format: 0 });
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const editor = page.locator("[data-document-body] .tiptap").first();
+    const outline = page.getByRole("navigation", { name: "Outline", exact: true });
+    const check = async () => {
+      await expect(outline.getByRole("button", { name: "Introduction", exact: true })).toBeVisible();
+      await expect(outline.getByRole("button", { name: "Conclusion", exact: true })).toBeVisible();
+      await expect(editor.getByRole("link", { name: "the manual" })).toHaveAttribute("href", "/guide");
+      await expect(editor.locator('[data-type="block-math"]')).toHaveAttribute("data-expression", expression);
+    };
+    await check();
+    expect((await api.cortexRequest(url)).body.body).toBe(body);
+    await editor.getByText("Final paragraph", { exact: true }).click();
+    await page.keyboard.press("End");
+    const saved = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith(url + "/commit"));
+    await page.keyboard.insertText(" 完成");
+    await page.keyboard.press("Tab");
+    expect((await saved).status()).toBe(200);
+    const current = (await api.cortexRequest(url)).body;
+    expect(current).toMatchObject({ version: base.version + 1, document_format: 0 });
+    expect(current.body).toContain("Final paragraph 完成");
+    await page.reload();
+    await check();
+    await expect(editor.getByText("Final paragraph 完成", { exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test("keeps a large loose list as one list through editing and reload", async ({ page }) => {
     const doc = await api.createIssue("Large list round trip", { kind: "doc", description: "Initial" });
     const base = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;

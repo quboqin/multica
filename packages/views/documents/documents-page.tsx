@@ -18,8 +18,7 @@ import {
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
-import { documentHeadings } from "@multica/core/documents/headings";
-import { parseDocumentSource } from "@multica/core/documents/source";
+import { parseDocumentView } from "./document-view-source";
 import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import {
   documentAccessOptions,
@@ -180,14 +179,14 @@ function DocumentView({ documentId }: { documentId: string }) {
   const body = (access?.can_edit ? draftBody : undefined) ?? issue?.description ?? "";
   const readingScope = documentReadingKey({ actorId, workspaceId: wsId, documentId });
   const reading = useDocumentReading((state) => state.views[readingScope] ?? emptyDocumentReading);
+  const readOnly = access?.can_edit !== true;
+  const unavailable = !issue || issueError || accessError;
   const documentSource = useMemo(() => {
-    try { return { body, parsed: parseDocumentSource(body) }; }
+    if (unavailable) return undefined;
+    try { return parseDocumentView(body, readingScope, readOnly); }
     catch { return undefined; }
-  }, [body]);
-  const headings = useMemo(() => {
-    try { return documentHeadings(body, documentSource?.parsed); }
-    catch { return []; }
-  }, [body, documentSource]);
+  }, [body, readingScope, readOnly, unavailable]);
+  const headings = documentSource?.headings ?? [];
   const headingIds = headings.flatMap(({ id }) => id ? [id] : []);
 
   const moveUp = () => {

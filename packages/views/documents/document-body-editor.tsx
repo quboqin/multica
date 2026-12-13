@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { useDocumentSession } from "@multica/core/documents/session";
-import { DocumentSourceError, parseDocumentSource } from "@multica/core/documents/source";
+import { DocumentSourceError } from "@multica/core/documents/source";
 import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { ContentEditor, type ContentEditorRef } from "../editor";
@@ -15,7 +15,8 @@ import { DocumentReadingSurface } from "./document-reading-surface";
 import { DocumentTranslation } from "./document-translation";
 import { documentReadingKey } from "@multica/core/documents/reading";
 import { DocumentContent } from "./document-content";
-import { documentHeadings, ensureDocumentHeadingIds } from "@multica/core/documents/headings";
+import { parseDocumentView } from "./document-view-source";
+import { ensureDocumentHeadingIds } from "@multica/core/documents/headings";
 import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
@@ -73,15 +74,19 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     return () => { unsubscribe(); window.removeEventListener("focus", refresh); };
   }, [readRecoveries, session]);
   const remote = query.data;
-  const body = draft?.body ?? remote?.body ?? "";
+  const body = (readOnly ? undefined : draft?.body) ?? remote?.body ?? "";
+  const hasRemote = !!remote;
   const source = useMemo(() => {
-    try { const parsed = documentSource?.body === body ? documentSource.parsed : parseDocumentSource(body); const format = parsed.format; return { editable: [0, 1].includes(format), format, parsed, parsedBody: { body, parsed } }; }
-    catch { return { editable: false }; }
-  }, [body, documentSource]);
-  const headings = useMemo(() => {
-    try { return source.parsed ? documentHeadings(body, source.parsed) : []; }
-    catch { return []; }
-  }, [body, source]);
+    if (!hasRemote) return undefined;
+    if (documentSource?.scope === readingScope && documentSource.readOnly === readOnly && documentSource.body === body) {
+      return documentSource;
+    }
+    try { return parseDocumentView(body, readingScope, readOnly); }
+    catch { return undefined; }
+  }, [body, documentSource, readingScope, readOnly, hasRemote]);
+  const headings = source?.headings ?? [];
+  const format = source?.parsed.format;
+  const editable = format === 0 || format === 1;
   const needsHeadingIds = headings.some((heading) => !heading.id);
   if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
   const baseline = { body: remote.body, version: remote.version, documentRevision: remote.document_revision };
@@ -124,7 +129,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     {recoveries.unreadable > 0 && <p role="alert">{t(($) => $.document_editing.recovery_unreadable)}</p>}
   </>;
   if (readOnly) return <div>
-    <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}><DocumentReadingSurface title={issue.title} scope={readingScope} body={remote.body} readOnly><DocumentContent content={remote.body} documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} /></DocumentReadingSurface></DocumentTranslation>
+    <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}><DocumentReadingSurface title={issue.title} scope={readingScope} body={remote.body} headings={headings} readOnly><DocumentContent content={remote.body} documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} /></DocumentReadingSurface></DocumentTranslation>
     {recoveryPanel}
     {draft && <section className="mt-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
       <p>{t(($) => $.document_editing.read_only_draft)}</p>
@@ -138,13 +143,13 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
   </div>;
 
-  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body,parsedBody:source.parsedBody}}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source.parsedBody} version={remote.version} save={async () => {
+  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationContext.Provider value={{snapshot:remote,currentBody:body,parsedBody:source}}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source} version={remote.version} save={async () => {
       editorRef.current?.flushPendingUpdate();
       await session.flush();
       if (session.store.getState().draft) return null;
       return adopted.current ?? baseline;
     }}><div>
-    {source.editable && <div className="mb-2 flex flex-wrap gap-2">
+    {editable && <div className="mb-2 flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={() => editorRef.current?.insertDocumentColumns()}>{t(($) => $.document_columns.insert)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentSheet()}>{t(($)=>$.native_sheet.insert)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentDiagram("flowchart")}>{t(($)=>$.native_diagram.insert_flowchart)}</Button>
@@ -153,16 +158,16 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentExcalidraw()}>{t(($)=>$.native_diagram.insert_excalidraw)}</Button>
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentMermaid()}>{t(($)=>$.native_diagram.insert_mermaid)}</Button>
     </div>}
-    {source.format === 0 && <Button size="sm" variant="outline" onClick={() => { edit(documentSourceHeader + "\n\n" + documentBlock(crypto.randomUUID(), body)); void session.flush(); }}>{t(($) => $.document_anchor.enable)}</Button>}
-    {source.editable && needsHeadingIds && <Button size="sm" variant="outline" onClick={() => { editorRef.current?.flushPendingUpdate(); edit(ensureDocumentHeadingIds(session.store.getState().draft?.body ?? body)); void session.flush(); }}>{t(($) => $.document_editing.enable_heading_ids)}</Button>}
-    {source.format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
+    {format === 0 && <Button size="sm" variant="outline" onClick={() => { edit(documentSourceHeader + "\n\n" + documentBlock(crypto.randomUUID(), body)); void session.flush(); }}>{t(($) => $.document_anchor.enable)}</Button>}
+    {editable && needsHeadingIds && <Button size="sm" variant="outline" onClick={() => { editorRef.current?.flushPendingUpdate(); edit(ensureDocumentHeadingIds(session.store.getState().draft?.body ?? body)); void session.flush(); }}>{t(($) => $.document_editing.enable_heading_ids)}</Button>}
+    {format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
     {recoveryPanel}
-    {source.editable ? <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}><DocumentReadingSurface title={issue.title} scope={readingScope} body={body} headings={headings} readOnly={false}><ContentEditor
+    {editable ? <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}><DocumentReadingSurface title={issue.title} scope={readingScope} body={body} headings={headings} readOnly={false}><ContentEditor
       key={readingScope}
       {...editorProps}
       ref={editorRef}
       documentMode
-      documentSource={source.parsedBody}
+      documentSource={source}
       documentReadingScope={readingScope}
       enableSlashCommands
       slashCommandMode="command"
@@ -180,7 +185,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
         : status === "unsafe-local" ? t(($) => $.document_editing.unsafe_local)
         : draft ? t(($) => $.document_editing.saved_locally) : t(($) => $.cortex.saved)}
     </div>
-    {draft && !pending && status !== "conflict" && status !== "invalid-local" && source.editable && <Button size="sm" variant="outline" onClick={() => { void session.flush(); }}>{t(($) => $.cortex.retry_save)}</Button>}
+    {draft && !pending && status !== "conflict" && status !== "invalid-local" && editable && <Button size="sm" variant="outline" onClick={() => { void session.flush(); }}>{t(($) => $.cortex.retry_save)}</Button>}
     {draft && <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>}
     {(error || status === "conflict") && <section className="mt-3 space-y-2 rounded-md border border-destructive p-3" aria-label={t(($) => $.cortex.conflict)}>
       {error && <p role="alert">{error}</p>}
