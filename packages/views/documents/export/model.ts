@@ -17,6 +17,7 @@ import {
 } from "@multica/core/documents/source";
 import { diagramBlockMathRanges } from "@multica/core/documents/block-math";
 import { readSheet, type NativeSheet } from "@multica/core/documents/sheet";
+import { readingLists } from "../reading-lists";
 import { nativeGraphicKind } from "../native-graphic-kind";
 import { sheetBorder, sheetColumnPixels, sheetRowPoints } from "./sheet-format";
 import type { DocumentExportSnapshot } from "@multica/core/documents/schema";
@@ -57,7 +58,12 @@ function readingMarkdown(
       mdastExtensions: [gfmFromMarkdown()],
     }),
   });
-  const reading = parse(preprocessLinks(body));
+  const initial = parse(preprocessLinks(body));
+  const projected = readingLists(initial.markdownSource, initial.tree);
+  const reading = {
+    ...(projected.lines.size ? parse(projected.body) : initial),
+    typed: projected.lines,
+  };
   if (!fences.size) return reading;
   // Typed lists and GFM can disagree on both ends of a fence. A one-line
   // block placeholder cannot swallow the following item. Identify it only
@@ -82,7 +88,7 @@ function readingMarkdown(
     lines[startLine - 1] = prefix + "***";
     lines.fill(prefix, startLine, endLine);
   }
-  return parse(lines.join("\n"));
+  return { ...parse(lines.join("\n")), typed: projected.lines };
 }
 
 export async function sha256(bytes: Uint8Array): Promise<string> {
@@ -189,9 +195,10 @@ export async function buildReading(
   // Only the GFM parser can mark a task. Literal brackets and authored
   // HTML travel through the same intermediate HTML as the generated list.
   let taskMarker: string | undefined;
+  let typedMarker: string | undefined;
   const markdown = async (body: string, derived?: DocumentSourceBlock["sourceDiagrams"]) => {
     const fences = new Map(markdownDiagramFences(body, derived).map(f => [f.startLine, f]));
-    const { markdownSource, tree } = readingMarkdown(body, fences);
+    const { markdownSource, tree, typed } = readingMarkdown(body, fences);
     const math = markdownSource.includes("!file[") && markdownSource.includes("$$")
       ? diagramBlockMathRanges(markdownSource, tree.children) : [];
     const definitions = new Map(
@@ -289,6 +296,10 @@ export async function buildReading(
           );
         case "listItem": {
           let content = await children();
+          if (node.position && typed.has(node.position.start.line)) {
+            typedMarker ??= crypto.randomUUID();
+            return '<li data-typed-marker="' + typedMarker + '">' + content + "</li>";
+          }
           if (typeof node.checked === "boolean") {
             const mark = node.checked ? "[x] " : "[ ] ";
             content = content.startsWith("<p>")
@@ -532,6 +543,8 @@ export async function buildReading(
     const element = inert.createElement(node.tagName);
     if (node.tagName === "li" && taskMarker && node.properties.dataGfmTask === taskMarker)
       element.dataset.gfmTask = "";
+    if (node.tagName === "li" && typedMarker && node.properties.dataTypedMarker === typedMarker)
+      element.dataset.typedMarker = "";
     const nativeSheet = nativeSheets.get(
       String(node.properties.dataNativeSheet ?? ""),
     );

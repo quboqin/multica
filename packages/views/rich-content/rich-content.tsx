@@ -67,6 +67,8 @@ import {
   parseWorkspaceEntityLink,
   type WorkspaceEntityRef,
 } from "../editor/utils/link-handler";
+import { DocumentRenderContext } from "../documents/document-render-context";
+import { readingLists } from "../documents/reading-lists";
 import { preprocessMarkdown } from "../editor/utils/preprocess";
 import { highlightToHtml } from "../editor/utils/highlight-markdown";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
@@ -574,13 +576,25 @@ export const RichContent = memo(function RichContent({
   // late config arrival reprocesses exactly once.
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
 
-  const processed = useMemo(
+  const inDocument = useContext(DocumentRenderContext) !== null;
+  const markdownBody = useMemo(
     () =>
       highlightToHtml(
         preprocessMarkdown(content, { cdnDomain, autolinkIssueIdentifiers: true, target: "markdown" }),
       ),
     [content, cdnDomain],
   );
+
+  const { body: processed, lines } = useMemo(
+    () => inDocument ? readingLists(markdownBody) : { body: markdownBody, lines: null },
+    [markdownBody, inDocument],
+  );
+  const components = useMemo<Partial<Components>>(() => lines?.size ? {
+    ...COMPONENTS,
+    li: ({ node, ...props }) => node?.position && lines.has(node.position.start.line)
+      ? <li {...props} style={{ listStyleType: "none" }} />
+      : <li {...props} />,
+  } : COMPONENTS, [lines]);
 
   // Derived from the SAME string handed to ReactMarkdown, so offsets line up
   // with the hast node positions the `code`/`pre` renderers observe. Computing
@@ -606,14 +620,14 @@ export const RichContent = memo(function RichContent({
             remarkPlugins={REMARK_PLUGINS}
             rehypePlugins={REHYPE_PLUGINS}
             urlTransform={markdownUrlTransform}
-            components={COMPONENTS}
+            components={components}
           >
             {processed}
           </ReactMarkdown>
         </RichTableSourceContext.Provider>
       </ClosedFenceContext.Provider>
     ),
-    [processed, closedFences, tableSource],
+    [processed, closedFences, tableSource, components],
   );
 
   return (

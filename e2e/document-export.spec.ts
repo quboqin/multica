@@ -190,6 +190,20 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       }
       await expect(page.getByRole("dialog")).toBeHidden();
     }
+    const editor = page.locator('[data-document-body] .tiptap[contenteditable="true"]').first();
+    const parent = editor.locator("li").filter({ hasText: "QUOTED_ITEM" });
+    await expect(parent.locator(":scope > ol > li")).toContainText("Subitem");
+    await expect(parent.locator(":scope > blockquote")).toContainText("QUOTED_TAIL");
+
+    await page.getByRole("tab", { name: "Versions", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp("^v" + saved.body.version + " ·") }).click();
+    const history = page.getByRole("region", { name: "Version preview", exact: true }).locator("article");
+    const item = history.locator("li").filter({ hasText: "IV) QUOTED_ITEM" });
+    await expect(item.locator(":scope > ol > li")).toContainText("Subitem");
+    await expect(item.locator(":scope > blockquote")).toHaveText("QUOTED_TAIL");
+    await expect(item.locator(":scope > ol > li > blockquote")).toHaveCount(1);
+    await item.scrollIntoViewIfNeeded();
+    await item.screenshot({ path: info.outputPath("typed-list.png"), animations: "disabled" });
     const after = (await api.cortexRequest(`/api/documents/${doc.id}/content`))
       .body;
     expect(after.version).toBe(saved.body.version);

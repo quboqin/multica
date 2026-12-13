@@ -39,6 +39,51 @@ async function snapshot(body: string): Promise<DocumentExportSnapshot> {
 }
 const signal = () => new AbortController().signal;
 describe("fixed document exports", () => {
+  it.each(["a.", "IV)", "mix.", "AA)"])("retains the %s marker, nested list and returning quote in the ZIP", async marker => {
+    const pad = " ".repeat(marker.length + 1);
+    const body = [marker + " Item", "", pad + "1. Child", "", pad + "> **Parent**", "",
+      pad + "    literal", "", "End"].join("\r\n");
+    const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const zip = await createMarkdownZIP(reading, signal());
+    const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+    expect(strFromU8(files["document.source.md"]!)).toBe(body);
+    const tree = fromMarkdown(strFromU8(files["document.md"]!));
+    const list = tree.children.find(node => node.type === "list");
+    const item = list?.children[0];
+    expect(item?.children.map(node => node.type)).toEqual(["paragraph", "list", "blockquote", "code"]);
+    expect(item?.children[0]).toMatchObject({ children: [{ value: marker + " Item" }] });
+    expect(item?.children[3]).toMatchObject({ value: "literal" });
+  });
+
+  it("keeps a following typed sibling out of a lazy quote continuation", async () => {
+    const body = "a. First\n   1. Subitem\n   > Quote\nb. Second\n   1. Nested\n   > Tail";
+    const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const items = reading.root.querySelectorAll(":scope > ol > li");
+    expect([...items].map(item => item.querySelector("blockquote")?.textContent)).toEqual(["Quote", "Tail"]);
+    expect(items[1]?.querySelector("ol")?.textContent).toBe("Nested");
+  });
+
+  it("numbers a nested DOCX item once and indents its quoted continuation", async () => {
+    const body = "IV) Item\n\n    1. Child\n\n       > Inner\n\n    > Parent";
+    const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const docx = await createDOCX(reading, vi.fn());
+    const files = unzipSync(new Uint8Array(await docx.arrayBuffer()));
+    const xml = new DOMParser().parseFromString(strFromU8(files["word/document.xml"]!), "application/xml");
+    const paragraphs = [...xml.getElementsByTagName("w:p")].slice(-4);
+    expect(paragraphs.map(p => p.textContent)).toEqual(["IV) Item", "1. Child", "Inner", "Parent"]);
+    const left = paragraphs.map(p => Number(p.getElementsByTagName("w:ind")[0]?.getAttribute("w:left") ?? 0));
+    expect(left[1]).toBeGreaterThan(left[0]!);
+    expect(left[2]).toBeGreaterThan(left[3]!);
+  });
+
+  it("keeps typed-looking examples inside code, math and prose literal", async () => {
+    const example = "IV) Item\n\n    > Quote";
+    const body = ["~~~text", example, "~~~", "", "$$", example, "$$", "", "Start", example, "", "End"].join("\n");
+    const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    expect(reading.root.querySelector("ol, ul")).toBeNull();
+    expect(reading.root.querySelector("code")?.textContent).toBe(example);
+  });
+
   for (const nl of ["\n", "\r\n"]) {
     for (const lang of ["mermaid", "plantuml"]) {
       it.each(["plain", "column", "quote", "list"])(
@@ -83,7 +128,9 @@ describe("fixed document exports", () => {
         const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
         const reading = await buildReading(await snapshot(body), new Map(), render, signal());
         expect(render).toHaveBeenCalledExactlyOnceWith(language, lines.join("\n"), expect.any(Map));
-        expect(reading.root.querySelector("blockquote img")).not.toBeNull();
+        expect(reading.root.querySelector("ol > li > ol > li > blockquote img")).not.toBeNull();
+        expect(reading.root.querySelector("ol > li > blockquote:last-child")?.textContent).toBe("Parent");
+        expect(reading.root.querySelector("pre")).toBeNull();
         expect(reading.root.innerHTML).toMatch(/Subitem.*diagram-1.png.*Parent.*<hr>.*End/s);
         expect(reading.root.querySelectorAll("hr")).toHaveLength(1);
       },

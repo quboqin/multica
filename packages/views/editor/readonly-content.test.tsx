@@ -87,6 +87,7 @@ Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
 });
 
 import mermaid from "mermaid";
+import { DocumentRenderContext } from "../documents/document-render-context";
 import { ReadonlyContent } from "./readonly-content";
 import { composeAnnotatedReply } from "@multica/core/drafts/reply-annotation";
 
@@ -96,6 +97,22 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+it("shows a typed document list with its original label, child and parent quote", () => {
+  const content = "IV) Item\n\n    1. Child\n\n    > **Parent**";
+  const { container, rerender } = render(
+    <DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws" }}>
+      <ReadonlyContent content={content} />
+    </DocumentRenderContext.Provider>,
+  );
+  const item = container.querySelector<HTMLLIElement>("ol > li");
+  expect(item?.textContent).toContain("IV) Item");
+  expect(item?.querySelector(":scope > ol > li")?.textContent).toContain("Child");
+  expect(item?.querySelector(":scope > blockquote strong")?.textContent).toBe("Parent");
+  expect(item?.style.listStyleType).toBe("none");
+  rerender(<ReadonlyContent content={content} />);
+  expect(container.querySelector("pre code")?.textContent).toContain("1. Child");
 });
 
 describe("ReadonlyContent math rendering", () => {

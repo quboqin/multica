@@ -104,13 +104,20 @@ export async function createDOCX(
   const blocks = async (
     parent: HTMLElement,
     prefix = "",
+    depth = 0,
   ): Promise<(Paragraph | Table)[]> => {
     const output: (Paragraph | Table)[] = [];
+    const indent = depth ? { left: depth * 360 } : undefined;
+    const takePrefix = () => {
+      const label = prefix;
+      prefix = "";
+      return label;
+    };
     let pending: ParagraphChild[] = [];
     const flush = () => {
       if (pending.length) {
         output.push(
-          new Paragraph({ children: [new TextRun(prefix), ...pending] }),
+          new Paragraph({ indent, children: [new TextRun(takePrefix()), ...pending] }),
         );
         pending = [];
       }
@@ -276,13 +283,12 @@ export async function createDOCX(
       } else if (tag === "ul" || tag === "ol") {
         flush();
         let index = Number(node.getAttribute("start")) || 1;
-        for (const item of node.children)
-          output.push(
-            ...(await blocks(
-              item as HTMLElement,
-              tag === "ol" ? String(index++) + ". " : "• ",
-            )),
-          );
+        for (const item of node.children) {
+          const label = item.hasAttribute("data-typed-marker")
+            ? ""
+            : tag === "ol" ? String(index++) + ". " : "• ";
+          output.push(...(await blocks(item as HTMLElement, label, depth + 1)));
+        }
       } else if (/^h[1-6]$/.test(tag)) {
         flush();
         const headings = [
@@ -307,13 +313,14 @@ export async function createDOCX(
         );
         output.push(
           new Paragraph({
-            children: [new TextRun(prefix), ...children],
+            indent,
+            children: [new TextRun(takePrefix()), ...children],
             spacing: { after: 160 },
           }),
         );
       } else if (["div", "blockquote", "li"].includes(tag)) {
         flush();
-        output.push(...(await blocks(node, prefix)));
+        output.push(...(await blocks(node, takePrefix(), depth + (tag === "blockquote" ? 1 : 0))));
       } else pending.push(...(await inline(node)));
     }
     flush();
@@ -394,7 +401,9 @@ export function readingMarkdown(root: HTMLElement): string {
       return (
         [...node.children]
           .map((item) => {
-            const prefix = tag === "ol" ? index++ + ". " : "- ";
+            // GFM cannot encode the authored marker as an ordered prefix.
+            // Use a list container and leave the visible label in the item.
+            const prefix = tag === "ol" && !item.hasAttribute("data-typed-marker") ? index++ + ". " : "- ";
             let content = visit(item).trim();
             if (item.hasAttribute("data-gfm-task"))
               content = content.replace(/^\\\[([ x])\\\](?=\s|$)/, "[$1]");
