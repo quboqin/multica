@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ComponentType, type ReactNode } from "react";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -8,8 +8,10 @@ import {
 import { renderWithI18n } from "../test/i18n";
 import { NativeDiagram } from "./native-diagram";
 
+type TestNode = { id: string; data: unknown; selected?: boolean };
 interface FlowProps {
-  nodes: { id: string }[];
+  nodes: TestNode[];
+  nodeTypes: { diagram: ComponentType<TestNode> };
   edges: { id: string }[];
   elementsSelectable: boolean;
   nodesFocusable: boolean;
@@ -21,12 +23,26 @@ interface FlowProps {
   onEdgesChange?: (changes: { type: "select"; id: string; selected: boolean }[]) => void;
 }
 const flow = vi.hoisted(() => ({ current: null as FlowProps | null }));
+type ResizeEnd = (event: unknown, size: { x: number; y: number; width: number; height: number }) => void;
+const renderHandle = vi.hoisted(() => vi.fn<(resize: ResizeEnd) => void>());
+// Model React Flow's memoized node wrapper for the first node, including
+// the click callback and the real resize context consumed by its shape.
+const FirstNode = memo(function FirstNode({ Shape, node, onClick }: {
+  Shape: FlowProps["nodeTypes"]["diagram"];
+  node: TestNode;
+  onClick: FlowProps["onNodeClick"];
+}) {
+  return <>
+    <button onClick={() => onClick({}, node)}>Inspect node</button>
+    <Shape id={node.id} data={node.data} selected={node.selected} />
+  </>;
+});
 vi.mock("@xyflow/react", () => ({
   ReactFlowProvider: ({ children }: { children: ReactNode }) => children,
   ReactFlow: (props: FlowProps) => {
     flow.current = props;
     return <>
-      <button onClick={() => props.onNodeClick({}, props.nodes[0]!)}>Inspect node</button>
+      {props.nodes[0] && <FirstNode Shape={props.nodeTypes.diagram} node={props.nodes[0]} onClick={props.onNodeClick} />}
       <button onClick={() => props.onEdgesChange?.([{ type: "select", id: props.edges[0]!.id, selected: true }])}>Select edge with keyboard</button>
     </>;
   },
@@ -35,7 +51,10 @@ vi.mock("@xyflow/react", () => ({
   Position: { Left: "left", Right: "right" },
   applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
   Handle: () => null,
-  NodeResizer: () => null,
+  NodeResizer: ({ onResizeEnd }: { onResizeEnd: ResizeEnd }) => {
+    renderHandle(onResizeEnd);
+    return null;
+  },
 }));
 const printing = vi.hoisted(() => ({
   loaded: vi.fn(),
@@ -239,4 +258,41 @@ it.each([true, false])("keeps unrelated React Flow connections stable when selec
   fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
   expect(flow.current!.edges).toBe(initial);
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("does not render the node resizer when selecting an edge (editable %s)", async editable => {
+  const raw = fixture();
+  const onChange = vi.fn();
+  renderWithI18n(<NativeDiagram raw={raw} onChange={editable ? onChange : undefined} />);
+  const edge = await screen.findByRole("button", { name: "Select edge with keyboard" });
+  renderHandle.mockClear();
+  fireEvent.click(edge);
+  expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Full edge label\n第二行");
+  expect(renderHandle).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
+  expect(renderHandle).toHaveBeenCalled();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it("resizes only the current editable source after the model and writer change", async () => {
+  const original = fixture();
+  const id = readDiagram(original).nodes[0]!.id;
+  const updated = updateDiagramNode(original, id, { label: "Updated" });
+  const first = vi.fn(), next = vi.fn();
+  const view = renderWithI18n(<NativeDiagram raw={original} onChange={first} />);
+  await screen.findByRole("button", { name: "Inspect node" });
+  const resize = () => renderHandle.mock.lastCall![0](null, { x: 40, y: 25, width: 185, height: 96 });
+  const expected = updateDiagramNode(updated, id, {
+    position: { x: 40, y: 25 }, width: 185, height: 96,
+  });
+  view.rerender(<NativeDiagram raw={updated} onChange={first} />);
+  act(resize);
+  expect(first).toHaveBeenCalledWith(expected);
+  view.rerender(<NativeDiagram raw={updated} onChange={next} />);
+  act(resize);
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(next).toHaveBeenCalledWith(expected);
+  view.rerender(<NativeDiagram raw={updated} />);
+  act(resize);
+  expect(next).toHaveBeenCalledTimes(1);
 });

@@ -385,7 +385,12 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
   const onEdgeClick = useCallback((_: unknown, edge: Connection) => {
     setSelected({ kind: "edge", id: edge.id });
   }, []);
-  const change = (edit: (raw: string) => string) => {
+  // NodeWrapper receives the click handler and every Shape reads the resize
+  // context. Keep both stable during selection and intermediate drag frames.
+  const onNodeClick = useCallback((_: unknown, node: CanvasNode) => {
+    setSelected({ kind: "node", id: node.id });
+  }, []);
+  const change = useCallback((edit: (raw: string) => string) => {
     if (!onChange) return;
     try {
       onChange(edit(raw));
@@ -393,7 +398,12 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
     } catch {
       setError(true);
     }
-  };
+  }, [onChange, raw]);
+  const resizeNode = useCallback(
+    (id: string, changes: Partial<DiagramNode>) =>
+      change((source) => updateDiagramNode(source, id, changes)),
+    [change],
+  );
   const node =
     selected?.kind === "node"
       ? diagram.nodes.find((n) => n.id === selected.id)
@@ -503,11 +513,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
         </p>
       )}
       <div className="h-[420px] min-w-0">
-        <ResizeContext.Provider
-          value={(id, changes) =>
-            change((source) => updateDiagramNode(source, id, changes))
-          }
-        >
+        <ResizeContext.Provider value={resizeNode}>
           <ReactFlow<CanvasNode, Connection>
             nodes={nodes}
             edges={edges}
@@ -547,9 +553,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
                   ),
                 );
             }}
-            onNodeClick={(_, node) =>
-              setSelected({ kind: "node", id: node.id })
-            }
+            onNodeClick={onNodeClick}
             onEdgesChange={(changes) => {
               for (const item of changes)
                 if (item.type === "select")
