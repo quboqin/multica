@@ -83,3 +83,41 @@ it("keeps the document's reference definitions when retokenizing a continuation"
   expect(link.text).toBe("Manual");
   expect(link.marks[0]?.attrs.href).toBe("/guide");
 });
+
+it.each(["1.", "10.", "a.", "IV)"])("retains extra spaces on soft and hard lines of a single paragraph under %s", marker => {
+  const pad = " ".repeat(marker.length + 1);
+  roundTrip([
+    marker + " Start", pad + "  soft  line  ", pad + "  hard", pad + "`x  y`", "", "End",
+  ].join("\r\n"), editor => {
+    const item = editor.state.doc.child(0).child(0);
+    expect(item.childCount).toBe(1);
+    const paragraph = item.child(0);
+    expect(paragraph.child(0).text).toBe("Start\n  soft  line");
+    expect(paragraph.child(1).type.name).toBe("hardBreak");
+    expect(paragraph.child(2).text).toBe("  hard\n");
+    expect(paragraph.lastChild!.marks[0]?.type.name).toBe("code");
+    expect(editor.getMarkdown().split("\n").slice(1)).toEqual([
+      pad + "  soft  line  ", pad + "  hard", pad + "`x  y`", "", "End",
+    ]);
+  });
+});
+
+it("uses the emitted number width across 9 and 10 and leaves lazy text intact", () => {
+  roundTrip("9. Nine\nlazy\n1. Ten\n   aligned\n\n   **More**\n\n   - child", editor => {
+    const list = editor.state.doc.child(0);
+    expect(list.child(0).child(0).textContent).toBe("Nine\nlazy");
+    expect(list.child(1).child(0).textContent).toBe("Ten\naligned");
+    expect(list.child(1).child(1).firstChild!.marks[0]?.type.name).toBe("bold");
+    expect(list.child(1).child(2).type.name).toBe("bulletList");
+    expect(editor.getMarkdown()).toContain("9. Nine\n   lazy\n10. Ten\n    aligned");
+  });
+});
+
+it("aligns a nested main paragraph once without altering its following literal code", () => {
+  roundTrip("1. Parent\n   10. Child\n         extra\n\n       ~~~js\n         code\n       ~~~", editor => {
+    const child = editor.state.doc.child(0).child(0).child(1).child(0);
+    expect(child.child(0).textContent).toBe("Child\n  extra");
+    expect(child.child(1).type.name).toBe("codeBlock");
+    expect(child.child(1).textContent).toBe("  code");
+  });
+});

@@ -1,5 +1,5 @@
 import { type Editor, InputRule } from "@tiptap/core";
-import { ListItem, TaskItem } from "@tiptap/extension-list";
+import { getListMarker, ListItem, TaskItem } from "@tiptap/extension-list";
 import { sinkListItem as pmSinkListItem } from "@tiptap/pm/schema-list";
 import { type Command, TextSelection } from "@tiptap/pm/state";
 import type { NodeType } from "@tiptap/pm/model";
@@ -128,19 +128,25 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
   const render = node.type === "taskItem"
     ? TaskItem.config.renderMarkdown!
     : ListItem.config.renderMarkdown!;
-  const firstBlock = node.content?.[1];
-  if (
-    context.parentType === "orderedList" &&
-    firstBlock?.type === "codeBlock" &&
-    isSourceDiagram(firstBlock.attrs?.language)
-  ) {
-    // The list renderer restores the first diagram's structural column.
-    // Only offset a shared column, never relative indentation in new code.
+  if (context.parentType === "orderedList") {
+    const firstBlock = node.content?.[1];
+    const firstDiagram = firstBlock?.type === "codeBlock" && isSourceDiagram(firstBlock.attrs?.language);
     return render(node, {
       ...helpers,
+      renderChildren(children, separator) {
+        // Only the first paragraph bypasses Tiptap's block indentation.
+        // Use the emitted marker, including renumbering across 9. and 10.
+        const value = helpers.renderChildren(children, separator);
+        if (!value.includes("\n")) return value;
+        const attrs = context.meta?.parentAttrs;
+        const prefix = getListMarker(attrs?.type, (attrs?.start || 1) - 1 + context.index);
+        return value.replaceAll("\n", "\n" + " ".repeat(prefix.length));
+      },
       renderChild(child, index) {
         const value = helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
-        if (index !== 1) return value;
+        if (!firstDiagram || index !== 1) return value;
+        // Offset only the shared column of a first diagram, never relative
+        // indentation in newly written code.
         const lines = value.split("\n");
         const body = lines.slice(1, -1);
         if (body.some(line => line && !line.startsWith(" "))) return value;
@@ -149,9 +155,8 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
     }, context);
   }
   if (
-    context.parentType === "orderedList" ||
-    (context.parentType !== "bulletList" &&
-      !node.content?.some((child, index) => index > 0 && child.type === "paragraph"))
+    context.parentType !== "bulletList" &&
+    !node.content?.some((child, index) => index > 0 && child.type === "paragraph")
   ) {
     return render(node, helpers, context);
   }

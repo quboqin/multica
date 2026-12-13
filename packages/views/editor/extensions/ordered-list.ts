@@ -134,6 +134,11 @@ export const DocumentOrderedList = OrderedList.extend({
       let pending = false;
       const list = OrderedList.config.markdownTokenizer!.tokenize(src, tokens, {
         ...lexer,
+        inlineTokens(content) {
+          // The ordered collector stops at the punctuation. Consume the
+          // remaining separator only on indented lines of the main paragraph.
+          return lexer.inlineTokens(content.replace(/\n /g, "\n"));
+        },
         blockTokens(content) {
           if (!/^[-+*][ \t]/.test(content)) return lexer.blockTokens(content);
           pending = true;
