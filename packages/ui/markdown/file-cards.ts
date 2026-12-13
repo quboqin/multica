@@ -57,6 +57,12 @@ const NEW_FILE_CARD_RE = new RegExp(
   `^!file\\[((?:\\\\.|[^\\]\\\\])*)\\]\\((${FILE_CARD_URL_PATTERN.source})\\)$`,
 )
 
+export function parseFileCardLine(line: string) {
+  const match = line.match(NEW_FILE_CARD_RE)
+  if (!match) return
+  return { filename: match[1]!.replace(/\\([[\]\\()])/g, '$1'), href: match[2]! }
+}
+
 /** Legacy syntax: [name](cdnUrl) on its own line — matched by CDN hostname. */
 const FILE_LINK_LINE = /^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/
 
@@ -111,11 +117,8 @@ export function preprocessFileCards(markdown: string, cdnDomain: string): string
       const trimmed = line.trim()
 
       // New syntax: !file[name](url) — always a file card, no hostname check needed.
-      const newMatch = trimmed.match(NEW_FILE_CARD_RE)
-      if (newMatch) {
-        const filename = newMatch[1]!.replace(/\\([[\]\\()])/g, '$1')
-        return toFileCardHtml(filename, newMatch[2]!)
-      }
+      const card = parseFileCardLine(trimmed)
+      if (card) return toFileCardHtml(card.filename, card.href)
 
       // Legacy: [name](cdnUrl) on its own line — CDN hostname matching.
       const match = trimmed.match(FILE_LINK_LINE)

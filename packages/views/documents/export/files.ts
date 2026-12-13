@@ -341,8 +341,13 @@ function rgbHex(color: string): string | undefined {
 }
 export function readingMarkdown(root: HTMLElement): string {
   const visit = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE)
-      return (node.textContent ?? "").replace(/([\\\x60*_[\]])/g, "\\$1");
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = (node.textContent ?? "").replace(/([\\\x60*_[\]])/g, "\\$1");
+      // Link labels can contain literal HTML, entities and GFM strikethrough.
+      return node.parentElement?.tagName === "A"
+        ? text.replace(/([<~]|&(?=#?[a-z0-9]+;))/gi, "\\$1")
+        : text;
+    }
     if (!(node instanceof HTMLElement)) return "";
     const tag = node.tagName.toLowerCase();
     const children = () => [...node.childNodes].map(visit).join("");

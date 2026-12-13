@@ -1,3 +1,6 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfm } from "micromark-extension-gfm";
+import { gfmFromMarkdown } from "mdast-util-gfm";
 import { webcrypto } from "node:crypto";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { unzipSync, strFromU8 } from "fflate";
@@ -181,6 +184,40 @@ describe("fixed document exports", () => {
     expect(xml).toContain('w:w="480"');
     expect(reading.root.querySelectorAll("td")).toHaveLength(10000);
   }, 30000);
+  it.each([
+    "预算[甲](终)__归档__.txt",
+    "~~原件~~ &copy; <draft>.txt",
+    "新建 `code` &amp; **说明**.txt",
+  ])("keeps the literal file card label %s in the offline Markdown", async (name) => {
+    const id = crypto.randomUUID();
+    const url = `/api/attachments/${id}/download`;
+    const label = name.replace(/[[\]\\()]/g, "\\$&");
+    const html = name.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+    const card = `!file[${label}](${url})`;
+    const body = [
+      card,
+      `<div data-type="fileCard" data-href="${url}" data-filename="${html}"></div>`,
+      card + "\r\n" + card,
+      `[**ordinary**](${url})`,
+    ].join("\r\n\r\n");
+    const bytes = new TextEncoder().encode("portable file");
+    const path = `assets/${id}.txt`;
+    const asset = { path, bytes, mime: "text/plain", sha256: await sha256(bytes) };
+    const reading = await buildReading(await snapshot(body), new Map([[id, asset]]), vi.fn(), signal());
+    const archive = unzipSync(new Uint8Array(await (await createMarkdownZIP(reading, signal())).arrayBuffer()));
+    expect(strFromU8(archive["document.source.md"]!)).toBe(body);
+    const tree = fromMarkdown(strFromU8(archive["document.md"]!), {
+      extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()],
+    });
+    const links = tree.children.filter(node => node.type === "paragraph");
+    expect(links).toHaveLength(5);
+    for (const paragraph of links.slice(0, 4)) {
+      expect(paragraph.children).toMatchObject([
+        { type: "link", url: path, children: [{ type: "text", value: name }] },
+      ]);
+    }
+    expect(links[4]!.children).toMatchObject([{ type: "link", children: [{ type: "strong" }] }]);
+  });
   it("exports Markdown and HTML file cards with portable bytes without converting code examples", async () => {
     const id = crypto.randomUUID();
     const url = `/api/attachments/${id}/download`;

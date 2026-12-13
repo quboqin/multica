@@ -3,7 +3,10 @@ import { gfm } from "micromark-extension-gfm";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { fromHtml } from "hast-util-from-html";
 import { preprocessLinks } from "@multica/ui/markdown/linkify";
-import { isAllowedFileCardHref } from "@multica/ui/markdown/file-cards";
+import {
+  isAllowedFileCardHref,
+  parseFileCardLine,
+} from "@multica/ui/markdown/file-cards";
 import type { Nodes as MarkdownNode } from "mdast";
 type HtmlNode = ReturnType<typeof fromHtml>["children"][number];
 import {
@@ -202,6 +205,19 @@ export async function buildReading(
         case "text":
           return escaped(node.value);
         case "paragraph": {
+          // GFM groups consecutive cards into one paragraph and interprets
+          // formatting in filenames. Leave mixed prose and code to the AST.
+          const range = node.position;
+          if (range && markdownSource.startsWith("!file[", range.start.offset)) {
+            const cards = markdownSource
+              .slice(range.start.offset, range.end.offset)
+              .split(/\r\n?|\n/)
+              .map(line => parseFileCardLine(line.trim()));
+            if (cards.every(card => card !== undefined))
+              return cards.map(({ href, filename }) =>
+                `<p><a href="${escaped(href)}">${escaped(filename)}</a></p>`
+              ).join("");
+          }
           const [prefix, link] = node.children;
           if (
             node.children.length === 2 &&
