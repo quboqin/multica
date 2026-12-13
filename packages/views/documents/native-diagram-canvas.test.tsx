@@ -24,6 +24,7 @@ interface FlowProps {
 }
 const flow = vi.hoisted(() => ({ current: null as FlowProps | null }));
 type ResizeEnd = (event: unknown, size: { x: number; y: number; width: number; height: number }) => void;
+const connectionHandle = vi.hoisted(() => vi.fn());
 const renderHandle = vi.hoisted(() => vi.fn<(resize: ResizeEnd) => void>());
 // Model React Flow's memoized node wrapper for the first node, including
 // the click callback and the real resize context consumed by its shape.
@@ -50,7 +51,10 @@ vi.mock("@xyflow/react", () => ({
   MarkerType: { ArrowClosed: "arrowclosed" },
   Position: { Left: "left", Right: "right" },
   applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
-  Handle: () => null,
+  Handle: () => {
+    connectionHandle();
+    return null;
+  },
   NodeResizer: ({ onResizeEnd }: { onResizeEnd: ResizeEnd }) => {
     renderHandle(onResizeEnd);
     return null;
@@ -295,4 +299,32 @@ it("resizes only the current editable source after the model and writer change",
   view.rerender(<NativeDiagram raw={updated} />);
   act(resize);
   expect(next).toHaveBeenCalledTimes(1);
+});
+
+it("redraws the current class text and handles only when their display inputs change", async () => {
+  const raw = addDiagramNode(fixture(), "class", "Other");
+  const [first, second] = readDiagram(raw).nodes;
+  const onChange = vi.fn();
+  const view = renderWithI18n(<NativeDiagram raw={raw} onChange={onChange} />);
+  await screen.findByRole("button", { name: "Inspect node" });
+  connectionHandle.mockClear();
+  const moved = updateDiagramNode(raw, second!.id, { position: { x: 900, y: 50 } });
+  view.rerender(<NativeDiagram raw={moved} onChange={onChange} />);
+  expect(connectionHandle).not.toHaveBeenCalled();
+  act(() => renderHandle.mock.lastCall![0](null, { x: 10, y: 20, width: 190, height: 90 }));
+  expect(onChange).toHaveBeenCalledWith(updateDiagramNode(moved, first!.id, {
+    position: { x: 10, y: 20 }, width: 190, height: 90,
+  }));
+  const renamed = updateDiagramNode(moved, first!.id, { label: "Updated class" });
+  view.rerender(<NativeDiagram raw={renamed} onChange={onChange} />);
+  expect(screen.getByText("Updated class")).toBeVisible();
+  const fields = updateDiagramNode(renamed, first!.id, { fields: ["new field"] });
+  view.rerender(<NativeDiagram raw={fields} onChange={onChange} />);
+  expect(screen.getByText("new field")).toBeVisible();
+  const methods = updateDiagramNode(fields, first!.id, { methods: ["new method()"] });
+  view.rerender(<NativeDiagram raw={methods} onChange={onChange} />);
+  expect(screen.getByText("new method()")).toBeVisible();
+  connectionHandle.mockClear();
+  view.rerender(<NativeDiagram raw={methods} />);
+  expect(connectionHandle).toHaveBeenCalled();
 });

@@ -4,6 +4,7 @@ import { diagramElementCount, maxDiagramElements } from "@multica/core/documents
 
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -49,29 +50,42 @@ import { editedMembers, memberText } from "./diagram-members";
 import { DocumentPrintImage } from "./document-print-image";
 
 const handleSize = 12;
-type CanvasNode = Node<{ model: DiagramNode; editable: boolean }, "diagram">;
+type ShapeData = {
+  kind: DiagramNode["type"];
+  label: string;
+  fields: string;
+  methods: string;
+  editable: boolean;
+};
+type CanvasNode = Node<ShapeData, "diagram">;
 const ResizeContext = createContext<
   (id: string, changes: Partial<DiagramNode>) => void
 >(() => {});
-function Shape({
-  data: { model, editable },
-  selected,
-  id,
-}: NodeProps<CanvasNode>) {
+function ResizeControls({ id, visible }: { id: string; visible: boolean }) {
   const resize = useContext(ResizeContext);
-  const decision = model.type === "decision";
+  return (
+    <NodeResizer
+      isVisible={visible}
+      minWidth={100}
+      minHeight={60}
+      handleStyle={{ zIndex: 10 }}
+      lineStyle={{ zIndex: 5 }}
+      onResizeEnd={(_, { x, y, width, height }) =>
+        resize(id, { position: { x, y }, width, height })
+      }
+    />
+  );
+}
+
+// React Flow positions the wrapper. Only the resize controls need the
+// current writer when another node moves and the source is revalidated.
+const Shape = memo(function Shape({
+  id, selected, kind, label, fields, methods, editable,
+}: ShapeData & { id: string; selected: boolean }) {
+  const decision = kind === "decision";
   return (
     <>
-      <NodeResizer
-        isVisible={editable && selected}
-        minWidth={100}
-        minHeight={60}
-        handleStyle={{ zIndex: 10 }}
-        lineStyle={{ zIndex: 5 }}
-        onResizeEnd={(_, { x, y, width, height }) =>
-          resize(id, { position: { x, y }, width, height })
-        }
-      />
+      <ResizeControls id={id} visible={editable && selected} />
       <Handle
         type="target"
         position={Position.Left}
@@ -87,8 +101,8 @@ function Shape({
         <div
           className={
             "absolute inset-0 bg-background " +
-            (model.type === "text" ? "" : "border border-foreground/70 ") +
-            (model.type === "rounded" ? "rounded-lg" : "")
+            (kind === "text" ? "" : "border border-foreground/70 ") +
+            (kind === "rounded" ? "rounded-lg" : "")
           }
           style={
             decision
@@ -112,15 +126,15 @@ function Shape({
           }
         >
           <div className="whitespace-pre-wrap break-words text-center">
-            {model.label}
+            {label}
           </div>
-          {model.type === "class" && (
+          {kind === "class" && (
             <>
               <div className="mt-2 border-t pt-1 whitespace-pre-wrap">
-                {memberText(model.fields)}
+                {fields}
               </div>
               <div className="mt-2 border-t pt-1 whitespace-pre-wrap">
-                {memberText(model.methods)}
+                {methods}
               </div>
             </>
           )}
@@ -134,8 +148,12 @@ function Shape({
       />
     </>
   );
+});
+
+function DiagramShape({ id, data, selected }: NodeProps<CanvasNode>) {
+  return <Shape id={id} selected={selected} {...data} />;
 }
-const nodeTypes = { diagram: Shape };
+const nodeTypes = { diagram: DiagramShape };
 
 type Connection = Edge<
   { start: DiagramNode; end: DiagramNode; lane: EdgeLane },
@@ -285,7 +303,13 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
         ariaLabel: model.label || undefined,
         position: model.position,
         style: { width: model.width, height: model.height },
-        data: { model, editable },
+        data: {
+          kind: model.type,
+          label: model.label,
+          fields: memberText(model.fields),
+          methods: memberText(model.methods),
+          editable,
+        },
       })),
     [diagram, editable],
   );
@@ -385,8 +409,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
   const onEdgeClick = useCallback((_: unknown, edge: Connection) => {
     setSelected({ kind: "edge", id: edge.id });
   }, []);
-  // NodeWrapper receives the click handler and every Shape reads the resize
-  // context. Keep both stable during selection and intermediate drag frames.
+  // Keep NodeWrapper callbacks stable during selection and intermediate drag frames.
   const onNodeClick = useCallback((_: unknown, node: CanvasNode) => {
     setSelected({ kind: "node", id: node.id });
   }, []);

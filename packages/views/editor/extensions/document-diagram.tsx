@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { Node, type Editor, type JSONContent } from "@tiptap/core";
 import {
   NodeViewWrapper,
@@ -15,14 +16,12 @@ import { insertDocumentBlock, insertDocumentNode } from "./document-sheet";
 
 export const documentDiagramName = "documentDiagram";
 function DiagramNodeView({ node, updateAttributes, editor }: NodeViewProps) {
+  const write = useCallback((raw: string) => {
+    if (!editor.isDestroyed && editor.isEditable) updateAttributes({ raw });
+  }, [editor, updateAttributes]);
   return (
     <NodeViewWrapper contentEditable={false}>
-      <NativeDiagram
-        raw={node.attrs.raw}
-        onChange={
-          editor.isEditable ? (raw) => updateAttributes({ raw }) : undefined
-        }
-      />
+      <NativeDiagram raw={node.attrs.raw} onChange={editor.isEditable ? write : undefined} />
     </NodeViewWrapper>
   );
 }
