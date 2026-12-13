@@ -457,3 +457,39 @@ it("edits a native column and reorders it while preserving nested source and fut
   expect(duplicate.blocks[1]!.columns![0]!.id).not.toBe(duplicate.blocks[0]!.columns![0]!.id);
   expect(duplicate.blocks[1]!.payload).toContain("9007199254740993123");
 });
+
+it("renews graph-local identities independently when copying two columns sharing endpoint names", () => {
+  const columns = ["flowchart", "uml"].map((kind, i) => {
+    const id = crypto.randomUUID();
+    const raw = JSON.stringify({
+      schemaVersion: 1, kind, id,
+      nodes: ["first", "second"].map((name) => ({
+        id: name, type: i ? "class" : "rectangle", label: name,
+        position: { x: 0, y: 1 }, width: 120, height: 60,
+      })),
+      edges: [{ id: "link", source: "second", target: "first", label: "first", relation: i ? "inheritance" : "arrow", extra: "large" }],
+    }).replace('"large"', "900719925474099312345");
+    return { id: crypto.randomUUID(), body: prefix + documentBlock(id, documentFence("multica-diagram", raw)) };
+  });
+  const raw = JSON.stringify({ schemaVersion: 1, id: a, columns });
+  const editor = editorFor(prefix + documentBlock(a, documentFence("multica-columns", raw)));
+  editor.commands.insertContentAt(editor.state.doc.content.size, editor.state.doc.lastChild!.toJSON());
+  const saved = editor.getMarkdown();
+  const source = parseDocumentSource(saved);
+  expect(source.blocks).toHaveLength(2);
+  expect(source.blocks[0]!.payload).toBe(raw);
+  const columnIds = source.blocks.flatMap(block => block.columns!.map(column => column.id));
+  expect(new Set(columnIds).size).toBe(4);
+  const blocks = documentBlocks(source).filter(block => block.kind === "multica-diagram");
+  expect(blocks).toHaveLength(4);
+  const ids = new Set(["first", "second", "link"]);
+  for (const block of blocks.slice(2)) {
+    expect(block.payload).toContain("900719925474099312345");
+    const copy = readDiagram(block.payload!);
+    expect(copy.id).toBe(block.id);
+    expect(copy.edges[0]).toMatchObject({ source: copy.nodes[1]!.id, target: copy.nodes[0]!.id, label: "first" });
+    for (const item of [...copy.nodes, ...copy.edges]) ids.add(item.id);
+  }
+  expect(ids.size).toBe(9);
+  expect(editorFor(saved).getMarkdown()).toBe(saved);
+});

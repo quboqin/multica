@@ -1,5 +1,6 @@
 import { applyEdits, modify } from "jsonc-parser";
 import { z } from "zod";
+import { rewriteDiagramIdentities } from "./diagram-identities";
 
 const identity = z.string().min(1);
 const point = z.object({ x: z.number().finite(), y: z.number().finite() });
@@ -161,16 +162,18 @@ export function duplicateDiagram(
 ): string {
   const diagram = readDiagram(raw),
     ids = new Map<string, string>();
-  raw = patch(raw, ["id"], id);
-  diagram.nodes.forEach((node, index) => {
-    const next = crypto.randomUUID();
-    ids.set(node.id, next);
-    raw = patch(raw, ["nodes", index, "id"], next);
+  const result = rewriteDiagramIdentities(raw, (replaceId) => {
+    replaceId(["id"], id);
+    diagram.nodes.forEach((node, index) => {
+      const next = crypto.randomUUID();
+      ids.set(node.id, next);
+      replaceId(["nodes", index, "id"], next);
+    });
+    diagram.edges.forEach((edge, index) => {
+      replaceId(["edges", index, "id"], crypto.randomUUID());
+      replaceId(["edges", index, "source"], ids.get(edge.source)!);
+      replaceId(["edges", index, "target"], ids.get(edge.target)!);
+    });
   });
-  diagram.edges.forEach((edge, index) => {
-    raw = patch(raw, ["edges", index, "id"], crypto.randomUUID());
-    raw = patch(raw, ["edges", index, "source"], ids.get(edge.source));
-    raw = patch(raw, ["edges", index, "target"], ids.get(edge.target));
-  });
-  return checked(raw);
+  return checked(result);
 }

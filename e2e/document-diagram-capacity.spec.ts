@@ -27,7 +27,7 @@ test("retains a complete over-limit native diagram and saves after removing a no
     await expect(page.getByText(/the limit is 1000/)).toBeVisible();
     expect((await api.cortexRequest(`/api/documents/${doc.id}/content`)).body.body).toBe(body);
     await canvas.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: ".artifacts/MAGI-77/diagram-capacity/native-over-limit.png", fullPage: true });
+    await page.screenshot({ path: test.info().outputPath("native-over-limit.png"), fullPage: true });
     await canvas.locator('.react-flow__node[data-id="n500"]').click();
     await canvas.getByRole("button", { name: "Delete selected", exact: true }).click();
     await expect(canvas.getByRole("alert")).toHaveCount(0);
