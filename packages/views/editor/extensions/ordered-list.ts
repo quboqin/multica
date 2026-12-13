@@ -1,4 +1,4 @@
-import type { MarkdownParseHelpers, MarkdownToken } from "@tiptap/core";
+import type { MarkdownLexerConfiguration, MarkdownParseHelpers, MarkdownToken } from "@tiptap/core";
 import { OrderedList, ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { blockMathPattern } from "@multica/core/documents/block-math";
@@ -89,7 +89,61 @@ function restoreItem(item: MarkdownToken, helpers: MarkdownParseHelpers): Markdo
   return { ...item, tokens: restored };
 }
 
+function bulletBlocks(content: string, indent: string, lexer: MarkdownLexerConfiguration) {
+  const source = indent + content;
+  const blocks = lexer.blockTokens(source);
+  const first = blocks[0];
+  if (first?.type === "taskList" && first.raw) {
+    // The checkbox tokenizer accepts one extra column after a blank line,
+    // but slices two. Keep that outer paragraph out of the task altogether.
+    for (const gap of first.raw.matchAll(/\n\n([ \t]*)(?=\S)/g)) {
+      if (gap[1]!.length !== indent.length + 1) continue;
+      return [
+        ...lexer.blockTokens(source.slice(0, gap.index)),
+        ...lexer.blockTokens(source.slice(gap.index + 2)),
+      ];
+    }
+  }
+  return blocks;
+}
+
+// The ordered collector trims the start of its first block but keeps the
+// remaining lines relative to the marker's punctuation. Wait for item.raw
+// before lexing a leading bullet so its siblings and code share that origin.
+function tokenizeBullets(item: MarkdownToken, lexer: MarkdownLexerConfiguration) {
+  if (!item.tokens) return;
+  const index = item.tokens.findIndex(token => token.type === "pendingBullets");
+  if (index >= 0) {
+    const raw = item.raw ?? "";
+    const prefix = marker.exec(raw);
+    const indent = /\n([ \t]*)[-+*][ \t]/.exec(raw)?.[1] ?? "";
+    const offset = prefix ? prefix[0].length - 1 : indent.length;
+    const content = item.tokens[index]!.raw!;
+    const children = bulletBlocks(content, indent.slice(offset), lexer);
+    item.tokens = [...item.tokens.slice(0, index), ...children, ...item.tokens.slice(index + 1)];
+  }
+  for (const token of item.tokens) {
+    if (token.ordered) token.items?.forEach(child => tokenizeBullets(child, lexer));
+  }
+}
+
 export const DocumentOrderedList = OrderedList.extend({
+  markdownTokenizer: {
+    ...OrderedList.config.markdownTokenizer!,
+    tokenize(src, tokens, lexer) {
+      let pending = false;
+      const list = OrderedList.config.markdownTokenizer!.tokenize(src, tokens, {
+        ...lexer,
+        blockTokens(content) {
+          if (!/^[-+*][ \t]/.test(content)) return lexer.blockTokens(content);
+          pending = true;
+          return [{ type: "pendingBullets", raw: content }];
+        },
+      });
+      if (pending) list?.items?.forEach(item => tokenizeBullets(item, lexer));
+      return list;
+    },
+  },
   parseMarkdown(token, helpers) {
     const ordered = token.ordered && token.items
       ? { ...token, items: token.items.map(item => restoreItem(item, helpers)) }

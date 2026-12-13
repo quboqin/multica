@@ -150,7 +150,8 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
   }
   if (
     context.parentType === "orderedList" ||
-    !node.content?.some((child, index) => index > 0 && child.type === "paragraph")
+    (context.parentType !== "bulletList" &&
+      !node.content?.some((child, index) => index > 0 && child.type === "paragraph"))
   ) {
     return render(node, helpers, context);
   }
@@ -160,6 +161,12 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
   let paragraph = false;
   return render(node, {
     ...helpers,
+    renderChildren(children, separator) {
+      // The first paragraph bypasses indent(). Align both soft and hard
+      // breaks with the text after "- " before an outer list adds its prefix.
+      const value = helpers.renderChildren(children, separator);
+      return context.parentType === "bulletList" ? value.replaceAll("\n", "\n  ") : value;
+    },
     renderChild(child, index) {
       paragraph = child.type === "paragraph";
       return helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
