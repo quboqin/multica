@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { TestApiClient } from "./fixtures";
+import { expect, test, type Locator } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { createTestApi } from "./helpers";
 import { createMixedExportFixture } from "./document-export-fixture";
@@ -96,7 +97,7 @@ test("exports five graphic types and nested columns through the product page", a
   }
 });
 test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF", async ({
-  page,
+  page, browser,
 }, info) => {
   test.setTimeout(240000);
   test.skip(
@@ -104,6 +105,8 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     "Mixed export verification requires the private Gotenberg service",
   );
   const api = await createTestApi();
+  const reader = new TestApiClient();
+  const context = await browser.newContext();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -131,6 +134,12 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       "a. LIST_FIRST", repeated,
       "IV) LIST_MIDDLE", " $$", " x", " ~~~plantuml", " LIST_FORMULA_ONLY", " ~~~", " $$",
       "mix. LIST_LAST", repeated,
+      "", "Nested examples", "",
+      "10. Alphabet parent", "", "    a. Alphabet child", "", "       > Alphabet note", "",
+      "    > Alphabet return", "", "Next example", "",
+      "IV) Roman parent", "", "    IV) Roman child", "", "        > Roman note", "",
+      "        > ~~~mermaid", "        > flowchart LR", "        >   E-->F", "        > ~~~", "",
+      "    > Roman return", "", "Diagram example",
       "", "IV) QUOTED_ITEM", "", "    1. Subitem", "",
       "       > ~~~mermaid", "       > flowchart LR", "       >   C-->D", "       > ~~~",
       "", "    > QUOTED_TAIL",
@@ -184,9 +193,9 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       ).toBe(format.extension === "pdf" ? "%PDF-" : "PK");
       expect(bytes.length).toBeGreaterThan(1000);
       if (format.extension === "zip") {
-        for (const n of [1, 2, 3, 4])
+        for (const n of [1, 2, 3, 4, 5])
           expect(bytes.includes(Buffer.from(`assets/diagram-${n}.png`))).toBe(true);
-        expect(bytes.includes(Buffer.from("assets/diagram-5.png"))).toBe(false);
+        expect(bytes.includes(Buffer.from("assets/diagram-6.png"))).toBe(false);
       }
       await expect(page.getByRole("dialog")).toBeHidden();
     }
@@ -195,6 +204,24 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     await expect(parent.locator(":scope > ol > li")).toContainText("Subitem");
     await expect(parent.locator(":scope > blockquote")).toContainText("QUOTED_TAIL");
 
+    const checkNested = async (root: Locator, editing = false) => {
+      for (const [title, marker] of [["Alphabet", "a."], ["Roman", "IV)"]] as const) {
+        const outer = root.locator("li").filter({ hasText: title + " parent" });
+        const child = outer.locator(":scope > ol > li");
+        await expect(child).toContainText((editing ? "" : marker + " ") + title + " child");
+        const quotes = child.locator(":scope > blockquote");
+        await expect(quotes.first()).toHaveText(title + " note");
+        if (title === "Roman" && !editing) {
+          await expect(quotes).toHaveCount(2);
+          await child.scrollIntoViewIfNeeded();
+          const frame = quotes.nth(1).locator(".mermaid-diagram-frame");
+          await expect(frame).toBeVisible();
+          await expect(frame).toHaveAttribute("srcdoc", /<svg/);
+        }
+        await expect(outer.locator(":scope > blockquote")).toHaveText(title + " return");
+      }
+    };
+    await checkNested(editor, true);
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     await page.getByRole("button", { name: new RegExp("^v" + saved.body.version + " ·") }).click();
     const history = page.getByRole("region", { name: "Version preview", exact: true }).locator("article");
@@ -207,6 +234,36 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     await expect(graphic).toBeVisible();
     await expect(graphic).toHaveAttribute("srcdoc", /<svg/);
     await item.screenshot({ path: info.outputPath("typed-list.png"), animations: "disabled" });
+    const identity = await reader.login(`list-${crypto.randomUUID()}@e2e.test`, "List reader");
+    await api.addTestWorkspaceMember(doc.workspace_id, identity.user.id);
+    reader.setWorkspaceId(doc.workspace_id);
+    reader.setWorkspaceSlug(slug);
+    await reader.markUserOnboarded();
+    const access = await api.cortexRequest("/api/documents/" + doc.id + "/access", "PUT", {
+      scope: "private", scope_role: "view", expected_revision: 1,
+      collaborators: [{ user_id: identity.user.id, role: "view" }],
+    });
+    expect(access.status).toBe(200);
+    const viewer = await context.newPage();
+    await viewer.addInitScript(token => {
+      if (window.top !== window) return;
+      localStorage.setItem("multica_token", token!);
+      localStorage.setItem("multica:chat:isOpen", "false");
+    }, reader.getToken());
+    const content = viewer.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/documents/" + doc.id + "/content" &&
+      response.request().method() === "GET",
+    );
+    await viewer.goto(page.url());
+    expect((await content).status()).toBe(200);
+    const article = viewer.locator("[data-document-body]");
+    await expect(article).toContainText("Nested examples");
+    await checkNested(article);
+    await expect(article.locator('[contenteditable="true"]')).toHaveCount(0);
+    await checkNested(history);
+    await history.locator("li").filter({ hasText: "Roman parent" }).screenshot({
+      path: info.outputPath("typed-children.png"), animations: "disabled",
+    });
     const after = (await api.cortexRequest(`/api/documents/${doc.id}/content`))
       .body;
     expect(after.version).toBe(saved.body.version);
@@ -214,6 +271,8 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     expect(after.body).toBe(body);
     expect(errors).toEqual([]);
   } finally {
+    await context.close();
+    await reader.cleanup();
     await api.cleanup();
   }
 });

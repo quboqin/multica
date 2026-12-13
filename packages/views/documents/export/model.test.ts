@@ -55,6 +55,47 @@ describe("fixed document exports", () => {
     expect(item?.children[3]).toMatchObject({ value: "literal" });
   });
 
+  for (const parent of ["1.", "10.", "a.", "IV)"]) {
+    it.each(["a.", "IV)"])("retains " + parent + " with a nested %s and separate quotes", async child => {
+      const pad = " ".repeat(parent.length + 1);
+      const nested = pad + " ".repeat(child.length + 1);
+      const body = [parent + " Item", "", pad + child + " Child", "", nested + "> Note",
+        "", pad + "> Return", "", "End"].join("\r\n");
+      const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+      const item = reading.root.querySelector(":scope > ol > li");
+      expect(item?.querySelector(":scope > ol > li > p")?.textContent).toBe(child + " Child");
+      expect(item?.querySelector(":scope > ol > li > blockquote")?.textContent).toBe("Note");
+      expect(item?.querySelector(":scope > blockquote")?.textContent).toBe("Return");
+      const zip = await createMarkdownZIP(reading, signal());
+      const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+      expect(strFromU8(files["document.source.md"]!)).toBe(body);
+      const list = fromMarkdown(strFromU8(files["document.md"]!)).children.find(n => n.type === "list");
+      const blocks = list?.children[0]?.children;
+      expect(blocks?.map(n => n.type)).toEqual(["paragraph", "list", "blockquote"]);
+      expect(blocks?.[1]).toMatchObject({ children: [{ children: [
+        { type: "paragraph", children: [{ value: child + " Child" }] }, { type: "blockquote" },
+      ] }] });
+    });
+  }
+
+  it("keeps a typed child without a quote and excludes literal examples in the same item", async () => {
+    const body = ["IV) Item", "", "    a. Child", "", "    b. Sibling", "",
+      "    ~~~text", "    a. Fenced", "    ~~~", "",
+      "        b. Indented", "", "    $$", "", "    IV) Formula", "", "    $$",
+      "", "    More text", "    a. Continuation", "", "End"].join("\n");
+    const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const children = reading.root.querySelectorAll("ol ol > li");
+    expect([...children].map(n => n.textContent)).toEqual(["a. Child", "b. Sibling"]);
+    expect([...reading.root.querySelectorAll("pre")].map(n => n.textContent)).toEqual(["a. Fenced", "b. Indented"]);
+  });
+
+  it("keeps consecutive lettered children together after a paragraph break", async () => {
+    const body = "1. Item\n\n   a. First\n   b. Second\n\n   > Return";
+    const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const children = reading.root.querySelectorAll("ol ol > li");
+    expect([...children].map(n => n.textContent)).toEqual(["a. First", "b. Second"]);
+  });
+
   it("keeps a following typed sibling out of a lazy quote continuation", async () => {
     const body = "a. First\n   1. Subitem\n   > Quote\nb. Second\n   1. Nested\n   > Tail";
     const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
