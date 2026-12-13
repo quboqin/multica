@@ -16,6 +16,10 @@ function filterFiles(files) {
 }
 
 for (const [name, files, selected] of [
+  ["PlantUML grammar model", ["docker/plantuml-model/grammar/GrammarExpression.java"], ["quality", "scripts"]],
+  ...["regex-1000", "regex-1001", "ebnf-1000", "ebnf-1001"].map((name) => [
+    `shared PlantUML grammar ${name}`, [`docker/plantuml-model/testdata/${name}.puml`], ["backend", "quality", "scripts"],
+  ]),
   ["private renderer", ["docker/PlantUMLRenderer.java"], ["quality", "scripts"]],
   ["PlantUML batch worker", ["docker/PlantUMLBatch.java"], ["quality", "scripts"]],
   ["batch Java codec", ["docker/DiagramBatch.java"], ["quality", "scripts"]],

@@ -29,6 +29,7 @@
     "scripts/ci-scope.test.mjs"
   ],
   "backend": [
+    "docker/plantuml-model/testdata/**",
     "server/**",
     "scripts/check-collection-db-compat.sql",
     "packages/core/runtimes/cli-version.ts",
@@ -92,6 +93,7 @@
     "scripts/ci-scope.test.mjs"
   ],
   "quality": [
+    "docker/plantuml-model/**",
     "docker/DiagramBatch.java",
     "docker/DiagramBatchTest.java",
     "docker/PlantUMLBatch.java",
@@ -116,6 +118,7 @@
     ".github/ci-paths.json"
   ],
   "scripts": [
+    "docker/plantuml-model/**",
     "packages/views/scripts/mermaid-*.mjs",
     "packages/views/scripts/package-mermaid-runtime.mjs",
     "packages/views/scripts/patch-mermaid-reset.mjs",
