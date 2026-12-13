@@ -34,6 +34,7 @@ import TableCell from "@tiptap/extension-table-cell";
 import { Table } from "@tiptap/extension-table";
 import { TaskList } from "@tiptap/extension-list";
 import { Markdown } from "@tiptap/markdown";
+import { Plugin } from "@tiptap/pm/state";
 import { ReactNodeViewRenderer } from "@tiptap/react";
 import type { AnyExtension } from "@tiptap/core";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
@@ -120,6 +121,19 @@ export const ImageExtension = Image.extend({
   },
   addNodeView() {
     return ReactNodeViewRenderer(ImageView);
+  },
+  addProseMirrorPlugins() {
+    // Direct React node views take precedence. EditorContent clears them before
+    // detaching the DOM, when rebuilding an <img> would fetch the raw URL.
+    return [
+      new Plugin({
+        props: {
+          nodeViews: {
+            image: (_node, view) => ({ dom: view.dom.ownerDocument.createElement("span") }),
+          },
+        },
+      }),
+    ];
   },
   renderMarkdown: (node: any) => {
     const src = node.attrs?.src || "";

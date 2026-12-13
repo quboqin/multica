@@ -581,6 +581,8 @@ Le service PlantUML de Compose partage un créneau entre analyse et rendu PNG. C
 
 Le serveur regroupe les diagrammes du document final par langage et appelle chaque analyseur privé une seule fois. La limite de 1 000 éléments reste individuelle. Le délai de 9 secondes couvre le lot entier. Un délai plus court imposé par l’appelant reste applicable.
 
+Quand une image du document nécessite une authentification, l’éditeur réserve son emplacement pendant la récupération d’une URL signée ou le téléchargement authentifié de l’image.
+
 **Insérer un tableau blanc** permet de modifier une scène Excalidraw. Les formes, textes, dessins et références de pièces jointes sont enregistrés avec le document ; zoom et sélection restent locaux. Utilisez **Ajouter une image** pour la téléverser avant d’enregistrer sa référence. Le dessin hors ligne reste dans le brouillon ; les images nécessitent une connexion. L’historique utilise la scène de chaque version. Les applications web et de bureau incluent les polices, y compris CJK.
 
 Lorsque vous ajoutez une image, le texte le plus récent du tableau blanc est conservé, y compris les signes dollar. Si vous supprimez le tableau blanc avant la fin du téléversement, l’image ne sera pas insérée.

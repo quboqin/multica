@@ -641,6 +641,8 @@ The Compose PlantUML service shares one slot for analysis and PNG rendering acro
 
 For each final document, the server sends one batch per diagram language to its private analyzer. Each diagram retains its own 1,000-element limit. The nine-second worker deadline covers the entire batch, and a shorter request deadline still applies.
 
+When a document image needs authentication, the editor shows a placeholder while it gets a signed URL or downloads the image with your credentials.
+
 **Insert whiteboard** opens an editable Excalidraw scene. Shapes, text, drawings and image attachment IDs are saved with the document; zoom and selection remain local. Use **Add image** to upload a picture before saving its reference. Offline drawing remains in the local draft, while images require an upload connection. Reading and restoring history uses that version’s scene. Web and desktop package the canvas fonts, including CJK fonts, locally.
 
 When you add an image, the editor keeps the latest whiteboard text, including dollar signs. If you remove the whiteboard before the upload finishes, the image is not inserted.

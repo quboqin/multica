@@ -52,6 +52,22 @@ afterEach(() => {
 });
 
 describe("ImageExtension markdown round-trip", () => {
+  it("does not rebuild network images when EditorContent clears its node views", () => {
+    const editor = makeEditor();
+    const src = "/api/attachments/11111111-2222-3333-4444-555555555555/download";
+    const markdown = `![photo](${src})`;
+    editor.commands.setContent(markdown, { contentType: "markdown" });
+    const html = editor.getHTML();
+    expect(html).toContain(`<img src="${src}" alt="photo">`);
+    // EditorContent clears the direct node views before detaching the editor DOM.
+    editor.view.setProps({ nodeViews: {} });
+    expect(editor.view.dom.querySelector("img[src]")).toBeNull();
+    expect(editor.getMarkdown().trimEnd()).toBe(markdown);
+    expect(editor.getHTML()).toBe(html);
+    editor.createNodeViews();
+    expect(editor.getMarkdown().trimEnd()).toBe(markdown);
+  });
+
   it("does not accumulate blank paragraphs around an internal image", () => {
     const input = ["before", "", IMAGE_MD, "", "after"].join("\n");
     const outputs = roundTripMany(input, 5);

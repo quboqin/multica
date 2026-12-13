@@ -322,7 +322,7 @@ export function Attachment({
   // on deployments that have no signed URL to give — to an object URL built
   // from the authenticated byte fetch. Only the image branch renders a native
   // resource load, so only it opts into that byte fetch.
-  const { url: mediaUrl } = useResignedInlineMedia(
+  const { url: mediaUrl, pending: mediaPending } = useResignedInlineMedia(
     state.attachmentId,
     state.url,
     kind === "image",
@@ -421,7 +421,7 @@ export function Attachment({
       <>
         <ImageAttachmentView
           attachmentId={state.attachmentId}
-          src={mediaUrl}
+          src={mediaPending ? "" : mediaUrl}
           linkUrl={shareUrl}
           alt={state.filename}
           uploading={state.uploading}
