@@ -110,13 +110,17 @@ export function assertStageSuccess(name, result) {
   if (result.code !== 0) throw new Error(`${name} failed with exit ${result.code}`);
 }
 
-async function postgresObservation(pgData, privateDir) {
-  const reachable = await new Promise((done) => {
-    const socket = createConnection({ host: '127.0.0.1', port: 15439 });
+function loopbackReachable(port) {
+  return new Promise((done) => {
+    const socket = createConnection({ host: '127.0.0.1', port });
     const finish = (value) => { socket.destroy(); done(value); };
     socket.setTimeout(1000, () => finish(false));
     socket.once('connect', () => finish(true)); socket.once('error', () => finish(false));
   });
+}
+
+async function postgresObservation(pgData, privateDir) {
+  const reachable = await loopbackReachable(15439);
   const pidFile = join(pgData, 'postmaster.pid'), serverLog = join(privateDir, 'postgres.log');
   let postmasterPID;
   try { const value = readFileSync(pidFile, 'utf8').split('\n')[0]; if (/^\d+$/.test(value)) postmasterPID = Number(value); } catch { /* Not created or already removed. */ }
@@ -256,10 +260,15 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
   } catch (error) {
     report.error = redact(error.message);
   } finally {
+    report.driverCleanup = { startedMs: performance.now() };
     try { await stopOwned(api?.child); if (api) await api.completion; }
     catch (error) { report.cleanupError = redact(error.message); report.exitCode = 1; }
     if (pgStarted) try { await step('postgres-stop', pgCtl, ['-D', pgData, '-m', 'fast', '-w', 'stop']); }
     catch (error) { report.cleanupError = redact(error.message); report.exitCode = 1; }
+    report.driverCleanup.apiReachable = await loopbackReachable(18124);
+    report.driverCleanup.postgresReachable = await loopbackReachable(15439);
+    report.driverCleanup.finishedMs = performance.now();
+    if ((api && report.driverCleanup.apiReachable) || (pgStarted && report.driverCleanup.postgresReachable)) report.exitCode = 1;
     const rawResult = join(privateDir, 'results.json');
     if (!workload) {
       if (existsSync(rawResult)) try {

@@ -55,7 +55,11 @@ function createProgress(profile, emit = (event) => console.log(JSON.stringify(ev
       try { const value = JSON.parse(line); const safe = safeRendererEvent(value.event, value); return safe ? [safe] : []; }
       catch { return []; }
     });
-    record("snapshot", { phase: active, ownedPID, exitCode, firstWindow, mainEvents: events, rendererEvents,
+    const authMarkers = tail(join(profile, "auth-markers.jsonl")).flatMap(line => {
+      try { const entry = JSON.parse(line); return safeRendererEvent(entry.event, entry) ?? []; }
+      catch { return []; }
+    });
+    record("snapshot", { phase: active, ownedPID, exitCode, firstWindow, mainEvents: events, rendererEvents, authMarkers,
       mainTail: safeMainTail(join(profile, "main.log")) });
   };
   const timer = setInterval(() => { if (active) snapshot(); }, 5000);
@@ -75,6 +79,7 @@ function createProgress(profile, emit = (event) => console.log(JSON.stringify(ev
     },
     firstWindow() { firstWindow = true; record("first-window", { ownedPID }); },
     renderer(event, fields) { const safe = safeRendererEvent(event, fields); if (safe) record("renderer", safe); },
+    snapshot,
     close() { clearInterval(timer); snapshot(); },
   };
 }

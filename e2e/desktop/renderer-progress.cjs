@@ -2,6 +2,9 @@ const { appendFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const events = new Set([
+  "observer-ready", "observer-unavailable", "frame-entered", "world-wait", "world-ready", "world-failed",
+  "helper-wait", "helper-ready", "helper-failed", "protocol-sent", "protocol-received", "page-request", "before-close",
+  "marker-ready", "marker-entered", "marker-written", "marker-returning",
   "created", "loading", "loaded", "dom-ready", "navigation", "load-failed",
   "unresponsive", "responsive", "gone", "destroyed", "preload-error", "snapshot",
   "cdp-attached", "cdp-enabled", "cdp-failed", "cdp-detached", "context-created",
@@ -15,6 +18,9 @@ const events = new Set([
 const numbers = ["authId", "pageOrdinal", "probeId", "frameOrdinal", "webContentsId", "rendererPID", "frameProcessId", "frameRoutingId", "contextId", "exitCode", "errorCode", "cpuPercent", "workingSetKiB"];
 const booleans = ["exception", "probeMatched", "destroyed", "loading", "mainFrame", "defaultWorld", "mainWorldReady"];
 const enums = {
+  method: ["Runtime.evaluate", "Runtime.callFunctionOn"],
+  category: ["response", "exception", "protocol-error"],
+  last: Array.from(events),
   mode: ["page-first", "no-page-probe"],
   rejection: ["page-closed", "page-crashed", "timeout", "unknown"],
   scheme: ["file:", "http:", "https:", "about:", "data:", "other"],
@@ -24,6 +30,7 @@ const enums = {
 function safeRendererEvent(event, fields = {}) {
   if (!events.has(event)) return null;
   const result = { event };
+  for (const key of ["requestId", "monotonicMs", "outstanding"]) if (Number.isFinite(fields[key])) result[key] = fields[key];
   if (typeof fields.at === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(fields.at) && Number.isFinite(Date.parse(fields.at))) result.at = fields.at;
   for (const key of numbers) if (Number.isFinite(fields[key])) result[key] = fields[key];
   for (const key of booleans) if (typeof fields[key] === "boolean") result[key] = fields[key];
@@ -55,6 +62,24 @@ function observeRenderers(app, profile) {
   };
   app.on("web-contents-created", (_event, contents) => {
     windows.add(contents); record(contents, "created");
+    // Synchronous before the page loads, independent of the CDP binding.
+    const marker = (event) => appendFileSync(join(profile, "auth-markers.jsonl"), JSON.stringify({
+      event, webContentsId: contents.id, authId: 1, monotonicMs: Number(process.hrtime.bigint()) / 1e6,
+    }) + "\n");
+    const checkpoints = new Map([
+      ["multica-e2e:session-entered", "marker-entered"],
+      ["multica-e2e:storage-written", "marker-written"],
+      ["multica-e2e:session-returning", "marker-returning"],
+    ]);
+    contents.on("console-message", (_event, details, text) => {
+      const message = typeof details === "object" ? details?.message : text;
+      const event = checkpoints.get(message);
+      if (event) {
+        checkpoints.delete(message);
+        marker(event);
+      }
+    });
+    marker("marker-ready");
     for (const [source, target] of [["did-start-loading", "loading"], ["did-stop-loading", "loaded"], ["dom-ready", "dom-ready"], ["unresponsive", "unresponsive"], ["responsive", "responsive"], ["preload-error", "preload-error"]]) {
       contents.on(source, () => record(contents, target));
     }

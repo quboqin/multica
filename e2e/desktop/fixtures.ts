@@ -39,10 +39,20 @@ export const test = base.extend<{ desktop: DesktopSession }>({
         process(child: ChildProcess): void;
         firstWindow(): void;
         renderer(event: string, fields?: Record<string, unknown>): void;
+        snapshot(): void;
         close(): void;
       };
     };
     const progress = createProgress(profile);
+    const { observeAuthCall } = require(resolve("e2e/desktop/auth-observer.cjs")) as {
+      observeAuthCall(page: Page, emit: typeof progress.renderer): {
+        run<T>(operation: () => Promise<T>): Promise<T>;
+        stop(): void;
+        snapshot(): void;
+      };
+    };
+    let auth: ReturnType<typeof observeAuthCall> | undefined;
+    let tracing = false;
     const phase = <T,>(name: string, operation: () => Promise<T>) =>
       progress.phase(name, () => base.step(`desktop-fixture:${name}`, operation));
     let api: TestApiClient | undefined;
@@ -72,7 +82,6 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       app.process().stderr!.pipe(log);
       app.context().setDefaultTimeout(20000);
       const currentApp = app;
-      await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
       const page = await phase("first-window", () => currentApp.firstWindow());
       progress.firstWindow();
       const rendererObservation = observeRendererContext(page, (event, fields) => progress.renderer(event, fields), probeMode);
@@ -82,7 +91,10 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       ));
       page.on("pageerror", (error) => errors.push(error.message));
       const token = api.getToken();
-      await phase("session-injection", () => rendererObservation.authenticate(() => page.evaluate((token) => {
+      const observation = observeAuthCall(page, progress.renderer);
+      auth = observation;
+      progress.snapshot();
+      await phase("session-injection", () => rendererObservation.authenticate(() => observation.run(() => page.evaluate((token) => {
         console.debug("multica-e2e:session-entered");
         const checkpoint: unknown = Reflect.get(window, "__multicaE2ESessionCheckpoint");
         try { if (typeof checkpoint === "function") checkpoint("entered"); }
@@ -92,12 +104,16 @@ export const test = base.extend<{ desktop: DesktopSession }>({
         console.debug("multica-e2e:storage-written");
         try { if (typeof checkpoint === "function") checkpoint("written"); }
         catch { /* The original storage writes remain authoritative. */ }
+        console.debug("multica-e2e:session-returning");
         return { readyState: document.readyState, mainWorldReady: window.top === window };
-      }, token)));
+      }, token))));
+      observation.stop();
       await phase("reload", () => page.reload());
       await phase("first-assertion", () => expect(
         page.getByRole("button", { name: "New Issue", exact: true }).first(),
       ).toBeVisible({ timeout: 45000 }));
+      await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
+      tracing = true;
       const currentApi = api;
       const slug = (await phase("workspace-query", () => currentApi.getWorkspaces()))[0]!.slug;
       await phase("test", () => use({
@@ -125,7 +141,9 @@ export const test = base.extend<{ desktop: DesktopSession }>({
         if (app) {
           try {
             const closingApp = app;
-            if (info.status !== info.expectedStatus)
+            auth?.snapshot();
+            progress.snapshot();
+            if (tracing && info.status !== info.expectedStatus)
               await phase("failure-screenshot", () => closingApp
                 .firstWindow()
                 .then((page) =>
@@ -134,11 +152,13 @@ export const test = base.extend<{ desktop: DesktopSession }>({
                   }),
                 )
                 .catch(() => {}));
-            await phase("trace-stop", () => closingApp
+            if (tracing) await phase("trace-stop", () => closingApp
               .context()
               .tracing.stop({ path: info.outputPath("trace.zip") }));
           } finally {
             const closingApp = app;
+            auth?.stop();
+            progress.snapshot();
             try { await phase("app-close", () => closingApp.close()); }
             finally { await stopRendererObservation?.(); }
           }

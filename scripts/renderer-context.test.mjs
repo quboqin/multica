@@ -145,3 +145,30 @@ test('CDP attachment failure is diagnostic only and never exports its exception'
   assert.equal(JSON.stringify(f.events).includes('secret'), false);
   f.close(); await f.observer.stop();
 });
+
+test('Electron marker listener is ready before any async binding and only saves fixed checkpoints', async t => {
+  const { observeRenderers } = createRequire(import.meta.url)('../e2e/desktop/renderer-progress.cjs');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'renderer-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const app = new EventEmitter();
+  app.getAppMetrics = () => [];
+  observeRenderers(app, dir);
+  t.after(() => app.emit('will-quit'));
+  const contents = Object.assign(new EventEmitter(), {
+    id: 3, isDestroyed: () => false, getOSProcessId: () => 42,
+    isLoadingMainFrame: () => true, getURL: () => 'file:///private-id',
+  });
+  app.emit('web-contents-created', {}, contents);
+  const read = () => readFileSync(join(dir, 'auth-markers.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(read().map(x => x.event), ['marker-ready']);
+  for (const text of ['secret', 'multica-e2e:session-entered', 'multica-e2e:storage-written', 'multica-e2e:session-returning']) {
+    contents.emit('console-message', {}, 1, text, 1, 'private-id');
+  }
+  const markers = read();
+  assert.deepEqual(markers.map(x => x.event), ['marker-ready', 'marker-entered', 'marker-written', 'marker-returning']);
+  assert.ok(markers.every(x => x.authId === 1 && x.webContentsId === 3 && Number.isFinite(x.monotonicMs)));
+  assert.doesNotMatch(JSON.stringify(markers), /secret|private-id/);
+});
