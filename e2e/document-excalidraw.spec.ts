@@ -32,9 +32,10 @@ test("edits whiteboards offline, binds images, reloads and restores historical s
     await canvas.getByRole("radio", { name: "Text", exact: true }).locator("..").click();
     const textBounds = await canvas.locator("canvas").first().boundingBox();
     await page.mouse.click(textBounds!.x + 330, textBounds!.y + 160);
-    await page.locator("textarea.excalidraw-wysiwyg").fill("白板 Hello");
+    const label = "白板 Hello $$ $&";
+    await page.locator("textarea.excalidraw-wysiwyg").fill(label);
     await page.keyboard.press("Escape");
-    await expect.poll(async () => decode((await read()).body).elements.some((element: { text?: string }) => element.text === "白板 Hello")).toBe(true);
+    await expect.poll(async () => decode((await read()).body).elements.some((element: { text?: string }) => element.text === label)).toBe(true);
     const first = await read();
     await context.setOffline(true);
     await draw("Ellipse", 160);
@@ -46,12 +47,14 @@ test("edits whiteboards offline, binds images, reloads and restores historical s
     await expect.poll(async () => decode((await read()).body).elements.filter((element: { type: string }) => element.type === "image").length).toBe(1);
     const saved = await read();
     const scene = decode(saved.body);
+    expect(scene.elements).toContainEqual(expect.objectContaining({ type: "text", text: label }));
     expect(Object.values(scene.files)[0]).toEqual({ attachmentId: expect.any(String) });
     expect(saved.body).not.toContain("data:image");
     expect(scene.appState).not.toHaveProperty("zoom");
     await page.reload();
     await expect(canvas.locator("canvas").first()).toBeVisible();
     await expect(canvas.getByRole("alert")).toHaveCount(0);
+    expect(decode((await read()).body)).toEqual(scene);
     await page.screenshot({ path: test.info().outputPath("excalidraw-editor.png") });
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     const compare = page.getByRole("switch", { name: "Compare saved versions" });

@@ -68,9 +68,13 @@ function projectField(raw: string, path: (string | number)[], previous: unknown,
   return patch(raw, path, value);
 }
 
+/** Gestures retain the source file map. Only explicit file edits replace it. */
+export function updateExcalidrawSource(raw: string, elements: readonly ExcalidrawSourceElement[], appState: Record<string, unknown>, files?: ExcalidrawSource["files"]): string {
+  return projectScene(raw, readExcalidrawSource(raw), elements, appState, files);
+}
+
 /** Project engine changes onto source without rounding untouched future fields. */
-export function updateExcalidrawSource(raw: string, elements: readonly ExcalidrawSourceElement[], appState: Record<string, unknown>, files: ExcalidrawSource["files"]): string {
-  const scene = readExcalidrawSource(raw);
+function projectScene(raw: string, scene: ExcalidrawSource, elements: readonly ExcalidrawSourceElement[], appState: Record<string, unknown>, files?: ExcalidrawSource["files"]): string {
   const root = parseTree(raw)!;
   const original = new Map(scene.elements.map((element, index) => {
     const node = findNodeAtLocation(root, ["elements", index])!;
@@ -91,12 +95,14 @@ export function updateExcalidrawSource(raw: string, elements: readonly Excalidra
   for (const key of persistentAppFields) {
     if (key in appState && JSON.stringify(scene.appState[key]) !== JSON.stringify(appState[key])) result = patch(result, ["appState", key], appState[key]);
   }
-  for (const id of Object.keys(scene.files)) {
-    if (!(id in files)) result = patch(result, ["files", id], undefined);
-  }
-  for (const [id, reference] of Object.entries(files)) {
-    for (const [key, value] of Object.entries(reference)) {
-      result = projectField(result, ["files", id, key], scene.files[id]?.[key], value);
+  if (files !== undefined) {
+    for (const id of Object.keys(scene.files)) {
+      if (!(id in files)) result = patch(result, ["files", id], undefined);
+    }
+    for (const [id, reference] of Object.entries(files)) {
+      for (const [key, value] of Object.entries(reference)) {
+        result = projectField(result, ["files", id, key], scene.files[id]?.[key], value);
+      }
     }
   }
   readExcalidrawSource(result);
@@ -138,7 +144,7 @@ export function excalidrawAttachmentIds(raw: string): string[] {
 
 export function documentSceneAttachmentIds(body: string): string[] {
   return [...new Set(documentBlocks(parseDocumentSource(body)).flatMap((block) => {
-    if (block.kind !== "multica-diagram" || block.readOnly || !block.payload) return [];
+    if (block.kind !== "multica-diagram" || block.data?.kind !== "excalidraw" || block.readOnly || !block.payload) return [];
     try { return excalidrawAttachmentIds(block.payload); } catch { return []; }
   }))];
 }
@@ -147,12 +153,19 @@ export function documentSceneAttachmentIds(body: string): string[] {
 export function appendExcalidrawImage(body: string, sceneId: string, element: ExcalidrawSourceElement, attachmentId: string): string | null {
   let appended = false;
   const updated = mapDocumentBlocks(body, (block) => {
-    if (block.id !== sceneId || block.readOnly || block.kind !== "multica-diagram" || !block.payload || !element.fileId) return block.raw;
-    const scene = readExcalidrawSource(block.payload);
+    if (block.id !== sceneId || block.readOnly || block.kind !== "multica-diagram" || block.data?.kind !== "excalidraw" || !block.payload || !element.fileId) return block.raw;
+    // CommonMark already confirmed one fenced JSON object. Skip its info line
+    // and edit the original bytes, since the parsed value can lose indentation.
+    const fence = block.content.trimStart();
+    const infoEnd = block.raw.length - fence.length + fence.search(/[\r\n]/);
+    const start = block.raw.indexOf("{", infoEnd);
+    const end = block.raw.lastIndexOf("}") + 1;
+    const payload = block.raw.slice(start, end);
+    const scene = readExcalidrawSource(payload);
     if (scene.id !== sceneId || scene.elements.some((item) => item.id === element.id)) return block.raw;
-    const raw = updateExcalidrawSource(block.payload, [...scene.elements, element], scene.appState, { ...scene.files, [element.fileId]: { attachmentId } });
+    const raw = projectScene(payload, scene, [...scene.elements, element], scene.appState, { ...scene.files, [element.fileId]: { attachmentId } });
     appended = true;
-    return block.raw.replace(block.payload, raw);
+    return block.raw.slice(0, start) + raw + block.raw.slice(end);
   });
   return appended ? updated : null;
 }

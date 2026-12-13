@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { appendExcalidrawImage, documentSceneAttachmentIds, createExcalidrawSource, duplicateExcalidrawSource, excalidrawAttachmentIds, readExcalidrawSource, updateExcalidrawSource } from "./excalidraw";
 import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "./source";
 
@@ -30,8 +30,9 @@ it.each([false, true])("settles an image using one source traversal (nested: %s)
   expect(appendExcalidrawImage(next, id, element, attachmentId)).toBeNull();
 });
 
-it.each(["deleted", "read-only", "different-kind", "duplicate-id"])("does not attach to an unavailable or ambiguous image target: %s", (state) => {
+it.each(["deleted", "read-only", "different-kind", "replaced-by-uml", "duplicate-id"])("does not attach to an unavailable or ambiguous image target: %s", (state) => {
   let raw = createExcalidrawSource(id);
+  if (state === "replaced-by-uml") raw = JSON.stringify({ schemaVersion: 1, id, kind: "uml", nodes: [], edges: [] });
   if (state === "read-only") raw = raw.replace('"schemaVersion":1', '"schemaVersion":2');
   const body = documentSourceHeader + "\n\n" + (state === "deleted" ? "" : documentBlock(id,
     documentFence(state === "different-kind" ? "multica-future" : "multica-diagram", raw))) +
@@ -117,4 +118,57 @@ it("preserves future binding fields when the engine reorders or edits bindings",
   const next = updateExcalidrawSource(raw, [{ ...rectangle, boundElements: [{ id: "b", type: "arrow" }, { id: "a", type: "arrow" }] }], {}, {});
   expect(next).toContain("900719925474099312345");
   expect(readExcalidrawSource(next).elements[0]!.boundElements).toEqual([{ id: "b", type: "arrow" }, { id: "a", type: "arrow", future: Number("900719925474099312345") }]);
+});
+
+it.each(["$$", "$&", "$'", "$\x60"])("preserves literal %s in whiteboard text during an image upload", literal => {
+  const text = "中文 " + literal + " price";
+  const label = { ...rectangle, type: "text" as const, text, originalText: text };
+  const raw = updateExcalidrawSource(createExcalidrawSource(id), [label], {}, {});
+  const body = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", raw));
+  const uploaded = { ...rectangle, id: "image", type: "image" as const, fileId: "photo" };
+  const result = appendExcalidrawImage(body, id, uploaded, attachmentId)!;
+  const settled = readExcalidrawSource(parseDocumentSource(result).blocks[0]!.payload!);
+  expect(settled.elements).toEqual([label, uploaded]);
+  expect(settled.files).toEqual({ photo: { attachmentId } });
+});
+
+it.each(["\n", "\r\n"])("adds a file to an indented multiline fence (%j)", newline => {
+  const raw = JSON.stringify({ ...JSON.parse(createExcalidrawSource(id)), ext: "NUMBER" }, null, 2)
+    .replace('"NUMBER"', "900719925474099312345");
+  const fence = documentFence("multica-diagram", raw).replace("multica-diagram", "multica-diagram {meta}").trimEnd().replace(/^/gm, "  ");
+  const body = (documentSourceHeader + "\n\n" + documentBlock(id, fence)).replaceAll("\n", newline);
+  const uploaded = { ...rectangle, id: "image", type: "image" as const, fileId: "photo" };
+  const result = appendExcalidrawImage(body, id, uploaded, attachmentId)!;
+  expect(result).toContain("900719925474099312345");
+  expect(result).toContain("  ```multica-diagram {meta}" + newline + "  {" + newline);
+  expect(result.endsWith("  }" + newline + "  ```" + newline + newline)).toBe(true);
+  const block = parseDocumentSource(result).blocks[0]!;
+  expect(readExcalidrawSource(block.payload!)).toMatchObject({ elements: [uploaded], files: { photo: { attachmentId } } });
+});
+
+it("preserves current files for gestures but honors explicit file removal and validates the result", () => {
+  const image = { ...rectangle, type: "image" as const, fileId: "photo", isDeleted: false };
+  const raw = updateExcalidrawSource(createExcalidrawSource(id), [image], {}, { photo: { attachmentId } });
+  const deleted = updateExcalidrawSource(raw, [{ ...image, isDeleted: true }], {});
+  expect(excalidrawAttachmentIds(deleted)).toEqual([]);
+  expect(excalidrawAttachmentIds(updateExcalidrawSource(deleted, [image], {}))).toEqual([attachmentId]);
+  expect(readExcalidrawSource(updateExcalidrawSource(deleted, [], {}, {})).files).toEqual({});
+  expect(() => updateExcalidrawSource(raw, [image], {}, {})).toThrow(/attachment/);
+});
+
+it("checks attachments only on whiteboards and ignores unrelated native graphic payloads", () => {
+  const other = crypto.randomUUID();
+  const uml = JSON.stringify({ schemaVersion: 1, id: other, kind: "uml", nodes: [], edges: [] });
+  const image = { ...rectangle, type: "image" as const, fileId: "photo" };
+  const scene = updateExcalidrawSource(createExcalidrawSource(id), [image], {}, { photo: { attachmentId } });
+  const body = documentSourceHeader + "\n\n" + documentBlock(other, documentFence("multica-diagram", uml))
+    + documentBlock(id, documentFence("multica-diagram", scene));
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    expect(documentSceneAttachmentIds(body)).toEqual([attachmentId]);
+    expect(parse.mock.calls.filter(([text]) => text === uml)).toHaveLength(1);
+    expect(parse.mock.calls.filter(([text]) => text === scene)).toHaveLength(2);
+  } finally {
+    parse.mockRestore();
+  }
 });

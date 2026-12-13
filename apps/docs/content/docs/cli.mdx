@@ -643,6 +643,8 @@ For each final document, the server sends one batch per diagram language to its 
 
 **Insert whiteboard** opens an editable Excalidraw scene. Shapes, text, drawings and image attachment IDs are saved with the document; zoom and selection remain local. Use **Add image** to upload a picture before saving its reference. Offline drawing remains in the local draft, while images require an upload connection. Reading and restoring history uses that version’s scene. Web and desktop package the canvas fonts, including CJK fonts, locally.
 
+When you add an image, the editor keeps the latest whiteboard text, including dollar signs. If you remove the whiteboard before the upload finishes, the image is not inserted.
+
 If an edit exceeds 2 MiB or temporarily contains invalid block identities, the complete local draft remains available through **Download source**, including after reopening the document. Invalid source cannot be saved or copied; repair it before submitting it again.
 
 For content comments, first enable content comments on a plain Markdown document. Select text or click an image, diagram, or cell, then choose **Comment on selection** and use the existing comment composer. The root comment keeps one target; replies inherit it. The document must save before the target can be attached. Pending targets stay on the device under the current account, workspace, and document until sent or removed. Deleted or ambiguous targets keep their discussion but disable **Locate source**; restoring the same stable target makes it locatable again. In read-only mode, comments point to the saved document. If access is denied or the document is no longer available, you can’t jump to the target from an older copy.

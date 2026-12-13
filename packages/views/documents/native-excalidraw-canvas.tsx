@@ -10,7 +10,7 @@ import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/t
 import "@excalidraw/excalidraw/index.css";
 import { api } from "@multica/core/api";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
-import { readExcalidrawSource, updateExcalidrawSource, type ExcalidrawSource } from "@multica/core/documents/excalidraw";
+import { updateExcalidrawSource, type ExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { Button } from "@multica/ui/components/ui/button";
 import { DocumentImageContext } from "./document-image-context";
 import { DocumentRenderContext } from "./document-render-context";
@@ -130,8 +130,7 @@ export default function NativeExcalidrawCanvas({ raw, scene, onChange }: {
           const nextIdentity = identity(elements, appState);
           if (!latest.current.onChange || nextIdentity === previous.current) return;
           try {
-            const source = readExcalidrawSource(latest.current.raw);
-            const next = updateExcalidrawSource(latest.current.raw, elements.filter((element) => element.type !== "selection").map((element) => ({ ...element })), persistentState(appState), source.files);
+            const next = updateExcalidrawSource(latest.current.raw, elements.filter((element) => element.type !== "selection").map((element) => ({ ...element })), persistentState(appState));
             previous.current = nextIdentity; emitted.current = next;
             latest.current = { ...latest.current, raw: next };
             latest.current.onChange?.(next);
