@@ -24,7 +24,8 @@ test("folds individual/all sections, searches and restores folds without saving 
     await page.getByRole("button", { name: "Enable stable section links", exact: true }).click({ timeout: 60000 });
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     const before = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
-    const anchor = textSelectionAnchor(before.body, before.version, parseDocumentSource(before.body).blocks[0]!.id, "Needle one");
+    const parsed = parseDocumentSource(before.body);
+    const anchor = textSelectionAnchor(parsed, before.version, parsed.blocks[0]!.id, "Needle one");
     expect(anchor).not.toBeNull();
     expect((await api.cortexRequest(`/api/issues/${doc.id}/comments`, "POST", { content: "Review folded text", document_anchor: anchor })).status).toBe(201);
     const exercise = async (target: Page, screenshot: string) => {
@@ -47,15 +48,15 @@ test("folds individual/all sections, searches and restores folds without saving 
       await expect(body.getByText("Needle two", { exact: true })).toBeVisible();
       await target.getByRole("button", { name: "Next match" }).click();
       await expect(body.locator("[data-document-search-active]")).toHaveText("Needle two");
-      await target.screenshot({ path: `.artifacts/MAGI-77/${screenshot}-search.png`, fullPage: true });
+      await target.screenshot({ path: test.info().outputPath(`${screenshot}-search.png`), fullPage: true });
       await find.press("Escape");
       await expect(body.getByText("Needle one", { exact: true })).toBeHidden();
       await expect(body.getByText("Needle two", { exact: true })).toBeHidden();
-      await target.screenshot({ path: `.artifacts/MAGI-77/${screenshot}-folded.png`, fullPage: true });
+      await target.screenshot({ path: test.info().outputPath(`${screenshot}-folded.png`), fullPage: true });
       await target.emulateMedia({ media: "print" });
       await expect(body.getByText("Needle one", { exact: true })).toBeVisible();
       await expect(body.getByText("Needle two", { exact: true })).toBeVisible();
-      if (screenshot === "document-reader-sections") await target.pdf({ path: ".artifacts/MAGI-77/document-sections-print.pdf", format: "A4", printBackground: true });
+      if (screenshot === "document-reader-sections") await target.pdf({ path: test.info().outputPath("document-sections-print.pdf"), format: "A4", printBackground: true });
       await target.emulateMedia({ media: "screen" });
       await expect(body.getByText("Needle one", { exact: true })).toBeHidden();
       await target.getByRole("button", { name: "Locate source", exact: true }).click();

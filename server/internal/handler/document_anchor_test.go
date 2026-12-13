@@ -181,6 +181,18 @@ func TestDocumentAnchorValidatesSavedBaseAndCurrentSource(t *testing.T) {
 	start = 1
 	post(409)
 	start = 0
-	commitContent(t, doc.ID, contentInput(current, body("quote quote")), 200)
+	ambiguous := commitContent(t, doc.ID, contentInput(current, body("quote quote")), 200)
 	post(409)
+	restored := commitContent(t, doc.ID, contentInput(ambiguous, body("quote")), 200)
+	post(201)
+	start = 1
+	post(409)
+	start = 0
+	commitContent(t, doc.ID, contentInput(restored, documentcontent.Header+"\n"), 200)
+	post(409)
+	var count int
+	dbfx.QueryRow(t, "SELECT count(*) FROM comment WHERE issue_id=$1", doc.ID).Scan(&count)
+	if count != 2 {
+		t.Fatalf("unexpected comment count after invalid selections: %d", count)
+	}
 }

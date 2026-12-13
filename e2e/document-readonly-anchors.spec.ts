@@ -28,14 +28,15 @@ test("a viewer locates all anchor types in folded nested columns without modifyi
       return response.body;
     };
     const saved = await commit(ensureDocumentHeadingIds(body));
-    const blocks = documentBlocks(parseDocumentSource(saved.body));
+    const parsed = parseDocumentSource(saved.body);
+    const blocks = documentBlocks(parsed);
     const blockFor = (kind: string) => {
       const block = blocks.find((candidate) => candidate.kind === kind || candidate.data?.kind === kind);
       if (!block) throw new Error(`Missing fixture block: ${kind}`);
       return block;
     };
     const textBlock = blocks.find((block) => block.content.includes("终点 End"))!;
-    const text = textSelectionAnchor(saved.body, saved.version, textBlock.id, "终点 End");
+    const text = textSelectionAnchor(parsed, saved.version, textBlock.id, "终点 End");
     expect(text).not.toBeNull();
     const imageBlock = blocks.find((block) => block.kind === "markdown" && block.content.includes("![one]"))!;
     const attachment = imageBlock.content.match(/\/api\/attachments\/([a-f0-9-]+)\/download/)![1]!;

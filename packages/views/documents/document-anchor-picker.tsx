@@ -9,7 +9,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { documentAnchorSelection } from "./document-anchor-range";
 import { useT } from "../i18n";
 
-type Selection = { blockId: string; quote: string; prefix: string; suffix: string } | { anchor: DocumentAnchor };
+type Selection = { blockId: string; quote: string; prefix: string; suffix: string } | { anchor: Exclude<DocumentAnchor, { kind: "text" }> };
 
 export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, parsedBody, version, save, children }: {
   actorId: string; workspaceId: string; documentId: string; body: string; version: number;
@@ -23,10 +23,11 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, p
   const [selection, setSelection] = useState<Selection | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const blocks = useMemo(() => {
-    try { return documentBlocks(parsedBody?.body === body ? parsedBody.parsed : parseDocumentSource(body)); }
-    catch { return []; }
+  const parsed = useMemo(() => {
+    try { return parsedBody?.body === body ? parsedBody.parsed : parseDocumentSource(body); }
+    catch { return null; }
   }, [body, parsedBody]);
+  const blocks = useMemo(() => parsed ? documentBlocks(parsed) : [], [parsed]);
   const capture = useCallback((target: EventTarget | null) => {
     if (!(target instanceof Element)) return;
     const control = target.closest("button,input,select,textarea");
@@ -80,9 +81,14 @@ export function DocumentAnchorPicker({ actorId, workspaceId, documentId, body, p
       const saved = await save();
       if (!mounted.current || useAuthStore.getState().user?.id !== actorId) return;
       if (!saved) { setFailed(true); return; }
+      const source = parsed && saved.body === body ? parsed : parseDocumentSource(saved.body);
       const anchor = "anchor" in selection ? { ...selection.anchor, base_version: saved.version }
-        : textSelectionAnchor(saved.body, saved.version, selection.blockId, selection.quote, selection);
-      if (!anchor || !DocumentAnchorSchema.safeParse(anchor).success || !resolveDocumentAnchor(parseDocumentSource(saved.body), anchor).valid) { setFailed(true); return; }
+        : textSelectionAnchor(source, saved.version, selection.blockId, selection.quote, selection);
+      if (!anchor || !DocumentAnchorSchema.safeParse(anchor).success ||
+          (anchor.kind !== "text" && !resolveDocumentAnchor(source, anchor).valid)) {
+        setFailed(true);
+        return;
+      }
       useDocumentAnchorDraft.getState().set(anchorDraftKey(actorId, workspaceId, documentId), anchor);
       [...document.querySelectorAll<HTMLElement>("[data-document-anchor-composer]")].find((node) => node.dataset.documentAnchorComposer === documentId)?.scrollIntoView({ block: "center" });
     } catch { setFailed(true); }

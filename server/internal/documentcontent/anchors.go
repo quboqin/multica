@@ -165,7 +165,7 @@ func ResolveAnchor(source Source, a Anchor) AnchorLocation {
 				return invalid("target_changed")
 			}
 			plain := AnchorText(b.Content)
-			start, count := 0, 0
+			match := -1
 			for from := 0; from <= len(plain); {
 				index := strings.Index(plain[from:], a.Quote)
 				if index < 0 || a.Quote == "" {
@@ -174,17 +174,17 @@ func ResolveAnchor(source Source, a Anchor) AnchorLocation {
 				index += from
 				end := index + len(a.Quote)
 				if strings.HasSuffix(plain[:index], a.Target.Prefix) && strings.HasPrefix(plain[end:], a.Target.Suffix) {
-					count++
-					start = utf16Length(plain[:index])
+					if match >= 0 {
+						return invalid("ambiguous_text")
+					}
+					match = index
 				}
 				from = index + 1
 			}
-			if count > 1 {
-				return invalid("ambiguous_text")
-			}
-			if count == 0 {
+			if match < 0 {
 				return invalid("text_changed")
 			}
+			start := utf16Length(plain[:match])
 			end := start + utf16Length(a.Quote)
 			return AnchorLocation{Valid: true, Start: &start, End: &end}
 		case "image":

@@ -102,3 +102,87 @@ test("locates a stable cell outside the virtual viewport after row insertion and
     await expect(page.getByText("Review last cell", { exact: true })).toBeVisible();
   } finally { await api.cleanup(); }
 });
+
+test("anchors the selected repeated phrase at the acknowledged edit version", async ({ page }) => {
+  test.setTimeout(120000);
+  const api = await createTestApi();
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let accepted = () => {};
+  const committed = new Promise<void>(resolve => { accepted = resolve; });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    const slug = await loginAsDefault(page);
+    const doc = await api.createIssue("Repeated phrase review", { kind: "doc", description: "Initial" });
+    const id = crypto.randomUUID();
+    const url = `/api/documents/${doc.id}/content`;
+    const base = (await api.cortexRequest(url)).body;
+    const seed = await api.cortexRequest(`${url}/commit`, "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+      document_format: 1, body: `<!-- multica-document:1 -->\n\n<!-- multica:block ${id} -->\n😀 first same last **same** end\n`,
+    });
+    expect(seed.status).toBe(200);
+    const initial = (await api.cortexRequest(url)).body;
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const paragraph = page.locator(`[data-document-body] .tiptap [data-document-block-id="${id}"] p`).first();
+    await expect(paragraph).toHaveText("😀 first same last same end");
+    await page.route(`**${url}/commit`, async route => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      accepted();
+      await gate;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await paragraph.click();
+    await page.keyboard.press("Home");
+    await page.keyboard.insertText("新增 ");
+    await committed;
+    const saved = (await api.cortexRequest(url)).body;
+    expect(saved.version).toBe(initial.version + 1);
+    expect(saved.body).toContain("新增 😀 first same last **same** end");
+    const phrase = paragraph.locator("strong");
+    await phrase.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    const add = page.getByRole("button", { name: "Comment on selection", exact: true });
+    await add.click();
+    await expect(add).toBeDisabled();
+    const draft = page.locator('[data-document-anchor-draft="text"]');
+    await expect(draft).toHaveCount(0);
+    release();
+    await expect(draft).toBeVisible();
+    const shell = page.getByTestId("comment-composer-shell");
+    if (await shell.isVisible()) await shell.click();
+    const composer = page.locator('[data-mc="comment-composer"] .ProseMirror');
+    await composer.fill("Review second occurrence");
+    await composer.press("ControlOrMeta+Enter");
+    await expect(draft).toHaveCount(0);
+    const comments = (await api.cortexRequest(`/api/issues/${doc.id}/comments`)).body;
+    expect(comments).toHaveLength(1);
+    const prefix = "新增 😀 first same last ";
+    expect(comments[0].document_anchor).toMatchObject({
+      kind: "text", block_id: id, base_version: saved.version, quote: "same",
+      target: { start: prefix.length, end: prefix.length + 4, prefix, suffix: " end" },
+      location: { valid: true, start: prefix.length, end: prefix.length + 4 },
+    });
+    await page.reload();
+    await page.locator('[data-document-comment-anchor="text"]').getByRole("button", { name: "Locate source" }).click();
+    await expect.poll(() => phrase.evaluate(el => {
+      const selection = window.getSelection();
+      return selection?.toString() === "same" && el.contains(selection.anchorNode) && el.contains(selection.focusNode);
+    })).toBe(true);
+    const after = (await api.cortexRequest(url)).body;
+    expect(after.body).toBe(saved.body);
+    expect(after.version).toBe(saved.version);
+    expect(after.document_revision).toBe(saved.document_revision);
+    expect(errors).toEqual([]);
+  } finally {
+    release();
+    await api.cleanup();
+  }
+});

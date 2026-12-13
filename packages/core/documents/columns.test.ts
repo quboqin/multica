@@ -75,7 +75,8 @@ it("finds headings and text anchors inside columns, keeping their identities on 
   const source = wrap(writeColumns(raw, [{ ...columns[0]!, body: text }, columns[1]!]));
   const heading = documentHeadings(source)[0]!;
   expect(heading.text).toBe("Nested");
-  const anchor = textSelectionAnchor(source, 1, heading.blockId!, "Column needle")!;
-  expect(resolveDocumentAnchor(parseDocumentSource(source), anchor).valid).toBe(true);
+  const parsed = parseDocumentSource(source);
+  const anchor = textSelectionAnchor(parsed, 1, heading.blockId!, "Column needle")!;
+  expect(resolveDocumentAnchor(parsed, anchor).valid).toBe(true);
   expect(documentHeadings(ensureDocumentHeadingIds(source))[0]!.id).toBe(heading.id);
 });

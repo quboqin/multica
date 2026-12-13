@@ -2,7 +2,7 @@ import { z } from "zod";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import { documentBlocks, parseDocumentSource, type DocumentSource, type DocumentSourceBlock } from "./source";
+import { documentBlocks, type DocumentSource, type DocumentSourceBlock } from "./source";
 
 const offset = z.number().int().nonnegative();
 const common = { block_id: z.string().uuid(), base_version: z.number().int().positive(), quote: z.string().refine((value) => new TextEncoder().encode(value).length <= 4096) };
@@ -85,16 +85,7 @@ function locateAnchor(
   const invalid = (reason: string): AnchorLocation => ({ valid: false, reason });
   if (anchor.kind === "text") {
     if (block.kind !== "markdown") return invalid("target_changed");
-    const { text } = project(block);
-    const matches: number[] = [];
-    for (let from = 0; from <= text.length;) {
-      const start = text.indexOf(anchor.quote, from);
-      if (start < 0 || !anchor.quote) break;
-      if (text.slice(0, start).endsWith(anchor.target.prefix) && text.slice(start + anchor.quote.length).startsWith(anchor.target.suffix)) matches.push(start);
-      from = start + 1;
-    }
-    return matches.length === 1 ? { valid: true, start: matches[0]!, end: matches[0]! + anchor.quote.length }
-      : invalid(matches.length > 1 ? "ambiguous_text" : "text_changed");
+    return locateText(project(block).text, anchor.quote, anchor.target);
   }
   if (anchor.kind === "image") {
     if (block.kind !== "markdown") return invalid("target_changed");
@@ -113,26 +104,34 @@ function locateAnchor(
     ? { valid: true } : invalid("cell_deleted");
 }
 
-/** A selection is only offered when it identifies one occurrence in one block. */
-export function textSelectionAnchor(body: string, version: number, blockId: string, quote: string, context?: { prefix: string; suffix: string }): DocumentAnchor | null {
-  const source = parseDocumentSource(body);
-  const block = documentBlocks(source).find((block) => block.id === blockId && block.kind === "markdown");
-  if (!block) return null;
-  const text = anchorText(block.content);
-  quote = quote.replace(/\s+/gu, " ").trim();
-  if (!quote) return null;
-  const matches: number[] = [];
-  for (let from = 0; from <= text.length;) {
+type TextContext = { prefix: string; suffix: string };
+
+function locateText(text: string, quote: string, context?: TextContext) {
+  let start = -1;
+  for (let from = 0; quote && from <= text.length;) {
     const index = text.indexOf(quote, from);
     if (index < 0) break;
-    if (!context || (text.slice(0, index).endsWith(context.prefix) && text.slice(index + quote.length).startsWith(context.suffix))) matches.push(index);
     from = index + 1;
+    if (context && (!text.endsWith(context.prefix, index) || !text.startsWith(context.suffix, index + quote.length))) continue;
+    if (start !== -1) return { valid: false, reason: "ambiguous_text" } as const;
+    start = index;
   }
-  if (matches.length !== 1) return null;
-  const start = matches[0]!;
-  const end = start + quote.length;
-  // Keep context short, excluding partial surrogate pairs at either edge.
-  const prefix = Array.from(text.slice(0, start)).slice(-24).join("");
-  const suffix = Array.from(text.slice(end)).slice(0, 24).join("");
+  return start === -1 ? { valid: false, reason: "text_changed" } as const
+    : { valid: true, start, end: start + quote.length } as const;
+}
+
+/** A selection must still identify one occurrence with the stored context. */
+export function textSelectionAnchor(source: DocumentSource, version: number, blockId: string, quote: string, context?: TextContext): DocumentAnchor | null {
+  const block = documentBlocks(source).find((block) => block.id === blockId && block.kind === "markdown");
+  if (!block || block.readOnly) return null;
+  const text = anchorText(block.content);
+  quote = quote.replace(/\s+/gu, " ").trim();
+  const location = locateText(text, quote, context);
+  if (!location.valid) return null;
+  const { start, end } = location;
+  // At most 48 UTF-16 units are needed for 24 complete code points on each side.
+  const prefix = Array.from(text.slice(Math.max(0, start - 48), start)).slice(-24).join("");
+  const suffix = Array.from(text.slice(end, end + 48)).slice(0, 24).join("");
+  if (context && (context.prefix !== prefix || context.suffix !== suffix) && !locateText(text, quote, { prefix, suffix }).valid) return null;
   return { kind: "text", block_id: blockId, base_version: version, quote, target: { start, end, prefix, suffix } };
 }

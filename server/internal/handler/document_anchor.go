@@ -41,10 +41,13 @@ func (h *Handler) saveDocumentAnchor(w http.ResponseWriter, r *http.Request, q *
 		writeError(w, 500, "failed to read anchor target")
 		return false
 	}
-	source, err = documentcontent.Parse(current.Body)
-	if err != nil || !documentcontent.ResolveAnchor(source, a).Valid {
-		writeErrorCode(w, 409, "document_anchor_invalid", "anchor target changed; select it again")
-		return false
+	// The base check already established a unique location for these exact bytes.
+	if current.Body != base.Body {
+		source, err = documentcontent.Parse(current.Body)
+		if err != nil || !documentcontent.ResolveAnchor(source, a).Valid {
+			writeErrorCode(w, 409, "document_anchor_invalid", "anchor target changed; select it again")
+			return false
+		}
 	}
 	blockID, ok := parseUUIDOrBadRequest(w, a.BlockID, "document_anchor.block_id")
 	if !ok {

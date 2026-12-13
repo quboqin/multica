@@ -26,7 +26,7 @@ vi.mock("@multica/core/documents/session", async (original) => ({
 vi.mock("../issues/components/comment-input", () => ({ CommentInput: ({ onSubmit }: { onSubmit: (content: string) => Promise<unknown> }) => <button onClick={() => { void onSubmit("review"); }}>Send</button> }));
 const id = "11111111-1111-4111-8111-111111111111";
 const body = documentSourceHeader + "\n\n" + documentBlock(id, "unique words");
-const anchor = textSelectionAnchor(body, 2, id, "unique")!;
+const anchor = textSelectionAnchor(documentSource.parseDocumentSource(body), 2, id, "unique")!;
 const key = anchorDraftKey("alice", "ws", "doc");
 function AnchoredComment({ client, readOnly = false }: { client: QueryClient; readOnly?: boolean }) {
   return <QueryClientProvider client={client}>
@@ -182,8 +182,9 @@ it("parses a shared body only once for several comments and a subsequent render"
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   const source = body + "\n\n" + documentBlock("22222222-2222-4222-8222-222222222222", "other block");
   client.setQueryData(["documents", "ws", "content", "doc"], { body: source });
-  const anchors = [anchor, textSelectionAnchor(source, 2, id, "words")!,
-    textSelectionAnchor(source, 2, "22222222-2222-4222-8222-222222222222", "other")!];
+  const parsed = documentSource.parseDocumentSource(source);
+  const anchors = [anchor, textSelectionAnchor(parsed, 2, id, "words")!,
+    textSelectionAnchor(parsed, 2, "22222222-2222-4222-8222-222222222222", "other")!];
   const parse = vi.spyOn(documentSource, "parseDocumentSource");
   try {
     const comments = () => <QueryClientProvider client={client}>
@@ -254,4 +255,64 @@ it("keeps an editable draft locatable on a transient content failure", async () 
   renderWithI18n(<AnchoredComment client={client} />);
   await waitFor(() => expect(client.getQueryState(["documents", "ws", "content", "doc"])?.status).toBe("error"));
   expect(screen.getByRole("button", { name: "Locate source" })).toBeEnabled();
+});
+
+const repeated = "first same last **same** end";
+const selectionBody = documentSourceHeader + "\n\n" + documentBlock(id, repeated);
+
+function selectSecondOccurrence(save: () => Promise<{ body: string; version: number } | null>) {
+  const page = { body: selectionBody, parsed: documentSource.parseDocumentSource(selectionBody) };
+  const view = renderWithI18n(
+    <DocumentAnchorPicker actorId="alice" workspaceId="ws" documentId="doc" body={selectionBody} parsedBody={page} version={2} save={save}>
+      <div data-document-block-id={id}><p>first same last <strong>same</strong> end</p></div>
+    </DocumentAnchorPicker>,
+  );
+  const text = screen.getByText("same", { selector: "strong" });
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(range);
+  fireEvent.keyUp(text, { key: "Shift" });
+  return view;
+}
+
+it.each(["", "😀新增 "])("uses the saved version and parses only changed selection bytes (%j)", async (extra) => {
+  const saved = documentSourceHeader + "\n\n" + documentBlock(id, extra + repeated);
+  const save = vi.fn().mockResolvedValue({ body: saved, version: 7 });
+  selectSecondOccurrence(save);
+  const parse = vi.spyOn(documentSource, "parseDocumentSource");
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+    await waitFor(() => expect(useDocumentAnchorDraft.getState().drafts[key]).toMatchObject({
+      block_id: id, kind: "text", base_version: 7, quote: "same",
+      target: { start: 16 + extra.length, end: 20 + extra.length, prefix: extra + "first same last ", suffix: " end" },
+    }));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(parse.mock.calls.map(([input]) => input)).toEqual(extra ? [saved] : []);
+  } finally { parse.mockRestore(); }
+});
+
+it.each([
+  ["deleted", documentSourceHeader, 7],
+  ["ambiguous", documentSourceHeader + "\n\n" + documentBlock(id, repeated + " " + repeated), 7],
+  ["changed", selectionBody.replace("last", "altered"), 7],
+  ["invalid version", selectionBody, 0],
+] as const)("keeps the pending target when the saved selection is %s", async (_, saved, version) => {
+  useDocumentAnchorDraft.getState().set(key, anchor);
+  selectSecondOccurrence(async () => ({ body: saved, version }));
+  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  await screen.findByRole("alert");
+  expect(useDocumentAnchorDraft.getState().drafts[key]).toBe(anchor);
+});
+
+it.each(["account switch", "unmount"])("ignores a selection save that returns after %s", async (action) => {
+  let complete!: (value: { body: string; version: number }) => void;
+  const save = vi.fn(() => new Promise<{ body: string; version: number }>(resolve => { complete = resolve; }));
+  const view = selectSecondOccurrence(save);
+  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  expect(save).toHaveBeenCalledTimes(1);
+  if (action === "unmount") view.unmount();
+  else state.user.id = "bob";
+  await act(async () => complete({ body: selectionBody, version: 7 }));
+  expect(useDocumentAnchorDraft.getState().drafts).toEqual({});
 });

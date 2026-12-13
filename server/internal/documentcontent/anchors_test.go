@@ -132,3 +132,37 @@ func TestAnchorSharedTextProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestAnchorOverlappingOccurrences(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	source, err := Parse(Header + "\n\n<!-- multica:block " + id + " -->\n😀aaa tail\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, end := 3, 5
+	a := Anchor{Kind: "text", BlockID: id, BaseVersion: 1, Quote: "aa", Target: AnchorTarget{Start: &start, End: &end}}
+	if got := ResolveAnchor(source, a); got.Valid || got.Reason != "ambiguous_text" {
+		t.Fatalf("overlap ignored: %+v", got)
+	}
+	a.Target.Suffix = " tail"
+	if got := ResolveAnchor(source, a); !got.Valid || *got.Start != start || *got.End != end {
+		t.Fatalf("wrong UTF-16 range: %+v", got)
+	}
+}
+
+func BenchmarkAmbiguousDocumentAnchor(b *testing.B) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	source, err := Parse(Header + "\n\n<!-- multica:block " + id + " -->\n" + strings.Repeat("😀a", 4096) + "\n")
+	if err != nil {
+		b.Fatal(err)
+	}
+	start, end := 2, 3
+	a := Anchor{Kind: "text", BlockID: id, BaseVersion: 1, Quote: "a", Target: AnchorTarget{Start: &start, End: &end}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if got := ResolveAnchor(source, a); got.Valid || got.Reason != "ambiguous_text" {
+			b.Fatal(got)
+		}
+	}
+}
