@@ -1,4 +1,4 @@
-import { startDocumentMeasure } from "../documents/performance";
+import { markDocumentEvent, startDocumentMeasure } from "../documents/performance";
 import { PinnedItemSchema, PinnedItemsSchema } from "../pins/schema";
 import { DocumentTranslationStartSchema, DocumentTranslationSchema, type DocumentTranslationInput, type DocumentTranslationStart, type DocumentTranslation } from "../documents/schema";
 import {
@@ -2230,6 +2230,7 @@ export class ApiClient {
         endpoint: "GET /api/documents/:id/content",
       });
       if (!result) throw new Error("Invalid document content response");
+      markDocumentEvent("content-ready");
       return result;
     } finally { finish(); }
   }

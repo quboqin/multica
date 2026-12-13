@@ -14,5 +14,6 @@ it("preserves scoped content decoding and closes safe timing intervals on malfor
   await expect(api.getDocumentContent("doc", { workspaceId: "workspace" })).rejects.toThrow();
   expect(performance.getEntriesByName("multica-document:body-read-json", "measure")).toHaveLength(2);
   expect(performance.getEntriesByName("multica-document:content-fetch-decode", "measure")).toHaveLength(2);
+  expect(performance.getEntriesByName("multica-document:content-ready", "mark")).toHaveLength(1);
   expect(JSON.stringify(performance.getEntriesByType("measure"))).not.toContain("Private");
 });

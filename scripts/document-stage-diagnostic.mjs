@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { cpus, release, totalmem } from 'node:os';
@@ -75,6 +75,72 @@ export async function verifyAnalyzers(urls, parsers, request = fetch) {
       kind: result.kind, count: result.count, categories: result.categories, elapsedMs: performance.now() - started };
   }
   return evidence;
+}
+
+// Never publish raw titles, annotations, attachments, paths or assertion messages.
+export function collectWorkload(report, privateDir, publicDir) {
+  const workload = report.stages.find(stage => stage.name === 'workload');
+  if (!workload) return;
+  const fail = () => { report.exitCode ||= 1; };
+  if (workload.code !== 0) report.exitCode = workload.code;
+  if (workload.timedOut) fail();
+  const file = join(privateDir, 'results.json');
+  if (!existsSync(file)) {
+    report.resultError = 'missing';
+    fail();
+  } else {
+    try {
+      const results = JSON.parse(readFileSync(file, 'utf8'));
+      const cases = [];
+      function visit(suite) {
+        for (const spec of suite.specs ?? []) {
+          const name = basename(spec.file);
+          const id = name === 'document-sheet-capacity.spec.ts' ? 'sheet-10000'
+            : name === 'ui.spec.ts' && spec.title.startsWith('confirmed changes') ? 'online'
+            : name === 'ui.spec.ts' && spec.title.startsWith('a cold 2 MiB') ? 'mixed'
+            : name === 'auth.spec.ts' ? 'auth' : name === 'documents.spec.ts' ? 'documents' : 'other';
+          for (const test of spec.tests) {
+            for (const result of test.results) {
+              if (!['passed', 'failed', 'timedOut', 'skipped', 'interrupted'].includes(result.status)
+                  || !Number.isFinite(result.duration) || result.duration < 0) throw new Error();
+              cases.push({ id, status: result.status, elapsedMs: result.duration });
+            }
+          }
+        }
+        for (const child of suite.suites ?? []) visit(child);
+      }
+      visit(results);
+      const stats = {};
+      for (const key of ['expected', 'unexpected', 'skipped', 'flaky', 'duration']) {
+        const value = results.stats[key];
+        if (!Number.isFinite(value) || value < 0) throw new Error();
+        stats[key] = value;
+      }
+      report.tests = stats;
+      report.cases = cases;
+      const ids = report.phase === 'ui' ? ['sheet-10000', 'online', 'mixed'] : [report.phase === 'auth' ? 'auth' : 'documents'];
+      if (stats.expected !== ids.length || stats.unexpected || stats.skipped || stats.flaky || results.errors?.length
+          || cases.length !== ids.length || ids.some(id => !cases.some(c => c.id === id && c.status === 'passed'))) fail();
+    } catch {
+      report.resultError = 'invalid';
+      fail();
+    }
+  }
+  const browser = join(privateDir, 'browser');
+  report.screenshots = [];
+  if (existsSync(browser)) {
+    for (const entry of readdirSync(browser, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !['sheet-capacity.png', 'online-viewer.png', 'mixed-editable.png'].includes(entry.name)) continue;
+      const target = join(publicDir, 'screenshots', entry.name);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(join(entry.parentPath, entry.name), target);
+      report.screenshots.push(entry.name);
+    }
+  }
+  if (report.cases?.some(c => c.id === 'sheet-10000' && c.status === 'passed') && !report.screenshots.includes('sheet-capacity.png')) {
+    report.screenshotError = 'missing sheet evidence';
+    fail();
+  }
 }
 
 export async function diagnoseStage(candidate, output, env = process.env) {
@@ -192,32 +258,22 @@ export async function diagnoseStage(candidate, output, env = process.env) {
         STAGE_FRONTEND_URL: frontendURL, STAGE_BROWSER_OUTPUT: join(privateDir, 'browser'),
         STAGE_REPORT_FILE: join(publicDir, 'metrics.json'), PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'results.json') },
     });
-    const results = JSON.parse(readFileSync(join(privateDir, 'results.json'), 'utf8'));
-    report.tests = results.stats;
-    if (!results.stats?.expected || results.stats.unexpected || results.stats.skipped || results.errors?.length) throw new Error('Stage requires complete execution with no failures or skips');
     report.exitCode = 0;
   } catch (error) { report.error = redact(error.message); }
   finally {
     report.resources.push({ phase: 'after-workload-or-failure', ...nativeHostResources(candidate) });
     try {
-      if (relay) await relay.close();
-      const browserOutput = join(privateDir, 'browser');
-      if (existsSync(browserOutput)) {
-        for (const file of readdirSync(browserOutput, { recursive: true })) {
-          if (!file.endsWith('.png')) continue;
-          const target = join(publicDir, 'screenshots', file);
-          mkdirSync(dirname(target), { recursive: true });
-          copyFileSync(join(browserOutput, file), target);
-        }
-      }
-    } catch (error) { report.browserCleanupError = redact(error.message); report.exitCode = 1; }
+      collectWorkload(report, privateDir, publicDir);
+    } catch { report.evidenceError = 'workload evidence collection failed'; report.exitCode ||= 1; }
+    try { if (relay) await relay.close(); }
+    catch (error) { report.browserCleanupError = redact(error.message); report.exitCode ||= 1; }
     if (attempted) {
       try {
         await step('service-logs', 'docker', [...compose, 'logs', '--no-color', '--tail', '300']);
         const rawState = capture('docker', [...compose, 'ps', '-a', '--format', 'json'], candidate, runtimeEnv);
         const state = rawState.startsWith('[') ? JSON.parse(rawState) : rawState.split('\n').filter(Boolean).map((line) => JSON.parse(line));
         report.containers = state.map(({ Service, State, Health, ExitCode }) => ({ Service, State, Health, ExitCode }));
-      } catch (error) { report.evidenceError = redact(error.message); report.exitCode = 1; }
+      } catch (error) { report.evidenceError = redact(error.message); report.exitCode ||= 1; }
       try {
         await step('cleanup', 'docker', [...compose, 'down', '--volumes', '--remove-orphans']);
         report.cleanupRemaining = Object.fromEntries([
@@ -225,7 +281,7 @@ export async function diagnoseStage(candidate, output, env = process.env) {
         ].map(([name, args]) => [name, capture('docker', [...args, '--filter', `label=com.docker.compose.project=${project}`], candidate, runtimeEnv).split('\n').filter(Boolean)]));
         if (Object.values(report.cleanupRemaining).some((items) => items.length)) throw new Error('Owned Stage resources remain after cleanup');
       }
-      catch (error) { report.cleanupError = redact(error.message); report.exitCode = 1; }
+      catch (error) { report.cleanupError = redact(error.message); report.exitCode ||= 1; }
     }
     writeFileSync(join(publicDir, 'report.json'), JSON.stringify(report, null, 2));
   }

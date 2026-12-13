@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, test } from "vitest";
-import { startDocumentMeasure } from "./performance";
+import { markDocumentEvent, startDocumentMeasure } from "./performance";
 
 afterEach(() => { performance.clearMarks(); performance.clearMeasures(); });
 test("disabled instrumentation records nothing; enabled nested work keeps its own intervals", () => {
@@ -21,4 +21,12 @@ test("measure retention is bounded even when completions are pending together", 
   const finish = Array.from({ length: 200 }, () => startDocumentMeasure("source-parse"));
   finish.forEach(done => done());
   expect(performance.getEntriesByType("measure")).toHaveLength(128);
+});
+
+test("first commit markers are opt-in and bounded to one per navigation", () => {
+  expect(markDocumentEvent("editor-commit")).toBe(false);
+  performance.mark("multica-document-diagnostics-enabled");
+  expect(markDocumentEvent("editor-commit")).toBe(true);
+  expect(markDocumentEvent("editor-commit")).toBe(false);
+  expect(performance.getEntriesByName("multica-document:editor-commit", "mark")).toHaveLength(1);
 });

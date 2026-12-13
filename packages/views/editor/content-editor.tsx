@@ -30,12 +30,13 @@
  * bidirectional Markdown ↔ ProseMirror JSON conversion.
  */
 
-import { startDocumentMeasure } from "@multica/core/documents/performance";
+import { markDocumentEvent, startDocumentMeasure } from "@multica/core/documents/performance";
 import {
   forwardRef,
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -653,6 +654,12 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         repairEmptyListItems(ed);
         lastEmittedRef.current = normalizeEditorMarkdown(ed);
         onContentAdoptRef.current?.(initialMarkdown);
+        if (documentMode && markDocumentEvent("editor-initialized")) {
+          // Two frames give the initialized DOM a paint opportunity, not a GPU completion signal.
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (!ed.isDestroyed && ed.view.dom.isConnected) markDocumentEvent("editor-paint");
+          }));
+        }
         if (focusOnReadyRef.current) {
           focusOnReadyRef.current = false;
           ed.commands.focus("end");
@@ -771,6 +778,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     useEffect(() => {
       quickActionMenuListeners.current.forEach((refresh) => refresh());
     }, [quickActionMenu]);
+
+    useLayoutEffect(() => {
+      if (documentMode && editor && !editor.isDestroyed && editor.view.dom?.isConnected) markDocumentEvent("editor-commit");
+    }, [documentMode, editor]);
 
     // Signal hosts that the deferred editor instance now exists. Fired from a
     // passive effect (not `onCreate`) so it runs after the commit in which

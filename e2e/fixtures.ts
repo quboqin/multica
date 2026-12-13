@@ -6,6 +6,7 @@ import { stageAuthRequest, type StageAuthEvent } from "../scripts/stage-auth-req
  */
 
 import "./env";
+import type { APIRequestContext } from "@playwright/test";
 import pg from "pg";
 
 // `||` (not `??`) so an empty `NEXT_PUBLIC_API_URL=` in .env still falls
@@ -47,6 +48,9 @@ export interface TestTableIssue {
 }
 
 export class TestApiClient {
+  // Native image requests use the browser's cookie jar, not the API bearer header.
+  constructor(private readonly browserSession?: APIRequestContext) {}
+
   private token: string | null = null;
   private workspaceSlug: string | null = null;
   private workspaceId: string | null = null;
@@ -90,15 +94,7 @@ export class TestApiClient {
       const code = configuredDevCode || result.rows[0].code;
 
       // Step 3: Verify code to get JWT
-      const verifyRes = await fetch(`${API_BASE}/auth/verify-code`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code }),
-      });
-      if (!verifyRes.ok) {
-        throw new Error(`verify-code failed: ${verifyRes.status}`);
-      }
-      const data = await verifyRes.json();
+      const data = await this.verify(email, code);
 
       this.token = data.token;
       this.email = email;
@@ -117,6 +113,28 @@ export class TestApiClient {
     } finally {
       await client.end();
     }
+  }
+
+  private async verify(email: string, code: string) {
+    if (this.browserSession) {
+      const response = await this.browserSession.post("/auth/verify-code", {
+        data: { email, code },
+        maxRedirects: 0,
+      });
+      try {
+        if (!response.ok()) throw new Error(`verify-code failed: ${response.status()}`);
+        return await response.json();
+      } finally {
+        await response.dispose();
+      }
+    }
+    const response = await fetch(`${API_BASE}/auth/verify-code`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, code }),
+    });
+    if (!response.ok) throw new Error(`verify-code failed: ${response.status}`);
+    return response.json();
   }
 
   async getWorkspaces(): Promise<TestWorkspace[]> {

@@ -13,3 +13,14 @@ export function startDocumentMeasure(phase: DocumentPhase): () => void {
     if (performance.getEntriesByName(name, "measure").length < 128) performance.measure(name, { start, end: performance.now() });
   };
 }
+
+type DocumentEvent = "route-commit" | "content-ready" | "editor-commit" | "editor-initialized" | "editor-paint";
+
+// Only the first occurrence on a cold navigation is a readiness milestone.
+export function markDocumentEvent(event: DocumentEvent): boolean {
+  if (typeof performance === "undefined" || !performance.getEntriesByName("multica-document-diagnostics-enabled", "mark").length) return false;
+  const name = "multica-document:" + event;
+  if (performance.getEntriesByName(name, "mark").length) return false;
+  performance.mark(name);
+  return true;
+}

@@ -92,7 +92,7 @@ test("virtualizes 10,000 cells and retains an offline draft when adding a cell e
     expect(saved.body).toContain("Keep this offline draft");
     expect(saved.body).not.toContain("Over the limit");
     await page.screenshot({
-      path: ".artifacts/MAGI-77/sheet-capacity.png",
+      path: test.info().outputPath("sheet-capacity.png"),
       fullPage: true,
     });
   } finally {

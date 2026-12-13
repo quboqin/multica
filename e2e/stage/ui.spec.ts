@@ -24,8 +24,7 @@ async function authenticate(context: BrowserContext, api: TestApiClient) {
 const paint = (page: Page) => page.evaluate(() => new Promise<void>((done) =>
   requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
-async function owner() {
-  const api = new TestApiClient();
+async function owner(api = new TestApiClient()) {
   const suffix = randomUUID();
   await api.login(`stage-ui-${suffix}@e2e.test`, "Stage UI tester");
   const slug = `stage-ui-${suffix}`;
@@ -110,8 +109,9 @@ test("confirmed changes become visible in an independent online session within 2
 test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser }) => {
   expect(process.env.PLANTUML_URL).toBeTruthy();
   expect(process.env.OFFICE_PREVIEW_URL).toBeTruthy();
-  const { api, slug } = await owner();
-  const context = await browser.newContext();
+  const context = await browser.newContext({ baseURL: process.env.STAGE_FRONTEND_URL });
+  const api = new TestApiClient(context.request);
+  const attachments: { statuses: number[]; decoded: boolean[] } = { statuses: [], decoded: [] };
   let page: Page | undefined;
   let criticalPath: Awaited<ReturnType<typeof documentTiming>> | undefined;
   await installDocumentTiming(context);
@@ -119,6 +119,7 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
   const milestones: { observed: string; elapsedMs: number }[] = [];
   const milestone = (observed: string) => milestones.push({ observed, elapsedMs: performance.now() - started });
   try {
+    const { slug } = await owner(api);
     const fixture = await createMixedExportFixture(api);
     const tail = documentBlock(randomUUID(), "Stage mixed page end\n");
     const size = 2 * 1024 * 1024;
@@ -133,6 +134,12 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
     await commit(api, fixture.doc.id, source);
     await authenticate(context, api);
     page = await context.newPage();
+    page.on("response", response => {
+      if (response.request().resourceType() === "image" && attachments.statuses.length < 8
+          && /^\/api\/attachments\/[^/]+\/download$/.test(new URL(response.url()).pathname)) {
+        attachments.statuses.push(response.status());
+      }
+    });
     started = performance.now();
     await page.goto(`/${slug}/documents/${fixture.doc.id}`, { waitUntil: "domcontentloaded" });
     milestone("navigation-domcontentloaded");
@@ -156,14 +163,25 @@ test("a cold 2 MiB mixed document becomes editable within 3s", async ({ browser 
     milestone("caret-interaction-and-paint");
     elapsedMs = performance.now() - started;
     criticalPath = await documentTiming(page);
-    for (const phase of ["source-parse", "source-commonmark", "editor-convert", "editor-set-content"]) expect(criticalPath.phases.some(entry => entry.phase === `multica-document:${phase}`)).toBe(true);
+    // Keep the original end point. Native image requests have no bearer header.
+    attachments.decoded = await editor.locator(".image-node img").evaluateAll(images =>
+      Promise.all(images.map(async node => {
+        const image = node as HTMLImageElement;
+        try {
+          await image.decode();
+          return image.naturalWidth === 24 && image.naturalHeight === 24;
+        } catch { return false; }
+      })));
     await page.screenshot({ path: test.info().outputPath("mixed-editable.png") });
+    expect(attachments.decoded).toEqual([true, true]);
+    for (const phase of ["source-parse", "source-commonmark", "editor-convert", "editor-set-content"]) expect(criticalPath.phases.some(entry => entry.phase === `multica-document:${phase}`)).toBe(true);
+    for (const event of ["route-commit", "content-ready", "editor-commit", "editor-initialized", "editor-paint"]) expect(criticalPath.marks.some(entry => entry.event === "multica-document:" + event)).toBe(true);
     expect(elapsedMs).toBeLessThanOrEqual(3000);
   } finally {
     if (!criticalPath && page && !page.isClosed()) {
       try { criticalPath = await documentTiming(page); } catch { /* Preserve the workload failure and still clean its fixture. */ }
     }
-    record("mixed", { criticalPath, bytes, elapsedMs, milestones, milestoneScope: "Sequential readiness observations, not isolated CPU parsing or rendering durations; all costs remain in the original window", failedAfterMs: elapsedMs === undefined && started ? performance.now() - started : undefined,
+    record("mixed", { criticalPath, attachments, bytes, elapsedMs, milestones, milestoneScope: "Sequential readiness observations, not isolated CPU parsing or rendering durations; all costs remain in the original window", failedAfterMs: elapsedMs === undefined && started ? performance.now() - started : undefined,
       limitMs: 3000, timing: "New browser context, route navigation to full mixed content/confirmed sheet/five diagrams and caret interaction; no route warmup" });
     await context.close();
     await api.deleteWorkspace();

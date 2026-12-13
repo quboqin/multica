@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { createHash } from 'node:crypto';
 import { stageCompose, stageImages, stagePhase } from './document-stage-plan.mjs';
-import { verifyConverters, verifyAnalyzers, analysisParsers } from './document-stage-diagnostic.mjs';
+import { collectWorkload, verifyConverters, verifyAnalyzers, analysisParsers } from './document-stage-diagnostic.mjs';
 
 test('workflow preflight accepts every supported Stage phase and rejects invalid inputs', () => {
   const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
@@ -198,4 +198,39 @@ test('resolved candidate names cannot reuse another environment network or data 
   assert.equal(base.name, 'another-project');
   base.volumes.pgdata.external = true;
   assert.throws(() => stageCompose(base, 'backend', 'jwt', undefined, analysisFixtures()), /external resources/);
+});
+
+test('Stage retains safe individual results and the synthetic sheet screenshot when the last case fails', t => {
+  const root = mkdtempSync(join(tmpdir(), 'stage-results-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const folder = join(root, 'browser', 'private-id');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'sheet-capacity.png'), 'synthetic');
+  writeFileSync(join(folder, 'private-id.png'), 'private-id');
+  const specs = ['sheet', 'confirmed changes', 'a cold 2 MiB'].map((title, i) => ({
+    file: i ? 'stage/ui.spec.ts' : 'document-sheet-capacity.spec.ts', title: title + ' private-id',
+    tests: [{ results: [{ status: i === 2 ? 'failed' : 'passed', duration: 20 + i, error: 'private-id' }] }],
+  }));
+  const report = { phase: 'ui', stages: [{ name: 'workload', code: 7 }], exitCode: 1 };
+  writeFileSync(join(root, 'results.json'), JSON.stringify({ suites: [{ suites: [{ specs }] }],
+    stats: { expected: 2, unexpected: 1, skipped: 0, flaky: 0, duration: 80, path: 'private-id' } }));
+  collectWorkload(report, root, root);
+  assert.equal(report.exitCode, 7);
+  assert.deepEqual(report.cases.map(c => [c.id, c.status, c.elapsedMs]),
+    [['sheet-10000', 'passed', 20], ['online', 'passed', 21], ['mixed', 'failed', 22]]);
+  assert.deepEqual(report.screenshots, ['sheet-capacity.png']);
+  assert.equal(readFileSync(join(root, 'screenshots', 'sheet-capacity.png'), 'utf8'), 'synthetic');
+  assert.ok(!JSON.stringify(report).includes('private-id'));
+});
+
+test('Stage reports missing and interrupted JSON separately without masking the workload exit', t => {
+  const root = mkdtempSync(join(tmpdir(), 'stage-json-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [code, reason] of [[124, 'missing'], [0, 'invalid']]) {
+    const report = { stages: [{ name: 'workload', code }], exitCode: 0 };
+    if (!code) writeFileSync(join(root, 'results.json'), '{');
+    collectWorkload(report, root, root);
+    assert.equal(report.resultError, reason);
+    assert.equal(report.exitCode, code || 1);
+  }
 });

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { markDocumentEvent } from "@multica/core/documents/performance";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -124,6 +125,7 @@ const LIFECYCLE_CHIP: Record<DocumentLifecycle, string> = {
 };
 
 function DocumentView({ documentId }: { documentId: string }) {
+  useLayoutEffect(() => { markDocumentEvent("route-commit"); }, []);
   const { t } = useT("issues");
   const ws = useCurrentWorkspace();
   const wsId = ws?.id ?? "";
