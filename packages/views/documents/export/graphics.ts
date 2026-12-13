@@ -103,7 +103,7 @@ export function nativeDiagramSVG(
       node.lines
         .map(
           (line, index) =>
-            `<tspan x="${textX}" dy="${index ? 18 : 0}">${escaped(line)}</tspan>`,
+            `<tspan x="${textX}" y="${textY + index * 18}">${escaped(line)}</tspan>`,
         )
         .join("") +
       "</text>";
@@ -116,7 +116,7 @@ export function nativeDiagramSVG(
       edge.lines
         .map(
           (line, index) =>
-            `<tspan x="${x + 6}" dy="${index ? 17 : 0}">${escaped(line)}</tspan>`,
+            `<tspan x="${x + 6}" y="${y + 17 + index * 17}">${escaped(line)}</tspan>`,
         )
         .join("") +
       "</text>";

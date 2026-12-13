@@ -18,6 +18,11 @@ import {
   Position,
   NodeResizer,
   MarkerType,
+  BaseEdge,
+  getBezierPath,
+  getSmoothStepPath,
+  type Edge,
+  type EdgeProps,
   applyNodeChanges,
   useReactFlow,
   type Node,
@@ -129,6 +134,50 @@ function Shape({
 }
 const nodeTypes = { diagram: Shape };
 
+type Connection = Edge<
+  { sourceHeight: number; targetHeight: number },
+  "connection"
+>;
+
+function DiagramConnection(props: EdgeProps<Connection>) {
+  const { sourceX, sourceY, targetX, targetY, data, label } = props;
+  const lines = typeof label === "string" ? label.split(/\r\n?|\n/) : [];
+  const sourceRadius = (data?.sourceHeight ?? 0) / 2;
+  const targetRadius = (data?.targetHeight ?? 0) / 2;
+  // Right-to-left edges in the same row pass through their own nodes and
+  // share a midpoint with the outgoing edge. Route loops above, returns below.
+  const around =
+    sourceX >= targetX && Math.abs(sourceY - targetY) < sourceRadius + targetRadius;
+  // Allow half the label height (14px per line) plus clearance for the bend.
+  const gap = 12 + lines.length * 7;
+  const [path, labelX, labelY] = around
+    ? getSmoothStepPath({
+        ...props,
+        centerY: props.source === props.target
+          ? sourceY - sourceRadius - gap
+          : Math.max(sourceY + sourceRadius, targetY + targetRadius) + gap,
+      })
+    : getBezierPath(props);
+  return (
+    <BaseEdge
+      path={path}
+      style={props.style}
+      markerEnd={props.markerEnd}
+      labelX={labelX}
+      labelY={labelY}
+      labelStyle={props.labelStyle}
+      labelBgStyle={props.labelBgStyle}
+      label={lines.length <= 1 ? label : lines.map((line, index) => (
+        <tspan key={index} x={0} y={`${1 + index * 1.4}em`} xmlSpace="preserve">
+          {line || " "}
+        </tspan>
+      ))}
+    />
+  );
+}
+
+const edgeTypes = { connection: DiagramConnection };
+
 interface CanvasProps {
   raw: string;
   diagram: Diagram;
@@ -221,9 +270,18 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
       }),
     [layout, selectedNodeId],
   );
+  const heights = useMemo(
+    () => new Map(diagram.nodes.map((node) => [node.id, node.height])),
+    [diagram.nodes],
+  );
   const edges = useMemo(
-    () =>
+    (): Connection[] =>
       diagram.edges.map((edge) => ({
+        type: "connection",
+        data: {
+          sourceHeight: heights.get(edge.source)!,
+          targetHeight: heights.get(edge.target)!,
+        },
         id: edge.id,
         source: edge.source,
         target: edge.target,
@@ -241,10 +299,14 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
           strokeDasharray:
             edge.relation === "implementation" ? "6 4" : undefined,
         },
-        labelStyle: { fill: "var(--foreground)" },
+        // EdgeText measures the background once. Keep glyph advances stable on zoom.
+        labelStyle: {
+          fill: "var(--foreground)",
+          textRendering: "geometricPrecision",
+        },
         labelBgStyle: { fill: "var(--background)" },
       })),
-    [diagram, selected, triangleId],
+    [diagram, heights, selected, triangleId],
   );
   const change = (edit: (raw: string) => string) => {
     if (!onChange) return;
@@ -365,10 +427,11 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
             change((source) => updateDiagramNode(source, id, changes))
           }
         >
-          <ReactFlow<CanvasNode>
+          <ReactFlow<CanvasNode, Connection>
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             fitView
             minZoom={0.1}
             maxZoom={3}

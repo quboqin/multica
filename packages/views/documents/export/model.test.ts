@@ -313,6 +313,24 @@ describe("fixed document exports", () => {
     expect(svg.svg).toContain('d="M440,30 C510,30 510,70 440,70"');
     expect(svg.width).toBeGreaterThan(550);
   });
+  it("keeps blank lines and CR, LF and CRLF in the print and export projection", () => {
+    const label = "甲\r乙\r\n\nLast";
+    const diagram = readDiagram(JSON.stringify({
+      schemaVersion: 1, id: "d", kind: "flowchart",
+      nodes: [{ id: "a", type: "rectangle", label, position: { x: 0, y: 0 }, width: 120, height: 80 }],
+      edges: [{ id: "loop", source: "a", target: "a", label, relation: "arrow" }],
+    }));
+    const { svg } = nativeDiagramSVG(diagram, text => text.length * 7);
+    const xml = new DOMParser().parseFromString(svg, "image/svg+xml");
+    for (const [name, step] of [["node", 18], ["edge", 17]] as const) {
+      const lines = [...xml.querySelectorAll(`[data-export-${name}] tspan`)];
+      expect(lines.map(line => line.textContent)).toEqual(["甲", "乙", "", "Last"]);
+      // An empty tspan has no glyph to which a relative dy could apply.
+      const y = lines.map(line => Number(line.getAttribute("y")));
+      expect(y[3]! - y[1]!).toBe(2 * step);
+    }
+    expect(diagram.edges[0]!.label).toBe(label);
+  });
   it("keeps confirmed sheet formats, border patterns and relative dimensions in actual Office and ZIP bytes", async () => {
     const id = crypto.randomUUID();
     const raw = JSON.stringify({

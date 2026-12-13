@@ -11,7 +11,7 @@ export function wrapDiagramText(
   fontSize: number,
   measure: TextMeasure,
 ): string[] {
-  return text.split("\n").flatMap((line) => {
+  return text.split(/\r\n?|\n/).flatMap((line) => {
     const lines: string[] = [];
     let current = "";
     for (const { segment } of words.segment(line)) {
@@ -57,7 +57,7 @@ export function layoutDiagram(diagram: Diagram, measure: TextMeasure) {
       Math.max(
         80,
         ...sourceLines.flatMap((text) =>
-          text.split("\n").map((line) => measure(line, 14)),
+          text.split(/\r\n?|\n/).map((line) => measure(line, 14)),
         ),
       ),
     );
