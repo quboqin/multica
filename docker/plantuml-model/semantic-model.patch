@@ -666,3 +666,216 @@
 +				consumer.accept("edges", path);
 +	}
 +
+--- a/net/sourceforge/plantuml/regexdiagram/PSystemRegex.java
++++ b/net/sourceforge/plantuml/regexdiagram/PSystemRegex.java
+@@ -60,0 +61,2 @@
++import net.sourceforge.plantuml.ebnf.GrammarExpression;
++import net.sourceforge.plantuml.ebnf.GrammarExpression.Op;
+@@ -103,0 +106,15 @@
++
++	private final Deque<GrammarExpression> expressions = new ArrayDeque<>();
++
++	public java.util.Optional<GrammarExpression> semanticRoot() {
++		// A second independent source line can leave multiple expressions on the stack.
++		if (stack.size() != 1 || expressions.size() != 1)
++			return java.util.Optional.empty();
++		return java.util.Optional.of(expressions.getFirst());
++	}
++
++	private void semanticBinary(Op op) {
++		final GrammarExpression right = expressions.removeFirst();
++		expressions.addFirst(GrammarExpression.binary(op, expressions.removeFirst(), right));
++	}
++
+@@ -191,0 +209 @@
++		expressions.addFirst(GrammarExpression.atom());
+@@ -196,0 +215 @@
++		expressions.addFirst(GrammarExpression.atom());
+@@ -204,0 +224 @@
++		expressions.addFirst(GrammarExpression.unary(Op.LOOK, expressions.removeFirst()));
+@@ -209,0 +230 @@
++		expressions.addFirst(GrammarExpression.unary(Op.GROUP, expressions.removeFirst()));
+@@ -214,0 +236 @@
++		expressions.addFirst(GrammarExpression.unary(Op.REPEAT, expressions.removeFirst()));
+@@ -219,0 +242 @@
++		expressions.addFirst(GrammarExpression.unary(Op.OPTIONAL, expressions.removeFirst()));
+@@ -224,0 +248 @@
++		expressions.addFirst(GrammarExpression.unary(Op.REPEAT, expressions.removeFirst()));
+@@ -229,0 +254 @@
++		expressions.addFirst(GrammarExpression.unary(Op.REPEAT, expressions.removeFirst()));
+@@ -252,0 +278 @@
++			expressions.addFirst(GrammarExpression.unary(Op.REPEAT, expressions.removeFirst()));
+@@ -307,0 +334 @@
++		semanticBinary(Op.ALTERNATIVE);
+@@ -330,0 +358,3 @@
++			expressions.removeFirst();
++			expressions.removeFirst();
++			expressions.addFirst(GrammarExpression.atom());
+@@ -337,0 +368,4 @@
++			// The first atom of the right operand now represents the entire merged run.
++			final GrammarExpression right = expressions.removeFirst();
++			expressions.removeFirst();
++			expressions.addFirst(right);
+@@ -340,0 +375 @@
++		semanticBinary(Op.CONCAT);
+--- a/net/sourceforge/plantuml/ebnf/EbnfExpression.java
++++ b/net/sourceforge/plantuml/ebnf/EbnfExpression.java
+@@ -39 +39,5 @@
+-import java.util.Iterator;
++import java.util.ArrayDeque;
++import java.util.NoSuchElementException;
++import java.util.Optional;
++import java.util.function.Consumer;
++import net.sourceforge.plantuml.ebnf.GrammarExpression.Op;
+@@ -49,2 +52,0 @@
+-import net.sourceforge.plantuml.preproc.ConfigurationStore;
+-import net.sourceforge.plantuml.preproc.OptionKey;
+@@ -140,3 +141,0 @@
+-		if (tokens.size() == 0)
+-			return EbnfEngine.syntaxError(fc, skinParam);
+-
+@@ -144,4 +143,2 @@
+-			final Iterator<Token> iterator = tokens.iterator();
+-			final Token name = iterator.next();
+-			final Token definition = iterator.next();
+-			if (definition.getSymbol() != Symbol.DEFINITION)
++			final CompiledRule rule = compile().orElse(null);
++			if (rule == null)
+@@ -151,6 +148,4 @@
+-			if (iterator.hasNext()) {
+-				final List<Token> full = new ShuntingYard(iterator).getOuputQueue();
+-				if (full.size() == 0)
+-					return EbnfEngine.syntaxError(fc, skinParam);
+-
+-				main = getMainDrawing(skinParam, preprocessing.getOption(), full.iterator());
++			if (!rule.instructions().isEmpty()) {
++				final EbnfEngine engine = new EbnfEngine(skinParam, preprocessing.getOption());
++				rule.instructions().forEach(step -> step.accept(engine));
++				main = engine.getTextBlock();
+@@ -162 +157 @@
+-			TextBlock titleBox = new TitleBox(name.getData(), fc);
++			TextBlock titleBox = new TitleBox(rule.name(), fc);
+@@ -192,30 +187,73 @@
+-	private TextBlock getMainDrawing(ISkinParam skinParam, ConfigurationStore<OptionKey> option, Iterator<Token> it) {
+-		final EbnfEngine engine = new EbnfEngine(skinParam, option);
+-		while (it.hasNext()) {
+-			final Token element = it.next();
+-			if (element.getSymbol() == Symbol.TERMINAL_STRING1 || element.getSymbol() == Symbol.TERMINAL_STRING2
+-					|| element.getSymbol() == Symbol.LITERAL || element.getSymbol() == Symbol.SPECIAL_SEQUENCE)
+-				engine.push(element);
+-			else if (element.getSymbol() == Symbol.COMMENT_ABOVE)
+-				engine.commentAbove(element.getData());
+-			else if (element.getSymbol() == Symbol.COMMENT_BELOW)
+-				engine.commentBelow(element.getData());
+-			else if (element.getSymbol() == Symbol.ALTERNATION)
+-				engine.alternation();
+-			else if (element.getSymbol() == Symbol.CONCATENATION)
+-				engine.concatenation();
+-			else if (element.getSymbol() == Symbol.OPTIONAL)
+-				engine.optional();
+-			else if (element.getSymbol() == Symbol.NOT)
+-				engine.not();
+-			else if (element.getSymbol() == Symbol.REPETITION_ZERO_OR_MORE)
+-				engine.repetitionZeroOrMore();
+-			else if (element.getSymbol() == Symbol.REPETITION_ONE_OR_MORE)
+-				engine.repetitionOneOrMore();
+-			else if (element.getSymbol() == Symbol.REPETITION_SYMBOL)
+-				engine.repetitionSymbol();
+-			else
+-				throw new UnsupportedOperationException(element.toString());
+-		}
+-
+-		return engine.getTextBlock();
++	private record CompiledRule(String name, GrammarExpression expression, List<Consumer<EbnfEngine>> instructions) {}
++
++	Optional<GrammarExpression> semanticRule() {
++		return compile().map(CompiledRule::expression);
++	}
++
++	// Compile once per consumer. Capture the existing engine calls without constructing
++	// drawing objects during semantic inspection. A malformed rule has no partial result.
++	private Optional<CompiledRule> compile() {
++		if (tokens.size() < 2 || tokens.get(1).getSymbol() != Symbol.DEFINITION)
++			return Optional.empty();
++		final ArrayDeque<GrammarExpression> stack = new ArrayDeque<>();
++		final List<Consumer<EbnfEngine>> steps = new ArrayList<>();
++		try {
++			if (tokens.size() > 2) {
++				final List<Token> program;
++				try {
++					program = new ShuntingYard(tokens.listIterator(2)).getOuputQueue();
++				} catch (IllegalStateException | UnsupportedOperationException | NullPointerException malformed) {
++					// The pinned shunting yard dereferences an empty operator stack for unmatched ')'.
++					return Optional.empty();
++				}
++				for (Token element : program) {
++					switch (element.getSymbol()) {
++					case TERMINAL_STRING1, TERMINAL_STRING2, LITERAL, SPECIAL_SEQUENCE -> {
++						stack.push(GrammarExpression.atom());
++						steps.add(engine -> engine.push(element));
++					}
++					case COMMENT_ABOVE -> {
++						stack.push(stack.pop().annotate(true));
++						steps.add(engine -> engine.commentAbove(element.getData()));
++					}
++					case COMMENT_BELOW -> {
++						stack.push(stack.pop().annotate(false));
++						steps.add(engine -> engine.commentBelow(element.getData()));
++					}
++					case ALTERNATION, CONCATENATION -> {
++						final boolean choice = element.getSymbol() == Symbol.ALTERNATION;
++						final GrammarExpression right = stack.pop();
++						stack.push(GrammarExpression.binary(choice ? Op.ALTERNATIVE : Op.CONCAT, stack.pop(), right));
++						steps.add(choice ? EbnfEngine::alternation : EbnfEngine::concatenation);
++					}
++					case OPTIONAL -> {
++						stack.push(GrammarExpression.unary(Op.OPTIONAL, stack.pop()));
++						steps.add(EbnfEngine::optional);
++					}
++					case NOT -> {
++						stack.push(GrammarExpression.unary(Op.EXCEPT, stack.pop()));
++						steps.add(EbnfEngine::not);
++					}
++					case REPETITION_ZERO_OR_MORE, REPETITION_ONE_OR_MORE -> {
++						stack.push(GrammarExpression.unary(Op.REPEAT, stack.pop()));
++						steps.add(element.getSymbol() == Symbol.REPETITION_ZERO_OR_MORE
++								? EbnfEngine::repetitionZeroOrMore : EbnfEngine::repetitionOneOrMore);
++					}
++					case REPETITION_SYMBOL -> {
++						final GrammarExpression operand = stack.pop();
++						stack.pop(); // Repetition label is an attribute, not a second operand.
++						stack.push(GrammarExpression.unary(Op.REPEAT, operand));
++						steps.add(EbnfEngine::repetitionSymbol);
++					}
++					default -> { return Optional.empty(); }
++					}
++				}
++				if (stack.size() != 1)
++					return Optional.empty();
++			}
++		} catch (NoSuchElementException malformed) {
++			// Missing operands and unmatched delimiters in the upstream shunting yard.
++			return Optional.empty();
++		}
++		final GrammarExpression rule = GrammarExpression.rule(stack.peek(), commentAbove != null, commentBelow != null);
++		return Optional.of(new CompiledRule(tokens.get(0).getData(), rule, List.copyOf(steps)));
+--- a/net/sourceforge/plantuml/ebnf/PSystemEbnf.java
++++ b/net/sourceforge/plantuml/ebnf/PSystemEbnf.java
+@@ -84,0 +85,17 @@
++	public boolean semanticElements(java.util.function.BiConsumer<String, Object> count) {
++		if (expressions.isEmpty())
++			return false;
++		for (TextBlockable entry : expressions) {
++			if (entry instanceof EbnfExpression expression) {
++				final var rule = expression.semanticRule();
++				if (rule.isEmpty())
++					return false;
++				rule.get().semanticElements(count);
++			} else {
++				// The only other entry registered in this list is an independent note.
++				count.accept("notes", entry);
++			}
++		}
++		return true;
++	}
++

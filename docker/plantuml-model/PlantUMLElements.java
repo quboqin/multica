@@ -10,6 +10,8 @@ import net.sourceforge.plantuml.gitlog.GitDiagram;
 import net.sourceforge.plantuml.cheneer.ChenEerDiagram;
 import net.sourceforge.plantuml.bpm.*;
 import net.sourceforge.plantuml.filesdiagram.*;
+import net.sourceforge.plantuml.ebnf.PSystemEbnf;
+import net.sourceforge.plantuml.regexdiagram.PSystemRegex;
 import net.sourceforge.plantuml.flowdiagram.FlowDiagram;
 import net.sourceforge.plantuml.wire.WireDiagram;
 import net.sourceforge.plantuml.board.BoardDiagram;
@@ -40,7 +42,7 @@ import net.sourceforge.plantuml.version.Version;
 /** Semantic inspection only: no rendering, layout, source rewriting or persistent cache. */
 public final class PlantUMLElements {
     static final int MAX_SOURCE = 2 * 1024 * 1024;
-    static final String PARSER = "plantuml@1.2026.10+semantic-model.33";
+    static final String PARSER = "plantuml@1.2026.10+semantic-model.34";
     static final List<String> KEYS = List.of("nodes", "edges", "containers", "notes", "activations",
         "destructions", "branches", "events", "dataItems", "series");
 
@@ -92,6 +94,12 @@ public final class PlantUMLElements {
             try {
                 if (diagram instanceof SequenceDiagram sequence) {
                     sequence(sequence, counts); kinds.add("sequence");
+                } else if (diagram instanceof PSystemRegex regex) {
+                    regex.semanticRoot().orElseThrow(Unsupported::new).semanticElements(counts::add);
+                    kinds.add("regex");
+                } else if (diagram instanceof PSystemEbnf grammar) {
+                    if (!grammar.semanticElements(counts::add)) return new Result(hash, "invalid", null, null);
+                    kinds.add("ebnf");
                 } else if (diagram instanceof FlowDiagram flow) {
                     flow.semanticElements(counts::add); kinds.add("flow");
                 } else if (diagram instanceof FilesDiagram files) {

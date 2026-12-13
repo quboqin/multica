@@ -1592,3 +1592,71 @@ func TestDocumentPlantUMLPrivatePortRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentPlantUMLPrivateGrammar(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+
+	// The same sources exercise the private compiler's category totals and the write boundary.
+	for _, tc := range []struct {
+		name, invalid string
+	}{
+		{"regex", "@startregex\na|\n@endregex"},
+		{"ebnf", "@startebnf\nR = a;\nS = a b;\n@endebnf"},
+	} {
+		fixture := func(limit string) string {
+			t.Helper()
+			data, err := os.ReadFile("../../../docker/plantuml-model/testdata/" + tc.name + "-" + limit + ".puml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		atLimit, over := fixture("1000"), fixture("1001")
+		for _, location := range []string{"root", "column"} {
+			t.Run(tc.name+"/"+location, func(t *testing.T) {
+				doc := createTestDocument(t, "")
+				id, childID, columnID := uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7()), uuidToString(dbid.NewV7())
+				for _, test := range []struct {
+					name, source string
+					want         int
+				}{
+					{"1000", atLimit, http.StatusOK},
+					{"1001", over, http.StatusRequestEntityTooLarge},
+					{"invalid", tc.invalid, http.StatusUnprocessableEntity},
+					{"unknown", atLimit + "@startregex\na\nb\n@endregex", http.StatusUnprocessableEntity},
+				} {
+					t.Run(test.name, func(t *testing.T) {
+						body := "```plantuml\n" + test.source + "\n```"
+						if location == "column" {
+							child := documentcontent.Header + "\n\n<!-- multica:block " + childID + " -->\n" + body
+							payload, err := json.Marshal(map[string]any{"schemaVersion": 1, "id": id, "columns": []map[string]string{{"id": columnID, "body": child}}})
+							if err != nil {
+								t.Fatal(err)
+							}
+							body = documentcontent.Header + "\n\n<!-- multica:block " + id + " -->\n```multica-columns\n" + string(payload) + "\n```\n"
+						}
+						base := readContent(t, doc.ID)
+						began := time.Now()
+						commitContent(t, doc.ID, contentInput(base, body), test.want)
+						t.Logf("complete grammar commit: %s", time.Since(began))
+						got := readContent(t, doc.ID)
+						if test.want == http.StatusOK {
+							if got.Body != body || got.Version != base.Version+1 {
+								t.Fatal("accepted grammar was not persisted exactly")
+							}
+						} else if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+							t.Fatal("rejected grammar changed saved content")
+						}
+					})
+				}
+			})
+		}
+	}
+}

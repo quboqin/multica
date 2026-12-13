@@ -291,6 +291,21 @@
       "upstreamSha256": "bedadff17f81dba4bac99f8c82915d98c5ef215a56ca56567e24ba76da57a838",
       "normalizedUpstreamSha256": "5b2f9ec0cfcc1f265ecff87d16870fa7d8d98a0239c309d1abf7300fefb58556",
       "patchedSha256": "cabe323b119e89b58ad6a9df2806c2e612c65961987f58e4f33d23c935370406"
+    },
+    "net/sourceforge/plantuml/regexdiagram/PSystemRegex.java": {
+      "upstreamSha256": "ad5f04ef2e3a665e9d99969d7a4805be7036803a530cf922fa0f12244d2fef74",
+      "patchedSha256": "02181df0b93a732090e0f178b4bbd33fdec4952a9ff20910378fa633b5dea8e6",
+      "normalizedUpstreamSha256": "ad5f04ef2e3a665e9d99969d7a4805be7036803a530cf922fa0f12244d2fef74"
+    },
+    "net/sourceforge/plantuml/ebnf/EbnfExpression.java": {
+      "upstreamSha256": "f3ab17976c2caa3ce3395df16f35dae793c27c8d88aa74f3ca073aabf6da636e",
+      "patchedSha256": "cb6f3f331e25f16934dcd3b971059d953b0f969da03910af30692131d51a7118",
+      "normalizedUpstreamSha256": "12f80f33b1252b089dc09356a0524c838582b39f97d885b5d41fdc99efc26799"
+    },
+    "net/sourceforge/plantuml/ebnf/PSystemEbnf.java": {
+      "upstreamSha256": "122ebd6467800914988a6f37a67c27f718f849cbb84f5b18e4217c517ba2ab5b",
+      "patchedSha256": "b49b9b9e1c53b6d0a1082d27e501c2f600f60ee059925f3754513641f4c6d4dd",
+      "normalizedUpstreamSha256": "122ebd6467800914988a6f37a67c27f718f849cbb84f5b18e4217c517ba2ab5b"
     }
   }
 }

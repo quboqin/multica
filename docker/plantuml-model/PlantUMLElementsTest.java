@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 
@@ -59,6 +61,52 @@ public final class PlantUMLElementsTest {
     }
     static String files(String body) { return "@startfiles\n" + body + "\n@endfiles"; }
     static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
+    static String regex(String body) { return "@startregex\n" + body + "\n@endregex"; }
+    static String ebnf(String body) { return "@startebnf\n" + body + "\n@endebnf"; }
+
+    static void grammarModels(Path fixtures) throws Exception {
+        for (String s : new String[]{"abc", "[abc]", "[^a-z]", "(ab)c", "a\\.b"})
+            check("regex atom " + s, regex(s), 1, "nodes", "1");
+        for (String s : new String[]{"a*", "a+", "a?", "a{1000}", "a{0,2}", "(?<word>abc)", "(?=ab)", "(?<=ab)"})
+            check("regex unary " + s, regex(s), 3, "nodes", "1", "containers", "1", "edges", "1");
+        for (String s : new String[]{"a|b", "abc[xyz]", "a\\1", "a\\d"})
+            check("regex binary " + s, regex(s), 5, "nodes", "2", "containers", "1", "edges", "2");
+        for (String s : new String[]{"a|a|a", "(a|b)|c", "a|(a|a)", "^a$"})
+            check("regex n-ary " + s, regex(s), 7, "nodes", "3", "containers", "1", "edges", "3");
+        check("regex both literal merges", regex("ab(c|d)ef"), 11, "nodes", "4", "containers", "2", "edges", "5");
+        check("regex inline comment", regex("a(?#comment)b"), 1, "notes", "0");
+        check("regex nested optional", regex("(ab?)?"), 9, "nodes", "2", "containers", "3", "edges", "4");
+        status("mixed unsupported grammar", bytes(ebnf("R = a;") + "\n" + regex("a\nb")), "unsupported");
+        status("regex extra expressions", bytes(regex("a\nb")), "unsupported");
+        status("regex missing operand", bytes(regex("a|")), "invalid");
+
+        check("ebnf empty rule", ebnf("R = ;"), 1, "containers", "1", "nodes", "0", "edges", "0");
+        for (String s : new String[]{"\"ab\"", "\"\"", "'xy'", "? special ?", "R"})
+            check("ebnf single atom " + s, ebnf("R = " + s + ";"), 3, "nodes", "1", "edges", "1", "containers", "1");
+        for (String s : new String[]{"[ a ]", "{a}", "{a}-", "3 * a", "0 * a"})
+            check("ebnf unary " + s, ebnf("R = " + s + ";"), 5, "nodes", "1", "containers", "2", "edges", "2");
+        for (String s : new String[]{"\"0\" | \"1\"", "a - b", "a, a"})
+            check("ebnf binary " + s, ebnf("R = " + s + ";"), 7, "nodes", "2", "containers", "2", "edges", "3");
+        check("ebnf repeated references", ebnf("R = a, (a, a);"), 9, "nodes", "3", "edges", "4");
+        check("ebnf recursive rules", ebnf("R = S;\nS = R;"), 6, "nodes", "2", "containers", "2", "edges", "2");
+        check("ebnf standalone note", ebnf("R = a;\n(* hello *)"), 4, "notes", "1");
+        check("ebnf attached notes", ebnf("R = (* above *) a (* below *);"), 5, "notes", "2");
+        check("ebnf rule notes", ebnf("(* above *) R (* below *) = a;"), 5, "notes", "2");
+        check("ebnf subexpression note", ebnf("R = (* above *) [a];"), 6, "notes", "1");
+        check("ebnf count label with note", ebnf("R = (* label *) 3 * a;"), 5, "notes", "0");
+        check("ebnf nested choice", ebnf("R = a | (a | a);"), 9, "nodes", "3", "containers", "2", "edges", "4");
+        check("ebnf comment on repeat ignored by compiler", ebnf("R = (* ignored *) {a};"), 5, "notes", "0");
+        check("ebnf lexical comment", ebnf("R = (*  *) a;"), 3, "notes", "0");
+        for (String s : new String[]{"[ a", "a |", "a b", "(a", "a ,", "a )"})
+            status("ebnf invalid RHS " + s, bytes(ebnf("R = a;\nS = " + s + ";")), "invalid");
+        check("grammar mixed", regex("abc") + "\n" + ebnf("R = ;"), 2, "nodes", "1", "containers", "1");
+        status("mixed invalid rule", bytes(regex("abc") + "\n" + ebnf("R = a b;")), "invalid");
+        check("regex capacity", Files.readString(fixtures.resolve("regex-1000.puml")), 1000, "nodes", "500", "edges", "499");
+        check("regex over capacity", Files.readString(fixtures.resolve("regex-1001.puml")), 1001, "nodes", "500", "edges", "500");
+        check("ebnf capacity", Files.readString(fixtures.resolve("ebnf-1000.puml")), 1000, "nodes", "498", "containers", "3");
+        check("ebnf over capacity", Files.readString(fixtures.resolve("ebnf-1001.puml")), 1001, "nodes", "499", "containers", "2");
+    }
+
     static void activityRoutes() throws Exception {
         StringBuilder labels = new StringBuilder();
         for (int i = 0; i < 12000; i++) labels.append("label L").append(i).append("\n");
@@ -83,6 +131,7 @@ public final class PlantUMLElementsTest {
     }
 
     public static void main(String[] args) throws Exception {
+        grammarModels(Path.of(args[0]));
         activityRoutes();
         String[] laneBodies = {
             "label target\n:work;\ngoto target",

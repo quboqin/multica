@@ -194,7 +194,28 @@ properties. Actual repeated links remain separate, while invalid duplicate attri
 or specialization identities follow the parser's rejection. Public model interfaces
 suffice here; no additional upstream patch or layout execution is needed.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.33`.
+Regex and EBNF count the compiled expression. Each occurrence of an atom
+contributes one node. A retained operation contributes one container and one
+edge for each direct operand, including repeated occurrences. Adjacent choices
+or concatenations of the same kind form one n-ary operation. Parentheses used
+only for precedence, helper circles and connector segments have no identity.
+
+Regex follows both literal merges in the pinned compiler. A character class
+or merged literal is one atom. Named groups, assertions and quantifiers
+are unary operations, including a bounded repeat drawn with two wrappers.
+Independent expressions left on the same Regex stack have no single confirmed
+root and return an unknown count for the entire source.
+
+EBNF compiles each rule to its semantic expression and the corresponding
+engine instructions. Only rendering executes the drawing instructions.
+A rule contributes one container, with one edge to a nonempty right side.
+An explicit empty string is a terminal. References and repetition bounds
+are never expanded. The exception operator joins its two operands once.
+Independent notes and retained rule or operand annotations count once each.
+Missing operands, extra expressions and syntax errors in deferred compilation
+invalidate the source, even when an earlier rule was valid.
+
+The adapter identifier is `plantuml@1.2026.10+semantic-model.34`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

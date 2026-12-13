@@ -4,7 +4,7 @@ import { TextDecoder } from "node:util";
 
 export const batchProtocol = "document-source-batch-v1";
 const contract = "diagram-elements-v1";
-const parsers = Object.freeze({ mermaid: "mermaid@11.14.0", plantuml: "plantuml@1.2026.10+semantic-model.33" });
+const parsers = Object.freeze({ mermaid: "mermaid@11.14.0", plantuml: "plantuml@1.2026.10+semantic-model.34" });
 const domain = "multica/document-source-batch/v1/";
 const inputLimit = 2097152;
 const fields = ["protocol", "contract", "parser", "candidate-hash", "batch-hash", "subset-hash", "total-items", "assigned-items"];

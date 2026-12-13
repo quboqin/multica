@@ -106,7 +106,9 @@ func TestPrivatePlantUMLBatch(t *testing.T) {
 		{"empty", []string{"", light}, 1, 0, 1, "invalid"},
 		{"long bound route", []string{labels + ":中文;\r\ngoto first\r\n@enduml"}, 1, 4, 1, "complete"},
 		{"port cycle", []string{labels + "goto first\r\n@enduml", light}, 1, 0, 1, "unsupported"},
-		{"unsupported", []string{light, "@startregex\na+b\n@endregex", light}, 2, 0, 2, "unsupported"},
+		{"grammar", []string{light, "@startregex\na+b\n@endregex", "@startebnf\nR = a | b | c;\n@endebnf"}, 3, 9, 3, "complete"},
+		{"syntax error after rule", []string{light, "@startebnf\nR = a;\nS = a b;\n@endebnf", light}, 2, 0, 2, "invalid"},
+		{"unsupported", []string{light, "@startregex\na\nb\n@endregex", light}, 2, 0, 2, "unsupported"},
 		{"sandbox", []string{config, "@startuml\n!include /etc/passwd\n@enduml"}, 2, 0, 2, "invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -647,6 +647,8 @@ Les médias ajoutés à un document depuis un canal, ou remplaçant un emplaceme
 
 Les écritures PlantUML nécessitent l’image privée contenant le modèle, construite avec `Dockerfile.plantuml`, à l’adresse `PLANTUML_URL`. Un moteur PNG seul ne peut pas valider l’enregistrement ; conservez le brouillon local et réessayez lorsque l’analyseur privé est disponible.
 
+Dans les diagrammes Regex et EBNF de PlantUML, chaque littéral fusionné ou classe de caractères compte pour un élément. Chaque opération compte une fois, avec une liaison par opérande. Répéter une expression 1 000 fois ne crée pas 1 000 copies. Chaque règle EBNF compte une fois, avec une liaison supplémentaire si elle a une expression à droite. Corrigez les erreurs de syntaxe avant d’enregistrer.
+
 Dans un diagramme d’activité PlantUML, chaque chemin qui mène à une activité compte pour une liaison, même si plusieurs sauts utilisent la même étiquette. Les étiquettes ne comptent pas comme éléments. Une boucle composée uniquement d’étiquettes et de sauts empêche de déterminer le nombre d’éléments et bloque l’enregistrement du document.
 
 Dans les listes numérotées indentées avec des espaces, les formules complètes dans un bloc ultérieur de l’élément conservent les blocs de diagramme comme texte de formule. Le premier segment de texte est analysé comme un paragraphe : placer `$$` juste après le numéro ne crée pas à lui seul une formule de bloc. Chaque nouvel élément numéroté a sa propre portée de formule.

@@ -27,7 +27,7 @@ Digest text is 64 lowercase hex characters. Header counts are positive canonical
 
 All integers are unsigned 32-bit big endian; language tags are single bytes, Mermaid=1 and PlantUML=2. `str(s)` is `u32be(UTF8ByteLength(s)) || UTF8(s)`. Digests inside hash inputs are raw 32-byte values, never hex text. Concatenation below is byte concatenation. SHA-256 has no separators beyond these fixed or length-prefixed fields.
 
-The locked identifiers are `mermaid@11.14.0` and `plantuml@1.2026.10+semantic-model.33`, including when a candidate contains only one language.
+The locked identifiers are `mermaid@11.14.0` and `plantuml@1.2026.10+semantic-model.34`, including when a candidate contains only one language.
 
 - `candidateHash = SHA256(candidateUTF8)`.
 - `batchHash = SHA256(str('multica/document-source-batch/v1/batch') || str(protocol) || str(contract) || str(MermaidParser) || str(PlantUMLParser) || candidateHash || u32be(N) || globalRecords)`.

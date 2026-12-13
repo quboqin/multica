@@ -12,7 +12,7 @@ import (
 )
 
 func TestPlantUMLProtocolKind(t *testing.T) {
-	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "board", "wire", "packet", "git", "chen", "bpm", "files", "flow", "mixed", "unknown"} {
+	for _, kind := range []string{"sequence", "cuca", "activity", "mindmap", "wbs", "json", "yaml", "hcl", "timing", "gantt", "nwdiag", "salt", "board", "wire", "packet", "git", "chen", "bpm", "files", "flow", "regex", "ebnf", "mixed", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count := int64(0)
@@ -37,6 +37,11 @@ func TestPrivatePlantUML(t *testing.T) {
 		source, kind, status string
 		count                int64
 	}{
+		{"\uFEFF@startregex\r\n中文|[ab]\r\n@endregex", "regex", "counted", 5},
+		{"\uFEFF@startebnf\r\nR = [ \"中文\" ];\r\n@endebnf", "ebnf", "counted", 5},
+		{"@startregex\na\nb\n@endregex", "", "unsupported", 0},
+		{"@startebnf\nR = a b;\n@endebnf", "", "invalid", 0},
+		{"@startebnf\nR = ;\n@endebnf\n@startregex\na+\n@endregex", "mixed", "counted", 4},
 		{"\uFEFF@startuml\r\nAlice -> Bob: 中文\r\n@enduml", "sequence", "counted", 3},
 		{"@startuml\nclass A\nA --> B\n@enduml", "cuca", "counted", 3},
 		{"\uFEFF@startuml\r\nwhile (again)\r\nlabel target\r\n:中文;\r\nendwhile\r\n:after;\r\ngoto target\r\n@enduml", "activity", "counted", 7},
