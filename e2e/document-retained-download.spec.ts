@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { TestApiClient } from "./fixtures";
@@ -40,11 +40,11 @@ test("downloads a document file after its source task is deleted and checks read
     });
     expect(access.status).toBe(200);
     const path = `/${slug}/documents/${doc.id}`;
-    const download = async (target: Page) => {
-      const card = target.getByText(name, { exact: true });
+    const download = async (target: Page, scope: Locator | Page = target) => {
+      const card = scope.getByText(name, { exact: true });
       await expect(card).toBeVisible();
       await card.hover();
-      const button = target.getByRole("button", { name: "Download", exact: true });
+      const button = scope.getByRole("button", { name: "Download", exact: true });
       await expect(button).toBeVisible();
       const [result] = await Promise.all([
         target.waitForEvent("download", { timeout: 5000 }),
@@ -60,8 +60,8 @@ test("downloads a document file after its source task is deleted and checks read
     await download(page);
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^v${saved.body.version} ·`) }).click();
-    await expect(page.locator("article").getByText(name, { exact: true })).toBeVisible();
-    await download(page);
+    const preview = page.getByRole("region", { name: "Version preview", exact: true });
+    await download(page, preview.locator("article"));
     await page.getByRole("button", { name: "Back to document", exact: true }).click();
     await viewer.addInitScript(token => {
       if (window.top !== window) return;
