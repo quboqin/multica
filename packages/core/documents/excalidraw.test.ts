@@ -1,7 +1,10 @@
 // @vitest-environment node
+import { modify, parseTree } from "jsonc-parser";
 import { afterEach, expect, it, vi } from "vitest";
 import { appendExcalidrawImage, documentSceneAttachmentIds, createExcalidrawSource, duplicateExcalidrawSource, excalidrawAttachmentIds, readExcalidrawSource, updateExcalidrawSource } from "./excalidraw";
 import { documentBlock, documentFence, documentSourceHeader, parseDocumentSource } from "./source";
+
+vi.mock("jsonc-parser", { spy: true });
 
 const id = "00000000-0000-4000-8000-000000000001";
 const attachmentId = "00000000-0000-4000-8000-000000000002";
@@ -171,4 +174,52 @@ it("checks attachments only on whiteboards and ignores unrelated native graphic 
   } finally {
     parse.mockRestore();
   }
+});
+
+it.each(["\n", "\r\n"])("moves a pen stroke and a bound arrow from one source tree (%j)", newline => {
+  const points = Array.from({ length: 256 }, (_, i) => [i, i * 2]);
+  const stroke = { ...rectangle, id: "pen", type: "freedraw" as const, points, version: 1, versionNonce: 2, updated: 3 };
+  const arrow = {
+    ...rectangle, id: "arrow", type: "arrow" as const, points: [[0, 0], [5, 7]],
+    startBinding: { elementId: "rect", focus: 0, gap: 1, extra: "NUMBER" },
+  };
+  const raw = JSON.stringify({
+    ...JSON.parse(createExcalidrawSource(id)),
+    elements: [stroke, arrow, { ...rectangle, boundElements: [{ id: "label", type: "text" }, { id: "arrow", type: "arrow", extra: "NUMBER" }] }],
+    files: { photo: { attachmentId, extra: "NUMBER" } },
+  }, null, 2).replaceAll('"NUMBER"', "900719925474099312345").replaceAll("\n", newline);
+  const moved = { ...stroke, points: [...points, [256, 512]], width: 256, height: 512, version: 2, versionNonce: 9, updated: 10 };
+  const bound = { ...arrow, points: [[0, 0], [3, 8]], startBinding: { elementId: "rect", focus: 0.125, gap: 0 } };
+  const box = { ...rectangle, boundElements: [{ id: "arrow", type: "arrow" }, { id: "label", type: "text" }] };
+  vi.mocked(parseTree).mockClear();
+  vi.mocked(modify).mockClear();
+  const result = updateExcalidrawSource(raw, [box, moved, bound], {});
+  expect(result.match(/900719925474099312345/g)).toHaveLength(3);
+  expect(result).toContain(raw.slice(raw.indexOf('"files"')));
+  const scene = readExcalidrawSource(result);
+  expect(scene.elements).toMatchObject([box, moved, bound]);
+  expect(scene.elements[0]!.boundElements).toEqual([{ id: "arrow", type: "arrow", extra: Number("900719925474099312345") }, { id: "label", type: "text" }]);
+  expect(vi.mocked(parseTree)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(modify)).not.toHaveBeenCalled();
+});
+
+it("preserves unrelated fields when shortening a stroke and replacing file references in the same change", () => {
+  const stroke = { ...rectangle, type: "freedraw" as const, points: [[0, 0], [1, 2], [3, 4]], lastCommittedPoint: [3, 4] };
+  const raw = JSON.stringify({
+    ...JSON.parse(createExcalidrawSource(id)),
+    elements: [{ ...stroke, future: "NUMBER" }],
+    files: { kept: { attachmentId, extra: { size: 1, future: "NUMBER" } }, removed: { attachmentId } },
+  }, null, 2).replaceAll('"NUMBER"', "900719925474099312345");
+  const shortened = { ...stroke, points: [[0, 0], [8, -2]], lastCommittedPoint: undefined, label: "$&" };
+  const next = updateExcalidrawSource(raw, [shortened], { gridSize: 15 }, {
+    kept: { attachmentId, extra: { size: 2 } }, added: { attachmentId: id },
+  });
+  expect(next.match(/900719925474099312345/g)).toHaveLength(2);
+  const scene = readExcalidrawSource(next);
+  expect(scene.elements[0]).toMatchObject({ points: shortened.points, label: "$&" });
+  expect(scene.elements[0]).not.toHaveProperty("lastCommittedPoint");
+  expect(scene.files).toEqual({
+    kept: { attachmentId, extra: { size: 2, future: Number("900719925474099312345") } }, added: { attachmentId: id },
+  });
+  expect(scene.appState.gridSize).toBe(15);
 });

@@ -1,4 +1,4 @@
-import { applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser";
+import { type Edit, type Node, applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser";
 import { z } from "zod";
 import { documentBlocks, mapDocumentBlocks, parseDocumentSource } from "./source";
 
@@ -47,25 +47,44 @@ function patch(raw: string, path: (string | number)[], value: unknown): string {
   return applyEdits(raw, modify(raw, path, value, {}));
 }
 
-function projectField(raw: string, path: (string | number)[], previous: unknown, value: unknown): string {
-  if (JSON.stringify(previous) === JSON.stringify(value)) return raw;
-  if (Array.isArray(previous) && Array.isArray(value)) {
-    const tree = parseTree(raw)!;
-    const array = findNodeAtLocation(tree, path)!;
-    const items = value.map((item, index) => {
-      const id = item && typeof item === "object" && !Array.isArray(item) ? item.id : undefined;
-      const oldIndex = typeof id === "string" ? previous.findIndex((old) => old?.id === id) : index;
-      const oldNode = oldIndex >= 0 ? findNodeAtLocation(tree, [...path, oldIndex]) : undefined;
-      if (!oldNode) return JSON.stringify(item);
-      return projectField(raw.slice(oldNode.offset, oldNode.offset + oldNode.length), [], previous[oldIndex], item);
-    });
-    return raw.slice(0, array.offset) + "[" + items.join(",") + "]" + raw.slice(array.offset + array.length);
-  }
+function projectArray(raw: string, node: Node, previous: readonly unknown[], value: readonly unknown[]): string {
+  // Bindings and elements follow their IDs through reorders. Stroke points are positional.
+  const byId = new Map<string, number>();
+  previous.forEach((item, index) => {
+    if (item && typeof item === "object" && "id" in item && typeof item.id === "string" && !byId.has(item.id))
+      byId.set(item.id, index);
+  });
+  const items = value.map((item, index) => {
+    const oldIndex = item && typeof item === "object" && "id" in item && typeof item.id === "string" ? byId.get(item.id) : index;
+    if (oldIndex === undefined || oldIndex >= previous.length) return JSON.stringify(item);
+    const child = node.children![oldIndex]!;
+    return projectField(raw, child, previous[oldIndex], item) ?? raw.slice(child.offset, child.offset + child.length);
+  });
+  return "[" + items.join(",") + "]";
+}
+
+// Offsets always refer to the input scene. Omitted fields keep their original bytes.
+function projectField(raw: string, node: Node, previous: unknown, value: unknown): string | undefined {
+  if (JSON.stringify(previous) === JSON.stringify(value)) return undefined;
+  if (Array.isArray(previous) && Array.isArray(value)) return projectArray(raw, node, previous, value);
   if (previous && value && typeof previous === "object" && typeof value === "object" && !Array.isArray(previous) && !Array.isArray(value)) {
-    for (const [key, field] of Object.entries(value)) raw = projectField(raw, [...path, key], Reflect.get(previous, key), field);
-    return raw;
+    const edits: Edit[] = [];
+    const structural: [string, unknown][] = [];
+    for (const [key, field] of Object.entries(value)) {
+      const child = findNodeAtLocation(node, [key]);
+      if (!child || field === undefined) {
+        if (child || field !== undefined) structural.push([key, field]);
+        continue;
+      }
+      const content = projectField(raw, child, Reflect.get(previous, key), field);
+      if (content !== undefined) edits.push({ offset: child.offset - node.offset, length: child.length, content });
+    }
+    let result = applyEdits(raw.slice(node.offset, node.offset + node.length), edits);
+    // Insertions and deletions also change commas; let jsonc-parser handle those locally.
+    for (const [key, field] of structural) result = patch(result, [key], field);
+    return result;
   }
-  return patch(raw, path, value);
+  return JSON.stringify(value);
 }
 
 /** Gestures retain the source file map. Only explicit file edits replace it. */
@@ -76,22 +95,20 @@ export function updateExcalidrawSource(raw: string, elements: readonly Excalidra
 /** Project engine changes onto source without rounding untouched future fields. */
 function projectScene(raw: string, scene: ExcalidrawSource, elements: readonly ExcalidrawSourceElement[], appState: Record<string, unknown>, files?: ExcalidrawSource["files"]): string {
   const root = parseTree(raw)!;
-  const original = new Map(scene.elements.map((element, index) => {
-    const node = findNodeAtLocation(root, ["elements", index])!;
-    return [element.id, { element, raw: raw.slice(node.offset, node.offset + node.length) }];
-  }));
-  const nextElements = elements.map((element) => {
-    const previous = original.get(element.id);
-    if (!previous) return JSON.stringify(element);
-    let next = previous.raw;
-    // Unknown fields omitted by the engine stay in the authoritative source.
-    for (const [key, value] of Object.entries(element)) {
-      next = projectField(next, [key], previous.element[key], value);
-    }
-    return next;
-  });
   const array = findNodeAtLocation(root, ["elements"])!;
-  let result = raw.slice(0, array.offset) + "[" + nextElements.join(",") + "]" + raw.slice(array.offset + array.length);
+  const edits: Edit[] = [{
+    offset: array.offset, length: array.length,
+    content: projectArray(raw, array, scene.elements, elements),
+  }];
+  if (files !== undefined) {
+    for (const [id, reference] of Object.entries(files)) {
+      const node = findNodeAtLocation(root, ["files", id]);
+      if (!node) continue;
+      const content = projectField(raw, node, scene.files[id], reference);
+      if (content !== undefined) edits.push({ offset: node.offset, length: node.length, content });
+    }
+  }
+  let result = applyEdits(raw, edits);
   for (const key of persistentAppFields) {
     if (key in appState && JSON.stringify(scene.appState[key]) !== JSON.stringify(appState[key])) result = patch(result, ["appState", key], appState[key]);
   }
@@ -100,9 +117,8 @@ function projectScene(raw: string, scene: ExcalidrawSource, elements: readonly E
       if (!(id in files)) result = patch(result, ["files", id], undefined);
     }
     for (const [id, reference] of Object.entries(files)) {
-      for (const [key, value] of Object.entries(reference)) {
-        result = projectField(result, ["files", id, key], scene.files[id]?.[key], value);
-      }
+      if (Object.hasOwn(scene.files, id)) continue;
+      for (const [key, value] of Object.entries(reference)) result = patch(result, ["files", id, key], value);
     }
   }
   readExcalidrawSource(result);

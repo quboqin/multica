@@ -97,3 +97,63 @@ test("edits whiteboards offline, binds images, reloads and restores historical s
     expect(errors).toEqual([]);
   } finally { await context.setOffline(false); await api.cleanup(); }
 });
+
+test("keeps a continuous stroke and connected shapes across saves and reopening", async ({ page }) => {
+  test.setTimeout(180000);
+  const api = await createTestApi();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    const slug = await loginAsDefault(page);
+    const doc = await api.createIssue("Continuous whiteboard strokes", { kind: "doc", description: "Original" });
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    await page.getByRole("button", { name: "Insert whiteboard", exact: true }).click();
+    const region = page.getByRole("region", { name: "Whiteboard", exact: true });
+    const canvas = region.locator("canvas").first();
+    await expect(canvas).toBeVisible();
+    const draw = async (tool: string, from: number, to: number, top: number, bottom: number, steps: number) => {
+      await region.getByRole("radio", { name: tool, exact: true }).locator("..").click();
+      const bounds = await canvas.boundingBox();
+      if (!bounds) throw new Error("Missing whiteboard canvas");
+      await page.mouse.move(bounds.x + from, bounds.y + top);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + to, bounds.y + bottom, { steps });
+      await page.mouse.up();
+    };
+    const read = async () => (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    type Shape = { id: string; type: string; points?: number[][] };
+    const decode = (body: string): { id: string; elements: Shape[] } => JSON.parse(body.split("```multica-diagram\n")[1]!.split("\n```")[0]!);
+    await draw("Rectangle", 300, 400, 160, 260, 6);
+    await draw("Rectangle", 590, 690, 160, 260, 6);
+    await draw("Arrow", 405, 585, 210, 210, 10);
+    await draw("Line", 340, 630, 305, 310, 10);
+    await draw("Draw", 300, 640, 370, 420, 48);
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect.poll(async () => decode((await read()).body).elements.length).toBe(5);
+    const saved = await read();
+    const scene = decode(saved.body);
+    const [left, right, arrow, line, stroke] = scene.elements;
+    expect(left).toMatchObject({ type: "rectangle", boundElements: [{ id: arrow!.id, type: "arrow" }] });
+    expect(right).toMatchObject({ type: "rectangle", boundElements: [{ id: arrow!.id, type: "arrow" }] });
+    expect(arrow).toMatchObject({ type: "arrow", startBinding: { elementId: left!.id }, endBinding: { elementId: right!.id } });
+    expect(line?.type).toBe("line");
+    expect(stroke?.type).toBe("freedraw");
+    expect(stroke?.points?.length).toBeGreaterThan(40);
+    await page.reload();
+    await expect(canvas).toBeVisible();
+    expect(decode((await read()).body)).toEqual(scene);
+    await draw("Draw", 315, 570, 440, 470, 12);
+    await expect.poll(async () => decode((await read()).body).elements.length).toBe(6);
+    const updated = await read();
+    expect(updated.version).toBe(saved.version + 1);
+    const reopened = decode(updated.body);
+    expect(reopened.id).toBe(scene.id);
+    expect(reopened.elements).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: stroke!.id, points: stroke!.points }),
+      expect.objectContaining({ id: arrow!.id, startBinding: expect.objectContaining({ elementId: left!.id }), endBinding: expect.objectContaining({ elementId: right!.id }) }),
+    ]));
+    expect(errors).toEqual([]);
+  } finally {
+    await api.cleanup();
+  }
+});
