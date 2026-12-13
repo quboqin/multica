@@ -7,6 +7,7 @@ test.use({ trace: "off" });
 
 test("distinguishes document file cards from code in the editor, history and export", async ({ page }, info) => {
   test.setTimeout(120000);
+  await page.setViewportSize({ width: 1600, height: 1200 });
   const api = await createTestApi();
   try {
     const slug = await loginAsDefault(page);
@@ -71,6 +72,7 @@ test("distinguishes document file cards from code in the editor, history and exp
       body, version: saved.body.version, document_revision: saved.body.document_revision,
     });
 
+    await page.getByRole("button", { name: "Back to document", exact: true }).click();
     await editor.getByText("End of fixture", { exact: true }).click();
     await page.keyboard.press("End");
     const commit = page.waitForResponse(r =>
