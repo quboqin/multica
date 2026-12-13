@@ -1,3 +1,4 @@
+import { diagramBlockMathRanges } from "@multica/core/documents/block-math";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfm } from "micromark-extension-gfm";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -142,10 +143,16 @@ export async function buildReading(
     return '<p><img src="' + path + '" alt="' + alt + '"></p>';
   };
   const markdown = async (body: string) => {
-    const tree = fromMarkdown(preprocessLinks(body), {
+    const markdownSource = preprocessLinks(body);
+    const tree = fromMarkdown(markdownSource, {
       extensions: [gfm()],
       mdastExtensions: [gfmFromMarkdown()],
     });
+    // Offsets must refer to the same linkified source as the export tree.
+    const formulas = markdownSource.includes("$$")
+      ? diagramBlockMathRanges(markdownSource, tree.children)
+      : [];
+    let formulaIndex = 0;
     const definitions = new Map(
       tree.children
         .filter((n) => n.type === "definition")
@@ -279,10 +286,19 @@ export async function buildReading(
           return "<tr>" + (await children()) + "</tr>";
         case "tableCell":
           return "<td>" + (await children()) + "</td>";
-        case "code":
-          return node.lang === "mermaid" || node.lang === "plantuml"
-            ? diagram(node.lang, node.value)
-            : "<pre><code>" + escaped(node.value) + "</code></pre>";
+        case "code": {
+          if (node.lang !== "mermaid" && node.lang !== "plantuml")
+            return "<pre><code>" + escaped(node.value) + "</code></pre>";
+          const start = node.position!.start.offset!;
+          while (formulas[formulaIndex] && formulas[formulaIndex]!.end <= start)
+            formulaIndex++;
+          const formula = formulas[formulaIndex];
+          if (formula && formula.start <= start) {
+            const literal = markdownSource.slice(start, node.position!.end.offset);
+            return "<pre><code>" + escaped(literal) + "</code></pre>";
+          }
+          return diagram(node.lang, node.value);
+        }
         case "html":
           return node.value;
         case "definition":

@@ -116,7 +116,7 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     const current = (
       await api.cortexRequest(`/api/documents/${doc.id}/content`)
     ).body;
-    const body = `# Full heading\n\n完整正文 **Bold** and *italic*.\n\n1. First item\n2. Second item\n\n| Value | Result |\n| --- | --- |\n| 2 + 3 | 5 |\n\n![First image](/api/attachments/${a.id}/download)\n\n![Second image](/api/attachments/${b.id}/download)\n\n\x60\x60\x60mermaid\nflowchart LR\nA[Start] --> B[Finish]\n\x60\x60\x60\n\nLast paragraph.`;
+    const body = `# Full heading\n\n完整正文 **Bold** and *italic*.\n\n1. First item\n2. Second item\n\n| Value | Result |\n| --- | --- |\n| 2 + 3 | 5 |\n\n![First image](/api/attachments/${a.id}/download)\n\n![Second image](/api/attachments/${b.id}/download)\n\n\x60\x60\x60mermaid\nflowchart LR\nA[Start] --> B[Finish]\n\x60\x60\x60\n\n$$\nx\n~~~mermaid\nFORMULA_LITERAL_M\n~~~\n~~~plantuml\nFORMULA_LITERAL_P\n~~~\n$$\n\nLast paragraph.`;
     const saved = await api.cortexRequest(
       `/api/documents/${doc.id}/content/commit`,
       "POST",

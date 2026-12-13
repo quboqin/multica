@@ -36,6 +36,45 @@ async function snapshot(body: string): Promise<DocumentExportSnapshot> {
 }
 const signal = () => new AbortController().signal;
 describe("fixed document exports", () => {
+  for (const nl of ["\n", "\r\n"]) {
+    for (const lang of ["mermaid", "plantuml"]) {
+      it.each(["plain", "column", "quote", "list"])(
+        "keeps " + lang + " fence text inside a complete formula in %s " + JSON.stringify(nl),
+        async (scope) => {
+          const inner = ["$$", "x", "~~~" + lang, "literal <x> & y", "~~~", "$$"];
+          const formula = inner.map((line, i) =>
+            (scope === "quote" ? "> " : scope === "list" ? (i ? "  " : "- ") : "") + line,
+          ).join(nl);
+          const section = ["中文 https://example.org", "", formula, "", "~~~" + lang, "outside", "~~~"].join(nl);
+          const structured = (id: string, content: string) =>
+            [documentSourceHeader, "", documentBlock(id, content)].join(nl);
+          const id = crypto.randomUUID();
+          const body = scope === "column"
+            ? structured(id, documentFence("multica-columns", JSON.stringify({
+                schemaVersion: 1,
+                id,
+                columns: [{ id: crypto.randomUUID(), body: structured(crypto.randomUUID(), section) }],
+              })))
+            : section;
+          const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
+          const reading = await buildReading(await snapshot(body), new Map(), render, signal());
+          expect(render).toHaveBeenCalledTimes(1);
+          expect(render).toHaveBeenCalledWith(lang, "outside", expect.any(Map));
+          expect(reading.root.textContent).toContain("~~~" + lang);
+          expect(reading.root.textContent).toContain("literal <x> & y");
+          expect(reading.root.querySelector("x")).toBeNull();
+          const zip = unzipSync(new Uint8Array(await (await createMarkdownZIP(reading, signal())).arrayBuffer()));
+          expect(strFromU8(zip["document.source.md"]!)).toBe(body);
+          expect(strFromU8(zip["document.md"]!)).toContain("literal <x> & y");
+        },
+      );
+    }
+  }
+  it("keeps a real diagram after an unmatched math opener", async () => {
+    const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
+    await buildReading(await snapshot("$$\nx\n~~~mermaid\nreal\n~~~"), new Map(), render, signal());
+    expect(render).toHaveBeenCalledWith("mermaid", "real", expect.any(Map));
+  });
   it("keeps all 10,000 confirmed cells once in readable Office column bands with repeated headers", async () => {
     const id = crypto.randomUUID();
     const rows = Array.from({ length: 100 }, (_, i) => "r" + i);
