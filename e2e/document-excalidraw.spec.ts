@@ -191,7 +191,13 @@ test("copies a whiteboard through the editor clipboard with fresh element and gr
     await editor.getByText("Start here", { exact: true }).click();
     await page.keyboard.press("Control+a");
     await page.keyboard.press("Control+c");
-    await editor.getByText("End here", { exact: true }).click();
+    const end = editor.getByText("End here", { exact: true });
+    await end.click();
+    // ProseMirror may still expose the select-all range when click bubbles.
+    await expect.poll(() => end.evaluate(paragraph => {
+      const selection = window.getSelection();
+      return selection?.isCollapsed && paragraph.contains(selection.anchorNode);
+    })).toBe(true);
     await page.keyboard.press("End");
     await page.keyboard.press("Control+v");
     await expect(boards).toHaveCount(2);
