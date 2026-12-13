@@ -197,3 +197,25 @@ it("keeps the blank line when deleting text between a lone CR and LF", async () 
   });
   expect(readDiagram(onChange.mock.calls[0]![0]).edges[0]!.label.replace(/\r\n?/g, "\n")).toBe("甲\n\n丙");
 });
+
+it("keeps internal line breaks and empty UML members when appending to either list", async () => {
+  const raw = fixture();
+  const node = readDiagram(raw).nodes[0]!;
+  const fields = ["id\r\n  主键", "", "name", ""];
+  const methods = ["open()\n  初始化", "", "close()\r  关闭"];
+  const original = updateDiagramNode(raw, node.id, { fields, methods });
+  const onChange = vi.fn();
+  renderWithI18n(<NativeDiagram raw={original} onChange={onChange} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Inspect node" }));
+  for (const name of ["Fields", "Methods"]) {
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name });
+    fireEvent.change(input, { target: { value: input.value + "新" } });
+  }
+  expect(readDiagram(onChange.mock.calls[0]![0]).nodes[0]).toMatchObject({
+    fields: ["id\r\n  主键", "", "name", "新"],
+    methods,
+  });
+  expect(readDiagram(onChange.mock.calls[1]![0]).nodes[0]!.methods).toEqual([
+    "open()\n  初始化", "", "close()\r  关闭新",
+  ]);
+});

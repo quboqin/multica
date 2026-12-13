@@ -92,6 +92,38 @@ export function addDiagramNode(
     }),
   );
 }
+// Keep untouched members verbatim, including JSON escapes and spacing.
+function patchMembers(raw: string, path: (string | number)[], members: string[]) {
+  const entries = findNodeAtLocation(parseTree(raw)!, path)?.children;
+  if (!entries?.length) return patch(raw, path, members);
+  if (entries.length === members.length) {
+    const edits = entries.flatMap((entry, i) =>
+      entry.value === members[i] ? [] : [replaceNode(entry, members[i])],
+    );
+    return applySourceEdits(raw, edits);
+  }
+
+  // An insertion or deletion changes the separators bordering the edit.
+  let start = 0;
+  while (start < members.length && start < entries.length && entries[start]!.value === members[start])
+    start++;
+  let end = entries.length;
+  let nextEnd = members.length;
+  while (end > start && nextEnd > start && entries[end - 1]!.value === members[nextEnd - 1]) {
+    end--;
+    nextEnd--;
+  }
+  const left = entries[start - 1];
+  const right = entries[end];
+  const last = entries[entries.length - 1]!;
+  const from = left ? left.offset + left.length : entries[0]!.offset;
+  const to = right ? right.offset : last.offset + last.length;
+  const parts = members.slice(start, nextEnd).map(member => JSON.stringify(member));
+  if (left) parts.unshift("");
+  if (right) parts.push("");
+  return raw.slice(0, from) + parts.join(",") + raw.slice(to);
+}
+
 export function updateDiagramNode(
   raw: string,
   id: string,
@@ -117,7 +149,9 @@ export function updateDiagramNode(
     remaining = other;
   }
   for (const [field, value] of Object.entries(remaining))
-    raw = patch(raw, ["nodes", index, field], value);
+    raw = (field === "fields" || field === "methods") && Array.isArray(value)
+      ? patchMembers(raw, ["nodes", index, field], value)
+      : patch(raw, ["nodes", index, field], value);
   return checked(raw);
 }
 export function addDiagramEdge(

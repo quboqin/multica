@@ -207,3 +207,31 @@ it("validates node updates before and after rewriting geometry alongside optiona
   expect(() => updateDiagramNode(raw, id, { position: { x: NaN, y: 1 } })).toThrow();
   expect(() => updateDiagramNode(raw.replace('"width":180', '"width":0'), id, { position, width: 100 })).toThrow();
 });
+
+it.each(["fields", "methods"] as const)("preserves untouched %s source bytes when editing one entry", (field) => {
+  const raw = addDiagramNode(createDiagram("uml"), "class", "Account").replace(
+    `"${field}":[]`,
+    `"${field}":[\n  "\\u0061\\r\\nb", "", "tail",  "x\\u002fy"\n]`,
+  );
+  const node = readDiagram(raw).nodes[0]!;
+  expect(node[field]).toEqual(["a\r\nb", "", "tail", "x/y"]);
+  const next = updateDiagramNode(raw, node.id, { [field]: ["a\r\nb", "", "tail新", "x/y"] });
+  expect(next).toBe(raw.replace('"tail"', '"tail新"'));
+});
+
+it("keeps surrounding member escapes when inserting or removing array entries", () => {
+  const raw = addDiagramNode(createDiagram("uml"), "class", "Account").replace(
+    '"methods":[]',
+    '"methods":["\\u0061","b","\\u0063"]',
+  );
+  const id = readDiagram(raw).nodes[0]!.id;
+  for (const methods of [
+    [], ["a"], ["c"], ["a", "c"], ["x", "y"],
+    ["", "a", "b", "c"], ["a", "b", "c", ""], ["a", "x", "y", "c"],
+  ]) {
+    const next = updateDiagramNode(raw, id, { methods });
+    expect(readDiagram(next).nodes[0]!.methods).toEqual(methods);
+    if (methods.includes("a")) expect(next).toContain('"\\u0061"');
+    if (methods.includes("c")) expect(next).toContain('"\\u0063"');
+  }
+});

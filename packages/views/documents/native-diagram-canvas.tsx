@@ -44,6 +44,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useT } from "../i18n";
+import { editedMembers, memberText } from "./diagram-members";
 import { DocumentPrintImage } from "./document-print-image";
 
 type CanvasNode = Node<{ model: DiagramNode; editable: boolean }, "diagram">;
@@ -114,10 +115,10 @@ function Shape({
           {model.type === "class" && (
             <>
               <div className="mt-2 border-t pt-1 whitespace-pre-wrap">
-                {model.fields?.join("\n")}
+                {memberText(model.fields)}
               </div>
               <div className="mt-2 border-t pt-1 whitespace-pre-wrap">
-                {model.methods?.join("\n")}
+                {memberText(model.methods)}
               </div>
             </>
           )}
@@ -530,11 +531,11 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
                 {t(($) => $.native_diagram.fields)}
                 <Textarea
                   readOnly={!editable}
-                  value={node.fields?.join("\n") ?? ""}
+                  value={memberText(node.fields)}
                   onChange={(event) =>
                     change((source) =>
                       updateDiagramNode(source, node.id, {
-                        fields: event.target.value.split("\n"),
+                        fields: editedMembers(node.fields, event.currentTarget),
                       }),
                     )
                   }
@@ -544,11 +545,11 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
                 {t(($) => $.native_diagram.methods)}
                 <Textarea
                   readOnly={!editable}
-                  value={node.methods?.join("\n") ?? ""}
+                  value={memberText(node.methods)}
                   onChange={(event) =>
                     change((source) =>
                       updateDiagramNode(source, node.id, {
-                        methods: event.target.value.split("\n"),
+                        methods: editedMembers(node.methods, event.currentTarget),
                       }),
                     )
                   }
