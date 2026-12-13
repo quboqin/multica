@@ -1186,6 +1186,8 @@ export const ChatMessagesPageSchema = z.object({
 // empty-string default does not silently break any persistence path.
 export const AttachmentResponseSchema = z.object({
   id: z.string(),
+  issue_id: z.string().nullable().optional().catch(undefined),
+  uploader_type: z.string().optional().catch(undefined),
   url: z.string(),
   download_url: z.string(),
   // Forced-attachment ("download button") URL — credential-free and, unlike

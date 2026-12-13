@@ -1858,6 +1858,17 @@ describe("ApiClient", () => {
   });
 
   describe("getAttachment", () => {
+    it("drops malformed attachment origins without losing the file", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        id: "att-1", url: "a", filename: "report.md", download_url: "b",
+        uploader_type: ["system"], issue_id: 44,
+      }), { headers: { "Content-Type": "application/json" } })));
+      const att = await new ApiClient("https://api.example.test").getAttachment("att-1");
+      expect(att.filename).toBe("report.md");
+      expect(att.uploader_type).toBeUndefined();
+      expect(att.issue_id).toBeUndefined();
+    });
+
     it("uses the attachment-owned workspace endpoint for Markdown downloads", async () => {
       const fetchMock = vi.fn().mockResolvedValue(
         new Response(

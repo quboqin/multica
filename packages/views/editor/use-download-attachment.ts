@@ -6,6 +6,7 @@ import { api } from "@multica/core/api";
 import { useWorkspaceSlug } from "@multica/core/paths";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useT } from "../i18n";
+import { downloadBlob } from "./utils/mermaid-export";
 
 interface DesktopBridge {
   downloadURL?: (u: string) => Promise<void> | void;
@@ -89,11 +90,9 @@ function hasDesktopDownloadBridge(): boolean {
 }
 
 /**
- * Returns a callback that downloads an attachment by ID. The Web path uses
- * the unified server endpoint directly instead of opening a blank tab or
- * materializing the file as a Blob in renderer memory.
- *
- * Two execution shapes, picked at call time:
+ * Live uploads and signed storage URLs stay in the native download pipeline.
+ * A document snapshot with no live upload needs an authenticated byte request
+ * in proxy mode. Only that case uses a temporary renderer object URL.
  *
  * - **Web**: refreshes attachment metadata (for the existing error-feedback
  *   path and to read the download URLs), then clicks a temporary anchor. It
@@ -120,11 +119,27 @@ export function useDownloadAttachment(
     async (attachmentId: string) => {
       const failed = () => toast.error(t(($) => $.attachment.download_failed));
 
-      if (hasDesktopDownloadBridge()) {
-        try {
-          const fresh = await (source === "markdown-link"
-            ? api.getAttachmentForDownload(attachmentId)
-            : api.getAttachment(attachmentId));
+      try {
+        const fresh = await (source === "markdown-link"
+          ? api.getAttachmentForDownload(attachmentId)
+          : api.getAttachment(attachmentId));
+
+        // SnapshotAttachment identifies retained document files as system uploads.
+        // The proxy capability only redeems live uploads. Recheck access on the
+        // authenticated API route, never by fetching a URL supplied by the card.
+        const target = fresh.attachment_download_url || fresh.download_url;
+        if (
+          fresh.id === attachmentId &&
+          fresh.issue_id &&
+          fresh.uploader_type === "system" &&
+          target.split("?", 1)[0] === `/api/attachments/${encodeURIComponent(attachmentId)}/signed-download`
+        ) {
+          const file = await api.getAttachmentBlob(attachmentId);
+          downloadBlob(file.slice(0, file.size, "application/octet-stream"), fresh.filename);
+          return;
+        }
+
+        if (hasDesktopDownloadBridge()) {
           // Prefer the forced-attachment URL (Content-Disposition: attachment in
           // every storage mode) so the native save writes the file rather than
           // opening media inline; fall back to the load-intent `download_url` for
@@ -133,9 +148,7 @@ export function useDownloadAttachment(
           // main-side `downloadURLSafely` requires `new URL()` to parse to
           // http/https, so resolve against the configured API base before we
           // cross the bridge. Absolute URLs pass through unchanged.
-          const downloadUrl = resolvePublicFileUrl(
-            fresh.attachment_download_url || fresh.download_url,
-          );
+          const downloadUrl = resolvePublicFileUrl(target);
           if (!downloadUrl) {
             failed();
             return;
@@ -144,20 +157,9 @@ export function useDownloadAttachment(
             window as unknown as { desktopAPI?: DesktopBridge }
           ).desktopAPI;
           await bridge!.downloadURL!(downloadUrl);
-        } catch {
-          failed();
+          return;
         }
-        return;
-      }
 
-      try {
-        // The preflight metadata request is both the permission check (so API
-        // failures still produce the existing toast instead of a silent failed
-        // navigation) and where the server hands back the download URLs it mints
-        // for this response.
-        const fresh = await (source === "markdown-link"
-          ? api.getAttachmentForDownload(attachmentId)
-          : api.getAttachment(attachmentId));
         if (typeof document === "undefined") {
           failed();
           return;

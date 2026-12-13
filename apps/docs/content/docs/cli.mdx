@@ -695,6 +695,8 @@ Document comment grants belong to one run. A retry or child run needs its own ex
 
 An attachment referenced by a saved document version cannot be deleted individually (409), even after removing it from the latest body. Keep the saved version’s resources available when managing files.
 
+If the original issue is deleted, you can still download the file from a saved document version you can access. View-only access covers files in the current version.
+
 If a refresh denies access, the read-only view hides the saved document. If access to the version list or a displayed version is denied, the preview is hidden and any pending restore confirmation is canceled. Local drafts stay on the device.
 
 After the source task or comment is deleted, retained version resources remain readable through the referencing document’s permissions. View-only access cannot read resources that exist only in history. Missing legacy files are reported rather than recreated.
