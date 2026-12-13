@@ -69,7 +69,7 @@ for (const format of [0, 1]) {
       await page.getByRole("button", { name: "Export document", exact: true }).click();
       const [file, snapshot] = await Promise.all([
         page.waitForEvent("download"),
-        page.waitForResponse(r => new URL(r.url()).pathname === path + "/exports/snapshot"),
+        page.waitForResponse(r => new URL(r.url()).pathname === `/api/documents/${doc.id}/exports/snapshot`),
         page.getByRole("button", { name: "Markdown ZIP", exact: true }).click(),
       ]);
       expect(snapshot.status()).toBe(200);
