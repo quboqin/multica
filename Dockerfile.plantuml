@@ -1,7 +1,7 @@
 FROM plantuml/plantuml-server:jetty-v1.2026.10@sha256:3719f4a9b0b061f1aa42d14d130388f831954ca65685d521b6c5b72301e993e6
 USER root
 COPY docker/plantuml-model/ /opt/multica/plantuml-model/source/
-COPY docker/PlantUMLRenderer.java /opt/multica/PlantUMLRenderer.java
+COPY docker/PlantUMLRenderer.java docker/DiagramBatch.java docker/PlantUMLBatch.java /opt/multica/
 RUN mkdir -p /opt/multica/plantuml-model/classes /opt/multica/library && \
     cd /opt/multica/library && \
     jar xf /plantuml.war WEB-INF/lib/plantuml-1.2026.10.jar && \
@@ -10,6 +10,6 @@ RUN mkdir -p /opt/multica/plantuml-model/classes /opt/multica/library && \
       $(find /opt/multica/plantuml-model/source/upstream -name '*.java') \
       /opt/multica/plantuml-model/source/activity/ActivityElements.java \
       /opt/multica/plantuml-model/source/PlantUMLElements.java && \
-    javac -d /opt/multica/plantuml-model/classes /opt/multica/PlantUMLRenderer.java
+    javac -d /opt/multica/plantuml-model/classes /opt/multica/PlantUMLRenderer.java /opt/multica/DiagramBatch.java /opt/multica/PlantUMLBatch.java
 USER 1000:1000
-ENTRYPOINT ["/opt/java/openjdk/bin/java", "-Xmx64m", "-cp", "/opt/multica/plantuml-model/classes", "PlantUMLRenderer"]
+ENTRYPOINT ["/opt/java/openjdk/bin/java", "-Xmx64m", "--add-opens=jdk.httpserver/sun.net.httpserver=ALL-UNNAMED", "-cp", "/opt/multica/plantuml-model/classes", "PlantUMLRenderer"]

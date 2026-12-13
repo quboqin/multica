@@ -117,7 +117,7 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 		writeDocumentSourceError(w, err)
 		return
 	}
-	if !h.validateDocumentSourceDiagrams(w, r, doc, documentcontent.SourceDiagrams(finalSource)) {
+	if !h.validateDocumentSourceDiagrams(w, r, doc, body, documentcontent.SourceDiagrams(finalSource)) {
 		return
 	}
 	tx, err := h.beginWakeupWrite(r.Context())

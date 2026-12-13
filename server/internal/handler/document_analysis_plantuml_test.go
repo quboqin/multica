@@ -15,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/diagramanalysis"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/testutil/batchfixture"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
@@ -24,7 +25,10 @@ func plantUMLBody(n int) string {
 
 func usePlantUMLAnalyzer(t *testing.T, callback http.HandlerFunc) {
 	t.Helper()
-	server := httptest.NewServer(callback)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/analyze", callback)
+	mux.HandleFunc("/analyze-batch", batchfixture.Service(callback))
+	server := httptest.NewServer(mux)
 	previous, previousService := testHandler.cfg.PlantUMLURL, testHandler.IssueService.PlantUMLURL
 	testHandler.cfg.PlantUMLURL, testHandler.IssueService.PlantUMLURL = server.URL, server.URL
 	t.Cleanup(func() {

@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/testutil/batchfixture"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -78,7 +79,7 @@ func TestDocumentMediaAnalysisAtomicity(t *testing.T) {
 			seedPendingMediaObject(t, pool, f, msg.MessageID, key, url, "pending")
 			calls := 0
 			var analyzed string
-			analyzer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			analyzer := httptest.NewServer(batchfixture.Service(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				source, _ := io.ReadAll(r.Body)
 				analyzed = string(source)

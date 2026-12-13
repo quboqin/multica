@@ -242,18 +242,35 @@ authorization boundary between its attached peers. Run the image only privately.
 contract, parser, SHA-256 source hash, status, categories and count. Invalid or
 unsupported models return a null count. Counts above 1000 remain exact; the
 application must map them to its capacity rejection. `/png` retains the existing
-renderer, and `/health` reports readiness. Both compute endpoints share one slot,
+renderer, and `/health` reports readiness. All three compute endpoints share one slot,
 with no queue or source cache; contention returns 503 with `Retry-After: 2`.
 
 The non-root, read-only container has 512 MiB memory (including swap), one CPU,
 128 PIDs and a private 128 MiB tmpfs. The PID bound matches the existing private
 renderer and includes the parent JVM and each child JVM's native threads. Each
 request starts a SANDBOX JVM with a cleared environment and 256 MiB heap. Input
-is limited to 2 MiB and analysis output to 8 KiB. GNU timeout kills the owned
-process group after nine seconds of computation; startup is included. Slot
-release waits for process reaping. This is not a complete slow-upload HTTP deadline.
-The HTTP server detects a disconnected peer when responding, so a disconnected
-request may occupy the slot until that same bounded computation finishes.
+is limited to 2 MiB. Single-source metadata is limited to 8 KiB. Legacy
+single-source requests detect a disconnect at response time. GNU timeout
+bounds their computation including startup to nine seconds.
+
+The private batch endpoint uses the framing in `docker/diagram-batch-protocol.md`
+and returns at most 4096 bytes. Its nine-second deadline includes upload and
+all diagrams. The supervisor observes peer closure on the dedicated connection
+after reading the body and kills the process group on disconnect. Only the
+supervisor opens the pinned JDK HTTP implementation to access that channel.
+A JDK upgrade must verify the channel lookup and disconnect tests. Failure to
+obtain the channel stops processing before spawn. Capacity is released after
+process reaping.
+
+One fresh JVM processes the candidate in order. Each item creates a new model
+loader with only the platform as parent and a fresh thread without inherited
+thread locals. PlantUML classes and the adapter load together, isolating static
+configuration, skin, theme, sprite and preprocessor caches. Each call creates
+its own reader, defines, blocks, visitors and identity counts. Only scalar
+metadata crosses back. Thread exit and loader close precede coverage. Failure
+to clean up aborts the candidate. Logical isolation does not imply immediate
+class unloading or memory reclamation. Repeated model initialization remains
+a cost within the single batch deadline.
 
 Timeouts return 504; process failures return 503 and malformed output returns 502.
 No source or child stderr is logged. Configure the application's existing

@@ -2,6 +2,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.*;
 import java.net.InetSocketAddress;
+import java.nio.channels.SocketChannel;
+import java.util.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.concurrent.*;
@@ -38,7 +40,8 @@ class PlantUMLRenderer {
     }
 
     static void render(HttpExchange exchange, Path library, boolean analysis) throws IOException {
-        if (!exchange.getRequestURI().getPath().equals(analysis ? "/analyze" : "/png") || !exchange.getRequestMethod().equals("POST")) {
+        boolean batch = analysis && exchange.getRequestURI().getPath().equals("/analyze-batch");
+        if ((!batch && !exchange.getRequestURI().getPath().equals(analysis ? "/analyze" : "/png")) || !exchange.getRequestMethod().equals("POST")) {
             respond(exchange, failure(404, "not found"));
             return;
         }
@@ -49,9 +52,14 @@ class PlantUMLRenderer {
         }
         Result result;
         try {
-            byte[] source = exchange.getRequestBody().readNBytes(MAX_SOURCE + 1);
-            result = source.length > MAX_SOURCE ? failure(413, "source too large")
-                : source.length == 0 ? failure(400, "empty source") : compute(source, library, analysis);
+            if (batch) {
+                exchange.getResponseHeaders().set("Connection", "close");
+                result = batch(exchange, library);
+            } else {
+                byte[] source = exchange.getRequestBody().readNBytes(MAX_SOURCE + 1);
+                result = source.length > MAX_SOURCE ? failure(413, "source too large")
+                    : source.length == 0 ? failure(400, "empty source") : compute(source, library, analysis, null, null, 0);
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             result = failure(503, "renderer interrupted");
@@ -65,26 +73,98 @@ class PlantUMLRenderer {
         respond(exchange, result);
     }
 
-    static Result compute(byte[] source, Path library, boolean analysis) throws IOException, InterruptedException {
+    // HttpExchange exposes no peer-close signal once the framed body is consumed.
+    // Only the pinned HTTP supervisor opens this JDK package, never the parser JVM.
+    static SocketChannel peer(HttpExchange exchange) throws IOException {
+        Object value = exchange;
+        try {
+            for (String name : List.of("impl", "connection", "chan")) {
+                var field = value.getClass().getDeclaredField(name);
+                if (!field.trySetAccessible()) throw new IOException();
+                value = field.get(value);
+            }
+            if (value instanceof SocketChannel socket && socket.isBlocking()) return socket;
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            throw new IOException();
+        }
+        throw new IOException();
+    }
+
+    static Result batch(HttpExchange exchange, Path library) throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(9);
+        SocketChannel channel = peer(exchange);
+        List<String> headers = new ArrayList<>();
+        for (var header : exchange.getRequestHeaders().entrySet()) {
+            String name = header.getKey().toLowerCase(Locale.ROOT);
+            if (!name.startsWith("x-multica-") && !name.equals("content-type")) continue;
+            if (name.length() > 64 || header.getValue().size() != 1 || header.getValue().getFirst().length() > 128)
+                return failure(400, "invalid batch headers");
+            headers.add(name);
+            headers.add(header.getValue().getFirst());
+        }
+        if (headers.size() != 18) return failure(400, "invalid batch headers");
+        Thread timer = Thread.startVirtualThread(() -> {
+            try {
+                TimeUnit.NANOSECONDS.sleep(deadline - System.nanoTime());
+                channel.shutdownInput();
+            } catch (InterruptedException | IOException done) { }
+        });
+        byte[] bytes;
+        try {
+            bytes = exchange.getRequestBody().readNBytes(MAX_SOURCE + 1);
+        } finally {
+            timer.interrupt();
+            timer.join();
+        }
+        if (bytes.length > MAX_SOURCE) return failure(413, "source too large");
+        return compute(bytes, library, true, channel, headers, deadline);
+    }
+
+    static void killGroup(Process process) throws IOException {
+        new ProcessBuilder("/bin/kill", "-KILL", "--", "-" + process.pid())
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start().onExit().join();
+    }
+
+    static Result compute(byte[] source, Path library, boolean analysis, SocketChannel channel,
+                          List<String> headers, long deadline) throws IOException, InterruptedException {
+        boolean batch = channel != null;
+        long remaining = deadline - System.nanoTime();
+        if (batch && remaining <= 0) return failure(504, "render deadline exceeded");
+        String duration = batch ? String.format(Locale.ROOT, "%.9fs", remaining / 1e9) : "9s";
         // GNU timeout owns a process group, including Graphviz, independently
         // of the HTTP client's lifetime. The API deadline is one second longer.
         java.util.List<String> command = new java.util.ArrayList<>(java.util.List.of(
-            "/usr/bin/timeout", "--signal=KILL", "9s", "/opt/java/openjdk/bin/java",
+            "/usr/bin/timeout", "--signal=KILL", duration, "/opt/java/openjdk/bin/java",
             "-Xmx256m", "-Djava.awt.headless=true", "-DPLANTUML_SECURITY_PROFILE=SANDBOX"));
-        if (analysis) command.addAll(java.util.List.of("-cp", MODEL + ":" + library, "PlantUMLElements"));
+        if (analysis) command.addAll(java.util.List.of("-cp", MODEL + ":" + library, batch ? "PlantUMLBatch" : "PlantUMLElements"));
         else command.addAll(java.util.List.of("-jar", library.toString(), "-pipe", "-tpng", "-charset", "UTF-8"));
         ProcessBuilder builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
         builder.environment().clear();
         builder.environment().put("PATH", "/usr/bin:/bin");
         builder.environment().put("LANG", "C.UTF-8");
         Process process = builder.start();
+        Thread monitor = null;
         try {
-            try (OutputStream input = process.getOutputStream()) { input.write(source); }
-            int limit = analysis ? MAX_ANALYSIS : MAX_IMAGE;
+            if (batch) monitor = Thread.startVirtualThread(() -> {
+                // Batch connections are never reused. EOF or pipelined input cancels the job.
+                try { channel.read(java.nio.ByteBuffer.allocate(1)); }
+                catch (IOException disconnected) { }
+                if (process.isAlive()) {
+                    try { killGroup(process); }
+                    catch (IOException unavailable) { process.destroyForcibly(); }
+                }
+            });
+            try (var input = new DataOutputStream(process.getOutputStream())) {
+                if (batch) for (String value : headers) input.writeUTF(value);
+                input.write(source);
+            }
+            int limit = batch ? 4096 : analysis ? MAX_ANALYSIS : MAX_IMAGE;
             byte[] image = process.getInputStream().readNBytes(limit + 1);
             if (image.length > limit) return failure(analysis ? 502 : 413, "output too large");
             int code = process.waitFor();
             if (code == 137 || code == 124) return failure(504, "render deadline exceeded");
+            if (batch && code == 2) return failure(400, "invalid batch");
             if (code != 0) return failure(analysis ? 503 : 400, analysis ? "analysis unavailable" : "invalid source");
             if (analysis) {
                 if (image.length < 2 || image[0] != '{') return failure(502, "invalid analysis output");
@@ -96,10 +176,12 @@ class PlantUMLRenderer {
         } finally {
             // Reap descendants even after an early JVM exit or output limit.
             try {
-                new ProcessBuilder("/bin/kill", "-KILL", "--", "-" + process.pid())
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor();
-                process.waitFor();
+                try { killGroup(process); }
+                finally { process.onExit().join(); }
+                if (monitor != null) {
+                    channel.shutdownInput();
+                    monitor.join();
+                }
             } finally { process.getInputStream().close(); }
         }
     }

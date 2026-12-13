@@ -58,7 +58,7 @@ func (a *documentUpdateAnalysis) candidate(current db.Issue, body pgtype.Text) e
 
 func (h *Handler) analyzeLegacyDocument(ctx context.Context, a *documentUpdateAnalysis) error {
 	started := time.Now()
-	err := diagramanalysis.ValidateSources(ctx, h.cfg.MermaidAnalysisURL, h.cfg.PlantUMLURL, a.diagrams)
+	err := diagramanalysis.ValidateCandidateSources(ctx, h.cfg.MermaidAnalysisURL, h.cfg.PlantUMLURL, []byte(a.body.String), a.diagrams)
 	logger := slog.Default().With("workspace_id", uuidToString(a.current.WorkspaceID), "document_id", uuidToString(a.current.ID), "operation", "legacy_update")
 	if id := chimw.GetReqID(ctx); id != "" {
 		logger = logger.With("request_id", id)

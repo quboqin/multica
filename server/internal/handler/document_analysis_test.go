@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/diagramanalysis"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/testutil/batchfixture"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
@@ -33,7 +34,7 @@ func mermaidReply(w http.ResponseWriter, body string, count int64, status string
 
 func useMermaidAnalyzer(t *testing.T, callback http.HandlerFunc) {
 	t.Helper()
-	server := httptest.NewServer(callback)
+	server := httptest.NewServer(batchfixture.Service(callback))
 	previous := testHandler.cfg.MermaidAnalysisURL
 	previousService := testHandler.IssueService.MermaidAnalysisURL
 	testHandler.cfg.MermaidAnalysisURL = server.URL
@@ -599,5 +600,98 @@ func TestDocumentFenceBodyPrivateCommit(t *testing.T) {
 				t.Fatal("rejected outside diagram changed the document")
 			}
 		})
+	}
+}
+
+func TestDocumentMixedPrivateBatch(t *testing.T) {
+	m, p := os.Getenv("MULTICA_MERMAID_BATCH_TEST_URL"), os.Getenv("MULTICA_PLANTUML_BATCH_TEST_URL")
+	if m == "" || p == "" {
+		t.Skip("requires both private runtimes")
+	}
+	oldM, oldP := testHandler.cfg.MermaidAnalysisURL, testHandler.cfg.PlantUMLURL
+	testHandler.cfg.MermaidAnalysisURL, testHandler.cfg.PlantUMLURL = m, p
+	t.Cleanup(func() { testHandler.cfg.MermaidAnalysisURL, testHandler.cfg.PlantUMLURL = oldM, oldP })
+	doc := createTestDocument(t, "")
+	base := readContent(t, doc.ID)
+	body := mermaidCommitBody() + "\n\n" + plantUMLBody(1000) + "\n\n" + mermaidCommitBody() + "\n\n" + plantUMLBody(3)
+	input := contentInput(base, body)
+	started := time.Now()
+	saved := commitContent(t, doc.ID, input, 200)
+	t.Logf("mixed 4-fence commit: %v", time.Since(started))
+	if saved.Body != body || saved.Version != base.Version+1 || saved.DocumentRevision != base.DocumentRevision+1 {
+		t.Fatal("incorrect commit")
+	}
+	if replay := commitContent(t, doc.ID, input, 200); replay.Version != saved.Version || replay.DocumentRevision != saved.DocumentRevision {
+		t.Fatal("duplicate receipt")
+	}
+	bad := "~~~mermaid\ninvalid\n~~~"
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{bad + "\n\n" + plantUMLBody(1001), 422},
+		{plantUMLBody(1001) + "\n\n" + bad, 413},
+	} {
+		in := contentInput(saved, tc.body)
+		commitContent(t, doc.ID, in, tc.status)
+		current := readContent(t, doc.ID)
+		if current.Body != saved.Body || current.Version != saved.Version || current.DocumentRevision != saved.DocumentRevision {
+			t.Fatal("partial mixed commit")
+		}
+		var receipts int
+		dbfx.QueryRow(t, "SELECT count(*) FROM document_operation WHERE issue_id=$1 AND mutation_id=$2", doc.ID, in.MutationID).Scan(&receipts)
+		if receipts != 0 {
+			t.Fatal("mixed failure created receipt")
+		}
+	}
+}
+
+func TestDocumentBatchCancelledCommit(t *testing.T) {
+	doc := createTestDocument(t, "")
+	base := readContent(t, doc.ID)
+	input := contentInput(base, mermaidCommitBody()+"\n\n"+plantUMLBody(3))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var entered, aborted atomic.Int32
+	wait := func(w http.ResponseWriter, r *http.Request) {
+		if entered.Add(1) == 2 {
+			cancel()
+		}
+		select {
+		case <-r.Context().Done():
+			aborted.Add(1)
+		case <-time.After(6 * time.Second):
+			t.Error("analyzer did not receive cancellation")
+		}
+		w.WriteHeader(503)
+	}
+	useMermaidAnalyzer(t, wait)
+	usePlantUMLAnalyzer(t, wait)
+	req := withURLParam(newRequest("POST", "/commit", input), "id", doc.ID)
+	child, stop := context.WithCancel(req.Context())
+	defer stop()
+	done := context.AfterFunc(ctx, stop)
+	defer done()
+	testutil.Call(t, testHandler.CommitDocumentContent, req.WithContext(child)).Want(503)
+	if ctx.Err() != context.Canceled || entered.Load() != 2 {
+		t.Fatal("both subsets must start before cancellation")
+	}
+	deadline := time.Now().Add(time.Second)
+	for aborted.Load() != 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if aborted.Load() != 2 {
+		t.Fatal("cancellation did not propagate to both requests")
+	}
+	current := readContent(t, doc.ID)
+	if current.Body != base.Body || current.Version != base.Version || current.DocumentRevision != base.DocumentRevision {
+		t.Fatal("cancelled commit mutated document")
+	}
+	for _, table := range []string{"document_operation", "document_version_resource"} {
+		var n int
+		dbfx.QueryRow(t, "SELECT count(*) FROM "+table+" WHERE issue_id=$1", doc.ID).Scan(&n)
+		if n != 0 {
+			t.Fatalf("cancelled commit wrote to %s", table)
+		}
 	}
 }

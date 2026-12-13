@@ -17,6 +17,7 @@ function filterFiles(files) {
 
 for (const [name, files, selected] of [
   ["private renderer", ["docker/PlantUMLRenderer.java"], ["quality", "scripts"]],
+  ["PlantUML batch worker", ["docker/PlantUMLBatch.java"], ["quality", "scripts"]],
   ["batch Java codec", ["docker/DiagramBatch.java"], ["quality", "scripts"]],
   ["batch cross-language vector", ["server/internal/diagramanalysis/testdata/batch-v1.json"], ["backend", "runtime", "scripts"]],
   ["batch Node codec", ["packages/views/scripts/diagram-batch-protocol.mjs"], ["frontend", "quality", "scripts"]],

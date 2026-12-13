@@ -93,6 +93,7 @@
   "quality": [
     "docker/DiagramBatch.java",
     "docker/DiagramBatchTest.java",
+    "docker/PlantUMLBatch.java",
     "docker/PlantUMLRenderer.java",
     ".github/actions/frontend-quality/**",
     "apps/**",
@@ -126,6 +127,7 @@
     "server/internal/diagramanalysis/testdata/batch-v1.json",
     "packages/views/scripts/diagram-batch-protocol.mjs",
     "scripts/diagram-batch-protocol.test.mjs",
+    "docker/PlantUMLBatch.java",
     "docker/PlantUMLRenderer.java",
     ".goreleaser.yml",
     ".github/workflows/release.yml",

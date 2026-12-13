@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/diagramanalysis"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -94,25 +93,30 @@ func testRouterDocumentAnalysis(t *testing.T, cases []int, recovery bool) {
 			defer transport.CloseIdleConnections()
 			client := &http.Client{Transport: transport}
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				request, e := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint+"/analyze", r.Body)
+				request, e := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint+"/analyze-batch", r.Body)
 				if e != nil {
 					t.Error(e)
 					return
 				}
+				request.Header = r.Header.Clone()
 				response, e := client.Do(request)
 				if e != nil {
 					observed <- analysisObservation{}
 					return
 				}
 				defer response.Body.Close()
-				metadata, e := io.ReadAll(io.LimitReader(response.Body, 8193))
+				metadata, e := io.ReadAll(io.LimitReader(response.Body, 4097))
 				if e != nil {
 					t.Error(e)
 					return
 				}
-				var result diagramanalysis.Result
+				var result struct {
+					Count          *int64 `json:"maxCount"`
+					ProcessedItems int
+					Status         string
+				}
 				count := -1
-				if json.Unmarshal(metadata, &result) == nil && result.Count != nil {
+				if json.Unmarshal(metadata, &result) == nil && result.Count != nil && result.ProcessedItems == diagrams && result.Status == "complete" {
 					count = int(*result.Count)
 				}
 				observed <- analysisObservation{response.StatusCode, count}
@@ -196,7 +200,7 @@ func testRouterDocumentAnalysis(t *testing.T, cases []int, recovery bool) {
 			fx.QueryRow(t, "SELECT channel_media_pending_until,content FROM chat_message WHERE id=$1", msg.MessageID).Scan(&pendingAfter, &messageBody)
 			state, hasIntent := pendingMediaObjectState(t, pool, key)
 			if binder.err != nil {
-				if completed == diagrams || cancelled == 0 {
+				if completed == 1 || cancelled == 0 {
 					t.Fatal("deadline did not cancel an actual private parser request")
 				}
 				if got.Description != before.Description || got.Revision != before.Revision || got.DocumentRevision != before.DocumentRevision || attachments != 0 || versions != versionsBefore || resources != 0 {
@@ -206,7 +210,7 @@ func testRouterDocumentAnalysis(t *testing.T, cases []int, recovery bool) {
 					t.Fatal("timed-out finalization lost its durable fallback or published success")
 				}
 			} else {
-				if completed != diagrams || cancelled != 0 || attachments != 1 || resources != 1 || versions != versionsBefore+1 || hasIntent || pendingAfter.Valid || issues.attachmentsChanged.Load() != 1 || !strings.Contains(got.Description.String, "/api/attachments/") {
+				if completed != 1 || cancelled != 0 || attachments != 1 || resources != 1 || versions != versionsBefore+1 || hasIntent || pendingAfter.Valid || issues.attachmentsChanged.Load() != 1 || !strings.Contains(got.Description.String, "/api/attachments/") {
 					t.Fatal("successful finalization was not atomic")
 				}
 			}

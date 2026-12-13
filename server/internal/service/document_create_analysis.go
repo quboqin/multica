@@ -100,7 +100,7 @@ func (s *IssueService) prepareDocumentCreation(ctx context.Context, p *IssueCrea
 		return err
 	}
 	started := time.Now()
-	err = diagramanalysis.ValidateSources(ctx, s.MermaidAnalysisURL, s.PlantUMLURL, diagrams)
+	err = diagramanalysis.ValidateCandidateSources(ctx, s.MermaidAnalysisURL, s.PlantUMLURL, []byte(p.Description.String), diagrams)
 	logger := opts.DocumentAnalysisLogger
 	if logger == nil {
 		logger = slog.Default()

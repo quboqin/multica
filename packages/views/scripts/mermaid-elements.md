@@ -102,9 +102,9 @@ upload, spawn, all model evaluations and teardown. Output is at most 4096 bytes.
 The worker records coverage only after analysis and cleanup, stops on its first
 semantic rejection, and exits. The server responds and releases capacity only
 after child close; cancellation kills/reaps the process group. No fallback to
-single-source requests is used. The Go candidate client and the Java codec exist,
-but the PlantUML batch worker and six document write integrations remain pending.
-This Mermaid endpoint alone does not switch existing writes to batching.
+single-source requests is used. All six write paths bind the final candidate to
+the Go verifier. It joins both language results and selects the lowest global
+error index after verifying each executed prefix.
 
 Packaging applies six hash-pinned MIT-source patches only to the private dependency
 copy. `runtime-reset-patches.json` records original/modified SHA-256 and reversible

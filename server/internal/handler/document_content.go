@@ -269,7 +269,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 			writeError(w, 500, "failed to release document preparation")
 			return
 		}
-		if !h.validateDocumentSourceDiagrams(w, r, doc, diagrams) {
+		if !h.validateDocumentSourceDiagrams(w, r, doc, body, diagrams) {
 			return
 		}
 		tx, err = h.beginWakeupWrite(r.Context())

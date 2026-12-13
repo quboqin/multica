@@ -4,3 +4,5 @@ docker/*
 !docker/PlantUMLRenderer.java
 !docker/plantuml-model/
 !docker/plantuml-model/**
+!docker/DiagramBatch.java
+!docker/PlantUMLBatch.java

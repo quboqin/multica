@@ -110,7 +110,7 @@ func (p *documentMediaPlan) candidate(ctx context.Context, q *db.Queries, arg db
 
 func (p *documentMediaPlan) analyze(ctx context.Context, mermaidURL, plantUMLURL string) error {
 	started := time.Now()
-	err := diagramanalysis.ValidateSources(ctx, mermaidURL, plantUMLURL, p.diagrams)
+	err := diagramanalysis.ValidateCandidateSources(ctx, mermaidURL, plantUMLURL, []byte(p.body), p.diagrams)
 	slog.InfoContext(ctx, "document diagram analysis completed", "workspace_id", uuid.UUID(p.current.WorkspaceID.Bytes).String(), "document_id", uuid.UUID(p.current.ID.Bytes).String(), "operation", "channel_media", "duration", time.Since(started), "success", err == nil)
 	return err
 }

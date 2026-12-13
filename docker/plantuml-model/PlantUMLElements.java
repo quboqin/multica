@@ -56,14 +56,16 @@ public final class PlantUMLElements {
     }
 
     record Result(String hash, String status, String kind, Counts counts) {
-        String json() {
+        String fields() {
             String categories = counts == null ? "null" : "{" + String.join(",", counts.values.entrySet()
                 .stream().map(e -> "\"" + e.getKey() + "\":" + e.getValue()).toList()) + "}";
-            return "{\"contract\":\"diagram-elements-v1\",\"parser\":\"" + PARSER
-                + "\",\"sourceHash\":\"" + hash + "\",\"status\":\"" + status
-                + "\",\"kind\":" + (kind == null ? "null" : "\"" + kind + "\"")
+            return "\"kind\":" + (kind == null ? "null" : "\"" + kind + "\"")
                 + ",\"count\":" + (counts == null ? "null" : counts.total())
-                + ",\"categories\":" + categories + "}";
+                + ",\"categories\":" + categories;
+        }
+        String json() {
+            return "{\"contract\":\"diagram-elements-v1\",\"parser\":\"" + PARSER
+                + "\",\"sourceHash\":\"" + hash + "\",\"status\":\"" + status + "\"," + fields() + "}";
         }
     }
 
@@ -327,6 +329,13 @@ public final class PlantUMLElements {
     static void entityNotes(Entity entity, Counts counts) {
         for (Position position : List.of(Position.TOP, Position.BOTTOM))
             for (var note : entity.getNotes(position)) counts.add("notes", note);
+    }
+
+    // Cross the per-diagram class loader boundary with scalar results only.
+    public static String[] batchItem(byte[] source) throws Exception {
+        Result result = analyze(source);
+        return new String[] { PARSER, result.hash(), result.status(),
+            result.counts() == null ? null : Long.toString(result.counts().total()), result.fields() };
     }
 
     public static void main(String[] args) {
