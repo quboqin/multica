@@ -3,7 +3,8 @@ import { Node, type AnyExtension, type JSONContent, type MarkdownToken } from "@
 import { columnsWithId } from "@multica/core/documents/columns";
 import { DocumentColumnsNode, DocumentColumnNode, documentColumnsName, documentColumnName, columnsJSON } from "./document-columns";
 import { Plugin } from "@tiptap/pm/state";
-import type { Node as PMNode } from "@tiptap/pm/model";
+import { DOMSerializer, type Node as PMNode } from "@tiptap/pm/model";
+import type { NodeViewConstructor } from "@tiptap/pm/view";
 import { readSheet, duplicateSheet } from "@multica/core/documents/sheet";
 import { readDiagram, duplicateDiagram } from "@multica/core/documents/diagram";
 import { nativeGraphicKind } from "../../documents/native-graphic-kind";
@@ -29,6 +30,18 @@ const blockName = "documentSourceBlock";
 const headerName = "documentSourceHeader";
 const opaqueName = "documentSourceOpaque";
 const wholeName = "documentSourceUnrecognized";
+
+// Modals mark siblings of live regions inside the editor as aria-hidden.
+// Rebuilding those containers would discard the marker and remount previews.
+const documentContainerView: NodeViewConstructor = (node, view) => {
+  const { dom, contentDOM } = DOMSerializer.renderSpec(view.dom.ownerDocument, node.type.spec.toDOM!(node));
+  return {
+    dom,
+    contentDOM,
+    ignoreMutation: mutation =>
+      mutation.type === "attributes" && mutation.target === dom && mutation.attributeName === "aria-hidden",
+  };
+};
 
 function structuredChild(block: DocumentSourceBlock, parseMarkdown?: (body: string) => JSONContent): JSONContent | null {
   if (block.columns && block.payload && parseMarkdown) return columnsJSON(block.payload, block.columns, (column) =>
@@ -203,6 +216,12 @@ export function createDocumentSourceExtensions(): AnyExtension[] {
     },
     addProseMirrorPlugins() {
       return [new Plugin({
+        props: {
+          nodeViews: {
+            [blockName]: documentContainerView,
+            [documentColumnName]: documentContainerView,
+          },
+        },
         state: {
           init: (_config, state) => { remember(state.doc); return null; },
           apply: (transaction) => { if (transaction.docChanged) remember(transaction.doc); return null; },

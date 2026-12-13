@@ -51,6 +51,9 @@ test("exports five graphic types and nested columns through the product page", a
     await expect(
       page.getByRole("img", { name: "PlantUML", exact: true }).first(),
     ).toBeVisible({ timeout: 30000 });
+    // A new preview can look identical while competing for the renderer.
+    const preview = await page.locator(".ProseMirror [data-document-plantuml]").elementHandle();
+    if (!preview) throw new Error("Missing editor PlantUML preview");
     for (const [label, extension] of [
       ["DOCX", "docx"],
       ["Markdown ZIP", "zip"],
@@ -59,6 +62,10 @@ test("exports five graphic types and nested columns through the product page", a
       await page
         .getByRole("button", { name: "Export document", exact: true })
         .click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expect.poll(() => preview.evaluate(node =>
+        node.isConnected && !!node.closest('[aria-hidden="true"]'),
+      )).toBe(true);
       const download = page.waitForEvent("download", { timeout: 120000 });
       await page.getByRole("button", { name: label, exact: true }).click();
       const file = await download;
@@ -70,6 +77,9 @@ test("exports five graphic types and nested columns through the product page", a
       );
       expect(bytes.length).toBeGreaterThan(1000);
       await expect(page.getByRole("dialog")).toBeHidden();
+      await expect.poll(() => preview.evaluate(node =>
+        node.isConnected && !node.closest('[aria-hidden="true"]') && !!node.querySelector("img"),
+      )).toBe(true);
     }
     await page.screenshot({
       path: info.outputPath("mixed-product-page.png"),

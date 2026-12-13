@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { act, cleanup, render } from "@testing-library/react";
+import { EditorContent } from "@tiptap/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as documentSource from "@multica/core/documents/source";
 import * as commonmark from "mdast-util-from-markdown";
@@ -31,7 +34,39 @@ function editorFor(source: string, scope?: string) {
   editors.push(editor);
   return editor;
 }
-afterEach(() => { for (const editor of editors.splice(0)) editor.destroy(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); for (const editor of editors.splice(0)) editor.destroy(); vi.restoreAllMocks(); });
+
+it.each(["block", "column"])("keeps the %s DOM and its children when a modal hides and reveals the editor", async (kind) => {
+  const child = prefix + documentBlock(a, "Initial text");
+  const body = kind === "block" ? child : prefix + documentBlock(b, documentFence("multica-columns", JSON.stringify({
+    schemaVersion: 1, id: b, columns: [{ id: "019abcde-3333-7111-8111-111111111111", body: child }],
+  })));
+  const editor = editorFor(body);
+  render(createElement(EditorContent, { editor }));
+  const root = editor.view.dom;
+  const selector = kind === "block" ? "[data-document-block-id]" : "[data-document-column]";
+  const container = root.querySelector(selector)!;
+  const paragraph = container.querySelector("p")!;
+  const initial = editor.state.doc;
+  for (const hidden of [true, false]) {
+    if (hidden) container.setAttribute("aria-hidden", "true");
+    else container.removeAttribute("aria-hidden");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(root.querySelector(selector)).toBe(container);
+    expect(container.getAttribute("aria-hidden")).toBe(hidden ? "true" : null);
+    expect(container.querySelector("p")).toBe(paragraph);
+    expect(editor.state.doc).toBe(initial);
+    expect(editor.getMarkdown()).toBe(body);
+  }
+
+  // A text mutation in the same observer batch must still enter editor state.
+  await act(async () => {
+    container.setAttribute("aria-hidden", "true");
+    paragraph.firstChild!.textContent = "Edited 中文";
+  });
+  await vi.waitFor(() => expect(editor.state.doc.textContent).toContain("Edited 中文"));
+  expect(editor.getMarkdown()).toContain("Edited 中文");
+});
 
 it.each([false, true].flatMap(nested => ["\n", "\r\n"].map(newline => ({ nested, newline }))))("reuses the tokenizer's validated source when converting Markdown ($nested, $newline)", ({ nested, newline }) => {
   const child = (prefix + documentBlock(a, "# 中文 😀\n\n**Keep** [link](https://example.test)\n\n```javascript\nconst 中文 = 1;\nconsole.log(中文);\n```")).replaceAll("\n", newline);

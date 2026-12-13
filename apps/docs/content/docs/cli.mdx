@@ -691,6 +691,8 @@ Plugin document reads and comments use the verified member’s current document 
 
 In document exports, Mermaid and PlantUML fences inside a complete display formula remain literal text. A diagram outside the formula is still rendered as an image. This also applies to tab-indented blocks in alphabetic and Roman numeral lists. Each occurrence of a diagram keeps its place, even when the source is identical.
 
+Opening the export dialog keeps existing PlantUML previews in document blocks and columns in place. The export renders the saved version separately.
+
 If the private PlantUML renderer is busy, export retries up to twice at two-second intervals. Cancel stops pending retries; other rendering errors remain available for manual retry.
 
 On mobile, ordinary Markdown documents remain editable from the document page. Documents using a new or unknown structured format show their source read-only; use web or desktop to view and edit the full content. If the format changes while editing, saving is blocked and current input stays on screen for copying before leaving. Generic issue edit links cannot save documents; open the document page instead.
