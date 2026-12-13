@@ -87,6 +87,19 @@ test("keeps parallel relationships and self-loops individually selectable on the
     await expect.poll(async () => (await measure())[0]!.scale).toBeGreaterThan(scale);
     await check();
     await canvas.getByRole("button", { name: "Fit diagram" }).click();
+    const labelMeasurements = await canvas.locator('[data-id="first"] .react-flow__edge-text').evaluateHandle(node => {
+      const text = node as SVGTextElement;
+      const measure = text.getBBox;
+      let count = 0;
+      text.getBBox = function (...args) {
+        count++;
+        return measure.apply(this, args);
+      };
+      return () => {
+        text.getBBox = measure;
+        return { connected: text.isConnected, count };
+      };
+    });
     const field = canvas.getByRole("textbox", { name: "Label", exact: true });
     for (const [key, , , label] of links) {
       const edge = canvas.locator(`.react-flow__edge[data-id="${key}"]`);
@@ -99,6 +112,8 @@ test("keeps parallel relationships and self-loops individually selectable on the
       await expect(edge).toHaveClass(/\bselected\b/);
       await expect(field).toHaveValue(label);
     }
+    expect(await labelMeasurements.evaluate(read => read())).toEqual({ connected: true, count: 0 });
+    await labelMeasurements.dispose();
     const current = (await api.cortexRequest(path)).body;
     expect(current.body).toBe(body);
     expect(current.version).toBe(seed.body.version);

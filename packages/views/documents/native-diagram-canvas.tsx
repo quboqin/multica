@@ -153,7 +153,19 @@ function sideInset(node: DiagramNode, shift: number) {
 function DiagramConnection(props: EdgeProps<Connection>) {
   const { label } = props;
   const { start, end, lane } = props.data!;
-  const lines = typeof label === "string" ? label.split(/\r\n?|\n/) : [];
+  // EdgeText measures again whenever its label reference changes.
+  const { content, lineCount } = useMemo(() => {
+    const lines = typeof label === "string" ? label.split(/\r\n?|\n/) : [];
+    const content = lines.length <= 1
+      ? label
+      : lines.map((line, index) => (
+          // Override EdgeText's first-glyph dy so every row has equal leading.
+          <tspan key={index} x={0} y={`${1 + index * 1.4}em`} dy={0} xmlSpace="preserve">
+            {line || " "}
+          </tspan>
+        ));
+    return { content, lineCount: lines.length };
+  }, [label]);
   const step = Math.min(32, Math.min(start.height, end.height) * 0.7 / lane.count);
   const shift = (lane.index - (lane.count - 1) / 2) * step;
   const sourceX = props.sourceX - sideInset(start, shift);
@@ -164,7 +176,7 @@ function DiagramConnection(props: EdgeProps<Connection>) {
   // Stack loops above the node and return paths below both endpoints.
   const around = props.sourceX >= props.targetX &&
     Math.abs(props.sourceY - props.targetY) < (start.height + end.height) / 2;
-  const gap = 12 + lines.length * 7 + lane.preceding;
+  const gap = 12 + lineCount * 7 + lane.preceding;
   const dx = targetX - sourceX;
   const dy = targetY - sourceY;
   const side = dx * dy > 0 ? -1 : 1;
@@ -191,16 +203,7 @@ function DiagramConnection(props: EdgeProps<Connection>) {
       labelY={labelY}
       labelStyle={props.labelStyle}
       labelBgStyle={props.labelBgStyle}
-      label={
-        lines.length <= 1
-          ? label
-          : lines.map((line, index) => (
-              // Override EdgeText's first-glyph dy so every row has equal leading.
-              <tspan key={index} x={0} y={`${1 + index * 1.4}em`} dy={0} xmlSpace="preserve">
-                {line || " "}
-              </tspan>
-            ))
-      }
+      label={content}
     />
   );
 }
@@ -335,7 +338,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
       },
     };
   }, [diagram, endpoints, lanes]);
-  const edges = useMemo(
+  const connections = useMemo(
     (): Connection[] =>
       diagram.edges.map((edge, index) => ({
         type: "connection",
@@ -349,7 +352,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
         target: edge.target,
         label: edge.label,
         ariaLabel: edge.label || undefined,
-        selected: selected?.kind === "edge" && selected.id === edge.id,
+        selected: false,
         markerEnd:
           edge.relation === "association"
             ? undefined
@@ -368,8 +371,20 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
         },
         labelBgStyle: { fill: "var(--background)" },
       })),
-    [diagram, endpoints, lanes, selected, triangleId],
+    [diagram, endpoints, lanes, triangleId],
   );
+  // React Flow subscribes to individual edges by identity. Only the old and
+  // new selections should change when moving between two connections.
+  const selectedEdgeId = selected?.kind === "edge" ? selected.id : undefined;
+  const edges = useMemo(() => {
+    if (!selectedEdgeId) return connections;
+    return connections.map((edge) =>
+      edge.id === selectedEdgeId ? { ...edge, selected: true } : edge,
+    );
+  }, [connections, selectedEdgeId]);
+  const onEdgeClick = useCallback((_: unknown, edge: Connection) => {
+    setSelected({ kind: "edge", id: edge.id });
+  }, []);
   const change = (edit: (raw: string) => string) => {
     if (!onChange) return;
     try {
@@ -540,9 +555,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
                 if (item.type === "select")
                   updateSelection("edge", item.id, item.selected);
             }}
-            onEdgeClick={(_, edge) =>
-              setSelected({ kind: "edge", id: edge.id })
-            }
+            onEdgeClick={onEdgeClick}
             onPaneClick={() => setSelected(null)}
             onConnect={({ source, target }) => {
               if (source && target)

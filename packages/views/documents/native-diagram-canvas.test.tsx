@@ -219,3 +219,24 @@ it("keeps internal line breaks and empty UML members when appending to either li
     "open()\n  初始化", "", "close()\r  关闭新",
   ]);
 });
+
+it.each([true, false])("keeps unrelated React Flow connections stable when selection changes (editable %s)", async editable => {
+  const raw = fixture();
+  const id = readDiagram(raw).nodes[0]!.id;
+  const source = addDiagramEdge(raw, id, id, "implementation");
+  const onChange = vi.fn();
+  renderWithI18n(<NativeDiagram raw={source} onChange={editable ? onChange : undefined} />);
+  await screen.findByRole("button", { name: "Inspect node" });
+  const initial = flow.current!.edges;
+  const select = (index: number) => {
+    const id = initial[index]!.id;
+    act(() => flow.current!.onEdgesChange!([{ type: "select", id, selected: true }]));
+    expect(flow.current!.edges[index]).toMatchObject({ id, selected: true });
+    expect(flow.current!.edges[1 - index]).toBe(initial[1 - index]);
+  };
+  select(0);
+  select(1);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect node" }));
+  expect(flow.current!.edges).toBe(initial);
+  expect(onChange).not.toHaveBeenCalled();
+});
