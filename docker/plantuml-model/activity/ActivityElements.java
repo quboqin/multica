@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package net.sourceforge.plantuml.activitydiagram3;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -15,14 +14,16 @@ import java.util.function.BiConsumer;
 public final class ActivityElements {
     public static final class UnsupportedModel extends RuntimeException {}
     private record Flow(Object entry, List<Object> exits) {}
-    private static final class Port {}
-    private record Edge(Object from, Object to) {}
-    private static final class LoopExit {
-        final Port port = new Port();
+    private static final class Port {
+        final List<Object> targets = new ArrayList<>();
+        int pending;
+        long paths;
+    }
+    private final class LoopExit {
+        final Port port = newPort();
         int breaks;
     }
-    private final List<Edge> edges = new ArrayList<>();
-    private final IdentityHashMap<Port, List<Object>> routes = new IdentityHashMap<>();
+    private final List<Port> ports = new ArrayList<>();
     private LoopExit loopExit;
     private Map<String, Port> labels = new HashMap<>();
     private Set<String> changedLabels = new HashSet<>();
@@ -40,10 +41,13 @@ public final class ActivityElements {
         // lane; multiple distinct lanes use separate lane/cross-lane passes.
         ActivityElements visitor = new ActivityElements(count, diagram.semanticSwimlanes().size() <= 1);
         visitor.visit(diagram.semanticRoot());
-        for (Port port : visitor.routes.keySet())
-            visitor.validateRoute(port, Collections.newSetFromMap(new IdentityHashMap<>()));
-        for (Edge edge : visitor.edges)
-            visitor.resolve(edge.to, Collections.newSetFromMap(new IdentityHashMap<>()));
+        visitor.resolveRoutes();
+    }
+
+    private Port newPort() {
+        Port port = new Port();
+        ports.add(port);
+        return port;
     }
 
     private Object node() {
@@ -54,25 +58,40 @@ public final class ActivityElements {
 
     private void connect(Object from, Object to) {
         if (from == null || to == null) throw new UnsupportedModel();
-        if (from instanceof Port port) routes.computeIfAbsent(port, key -> new ArrayList<>()).add(to);
-        else edges.add(new Edge(from, to));
+        if (from instanceof Port port) {
+            port.targets.add(to);
+            if (to instanceof Port next) next.pending++;
+        } else {
+            arrive(to, 1);
+        }
     }
 
-    // Ports preserve control-flow targets without inventing activity nodes or
-    // counting a routed relation twice. Parallel paths remain separate edges.
-    private void resolve(Object target, Set<Port> path) {
+    // Each arrival at a real node ends a distinct semantic edge. Only ports
+    // forward paths, so a jump back to an activity is not a port cycle.
+    private void arrive(Object target, long paths) {
         if (target instanceof Port port) {
-            if (!path.add(port)) throw new UnsupportedModel();
-            for (Object next : routes.getOrDefault(port, List.of())) resolve(next, path);
-            path.remove(port);
-        } else count.accept("edges", new Object());
+            if (paths > Long.MAX_VALUE - port.paths) throw new UnsupportedModel();
+            port.paths += paths;
+        } else {
+            for (long i = 0; i < paths; i++) count.accept("edges", new Object());
+        }
     }
 
-    private void validateRoute(Port port, Set<Port> path) {
-        if (!path.add(port)) throw new UnsupportedModel();
-        for (Object next : routes.getOrDefault(port, List.of()))
-            if (next instanceof Port target) validateRoute(target, path);
-        path.remove(port);
+    // Visit a shared suffix once, after all incoming port paths have arrived.
+    // Include disconnected components so an unbound cycle cannot count as zero.
+    private void resolveRoutes() {
+        ArrayDeque<Port> ready = new ArrayDeque<>();
+        for (Port port : ports) if (port.pending == 0) ready.addLast(port);
+        int resolved = 0;
+        while (!ready.isEmpty()) {
+            Port port = ready.removeFirst();
+            resolved++;
+            for (Object target : port.targets) {
+                arrive(target, port.paths);
+                if (target instanceof Port next && --next.pending == 0) ready.addLast(next);
+            }
+        }
+        if (resolved != ports.size()) throw new UnsupportedModel();
     }
 
     private Flow nested(Instruction instruction) {
@@ -169,7 +188,7 @@ public final class ActivityElements {
             for (var note : withNote.getPositionedNotes()) count.accept("notes", note);
         if (instruction instanceof InstructionList list) return sequence(list.semanticChildren());
         if (instruction instanceof InstructionLabel label) {
-            Port target = new Port();
+            Port target = newPort();
             labels.put(label.semanticName(), target);
             changedLabels.add(label.semanticName());
             return new Flow(target, List.of(target));

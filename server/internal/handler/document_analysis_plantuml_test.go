@@ -1547,3 +1547,48 @@ func TestDocumentPlantUMLPrivateSingleLaneRouting(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentPlantUMLPrivatePortRoutes(t *testing.T) {
+	endpoint := os.Getenv("MULTICA_PLANTUML_ANALYSIS_TEST_URL")
+	if endpoint == "" {
+		t.Skip("requires explicitly supplied private model runtime")
+	}
+	previous := testHandler.cfg.PlantUMLURL
+	testHandler.cfg.PlantUMLURL = endpoint
+	t.Cleanup(func() { testHandler.cfg.PlantUMLURL = previous })
+	prepareDocumentStatuses(t)
+	doc := createTestDocument(t, "")
+	var labels strings.Builder
+	for i := 0; i < 12000; i++ {
+		labels.WriteString("label L" + strconv.Itoa(i) + "\n")
+	}
+	chain := "start\n" + labels.String()
+	limit := chain + strings.Repeat(":work;\n", 499) + "goto L0"
+	for _, tc := range []struct {
+		name, source string
+		want         int
+	}{
+		{"1000", limit, http.StatusOK},
+		{"1001", limit + "\nnote right: extra", http.StatusRequestEntityTooLarge},
+		{"cycle", chain + "goto L0", http.StatusUnprocessableEntity},
+		{"detached cycle", "stop\n" + labels.String() + "goto L0", http.StatusUnprocessableEntity},
+		{"forward reference", "start\ngoto L\nlabel L\n:work;", http.StatusUnprocessableEntity},
+		{"invalid", "not a valid diagram", http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "```plantuml\n@startuml\n" + tc.source + "\n@enduml\n```"
+			base := readContent(t, doc.ID)
+			began := time.Now()
+			commitContent(t, doc.ID, contentInput(base, body), tc.want)
+			t.Logf("complete port routing commit: %s", time.Since(began))
+			got := readContent(t, doc.ID)
+			if tc.want == http.StatusOK {
+				if got.Body != body || got.Version != base.Version+1 {
+					t.Fatal("accepted route was not persisted exactly")
+				}
+			} else if got.Body != base.Body || got.Version != base.Version || got.DocumentRevision != base.DocumentRevision {
+				t.Fatal("rejected route changed saved content")
+			}
+		})
+	}
+}

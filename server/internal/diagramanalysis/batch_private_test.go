@@ -88,6 +88,7 @@ func TestPrivatePlantUMLBatch(t *testing.T) {
 	light := "\ufeff@startuml\r\nAlice -> Bob: 中文\r\n@enduml"
 	sequence := func(n int) string { return "@startuml\n" + strings.Repeat("A -> B\n", n-2) + "@enduml" }
 	config := "@startuml\n!theme plain\n!pragma teoz true\nskinparam BackgroundColor red\n!define LOCAL_SYMBOL A -> B\nLOCAL_SYMBOL\n@enduml"
+	labels := "\ufeff@startuml\r\nstart\r\nlabel first\r\n" + strings.Repeat("label L\r\n", 11999)
 	// An inherited macro would incorrectly produce a valid second diagram.
 	unbound := "@startuml\nLOCAL_SYMBOL\n@enduml"
 	for _, tc := range []struct {
@@ -103,6 +104,8 @@ func TestPrivatePlantUMLBatch(t *testing.T) {
 		{"cross family", []string{config, "@startuml\nclass Foo\n@enduml", sequence(1000)}, 3, 1000, 3, "complete"},
 		{"exceeded", []string{light, sequence(1001), ""}, 2, 1001, 2, "exceeded"},
 		{"empty", []string{"", light}, 1, 0, 1, "invalid"},
+		{"long bound route", []string{labels + ":中文;\r\ngoto first\r\n@enduml"}, 1, 4, 1, "complete"},
+		{"port cycle", []string{labels + "goto first\r\n@enduml", light}, 1, 0, 1, "unsupported"},
 		{"unsupported", []string{light, "@startregex\na+b\n@endregex", light}, 2, 0, 2, "unsupported"},
 		{"sandbox", []string{config, "@startuml\n!include /etc/passwd\n@enduml"}, 2, 0, 2, "invalid"},
 	} {
@@ -132,6 +135,8 @@ func TestPrivatePlantUMLBatch(t *testing.T) {
 				}
 			} else if r.FirstError == nil || r.FirstError.Status != tc.status || r.FirstError.Index != tc.index || (tc.max > 0 && *r.FirstError.Count != int64(tc.max)) {
 				t.Fatalf("wrong rejection %+v", r.FirstError)
+			} else if tc.status == "unsupported" && r.FirstError.Count != nil {
+				t.Fatal("unsupported diagram returned a partial count")
 			}
 		})
 	}

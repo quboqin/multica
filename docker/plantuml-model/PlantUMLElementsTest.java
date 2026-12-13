@@ -59,7 +59,31 @@ public final class PlantUMLElementsTest {
     }
     static String files(String body) { return "@startfiles\n" + body + "\n@endfiles"; }
     static String bpm(String body) { return "@startbpm\n" + body + (body.endsWith("\n") ? "" : "\n") + "@endbpm"; }
+    static void activityRoutes() throws Exception {
+        StringBuilder labels = new StringBuilder();
+        for (int i = 0; i < 12000; i++) labels.append("label L").append(i).append("\n");
+        String chain = "start\n" + labels;
+        check("long label chain with bound jump", uml(chain + ":work;\ngoto L0"), 4,
+            "nodes", "2", "edges", "2");
+        check("parallel jumps share a long suffix", uml(chain
+            + ":work;\nif (again) then\ngoto L0\nelse\ngoto L0\nendif"), 7, "nodes", "3", "edges", "4");
+        check("long chain to final label", uml(chain + "label last"), 1, "nodes", "1", "edges", "0");
+        check("long chain after rebinding", uml(chain + ":first;\nlabel L0\n:second;\ngoto L0"), 6,
+            "nodes", "3", "edges", "3");
+        status("long cycle of ports only", bytes(uml(chain + "goto L0")), "unsupported");
+        status("detached cycle of ports only", bytes(uml("stop\n" + labels + "goto L0")), "unsupported");
+        status("cycle invalidates other diagrams", bytes(uml("A -> B") + "\n" + uml(chain + "goto L0")), "unsupported");
+        check("jump keeps its earlier binding", uml("start\nlabel L\n:work;\ngoto L\nlabel L"), 4,
+            "nodes", "2", "edges", "2");
+        check("single lane long chain", uml("|Lane|\n" + chain + ":work;\ngoto L0"), 5,
+            "nodes", "2", "edges", "2", "containers", "1");
+        String limit = chain + ":work;\n".repeat(499) + "goto L0";
+        check("long chain capacity", uml(limit), 1000, "nodes", "500", "edges", "500");
+        check("long chain over capacity", uml(limit + "\nnote right: extra"), 1001, "notes", "1");
+    }
+
     public static void main(String[] args) throws Exception {
+        activityRoutes();
         String[] laneBodies = {
             "label target\n:work;\ngoto target",
             "if (a) then\nlabel target\n:first;\nelse\n:second;\ngoto target\nendif",

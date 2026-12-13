@@ -89,9 +89,13 @@ are resolved only after their targets exist, retaining distinct parallel paths. 
 elements. Forms without an implemented target/reachability adapter fail with
 an unknown count for the entire diagram, including mixed source blocks.
 
-Labels and goto routes add no elements. A goto ends the ordinary outgoing path;
-routes through ports without a reachable semantic node are rejected rather than
-reported as zero elements. Branch label visibility requires a separate adapter.
+Labels and jumps use uncounted ports. A jump binds to the label visible at
+that instruction and ends ordinary fallthrough. The adapter processes ports
+in dependency order, forwarding the number of incoming paths once per target.
+Two jumps that reach the same activity still contribute two edges. A trailing
+label without a successor adds no outgoing edge. A cycle consisting only of
+ports leaves the entire source unknown, including a disconnected cycle.
+A loop through a real activity remains a normal control-flow edge.
 
 MindMap counts its shared author root once across both directions, then each
 child and its parent relation. Distinct equal labels and multiple roots retain
@@ -190,7 +194,7 @@ properties. Actual repeated links remain separate, while invalid duplicate attri
 or specialization identities follow the parser's rejection. Public model interfaces
 suffice here; no additional upstream patch or layout execution is needed.
 
-The adapter identifier is `plantuml@1.2026.10+semantic-model.32`.
+The adapter identifier is `plantuml@1.2026.10+semantic-model.33`.
 
 No private-field reflection, source-text heuristic or rendering output is used.
 The patched sources retain upstream license headers. `upstream.json` records

@@ -17,7 +17,7 @@ final class DiagramBatch {
     static final String PROTOCOL = "document-source-batch-v1";
     static final String CONTRACT = "diagram-elements-v1";
     static final String MERMAID = "mermaid@11.14.0";
-    static final String PLANTUML = "plantuml@1.2026.10+semantic-model.32";
+    static final String PLANTUML = "plantuml@1.2026.10+semantic-model.33";
     static final int MAX_INPUT = 2097152;
     static final List<String> FIELDS = List.of("protocol", "contract", "parser", "candidate-hash",
         "batch-hash", "subset-hash", "total-items", "assigned-items");
