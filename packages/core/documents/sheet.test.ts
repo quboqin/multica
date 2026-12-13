@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { modify, parseTree } from "jsonc-parser";
 import {
   cellInput,
   changeSheetAxis,
@@ -11,6 +12,8 @@ import {
   styleSheetCell,
   duplicateSheet,
 } from "./sheet";
+
+vi.mock("jsonc-parser", { spy: true });
 
 const raw = `{"schemaVersion":1,"id":"sheet","rows":["r1","r2"],"columns":["a","b"],"cells":{"r1:a":{"type":"number","value":2,"future":90071992547409931234,"styleId":"money"},"r1:b":{"formula":"=$A$1+3","styleId":"money"},"r2:a":{"type":"text","value":"中文"}},"styles":{"money":{"numberFormat":"0.00","future":1.00000000000000000009}},"future":90071992547409931235}`;
 it("copies identities in one AST pass while preserving raw cells and style extensions", () => {
@@ -120,4 +123,36 @@ it("persists dimensions by identity and rejects removing the final axis", () => 
   expect(columnName(0)).toBe("A");
   expect(columnName(26)).toBe("AA");
   expect(columnName(16383)).toBe("XFD");
+});
+
+it.each([
+  ["a", "42", 1],
+  ["a", "=A1+2", 1],
+  ["a", "", 2],
+  ["b", "中文", 2],
+] as const)("limits whole-sheet JSON edits for r2:%s input %j", (column, input, limit) => {
+  vi.mocked(parseTree).mockClear();
+  vi.mocked(modify).mockClear();
+  const next = editSheetCell(raw, "r2", column, input);
+  expect(cellInput(readSheet(next).cells["r2:" + column])).toBe(input);
+  const whole = [...vi.mocked(parseTree).mock.calls, ...vi.mocked(modify).mock.calls]
+    .filter(([source]) => source.includes('"schemaVersion"'));
+  expect(whole.length).toBeLessThanOrEqual(limit);
+});
+
+it("preserves whitespace and extensions on the edited cell and its neighbors", () => {
+  const spaced = raw.replace('"value":2,', '"value" : 2,\r\n    ');
+  const next = editSheetCell(spaced, "r1", "a", "3");
+  expect(next).toBe(spaced.replace('"value" : 2', '"value" : 3'));
+  const cleared = editSheetCell(next, "r1", "a", "");
+  expect(cleared).toContain('"future":90071992547409931234,"styleId":"money"');
+  expect(cleared.slice(cleared.indexOf('"r1:b"'))).toBe(raw.slice(raw.indexOf('"r1:b"')));
+});
+
+it("inserts a first formula when the optional cells object is absent", () => {
+  const empty = '{"schemaVersion":1,"id":"sheet","rows":["r"],"columns":["c"],"opaque":90071992547409931234}';
+  const next = editSheetCell(empty, "r", "c", "=1");
+  expect(readSheet(next).cells["r:c"]).toEqual({ formula: "=1" });
+  expect(next).toContain('"opaque":90071992547409931234');
+  expect(next).toContain('{"formula": "=1"}');
 });

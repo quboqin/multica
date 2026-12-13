@@ -170,16 +170,23 @@ export function editSheetCell(
   if (input === "" && type === undefined && !sheet.cells[key]) return raw;
   if (!sheet.cells[key] && Object.keys(sheet.cells).length >= maxSheetCells)
     throw new Error("Sheet exceeds 10,000 used cells");
-  const field = (name: string, value: unknown) => {
-    raw = patch(raw, ["cells", key, name], value);
+  const path = ["cells", key];
+  if (!sheet.cells[key]) raw = patch(raw, path, {});
+
+  // jsonc-parser builds a tree per modification. Patch only the cell slice
+  // so extensions keep their exact lexemes even when clearing a value.
+  const node = findNodeAtLocation(parseTree(raw)!, path)!;
+  const end = node.offset + node.length;
+  let cell = raw.slice(node.offset, end);
+  const field = (name: keyof SheetCell, value: unknown) => {
+    cell = patch(cell, [name], value);
   };
-  if (!sheet.cells[key]) raw = patch(raw, ["cells", key], {});
   if (input === "" && type === undefined) {
     field("formula", undefined);
     field("value", undefined);
     field("type", undefined);
-    if (!findNodeAtLocation(parseTree(raw)!, ["cells", key])?.children?.length)
-      raw = patch(raw, ["cells", key], undefined);
+    if (!parseTree(cell)!.children?.length)
+      return applyEdits(raw, modify(raw, path, undefined, {}));
   } else if (input.startsWith("=")) {
     field("formula", input);
     field("value", undefined);
@@ -211,7 +218,7 @@ export function editSheetCell(
     field("type", kind);
     field("value", value);
   }
-  return raw;
+  return raw.slice(0, node.offset) + cell + raw.slice(end);
 }
 
 export function styleSheetCell(
