@@ -125,3 +125,51 @@ test("keeps parallel relationships and self-loops individually selectable on the
     await api.cleanup();
   }
 });
+
+test("fits both self-loops above a single class on mount and after zoom", async ({ page }, info) => {
+  const api = await createTestApi();
+  try {
+    const slug = await loginAsDefault(page);
+    const doc = await api.createIssue("Single class loops", { kind: "doc" });
+    const path = `/api/documents/${doc.id}/content`;
+    const base = (await api.cortexRequest(path)).body;
+    const id = crypto.randomUUID();
+    const raw = JSON.stringify({
+      schemaVersion: 1, id, kind: "uml",
+      nodes: [{ id: "c", type: "class", label: "C", position: { x: 0, y: 0 }, width: 128, height: 96 }],
+      edges: ["retry", "check"].map(key => ({
+        id: key, source: "c", target: "c", label: key, relation: "inheritance",
+      })),
+    });
+    const body = documentSourceHeader + "\n\n" + documentBlock(id, documentFence("multica-diagram", raw));
+    const seed = await api.cortexRequest(path + "/commit", "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version, expected_document_revision: base.document_revision,
+      body, document_format: 1,
+    });
+    expect(seed.status).toBe(200);
+    await page.goto(`/${slug}/documents/${doc.id}`);
+    const canvas = page.locator('[data-native-diagram="uml"]:visible');
+    const labels = canvas.locator(".react-flow__edge-textbg");
+    await expect(labels).toHaveCount(2, { timeout: 30000 });
+    await canvas.scrollIntoViewIfNeeded();
+    const check = async () => {
+      for (const key of ["retry", "check"]) {
+        const edge = canvas.locator(`.react-flow__edge[data-id="${key}"]`);
+        const label = edge.locator(".react-flow__edge-textbg");
+        await expect(label).toBeInViewport({ ratio: 1 });
+        await label.click();
+        await expect(edge).toHaveClass(/\bselected\b/);
+      }
+    };
+    await check();
+    await canvas.getByRole("button", { name: "Zoom in" }).click();
+    await canvas.getByRole("button", { name: "Fit diagram" }).click();
+    await check();
+    await canvas.screenshot({ path: info.outputPath("loops.png") });
+    const current = (await api.cortexRequest(path)).body;
+    expect(current.body).toBe(body);
+    expect(current.version).toBe(seed.body.version);
+  } finally {
+    await api.cleanup();
+  }
+});

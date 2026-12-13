@@ -309,6 +309,32 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
     ), "canvas"),
     [diagram.edges],
   );
+  // React Flow fits node boxes only. Reserve the part of a loop that extends
+  // beyond the outermost node, both on mount and on explicit fit.
+  const fitOptions = useMemo(() => {
+    if (!diagram.edges.some(edge => edge.source === edge.target)) return;
+    const left = Math.min(...diagram.nodes.map(n => n.position.x));
+    const right = Math.max(...diagram.nodes.map(n => n.position.x + n.width));
+    const top = Math.min(...diagram.nodes.map(n => n.position.y));
+    const bottom = Math.max(...diagram.nodes.map(n => n.position.y + n.height));
+    let extraX = 0;
+    let extraY = 0;
+    diagram.edges.forEach((edge, index) => {
+      if (edge.source !== edge.target) return;
+      const node = endpoints.get(edge.source)!;
+      // Smooth steps extend 20 units beyond the handle on both sides.
+      const side = 20 + handleSize;
+      const above = lanes[index]!.preceding + 24 + 14 * edge.label.split(/\r\n?|\n/).length;
+      extraX = Math.max(extraX, left - node.position.x + side, node.position.x + node.width + side - right);
+      extraY = Math.max(extraY, top - node.position.y + above);
+    });
+    return {
+      padding: {
+        x: Math.max(0.1, 2 * extraX / (right - left)),
+        y: Math.max(0.1, 2 * extraY / (bottom - top)),
+      },
+    };
+  }, [diagram, endpoints, lanes]);
   const edges = useMemo(
     (): Connection[] =>
       diagram.edges.map((edge, index) => ({
@@ -422,7 +448,11 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => void fitView({ padding: 0.2 })}
+          onClick={() => void fitView({
+            padding: fitOptions
+              ? { x: Math.max(0.2, fitOptions.padding.x), y: Math.max(0.2, fitOptions.padding.y) }
+              : 0.2,
+          })}
         >
           {t(($) => $.native_diagram.fit)}
         </Button>
@@ -469,6 +499,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             fitView
+            fitViewOptions={fitOptions}
             minZoom={0.1}
             maxZoom={3}
             nodesDraggable={editable}
