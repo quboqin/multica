@@ -1,5 +1,5 @@
 import type { MarkdownLexerConfiguration, MarkdownParseHelpers, MarkdownToken } from "@tiptap/core";
-import { OrderedList, ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
+import { detectMarkerType, markerToStart, OrderedList, ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { blockMathPattern } from "@multica/core/documents/block-math";
 import { splitFenceInfo } from "./code-block";
@@ -127,6 +127,85 @@ function tokenizeBullets(item: MarkdownToken, lexer: MarkdownLexerConfiguration)
   }
 }
 
+type ItemScope = { width: number; blocks: MarkdownToken[]; parent?: ItemScope };
+
+// Tiptap collects every indented block up to the next ordered marker into
+// the last child. Match whole blocks to physical lines, not text alone:
+// an identical paragraph can occur at several levels in the same item.
+function restoreParentBlocks(scope: ItemScope, raw: string, lexer: MarkdownLexerConfiguration) {
+  if (!scope.parent || !/\n[ \t]*\n /.test(raw)) return;
+  const lines = raw.trimEnd().split("\n");
+  let line = 0;
+  let owner = scope;
+  const moves: { owner: ItemScope; block: MarkdownToken }[] = [];
+  let cut = scope.blocks.length;
+  for (const [index, block] of scope.blocks.entries()) {
+    if (block.type === "space") continue;
+    const start = line;
+    while (line < lines.length && !lines[line]!.trim()) line++;
+    const body = block.raw?.trimEnd().split("\n");
+    if (!body || line + body.length > lines.length) return;
+    if (line > start && block.type === "paragraph") {
+      const width = /^ +(?=\S)/.exec(lines[line]!)?.[0].length;
+      if (width !== undefined && width < owner.width) {
+        let target = owner;
+        while (target.parent && width < target.width) target = target.parent;
+        if (width >= target.width) owner = target;
+      }
+    }
+    if (owner !== scope) {
+      cut = Math.min(cut, index);
+      let moved = block;
+      if (block.type === "paragraph") {
+        const source = lines.slice(line, line + body.length);
+        if (!body.every((text, i) => text.trim() === source[i]!.trim())) return;
+        const text = source.map(value => value.slice(Math.min(owner.width, /^ */.exec(value)![0].length))).join("\n");
+        moved = { type: "paragraph", raw: text, tokens: lexer.inlineTokens(text) };
+      }
+      moves.push({ owner, block: moved });
+    }
+    line += body.length;
+  }
+
+  // Don't alter either item unless all physical ranges matched.
+  scope.blocks.length = cut;
+  for (const move of moves) move.owner.blocks.push(move.block);
+}
+
+function restoreListScope(item: MarkdownToken, lexer: MarkdownLexerConfiguration, parent?: ItemScope) {
+  const { raw, tokens: blocks } = item;
+  if (!raw || !blocks) return;
+  const nested = blocks.at(-1);
+  if (!parent && !nested?.ordered) return;
+  const prefix = marker.exec(raw);
+  if (!prefix) return;
+  const scope = { width: prefix[0].length, blocks, parent };
+  if (!nested?.ordered || !nested.items) {
+    restoreParentBlocks(scope, raw, lexer);
+    return;
+  }
+
+  // Tiptap appends the child list separately from the item's own raw lines.
+  blocks.pop();
+  restoreParentBlocks(scope, raw, lexer);
+  blocks.push(nested);
+  let group = nested;
+  const children = nested.items;
+  let start = 0;
+  for (const [index, child] of children.entries()) {
+    // A paragraph returned to this item separates two child lists.
+    if (blocks.at(-1) !== group) {
+      group.items = children.slice(start, index);
+      start = index;
+      const number = marker.exec(child.raw ?? "")?.[2] ?? "1";
+      group = { ...nested, start: markerToStart(number), typeMarker: detectMarkerType(number) };
+      blocks.push(group);
+    }
+    restoreListScope(child, lexer, scope);
+  }
+  if (start) group.items = children.slice(start);
+}
+
 export const DocumentOrderedList = OrderedList.extend({
   markdownTokenizer: {
     ...OrderedList.config.markdownTokenizer!,
@@ -146,6 +225,7 @@ export const DocumentOrderedList = OrderedList.extend({
         },
       });
       if (pending) list?.items?.forEach(item => tokenizeBullets(item, lexer));
+      list?.items?.forEach(item => restoreListScope(item, lexer));
       return list;
     },
   },

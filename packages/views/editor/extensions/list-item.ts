@@ -144,6 +144,9 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
       },
       renderChild(child, index) {
         const value = helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
+        // A non-1 ordered marker cannot interrupt the preceding paragraph in CommonMark.
+        if (child.type === "orderedList" && child.attrs?.start > 1 &&
+            node.content?.[index - 1]?.type === "paragraph") return "\n" + value;
         if (!firstDiagram || index !== 1) return value;
         // Offset only the shared column of a first diagram, never relative
         // indentation in newly written code.

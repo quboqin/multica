@@ -121,3 +121,50 @@ it("aligns a nested main paragraph once without altering its following literal c
     expect(child.child(1).textContent).toBe("  code");
   });
 });
+
+it.each(["1.", "10.", "a.", "IV)"])("returns from a nested %s to the parent's paragraph", marker => {
+  const pad = " ".repeat(marker.length + 1);
+  roundTrip([
+    marker + " Heading", "", pad + "10. Child", "", pad + "    *Detail*", "",
+    pad + "**Parent**", pad + "tail", "", "End",
+  ].join("\r\n"), editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    const child = parent.child(1).firstChild!;
+    expect(child.childCount).toBe(2);
+    expect(child.child(1).textContent).toBe("Detail");
+    expect(parent.child(2).textContent).toBe("Parent\ntail");
+    expect(parent.child(2).firstChild!.marks[0]?.type.name).toBe("bold");
+    expect(editor.getMarkdown()).toContain("Heading\n" + pad + "\n" + pad + "10. Child");
+  });
+});
+
+it("keeps repeated paragraphs at each actual level and a later child list in order", () => {
+  roundTrip([
+    "1. A", "   1. B", "      1. C", "", "         **Same**", "", "      **Same**",
+    "", "   **Same**", "", "   2. D", "", "End",
+  ].join("\n"), editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    const child = parent.child(1).firstChild!;
+    const grandchild = child.child(1).firstChild!;
+    expect(grandchild.childCount).toBe(2);
+    expect(grandchild.child(1).textContent).toBe("Same");
+    expect(child.child(2).textContent).toBe("Same");
+    expect(parent.child(2).textContent).toBe("Same");
+    expect(parent.child(3).attrs.start).toBe(2);
+    expect(parent.child(3).textContent).toBe("D");
+  });
+});
+
+it("keeps literal code and a genuine continuation on the child before returning to the parent", () => {
+  roundTrip([
+    "1. Heading", "   1. Child", "", "      ~~~js", "        code", "      ~~~", "",
+    "      **Child**", "", "   **Parent**", "", "End",
+  ].join("\n"), editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    const child = parent.child(1).firstChild!;
+    expect(child.child(1).type.name).toBe("codeBlock");
+    expect(child.child(1).textContent).toBe("  code");
+    expect(child.child(2).textContent).toBe("Child");
+    expect(parent.child(2).textContent).toBe("Parent");
+  });
+});
