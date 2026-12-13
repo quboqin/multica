@@ -2993,7 +2993,9 @@ describe("IssueDetail (shared)", () => {
       // The anchor keeps moving for 300ms, like reply heights settling, so the
       // alignment loop is still running when the update arrives.
       let driftStart = 0;
-      const drift = () => {
+      const drift = (target: HTMLElement) => {
+        // ThreadMinimap measures this row before the landing has even started.
+        if (!driftStart && !hasHighlightedCommentBackground(target)) return 0;
         driftStart ||= performance.now();
         return Math.min(performance.now() - driftStart, 300);
       };
@@ -3001,7 +3003,7 @@ describe("IssueDetail (shared)", () => {
         const container = this.closest<HTMLElement>("[data-tab-scroll-root]");
         if (this === container) return new DOMRect(0, 0, 400, 200);
         if (this.id === "comment-comment-2" && container) {
-          return new DOMRect(0, 250 + drift() - container.scrollTop, 400, 100);
+          return new DOMRect(0, 250 + drift(this) - container.scrollTop, 400, 100);
         }
         return new DOMRect(0, 0, 0, 0);
       });
@@ -3009,6 +3011,8 @@ describe("IssueDetail (shared)", () => {
         const { queryClient } = renderIssueDetailWithHighlight("comment-2");
         await waitFor(() => expect(hasHighlightedCommentBackground(document.getElementById("comment-comment-2"))).toBe(true));
         const container = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+        await waitFor(() => expect(container.scrollTop).toBeGreaterThan(234));
+        expect(container.scrollTop).toBeLessThan(534);
         act(() => {
           queryClient.setQueryData<TimelineEntry[]>(["issues", "timeline", "issue-1"], (old) => [
             ...(old ?? []),
