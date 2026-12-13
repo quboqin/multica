@@ -112,9 +112,9 @@ function DocumentBlocks({ blocks, historyVersion, ...props }: Omit<ComponentProp
                 </div>
               </div>
             ) : payload && diagramKind === "excalidraw" ? (
-              <NativeExcalidraw raw={payload} fallback={unsupported} />
+              // A new version may place the same elements far outside the previous viewport.
+              <NativeExcalidraw key={historyVersion} raw={payload} fallback={unsupported} />
             ) : payload && diagramKind ? (
-              // Identical block and node IDs can occupy distant coordinates in different versions.
               <NativeDiagram key={historyVersion} raw={payload} fallback={unsupported} />
             ) : payload && block.kind === "multica-sheet" ? (
               <NativeSheet raw={payload} fallback={unsupported} />

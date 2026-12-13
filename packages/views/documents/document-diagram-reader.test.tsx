@@ -151,3 +151,26 @@ it("resets a nested flowchart selection only when the preview changes version", 
   expect(screen.getByText("Read-only diagram Before")).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "Label" })).toBeNull();
 });
+
+it("initializes a new whiteboard viewport only for the history side that changes", async () => {
+  const client = new QueryClient();
+  const snapshot = (version: number, x: number): DocumentSnapshot => ({
+    version, source_hash: "a".repeat(64), title: "Board", actor_id: null,
+    actor_type: "member", action: "update", restored_from: null, created_at: "2026-12-07T00:00:00Z",
+    body: bodyOf(JSON.stringify({
+      ...scene, elements: [{ id: "box", type: "rectangle", x, y: 0, width: 120, height: 80 }],
+    })),
+  });
+  const compare = (right: DocumentSnapshot) => <QueryClientProvider client={client}>
+    <DocumentVersionComparison documentId="doc" workspaceId="ws" left={snapshot(1, 100)} right={right} />
+  </QueryClientProvider>;
+  const view = renderWithI18n(compare(snapshot(2, 2600)));
+  const [left, right] = await screen.findAllByText("Read-only scene");
+  view.rerender(compare(snapshot(2, 2600)));
+  expect(screen.getAllByText("Read-only scene")[1]).toBe(right);
+  view.rerender(compare(snapshot(3, 0)));
+  const boards = screen.getAllByText("Read-only scene");
+  expect(boards).toHaveLength(2);
+  expect(boards[0]).toBe(left);
+  expect(boards[1]).not.toBe(right);
+});
