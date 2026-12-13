@@ -136,11 +136,42 @@ function tokenizeBullets(item: MarkdownToken, lexer: MarkdownLexerConfiguration)
 
 type ItemScope = { width: number; blocks: MarkdownToken[]; parent?: ItemScope };
 
+function ownerAt(owner: ItemScope, line: string) {
+  const width = /^ +(?=\S)/.exec(line)?.[0].length;
+  if (width === undefined) return owner;
+  let target = owner;
+  while (target.parent && width < target.width) target = target.parent;
+  return width >= target.width ? target : owner;
+}
+
+function canReturnWithoutGap(block: MarkdownToken) {
+  return block.type === "blockquote" || block.type === "heading" || ordinaryFence(block);
+}
+
+// Stripping list prefixes can merge adjacent quotes from several levels.
+// Only explicitly quoted lines can return to an ancestor. A lazy continuation
+// still belongs to the previous quote, regardless of its indentation.
+function quoteRanges(owner: ItemScope, lines: string[], start: number, length: number) {
+  const ranges: { owner: ItemScope; start: number; end: number }[] = [];
+  let first = 0;
+  for (let i = 1; i < length; i++) {
+    const line = lines[start + i]!;
+    if (!/^ +>/.test(line)) continue;
+    const next = ownerAt(owner, line);
+    if (next === owner) continue;
+    ranges.push({ owner, start: first, end: i });
+    first = i;
+    owner = next;
+  }
+  if (first) ranges.push({ owner, start: first, end: length });
+  return ranges;
+}
+
 // Tiptap collects every indented block up to the next ordered marker into
 // the last child. Match whole blocks to physical lines, not text alone:
 // an identical paragraph can occur at several levels in the same item.
 function restoreParentBlocks(scope: ItemScope, raw: string, lexer: MarkdownLexerConfiguration) {
-  if (!scope.parent || (!/\n[ \t]*\n /.test(raw) && !scope.blocks.some(ordinaryFence))) return;
+  if (!scope.parent || (!/\n[ \t]*\n /.test(raw) && !scope.blocks.some(canReturnWithoutGap))) return;
   const lines = raw.trimEnd().split("\n");
   let line = 0;
   let owner = scope;
@@ -152,22 +183,31 @@ function restoreParentBlocks(scope: ItemScope, raw: string, lexer: MarkdownLexer
     while (line < lines.length && !lines[line]!.trim()) line++;
     const body = block.raw?.trimEnd().split("\n");
     if (!body || line + body.length > lines.length) return;
-    // A fence can interrupt the preceding block without a blank line.
-    const code = ordinaryFence(block);
-    if (code || (line > start && block.type === "paragraph")) {
-      const width = /^ +(?=\S)/.exec(lines[line]!)?.[0].length;
-      if (width !== undefined && width < owner.width) {
-        let target = owner;
-        while (target.parent && width < target.width) target = target.parent;
-        if (width >= target.width) owner = target;
+    const boundary = canReturnWithoutGap(block) || (line > start && block.type === "paragraph");
+    if (boundary || (owner !== scope && block.type === "paragraph")) {
+      if (!body.every((text, i) => text.trim() === lines[line + i]!.trim())) return;
+    }
+    if (boundary) owner = ownerAt(owner, lines[line]!);
+    if (block.type === "blockquote" && body.length > 1) {
+      const ranges = quoteRanges(owner, lines, line, body.length);
+      if (ranges.length) {
+        cut = Math.min(cut, index);
+        for (const range of ranges) {
+          const parts = lexer.blockTokens(body.slice(range.start, range.end).join("\n"));
+          if (parts.length !== 1 || parts[0]?.type !== "blockquote") return;
+          owner = range.owner;
+          moves.push({ owner, block: parts[0] });
+        }
+        line += body.length;
+        continue;
       }
     }
     if (owner !== scope) {
       cut = Math.min(cut, index);
       let moved = block;
+      const code = ordinaryFence(block);
       if (code || block.type === "paragraph") {
         const source = lines.slice(line, line + body.length);
-        if (!body.every((text, i) => text.trim() === source[i]!.trim())) return;
         const text = source.map(value => value.slice(Math.min(owner.width, /^ */.exec(value)![0].length))).join("\n");
         if (code) {
           // The child collector may already have stripped literal whitespace.

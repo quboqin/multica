@@ -74,6 +74,20 @@ describe("fixed document exports", () => {
     }
   }
   for (const nl of ["\n", "\r\n"]) {
+    it.each(["mermaid", "plantuml"])(
+      "projects a quoted diagram under a wide typed marker (%s) " + JSON.stringify(nl),
+      async language => {
+        const lines = language === "mermaid" ? ["flowchart LR", "  A-->B"] : ["@startuml", "  A -> B", "@enduml"];
+        const diagram = ["~~~" + language, ...lines, "~~~"].map(line => "       > " + line);
+        const body = ["IV) Item", "", "    1. Subitem", "", ...diagram, "", "    > Parent", "", "***", "", "End"].join(nl);
+        const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
+        const reading = await buildReading(await snapshot(body), new Map(), render, signal());
+        expect(render).toHaveBeenCalledExactlyOnceWith(language, lines.join("\n"), expect.any(Map));
+        expect(reading.root.querySelector("blockquote img")).not.toBeNull();
+        expect(reading.root.innerHTML).toMatch(/Subitem.*diagram-1.png.*Parent.*<hr>.*End/s);
+        expect(reading.root.querySelectorAll("hr")).toHaveLength(1);
+      },
+    );
     it.each(["a.", "IV)", "mix."])(
       "preserves equal diagrams around a formula in a %s list " + JSON.stringify(nl),
       async (marker) => {

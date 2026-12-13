@@ -8,7 +8,7 @@ import { createTestApi, loginAsDefault } from "./helpers";
 test.use({ trace: "off" });
 
 for (const format of [0, 1]) {
-  test("returns to parent paragraphs and code after a nested ordered list in format " + format, async ({ page, browser }, info) => {
+  test("returns to parent blocks after a nested ordered list in format " + format, async ({ page, browser }, info) => {
     test.setTimeout(180000);
     const api = await createTestApi();
     const reader = new TestApiClient();
@@ -25,6 +25,10 @@ for (const format of [0, 1]) {
         "   ~~~text", "     outer", "   end", "   ~~~", "", "   **Parent tail**",
         "2. Second", "", "   10. Subitem", "", "   **Second tail**", "",
         "   ```text", "     after", "", "   end", "   ```",
+        "3. Third", "", "   1. Inside", "", "      > Inner quote", "",
+        "   > Outer quote", "   > continued", "",
+        "4. Fourth", "", "   10. More", "", "       ### Inner title", "",
+        "   ### Outer title",
       ].join("\n");
       const original = documentBlock(ids[0]!, list);
       const adjacent = documentBlock(ids[1]!, "End");
@@ -43,7 +47,17 @@ for (const format of [0, 1]) {
       const check = async (root: Locator) => {
         await expect(root).toContainText(target, { timeout: 60000 });
         const parents = root.locator("ol").first().locator(":scope > li");
-        await expect(parents).toHaveCount(2);
+        await expect(parents).toHaveCount(4);
+        const blocks = parents.locator("blockquote, h3");
+        await expect(blocks).toHaveCount(4);
+        expect.soft(await blocks.evaluateAll(nodes => nodes.map(node => [
+          node.tagName, node.closest("li")?.closest("ol")?.closest("li") !== null,
+          node.textContent?.replace(/\s+/g, " "),
+        ]))).toEqual([
+          ["BLOCKQUOTE", true, "Inner quote"], ["BLOCKQUOTE", false, "Outer quote continued"],
+          ["H3", true, "Inner title"], ["H3", false, "Outer title"],
+        ]);
+        await expect(parents.locator("[data-document-heading-id]")).toHaveCount(0);
         const code = parents.locator("pre code");
         await expect(code).toHaveCount(3);
         // Keep leading spaces and check list ownership, including after reload.
@@ -54,7 +68,7 @@ for (const format of [0, 1]) {
         const tails = await parents.evaluateAll(items => items.map(item =>
           Array.from(item.querySelectorAll("strong")).filter(el => el.closest("li") === item)
             .map(el => el.textContent)));
-        expect.soft(tails).toEqual([["Parent tail"], ["Second tail"]]);
+        expect.soft(tails).toEqual([["Parent tail"], ["Second tail"], [], []]);
         await expect(parents.first().locator("ol li em")).toHaveText("Child detail");
         await expect(parents.nth(1).locator("ol")).toHaveAttribute("start", "10");
       };
@@ -77,6 +91,9 @@ for (const format of [0, 1]) {
         expect.soft(saved.body).toContain("\n        inner\n");
         expect.soft(saved.body).toContain("\n     outer\n   end\n");
         expect.soft(saved.body).toContain("\n     after\n");
+        expect.soft(saved.body).toContain("\n   > Outer quote");
+        expect.soft(saved.body).toContain("\n   ### Outer title");
+        expect.soft(saved.body).not.toContain("<!-- multica:heading ");
         if (format) {
           const parsed = parseDocumentSource(saved.body);
           expect(parsed.blocks.map(block => block.id)).toEqual(ids);

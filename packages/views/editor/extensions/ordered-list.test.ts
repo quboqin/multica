@@ -203,3 +203,59 @@ it("returns literal fences to successive ancestors without a blank line before t
     }
   });
 });
+
+it.each(["1.", "10.", "a.", "IV)"])("separates child and parent quotes and headings under %s", marker => {
+  const pad = " ".repeat(marker.length + 1);
+  roundTrip([
+    marker + " Heading", "", pad + "10. Child", "", pad + "    ### Same", "",
+    pad + "    > **Same**", "", pad + "> **Same**", pad + "> continued", "",
+    pad + "### Same", "", "End",
+  ].join("\r\n"), editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    const child = parent.child(1).firstChild!;
+    expect(child.childCount).toBe(3);
+    expect(child.child(1).attrs.level).toBe(3);
+    expect(child.child(2).textContent).toBe("Same");
+    expect(parent.child(2).type.name).toBe("blockquote");
+    expect(parent.child(2).textContent).toBe("Same\ncontinued");
+    expect(parent.child(2).firstChild!.firstChild!.marks[0]?.type.name).toBe("bold");
+    expect(parent.child(3).attrs.level).toBe(3);
+  });
+});
+
+it("returns a heading without promoting quoted or fenced heading text", () => {
+  roundTrip([
+    "1. Parent", "   1. Child", "", "      ### Child title", "   ### Parent title", "",
+    "   > ### Quoted", "   >", "   > ~~~text", "   >   ### literal", "   > > literal", "   > ~~~", "", "End",
+  ].join("\n"), editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    const child = parent.child(1).firstChild!;
+    expect(child.childCount).toBe(2);
+    expect(child.child(1).textContent).toBe("Child title");
+    expect(parent.child(2).textContent).toBe("Parent title");
+    expect(parent.child(3).child(0).textContent).toBe("Quoted");
+    expect(parent.child(3).child(1).type.name).toBe("codeBlock");
+    expect(parent.child(3).child(1).textContent).toBe("  ### literal\n> literal");
+  });
+});
+
+it("splits adjacent quotes only where their list owner changes", () => {
+  roundTrip([
+    "1. A", "   1. B", "      1. C", "", "          > C", "         > C2",
+    "      > B", "   > A", "   > A2", "", "End",
+  ].join("\n"), editor => {
+    const a = editor.state.doc.firstChild!.firstChild!;
+    const b = a.child(1).firstChild!;
+    expect(a.child(2).textContent).toBe("A\nA2");
+    expect(b.child(2).textContent).toBe("B");
+    expect(b.child(1).firstChild!.child(1).textContent).toBe("C\nC2");
+  });
+});
+
+it("keeps an unmarked lazy continuation in the child quote", () => {
+  roundTrip("1. Parent\n   1. Child\n\n      > Inner\n   continued\n\n   > Outer\n\nEnd", editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    expect(parent.child(1).firstChild!.child(1).textContent).toBe("Inner\ncontinued");
+    expect(parent.child(2).textContent).toBe("Outer");
+  });
+});

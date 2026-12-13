@@ -76,8 +76,9 @@ function readingMarkdown(
   const lines = reading.markdownSource.split(/\r\n?|\n/);
   for (const { startLine, endLine } of hidden.values()) {
     const indent = /^[ >\t]*/.exec(lines[startLine - 1]!)![0];
-    const quoteEnd = indent.lastIndexOf(">") + 1;
-    const prefix = indent.slice(0, quoteEnd) + indent.slice(quoteEnd).replaceAll("\t", "").slice(0, 3);
+    // Wide typed markers can leave four or more spaces before a quote.
+    // GFM would then treat the placeholder itself as indented code.
+    const prefix = indent.split(">").map(space => space.replaceAll("\t", "").slice(0, 3)).join(">");
     lines[startLine - 1] = prefix + "***";
     lines.fill(prefix, startLine, endLine);
   }

@@ -131,6 +131,9 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       "a. LIST_FIRST", repeated,
       "IV) LIST_MIDDLE", " $$", " x", " ~~~plantuml", " LIST_FORMULA_ONLY", " ~~~", " $$",
       "mix. LIST_LAST", repeated,
+      "", "IV) QUOTED_ITEM", "", "    1. Subitem", "",
+      "       > ~~~mermaid", "       > flowchart LR", "       >   C-->D", "       > ~~~",
+      "", "    > QUOTED_TAIL",
     ].join("\n");
     const body = `# Full heading\n\n完整正文 **Bold** and *italic*.\n\n1. First item\n2. Second item\n\n| Value | Result |\n| --- | --- |\n| 2 + 3 | 5 |\n\n![First image](/api/attachments/${a.id}/download)\n\n![Second image](/api/attachments/${b.id}/download)\n\n\x60\x60\x60mermaid\nflowchart LR\nA[Start] --> B[Finish]\n\x60\x60\x60\n\n$$\nx\n~~~mermaid\nFORMULA_LITERAL_M\n~~~\n~~~plantuml\nFORMULA_LITERAL_P\n~~~\n$$\n\n${list}\n\nLast paragraph.`;
     const saved = await api.cortexRequest(
@@ -181,9 +184,9 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       ).toBe(format.extension === "pdf" ? "%PDF-" : "PK");
       expect(bytes.length).toBeGreaterThan(1000);
       if (format.extension === "zip") {
-        for (const n of [1, 2, 3])
+        for (const n of [1, 2, 3, 4])
           expect(bytes.includes(Buffer.from(`assets/diagram-${n}.png`))).toBe(true);
-        expect(bytes.includes(Buffer.from("assets/diagram-4.png"))).toBe(false);
+        expect(bytes.includes(Buffer.from("assets/diagram-5.png"))).toBe(false);
       }
       await expect(page.getByRole("dialog")).toBeHidden();
     }
