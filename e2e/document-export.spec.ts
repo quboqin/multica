@@ -216,11 +216,11 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       const leaf = middle.locator(":scope > ol > li");
       await expect(leaf).toContainText(editing ? "Deep leaf" : "IV) Deep leaf");
       const deepQuotes = leaf.locator(":scope > blockquote");
-      await expect(deepQuotes.first()).toHaveText("Deep quote");
+      await expect(deepQuotes).toHaveCount(1);
+      await expect(deepQuotes.locator(":scope > p").first()).toHaveText("Deep quote");
       if (!editing) {
-        await expect(deepQuotes).toHaveCount(2);
         await leaf.scrollIntoViewIfNeeded();
-        const frame = deepQuotes.nth(1).locator(".mermaid-diagram-frame");
+        const frame = deepQuotes.locator(".mermaid-diagram-frame");
         await expect(frame).toBeVisible();
         await expect(frame).toHaveAttribute("srcdoc", /<svg/);
       }
