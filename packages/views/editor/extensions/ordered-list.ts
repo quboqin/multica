@@ -32,7 +32,7 @@ function literalBlocks(raw: string) {
   }
   const list = fromMarkdown(lines.join("\n")).children[0];
   if (list?.type !== "list" || !list.ordered) return;
-  return { lines, blocks: list.children[0]?.children.filter(block => block.type === "code") };
+  return { lines, children: list.children[0]?.children };
 }
 
 function ordinaryFence(token: MarkdownToken) {
@@ -127,6 +127,7 @@ function restoreItem(item: MarkdownToken, helpers: MarkdownParseHelpers): Markdo
     ? literalBlocks(raw)
     : undefined;
 
+  const blocks = literal?.children?.filter(block => block.type === "code");
   let index = -1;
   const restored = tokens.map((token, position) => {
     // Tokenize recovered paragraphs only after document-wide link definitions
@@ -161,8 +162,8 @@ function restoreItem(item: MarkdownToken, helpers: MarkdownParseHelpers): Markdo
       const diagram = fromMarkdown(token.raw).children[0];
       return diagram?.type === "code" && diagram.lang === language ? { ...token, text: diagram.value } : token;
     }
-    if (!literal || index >= codes.length || literal.blocks?.length !== codes.length) return token;
-    const { lines, blocks } = literal;
+    if (!literal || index >= codes.length || blocks?.length !== codes.length) return token;
+    const { lines } = literal;
     const block = blocks[index]!;
     if (!block.position || block.lang !== language) return token;
 
@@ -197,6 +198,41 @@ function bulletBlocks(content: string, indent: string, lexer: MarkdownLexerConfi
   return blocks;
 }
 
+// The collector strips through the punctuation but trims the first block.
+// With a four-column separator, Marked reads later quote markers and closing
+// fences as indented code. Rebase only confirmed container delimiters. Leave
+// literal lines and the source diagram projection untouched.
+function wideBlockColumns(raw: string, first: number, content: string) {
+  const delimiter = /^ {4,7}(?:>|`{3,}|~{3,})/m;
+  if (!delimiter.test(content)) return content;
+  const literal = literalBlocks(raw);
+  if (!literal?.children) return content;
+  const lines = content.split("\n");
+  const rebase = (i: number) => {
+    const line = lines[i - first];
+    if (line && delimiter.test(line) && line.trimStart() === literal.lines[i]?.trimStart()) {
+      lines[i - first] = line.slice(4);
+    }
+  };
+  for (const block of literal.children) {
+    if (!block.position) continue;
+    const start = block.position.start.line - 1;
+    const end = block.position.end.line - 1;
+    if (block.type === "blockquote" &&
+        !block.children.some(child => child.type === "code" && isSourceDiagram(child.lang ?? null))) {
+      for (let i = start; i <= end; i++) {
+        if (/^ *>/.test(literal.lines[i]!)) rebase(i);
+      }
+    } else if (block.type === "code" && !isSourceDiagram(block.lang ?? null)) {
+      const opening = lines[start - first];
+      if (!opening || !/^ {0,7}(?:`{3,}|~{3,})/.test(opening)) continue;
+      rebase(start);
+      if (end > start && /^ *(?:`{3,}|~{3,})[ \t]*$/.test(literal.lines[end]!)) rebase(end);
+    }
+  }
+  return lines.join("\n");
+}
+
 // The collector trims the opening of its first continuation before lexing.
 // Wait for item.raw so a literal heading or quote is lexed at code depth.
 function tokenizeBlocks(item: MarkdownToken, lexer: MarkdownLexerConfiguration) {
@@ -217,7 +253,8 @@ function tokenizeBlocks(item: MarkdownToken, lexer: MarkdownLexerConfiguration) 
     } else if (/^[-+*][ \t]/.test(content)) {
       children = bulletBlocks(content, indent.slice(prefix ? prefix[0].length - 1 : indent.length), lexer);
     } else {
-      children = lexer.blockTokens(content);
+      const wide = prefix && contentColumn(raw, prefix) === columns(prefix[0].slice(0, -1)) + 4;
+      children = lexer.blockTokens(wide ? wideBlockColumns(raw, first, content) : content);
     }
     item.tokens = [...item.tokens.slice(0, index), ...children, ...item.tokens.slice(index + 1)];
   }

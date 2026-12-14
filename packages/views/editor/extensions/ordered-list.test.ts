@@ -514,3 +514,43 @@ it("counts only one structural column for a five-column separator", () => {
     expect(item.child(1).textContent).toBe("    1. literal\n    next\n\n> Real");
   });
 });
+
+it.each([
+  ["- Parent", "a.    ", 8],
+  ["- Parent", "IV) ", 6],
+  ["- [x] Parent", "a.\t", 8],
+  ["1. Parent", "IV)    ", 10],
+  ["", "IV)    ", 7],
+] as const)("keeps a quoted fence and the next quote separate under %s / %s", (parent, label, width) => {
+  const pad = " ".repeat(width);
+  const indent = parent.startsWith("1") ? "   " : parent ? "  " : "";
+  roundTrip([
+    ...(parent ? [parent, ""] : []), indent + label + "Child", "",
+    pad + "> ~~~txt", pad + "> 1. literal", pad + "> a.\tvalue", pad + "> ~~~", "",
+    pad + "> Real", "", "End",
+  ].join("\r\n"), editor => {
+    const first = editor.state.doc.firstChild!.firstChild!;
+    const item = parent ? first.child(1).firstChild! : first;
+    expect(item.childCount).toBe(3);
+    expect(item.child(1).type.name).toBe("blockquote");
+    const code = item.child(1).firstChild!;
+    expect(code.type.name).toBe("codeBlock");
+    expect(code.attrs.language).toBe("txt");
+    expect(code.textContent).toBe("1. literal\na.\tvalue");
+    expect(item.child(2).type.name).toBe("blockquote");
+    expect(item.child(2).textContent).toBe("Real");
+  });
+});
+
+it("leaves quote markers inside an ordinary fence at their original depth", () => {
+  roundTrip([
+    "a.    Child", "", "      ~~~txt", "      > literal", "        > nested", "      ~~~", "",
+    "      > Real", "", "End",
+  ].join("\n"), editor => {
+    const item = editor.state.doc.firstChild!.firstChild!;
+    expect(item.child(1).type.name).toBe("codeBlock");
+    expect(item.child(1).textContent).toBe("> literal\n  > nested");
+    expect(item.child(2).type.name).toBe("blockquote");
+    expect(item.child(2).textContent).toBe("Real");
+  });
+});

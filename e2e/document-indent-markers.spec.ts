@@ -7,10 +7,9 @@ import { createTestApi, loginAsDefault } from "./helpers";
 
 test.use({ trace: "off" });
 
-for (const { format, typed } of [0, 1].flatMap(format => [
-  { format, typed: false }, { format, typed: true },
-])) {
-  const kind = typed ? "typed" : "numbered";
+for (const format of [0, 1]) for (const kind of ["numbered", "typed", "quoted"]) {
+  const typed = kind === "typed";
+  const quoted = kind === "quoted";
   test(`keeps Markdown markers literal inside ${kind} item code in format ${format}`, async ({ page, browser }, info) => {
     test.setTimeout(180000);
     const api = await createTestApi();
@@ -23,7 +22,13 @@ for (const { format, typed } of [0, 1].flatMap(format => [
       const path = "/api/documents/" + doc.id + "/content";
       const base = (await api.cortexRequest(path)).body;
       const ids = [randomUUID(), randomUUID()];
-      const list = (typed ? [
+      const list = (quoted ? [
+        "- Parent", "", format ? "  a.\tChild" : "  a.    Child", "",
+        "        > ~~~txt", "        > 1. literal", "        > a.\tvalue", "        > ~~~", "",
+        "        > Real", "", "Control", "",
+        "IV)    Roman", "", "       > ~~~txt", "       > 2. example", "       > next", "       > ~~~", "",
+        "       > Return",
+      ] : typed ? [
         "- Parent", "", format ? "  IV)\tRoman" : "  IV) \tRoman", "", "        > Before", "", "            a. literal",
         "            next\tvalue", "", "        > After", "", "Control", "",
         format ? "a. \tAlpha" : "a.\tAlpha", "", "        1. literal", "        next", "", "    > Real", "", "b. Sibling",
@@ -51,6 +56,14 @@ for (const { format, typed } of [0, 1].flatMap(format => [
       let target = format ? "Parent" : "End";
       const check = async (root: Locator) => {
         await expect(root).toContainText(target, { timeout: 60000 });
+        if (quoted) {
+          expect(await root.locator("li blockquote pre code").allTextContents())
+            .toEqual(["1. literal\na.\tvalue", "2. example\nnext"]);
+          expect(await root.locator("li pre code").count()).toBe(2);
+          expect(await root.locator("ul ol li blockquote").count()).toBe(2);
+          expect(await root.locator("li blockquote > p").allTextContents()).toEqual(["Real", "Return"]);
+          return;
+        }
         if (typed) {
           expect(await root.locator("li pre code").allTextContents()).toEqual(["a. literal\nnext\tvalue", "1. literal\nnext"]);
           expect((await root.locator("li blockquote").allTextContents()).map(value => value.trim()))
@@ -87,7 +100,10 @@ for (const { format, typed } of [0, 1].flatMap(format => [
         expect(saved.version).toBe(seed.body.version + pass);
         expect(saved.body).toContain(target);
         await writeFile(info.outputPath("save-" + pass + ".md"), saved.body);
-        if (typed) {
+        if (quoted) {
+          expect(saved.body).toMatch(/^ +> 1\. literal\n +> a\.\tvalue$/m);
+          expect(saved.body).toMatch(/^ +> 2\. example\n +> next$/m);
+        } else if (typed) {
           expect(saved.body).toMatch(/^ {6}a\. literal\n {6}next\tvalue$/m);
           expect(saved.body).toMatch(/^ {3}1\. literal\n {3}next$/m);
         } else expect(saved.body).toMatch(/^ {6}1\. literal\n {6}next$/m);

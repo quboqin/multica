@@ -3,6 +3,7 @@ import { getListMarker, ListItem, TaskItem } from "@tiptap/extension-list";
 import { sinkListItem as pmSinkListItem } from "@tiptap/pm/schema-list";
 import { type Command, TextSelection } from "@tiptap/pm/state";
 import type { NodeType } from "@tiptap/pm/model";
+import type { Blockquote, ListItem as MarkdownItem } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { readingLists } from "../../documents/reading-lists";
 import { isSourceDiagram } from "./ordered-list";
@@ -166,6 +167,8 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
         // lists can also start at index zero, so check the emitted marker.
         if (child.type === "orderedList" && node.content?.[index - 1]?.type === "paragraph" &&
             !canInterruptParagraph(child)) return "\n" + value;
+        // Adjacent quote markers without a blank line form a single quote.
+        if (child.type === "blockquote" && node.content?.[index - 1]?.type === "blockquote") return "\n" + value;
         if (!firstDiagram || index !== 1) return value;
         // Offset only the shared column of a first diagram, never relative
         // indentation in newly written code.
@@ -226,16 +229,24 @@ function restoreChildCodeTabs(raw: string, children: JSONContent[]) {
         list.children.length !== nested.content?.length) return;
     list.children.forEach((item, j) => {
       const parsed = nested.content![j]!.content;
-      if (!parsed || item.children.length !== parsed.length) return;
-      item.children.forEach((code, k) => {
-        if (code.type !== "code" || !code.value.includes("\t") || isSourceDiagram(code.lang ?? null)) return;
-        const block = parsed[k]!;
-        if (block.type !== "codeBlock" || (block.attrs?.language ?? null) !== (code.lang ?? null) ||
-            block.content?.length !== 1) return;
-        const text = block.content[0]!;
-        if (text.text === code.value.replaceAll("\t", "    ")) text.text = code.value;
-      });
+      if (parsed) restoreCodeTabs(item, parsed);
     });
+  });
+}
+
+function restoreCodeTabs(source: MarkdownItem | Blockquote, parsed: JSONContent[]) {
+  if (source.children.length !== parsed.length) return;
+  source.children.forEach((code, index) => {
+    const block = parsed[index]!;
+    if (code.type === "blockquote" && block.type === "blockquote" && block.content) {
+      restoreCodeTabs(code, block.content);
+      return;
+    }
+    if (code.type !== "code" || !code.value.includes("\t") || isSourceDiagram(code.lang ?? null)) return;
+    if (block.type !== "codeBlock" || (block.attrs?.language ?? null) !== (code.lang ?? null) ||
+        block.content?.length !== 1) return;
+    const text = block.content[0]!;
+    if (text.text === code.value.replaceAll("\t", "    ")) text.text = code.value;
   });
 }
 
