@@ -1,3 +1,4 @@
+import { selectCodeLine } from "./document-code-selection";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
@@ -206,26 +207,27 @@ test("inserts editable Mermaid source, shows syntax failure and restores a saved
       preview = block.locator(".mermaid-diagram-preview");
     await expect(preview.locator("iframe")).toBeVisible({ timeout: 20000 });
     const replaceEdge = async (previous: string, next: string) => {
-      await code.click({ position: { x: 8, y: 8 } });
-      await expect(page.locator('[data-document-body] [contenteditable="true"]').first()).toBeFocused();
-      await page.keyboard.press("Home");
-      await page.keyboard.press("ArrowDown");
-      await page.keyboard.press("Home");
-      await page.keyboard.press("Shift+End");
-      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(previous);
+      await selectCodeLine(code, previous);
       await page.keyboard.insertText(next);
       await expect(code).toHaveText(`flowchart LR\n${next}`);
     };
+    const path = `/api/documents/${doc.id}/content`;
+    const committed = (text: string) => page.waitForResponse(response =>
+      new URL(response.url()).pathname === path + "/commit" &&
+      response.request().method() === "POST" &&
+      response.request().postDataJSON().body.includes(text),
+    );
+    const approved = committed("B[Approved]");
     await replaceEdge("  A[Start] --> B[End]", "  A[客户] --> B[Approved]");
     await expect(preview.frameLocator("iframe").locator("body")).toContainText(
       "Approved",
     );
+    expect((await approved).status()).toBe(200);
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     const saved = (await api.cortexRequest(`/api/documents/${doc.id}/content`))
       .body;
     expect(saved.document_format).toBe(1);
     expect(saved.body).toContain("A[客户]");
-    const path = `/api/documents/${doc.id}/content`;
     const writes: string[] = [];
     page.on("request", request => {
       if (new URL(request.url()).pathname === `${path}/commit` && request.method() === "POST") {
@@ -259,8 +261,10 @@ test("inserts editable Mermaid source, shows syntax failure and restores a saved
     await unchanged();
 
     const repaired = saved.body.replace("B[Approved]", "B[Repaired]");
+    const synced = committed("B[Repaired]");
     await replaceEdge("  A[Unclosed", "  A[客户] --> B[Repaired]");
     await expect(preview.frameLocator("iframe").locator("body")).toContainText("Repaired");
+    expect((await synced).status()).toBe(200);
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     expect(writes).toEqual([repaired]);
     expect((await api.cortexRequest(path)).body).toMatchObject({ body: repaired, version: saved.version + 1 });

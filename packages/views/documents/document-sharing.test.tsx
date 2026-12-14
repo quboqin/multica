@@ -300,3 +300,36 @@ it.each(["preview", "comparison", "list"])("withdraws retained history after a d
   await screen.findByText("Stored 1");
   expect(screen.queryByRole("button", { name: "Confirm restore" })).toBeNull();
 });
+
+it("holds restore confirmation only for active PlantUML previews of this document", async () => {
+  const version = (n: number) => ({
+    version: n, title: "Diagram", body: "Previous drawing", actor_type: "member", actor_id: "owner",
+    action: "update", restored_from: null, created_at: "2026-09-22T10:00:00Z",
+  });
+  api.listDocumentVersions.mockResolvedValue({ versions: [version(2), version(1)], next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, n) => version(n));
+  const { client } = mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws", title: "Diagram", description: "", revision: 8 } as Issue} />);
+  fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+  const restore = screen.getByRole("button", { name: "Restore this version" });
+  await waitFor(() => expect(restore).toBeEnabled());
+  fireEvent.click(restore);
+  const confirm = screen.getByRole("button", { name: "Confirm restore" });
+  let finish!: () => void;
+  const active = new Promise<void>(resolve => { finish = resolve; });
+  const preview = (id: string, source: string) => client.fetchQuery({
+    queryKey: ["document-plantuml", "owner", "ws", id, source],
+    queryFn: async () => { await active; return "png"; },
+  });
+  const other = preview("another", "B");
+  const same = preview("doc", "A").catch(() => undefined);
+  try {
+    await waitFor(() => expect(confirm).toBeDisabled());
+    fireEvent.click(confirm);
+    expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+    await client.cancelQueries({ queryKey: ["document-plantuml", "owner", "ws", "doc"] });
+    await waitFor(() => expect(confirm).toBeEnabled());
+  } finally {
+    finish();
+    await Promise.allSettled([same, other]);
+  }
+});

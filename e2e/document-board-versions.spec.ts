@@ -202,7 +202,11 @@ test("loads retained whiteboard files by version and limits a reader to the curr
       localStorage.setItem("multica_token", token!);
       localStorage.setItem("multica:chat:isOpen", "false");
     }, reader.getToken());
+    const loaded = viewer.waitForResponse(response =>
+      new URL(response.url()).pathname === url + "/content" && response.request().method() === "GET",
+    );
     await viewer.goto(path);
+    expect((await loaded).status()).toBe(200);
     const visible = viewer.locator("[data-native-excalidraw]");
     await check(visible, "blue");
     await expect(visible.locator('input[type="file"]')).toHaveCount(0);

@@ -6,7 +6,7 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../i18n";
-import { DocumentRenderContext } from "./document-render-context";
+import { DocumentRenderContext, plantUMLPreviewKey } from "./document-render-context";
 
 export function PlantUMLPreview({ source }: { source: string }) {
   const scope = useContext(DocumentRenderContext);
@@ -15,8 +15,8 @@ export function PlantUMLPreview({ source }: { source: string }) {
   return <ScopedPreview key={`${scope.workspaceId}:${scope.documentId}`} {...scope} source={source} />;
 }
 
-function ScopedPreview({ source, documentId, workspaceId }: {
-  source: string; documentId: string; workspaceId: string;
+function ScopedPreview({ source, documentId, workspaceId, deferPlantUML }: {
+  source: string; documentId: string; workspaceId: string; deferPlantUML?: boolean;
 }) {
   const { t } = useT("issues");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
@@ -24,11 +24,14 @@ function ScopedPreview({ source, documentId, workspaceId }: {
   // Include the initial mount: a canceled request still occupies the private
   // renderer until its process exits, so effect replay must not start work.
   useEffect(() => {
+    // Rendering and save validation share one slot. Keep the previous query
+    // key until this edit settles, including when validation rejects it.
+    if (deferPlantUML) return;
     const timer = setTimeout(() => setDebounced(source), 500);
     return () => clearTimeout(timer);
-  }, [source]);
+  }, [source, deferPlantUML]);
   const query = useQuery({
-    queryKey: ["document-plantuml", actorId, workspaceId, documentId, debounced],
+    queryKey: [...plantUMLPreviewKey(actorId, workspaceId, documentId), debounced],
     queryFn: ({ signal }) => api.renderDocumentPlantUML(documentId, debounced, { workspaceId, signal }),
     enabled: !!actorId && !!debounced.trim(),
     gcTime: 0,

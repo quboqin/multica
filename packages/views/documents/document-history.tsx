@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   useInfiniteQuery,
+  useIsFetching,
   useMutation,
   useQuery,
   useQueryClient,
@@ -23,6 +24,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { useDocumentReadDenied } from "./document-read-denied";
+import { plantUMLPreviewKey } from "./document-render-context";
 import { DocumentContent } from "./document-content";
 import { DocumentVersionComparison } from "./document-version-comparison";
 import { useT } from "../i18n";
@@ -211,6 +213,10 @@ export function DocumentVersionPreview({
   onClose: () => void;
 }) {
   const { t } = useT("issues");
+  const actorId = useAuthStore((state) => state.user?.id ?? "");
+  const rendering = useIsFetching({
+    queryKey: plantUMLPreviewKey(actorId, issue.workspace_id, issue.id),
+  }) > 0;
   const { data: attachments } = useQuery(issueAttachmentsOptions(issue.id));
   const { snapshot, rightSnapshot, restore, compare, latest, hasDraft, confirming } = history;
   return (
@@ -246,10 +252,11 @@ export function DocumentVersionPreview({
           <p className="text-body">
             {t(($) => $.cortex_docs.restore_consequence)}
           </p>
+          {rendering && <p role="status" className="text-caption text-muted-foreground">{t(($) => $.native_diagram.render_pending)}</p>}
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={restore.isPending || hasDraft || !history.formatSupported}
+              disabled={restore.isPending || rendering || hasDraft || !history.formatSupported}
               onClick={() => restore.mutate()}
             >
               {t(($) => $.cortex_docs.confirm_restore)}

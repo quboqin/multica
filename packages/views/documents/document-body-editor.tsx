@@ -45,12 +45,17 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   const { t: editorT } = useT("editor");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
   const readingScope = documentReadingKey({ actorId, workspaceId: issue.workspace_id, documentId: issue.id });
+  const [awaitingAutosave, setAwaitingAutosave] = useState(false);
   const editorRef = useRef<ContentEditorRef>(null);
+  const flushPendingUpdate = () => {
+    editorRef.current?.flushPendingUpdate();
+    setAwaitingAutosave(false);
+  };
   const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
   const { query, session, draft, status, error, copying } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
     // onDraftChange already captured every edit. The controller rebases newer
     // generations; release the debounce guard so its merged value can land.
-    editorRef.current?.flushPendingUpdate();
+    flushPendingUpdate();
     // Identical acknowledged bytes do not trigger the editor's adoption effect.
     // The next edit still needs the new baseline after this draft is cleared.
     adopted.current = { body: saved.body, version: saved.version, documentRevision: saved.document_revision };
@@ -155,8 +160,8 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
   </div>;
 
-  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{documentId:issue.id,workspaceId:issue.workspace_id}}><DocumentCalculationProvider snapshot={remote} currentBody={body} parsedBody={source}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source} version={remote.version} save={async () => {
-      editorRef.current?.flushPendingUpdate();
+  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{ documentId: issue.id, workspaceId: issue.workspace_id, deferPlantUML: pending || (awaitingAutosave && !!draft) }}><DocumentCalculationProvider snapshot={remote} currentBody={body} parsedBody={source}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source} version={remote.version} save={async () => {
+      flushPendingUpdate();
       await session.flush();
       if (session.store.getState().draft) return null;
       return adopted.current ?? baseline;
@@ -171,7 +176,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       <Button variant="outline" size="sm" onClick={()=>editorRef.current?.insertDocumentMermaid()}>{t(($)=>$.native_diagram.insert_mermaid)}</Button>
     </div>}
     {format === 0 && <Button size="sm" variant="outline" onClick={() => { edit(documentSourceHeader + "\n\n" + documentBlock(crypto.randomUUID(), body)); void session.flush(); }}>{t(($) => $.document_anchor.enable)}</Button>}
-    {editable && needsHeadingIds && <Button size="sm" variant="outline" onClick={() => { editorRef.current?.flushPendingUpdate(); edit(ensureDocumentHeadingIds(session.store.getState().draft?.body ?? body)); void session.flush(); }}>{t(($) => $.document_editing.enable_heading_ids)}</Button>}
+    {editable && needsHeadingIds && <Button size="sm" variant="outline" onClick={() => { flushPendingUpdate(); edit(ensureDocumentHeadingIds(session.store.getState().draft?.body ?? body)); void session.flush(); }}>{t(($) => $.document_editing.enable_heading_ids)}</Button>}
     {format === 0 && <p className="mb-2 text-caption text-muted-foreground">{t(($)=>$.native_sheet.upgrade_notice)}</p>}
     {recoveryPanel}
     {editable ? <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}><DocumentReadingSurface title={issue.title} scope={readingScope} body={body} headings={headings} readOnly={false}><ContentEditor
@@ -185,8 +190,14 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       slashCommandMode="command"
       value={body}
       onContentAdopt={(source) => { if (source === remote.body) adopted.current = baseline; }}
-      onDraftChange={edit}
-      onUpdate={() => { void session.flush(); }}
+      onDraftChange={(markdown) => {
+        edit(markdown);
+        setAwaitingAutosave(true);
+      }}
+      onUpdate={() => {
+        setAwaitingAutosave(false);
+        void session.flush();
+      }}
     /></DocumentReadingSurface></DocumentTranslation> : <section className="space-y-2">
       <p role="status">{t(($) => $.document_editing.unsupported_source)}</p>
       <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{body}</pre>
@@ -224,6 +235,6 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     <DocumentCopyAction key={session.id} available={status === "conflict" && !!draft} pending={copying}
       retrying={!!draft?.copyOperation && !draft.copyOperation.rejected} refused={!!draft?.copyOperation?.rejected}
       needsRepair={!!draft?.copyOperation?.rejected && draft.generation === draft.copyOperation.generation}
-      copy={() => { editorRef.current?.flushPendingUpdate(); return session.copy(remote.title); }} onCreated={onCopyCreated} />
+      copy={() => { flushPendingUpdate(); return session.copy(remote.title); }} onCreated={onCopyCreated} />
   </div></DocumentAnchorPicker></DocumentCalculationProvider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
 }

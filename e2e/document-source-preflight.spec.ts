@@ -1,3 +1,4 @@
+import { selectCodeLine } from "./document-code-selection";
 import { expect, test } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
 
@@ -21,11 +22,7 @@ test("retains an offline PlantUML draft, checks it with read permission, and sav
     const code = page.locator(".code-block-wrapper:visible > pre code");
     await expect(page.getByRole("img", { name: "PlantUML", exact: true })).toBeVisible({ timeout: 30000 });
     const replaceFirstLine = async (before: string, after: string) => {
-      await code.click({ position: { x: 8, y: 8 } });
-      await expect(page.locator('[data-document-body] [contenteditable="true"]').first()).toBeFocused();
-      await page.keyboard.press("Home");
-      await page.keyboard.press("Shift+End");
-      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(before);
+      await selectCodeLine(code, before);
       await page.keyboard.insertText(after);
     };
     let writes = 0;

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithI18n } from "../test/i18n";
@@ -58,4 +58,27 @@ it("retries a transient busy renderer without requiring another edit", async () 
   renderWithI18n(<QueryClientProvider client={client}><DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws" }}><PlantUMLPreview source="Alice -> Bob" /></DocumentRenderContext.Provider></QueryClientProvider>);
   expect(await screen.findByRole("img", { name: "PlantUML" }, { timeout: 3000 })).toHaveAttribute("src", "data:image/png;base64,b2s=");
   expect(api.renderDocumentPlantUML).toHaveBeenCalledTimes(2);
+});
+
+it("waits for this editor's autosave before sending the latest PlantUML preview to the shared slot", async () => {
+  const client = new QueryClient();
+  api.renderDocumentPlantUML.mockResolvedValue({ png: "b2s=", source_hash: "a".repeat(64) });
+  const view = (source: string, deferPlantUML: boolean) => (
+    <QueryClientProvider client={client}>
+      <DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws", deferPlantUML }}>
+        <PlantUMLPreview source={source} />
+      </DocumentRenderContext.Provider>
+    </QueryClientProvider>
+  );
+  const mounted = renderWithI18n(view("Alice -> Bob", true));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)); });
+  expect(api.renderDocumentPlantUML).not.toHaveBeenCalled();
+  mounted.rerender(view("Alice -> Carol", true));
+  mounted.rerender(view("Alice -> Carol", false));
+  expect(await screen.findByRole("img", { name: "PlantUML" })).toBeVisible();
+  expect(api.renderDocumentPlantUML).toHaveBeenCalledExactlyOnceWith("doc", "Alice -> Carol", expect.objectContaining({ workspaceId: "ws" }));
+  mounted.rerender(view("Alice -> Carol", true));
+  mounted.rerender(view("Alice -> Carol", false));
+  expect(screen.getByRole("img", { name: "PlantUML" })).toBeVisible();
+  expect(api.renderDocumentPlantUML).toHaveBeenCalledTimes(1);
 });
