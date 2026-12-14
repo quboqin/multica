@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -165,7 +166,7 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i, att := range currentAttachments {
-		if att.Url != attachments[i].Url || att.SizeBytes != attachments[i].SizeBytes || att.ContentType != attachments[i].ContentType || att.retainedSHA256 != attachments[i].retainedSHA256 {
+		if att.Url != attachments[i].Url || att.SizeBytes != attachments[i].SizeBytes || att.ContentType != attachments[i].ContentType || att.pinnedSHA256 != attachments[i].pinnedSHA256 {
 			writeError(w, 409, "source resources changed")
 			return
 		}
@@ -306,6 +307,19 @@ func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request
 				return nil, false
 			}
 		}
+		// A live task file may already be pinned. Check its integrity without
+		// deriving any permissions from the document that pinned it.
+		if att.retainedVersion == 0 && h.Storage != nil {
+			att.pinnedSHA256, err = documentresource.PinnedSHA256(r.Context(), q, att.Attachment, h.Storage.KeyFromURL(att.Url))
+			if errors.Is(err, documentresource.ErrPersistence) {
+				writeError(w, 500, "failed to read document resource metadata")
+				return nil, false
+			}
+			if err != nil {
+				writeErrorCode(w, 422, "document_resource_unavailable", "resource metadata does not match the saved version")
+				return nil, false
+			}
+		}
 		result = append(result, att)
 	}
 	return result, true
@@ -316,7 +330,7 @@ var errCopyResourceMismatch = errors.New("copied bytes do not match the saved ve
 // Verify the exact stream used to create the copy, including non-seekable
 // objects. An uploader can stop at the declared length without reading EOF.
 func uploadDocumentCopy(ctx context.Context, uploader sourceContextStreamUploader, key string, src io.Reader, source requestedAttachment) (string, error) {
-	if source.retainedSHA256 == "" {
+	if source.pinnedSHA256 == "" {
 		return uploader.UploadStream(ctx, key, src, source.SizeBytes, source.ContentType, source.Filename)
 	}
 	digest := sha256.New()
@@ -325,7 +339,7 @@ func uploadDocumentCopy(ctx context.Context, uploader sourceContextStreamUploade
 	if err != nil {
 		return "", err
 	}
-	if limited.N != 0 || fmt.Sprintf("%x", digest.Sum(nil)) != source.retainedSHA256 {
+	if limited.N != 0 || fmt.Sprintf("%x", digest.Sum(nil)) != source.pinnedSHA256 {
 		return "", errCopyResourceMismatch
 	}
 	if _, err := io.CopyN(io.Discard, src, 1); err != io.EOF {

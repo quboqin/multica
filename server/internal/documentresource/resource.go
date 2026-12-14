@@ -127,14 +127,9 @@ func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 		}
 		hash := cached.hash
 		if !cachedLive {
-			metadata, err := q.FindDocumentResourceMetadata(ctx, db.FindDocumentResourceMetadataParams{WorkspaceID: version.WorkspaceID, AttachmentID: attachmentID})
-			if err == nil {
-				if metadata.StorageKey != key || metadata.SizeBytes != att.SizeBytes || metadata.ContentType != att.ContentType || metadata.Filename != att.Filename {
-					return nil, errors.New("immutable document resource metadata changed")
-				}
-				hash = metadata.ContentSha256
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return nil, fmt.Errorf("%w: %w", ErrPersistence, err)
+			hash, err = PinnedSHA256(ctx, q, att, key)
+			if err != nil {
+				return nil, err
 			}
 		}
 		validation := resourceValidation{id, key, att.ContentType, hash, att.SizeBytes}
@@ -200,6 +195,22 @@ func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 		}
 	}
 	return missing, nil
+}
+
+// PinnedSHA256 checks the immutable metadata for an already authorized attachment.
+// An upload that has never been referenced by a saved version has no digest yet.
+func PinnedSHA256(ctx context.Context, q *db.Queries, att db.Attachment, key string) (string, error) {
+	metadata, err := q.FindDocumentResourceMetadata(ctx, db.FindDocumentResourceMetadataParams{WorkspaceID: att.WorkspaceID, AttachmentID: att.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrPersistence, err)
+	}
+	if metadata.StorageKey != key || metadata.SizeBytes != att.SizeBytes || metadata.ContentType != att.ContentType || metadata.Filename != att.Filename {
+		return "", errors.New("immutable document resource metadata changed")
+	}
+	return metadata.ContentSha256, nil
 }
 
 // SnapshotAttachment resolves an already-authorized document resource without

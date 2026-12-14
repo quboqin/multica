@@ -33,14 +33,14 @@ func (h *Handler) documentAttachment(ctx context.Context, q *db.Queries, workspa
 // Keep the pinned version and digest together until access and bytes are checked.
 type requestedAttachment struct {
 	db.Attachment
-	retainedSHA256  string
+	pinnedSHA256    string
 	retainedVersion int64
 }
 
 func (h *Handler) retainedAttachment(resource db.DocumentVersionResource) requestedAttachment {
 	return requestedAttachment{
 		Attachment:      documentresource.SnapshotAttachment(resource, h.Storage),
-		retainedSHA256:  resource.ContentSha256,
+		pinnedSHA256:    resource.ContentSha256,
 		retainedVersion: resource.Version,
 	}
 }
@@ -59,7 +59,7 @@ func (h *Handler) canReadDocumentAttachment(r *http.Request, q *db.Queries, doc 
 // Check the entire object before serving even a byte range. Use the same open
 // handle for verification and delivery so a path replacement cannot swap files.
 func (a requestedAttachment) verifyRetainedBytes(w http.ResponseWriter, r *http.Request, src io.ReadSeeker) bool {
-	if a.retainedSHA256 == "" {
+	if a.pinnedSHA256 == "" {
 		return true
 	}
 	digest := sha256.New()
@@ -67,7 +67,7 @@ func (a requestedAttachment) verifyRetainedBytes(w http.ResponseWriter, r *http.
 	if writeRequestCancellation(w, r, r.Context().Err()) {
 		return false
 	}
-	if err != nil || n != a.SizeBytes || fmt.Sprintf("%x", digest.Sum(nil)) != a.retainedSHA256 {
+	if err != nil || n != a.SizeBytes || fmt.Sprintf("%x", digest.Sum(nil)) != a.pinnedSHA256 {
 		writeErrorCode(w, http.StatusUnprocessableEntity, "document_resource_unavailable", "resource bytes do not match the saved version")
 		return false
 	}
