@@ -1,4 +1,5 @@
 // @vitest-environment node
+import directFixtures from "./testdata/direct-list-diagrams.json";
 import quotedListDiagrams from "./testdata/quoted-list-diagrams.json";
 import inlineFixtures from "./testdata/inline-code-diagrams.json";
 import typedListDiagrams from "./testdata/typed-list-diagrams.json";
@@ -71,4 +72,11 @@ it.each(quotedListDiagrams)("retains physical fence locations and literal bounda
     const startLine = fixture.body.split("\n").findIndex(line => line.includes("~~~" + fixture.languages[i])) + 1;
     return { language: fixture.languages[i], source, startLine, endLine: startLine + source.split("\n").length + 1 };
   }));
+});
+
+it.each(directFixtures)("keeps direct diagram source and physical bounds: $name", fixture => {
+  const { body, languages, sources, startLine, endLine } = fixture;
+  expect(markdownDiagramFences(body)).toEqual(sources.map((source, i) => ({
+    language: languages[i], source, startLine, endLine,
+  })));
 });

@@ -1,3 +1,4 @@
+import { closesMarkdownFence } from "@multica/core/documents/markdown-ranges";
 import type { MarkdownLexerConfiguration, MarkdownParseHelpers, MarkdownToken } from "@tiptap/core";
 import { detectMarkerType, markerToStart, OrderedList, ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
 import { fromMarkdown } from "mdast-util-from-markdown";
@@ -201,7 +202,7 @@ function bulletBlocks(content: string, indent: string, lexer: MarkdownLexerConfi
 // The collector strips through the punctuation but trims the first block.
 // With a four-column separator, Marked reads later quote markers and closing
 // fences as indented code. Rebase only confirmed container delimiters. Leave
-// literal lines and unquoted source diagram fences untouched.
+// literal lines and projected diagram source untouched.
 function wideBlockColumns(raw: string, first: number, content: string) {
   const delimiter = /^ {4,7}(?:>|`{3,}|~{3,})/m;
   if (!delimiter.test(content)) return content;
@@ -222,11 +223,19 @@ function wideBlockColumns(raw: string, first: number, content: string) {
       for (let i = start; i <= end; i++) {
         if (/^ *>/.test(literal.lines[i]!)) rebase(i);
       }
-    } else if (block.type === "code" && !isSourceDiagram(block.lang ?? null)) {
+    } else if (block.type === "code") {
       const opening = lines[start - first];
       if (!opening || !/^ {0,7}(?:`{3,}|~{3,})/.test(opening)) continue;
+      if (start > first && isSourceDiagram(block.lang ?? null)) {
+        // Later openers still have their indent. Remove the separator
+        // from the entire fence, as for a one-to-three-column gap.
+        for (let i = start - first; i <= end - first && i < lines.length; i++) {
+          lines[i] = lines[i]!.replace(/^ {4}/, "");
+        }
+        continue;
+      }
       rebase(start);
-      if (end > start && /^ *(?:`{3,}|~{3,})[ \t]*$/.test(literal.lines[end]!)) rebase(end);
+      if (end > start && closesMarkdownFence(literal.lines[start]!, literal.lines[end]!)) rebase(end);
     }
   }
   return lines.join("\n");

@@ -1,3 +1,4 @@
+import directFixtures from "../../../core/documents/testdata/direct-list-diagrams.json";
 import quotedFixtures from "../../../core/documents/testdata/quoted-list-diagrams.json";
 import { preprocessMarkdown } from "../utils/preprocess";
 import inlineFixtures from "../../../core/documents/testdata/inline-code-diagrams.json";
@@ -24,7 +25,7 @@ it.each([...inlineFixtures, ...fixtures, ...tabFixtures, ...typedFixtures])("ren
   if ("sources" in fixture) expect(diagrams.map(node => (node.content ?? []).map(child => child.text ?? "").join(""))).toEqual(fixture.sources);
 });
 
-it.each(quotedFixtures)("reads the original source in a list quote: $name", fixture => {
+it.each([...quotedFixtures, ...directFixtures])("reads the original source in a list item: $name", fixture => {
   editor = new Editor({ extensions: createEditorExtensions({ disableMentions: true }) });
   let body = fixture.body;
   for (let pass = 0; pass < 2; pass++) {

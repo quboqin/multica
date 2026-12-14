@@ -349,6 +349,7 @@ describe("fixed document exports", () => {
       },
     );
     it.each([
+      ["- [x] Parent\n\n  a.\tBefore", "        ", "    "],
       ["1. Before", "   ", " "],
       ["- Before\n\n  a. Before", "  \t", "  "],
       ["> - Before\n>\n>   IV) Before", ">   \t", " "],

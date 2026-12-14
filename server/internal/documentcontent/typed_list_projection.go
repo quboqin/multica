@@ -20,7 +20,8 @@ type typedListProjection struct {
 }
 
 var wideQuote = regexp.MustCompile(`^ {4,7}>`)
-var literalQuote = regexp.MustCompile(`^ {8,}>`)
+var wideDelimiter = regexp.MustCompile("^ {4,7}(?:>|~{3,}|`{3,})")
+var literalDelimiter = regexp.MustCompile("^ {8,}(?:>|~{3,}|`{3,})")
 
 // A separator tab advances from the physical column, including any parent
 // bullet. Gaps wider than four columns contribute only one structural space.
@@ -61,9 +62,9 @@ func expandBulletTabs(line []byte, indent int, paragraph bool) []byte {
 }
 
 // Mirror the editor's four-column separator correction. Parse at the item
-// content column to distinguish quote delimiters from literal code lines.
-func rebaseTypedQuotes(lines [][]byte) {
-	if !slices.ContainsFunc(lines, wideQuote.Match) {
+// content column to distinguish direct delimiters from literal code lines.
+func rebaseTypedBlocks(lines [][]byte) {
+	if !slices.ContainsFunc(lines, wideDelimiter.Match) {
 		return
 	}
 	relative := make([][]byte, len(lines))
@@ -74,6 +75,29 @@ func rebaseTypedQuotes(lines [][]byte) {
 	root := goldmark.New().Parser().Parse(text.NewReader(raw))
 	i, offset := 0, 0
 	for block := root.FirstChild(); block != nil; block = block.NextSibling() {
+		if fence, ok := block.(*ast.FencedCodeBlock); ok {
+			if lang := string(fence.Language(raw)); lang != "mermaid" && lang != "plantuml" {
+				continue
+			}
+			for i < len(lines) && offset+len(relative[i]) < fence.Info.Segment.Start {
+				offset += len(relative[i]) + 1
+				i++
+			}
+			// Goldmark counts only body lines. An unclosed direct fence
+			// consumes the rest of the item and has no closing row.
+			end := i + 1 + fence.Lines().Len()
+			if i == 0 {
+				// The collector trims the first opener, retaining its
+				// separator in the source. Later openers keep their indent.
+				lines[i] = relative[i]
+				if end < len(lines) {
+					lines[end] = relative[end]
+				}
+			} else {
+				copy(lines[i:], relative[i:min(end+1, len(lines))])
+			}
+			continue
+		}
 		if block.Kind() != ast.KindBlockquote {
 			continue
 		}
@@ -216,11 +240,11 @@ func typedListProjections(raw []byte, root ast.Node) []typedListProjection {
 					}
 					lines := content[first:]
 					if wide {
-						rebaseTypedQuotes(lines)
+						rebaseTypedBlocks(lines)
 					}
 					additional := bytes.Join(lines, []byte("\n"))
-					// A literal quote after a blank is already at code depth.
-					if wide && first > i && literalQuote.Match(lines[0]) {
+					// A literal delimiter after a blank is already at code depth.
+					if wide && first > i && literalDelimiter.Match(lines[0]) {
 						additional = bytes.TrimRightFunc(additional, unicode.IsSpace)
 					} else {
 						additional = bytes.TrimSpace(additional)

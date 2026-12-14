@@ -1,3 +1,4 @@
+import { closesMarkdownFence } from "./markdown-ranges";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 const marker = /^([ \t]*)(\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]([ \t]+)(.*)$/;
@@ -20,17 +21,29 @@ function separatorWidth(match: RegExpExecArray) {
   return width <= 4 ? width : 1;
 }
 
-// The list collector trims the first delimiter but leaves the separator
-// columns on the remaining lines. Four columns turn a quoted fence's body
-// into a separate indented block. Only rebase explicit markers belonging to
-// a direct quote, never quote-like lines inside another literal.
-function rebaseQuotes(lines: string[]) {
-  if (!lines.some(line => /^ {4,7}>/.test(line))) return;
-  const relative = lines.map(line => line.replace(/^ {4}/, "")).join("\n");
-  for (const block of fromMarkdown(relative).children) {
-    if (block.type !== "blockquote" || !block.position) continue;
-    for (let i = block.position.start.line - 1; i < block.position.end.line; i++) {
-      if (/^ {4,7}>/.test(lines[i]!)) lines[i] = lines[i]!.slice(4);
+// Four separator columns hide block boundaries from the list collector.
+// Identify direct delimiters at the item's content column, leaving the
+// projected source (including leading whitespace) inside fences intact.
+function rebaseWideBlocks(lines: string[]) {
+  if (!lines.some(line => /^ {4,7}(?:>|~{3,}|`{3,})/.test(line))) return;
+  const relative = lines.map(line => line.replace(/^ {4}/, ""));
+  for (const block of fromMarkdown(relative.join("\n")).children) {
+    if (!block.position) continue;
+    const start = block.position.start.line - 1;
+    const end = block.position.end.line - 1;
+    if (block.type === "blockquote") {
+      for (let i = start; i <= end; i++) {
+        if (/^ {4,7}>/.test(lines[i]!)) lines[i] = relative[i]!;
+      }
+    } else if (block.type === "code" && (block.lang === "mermaid" || block.lang === "plantuml")) {
+      // Only the first opener loses its indent to the collector's trim.
+      // Later fences consume the same separator as their source lines.
+      if (start > 0) {
+        for (let i = start; i <= end; i++) lines[i] = relative[i]!;
+        continue;
+      }
+      lines[start] = relative[start]!;
+      if (end > start && closesMarkdownFence(relative[start]!, relative[end]!)) lines[end] = relative[end]!;
     }
   }
 }
@@ -119,10 +132,10 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
         while (first < content.length && !content[first]!.trim()) first++;
         if (first < content.length) {
           const additional = content.slice(first);
-          if (wide) rebaseQuotes(additional);
-          // Trimming a literal quote after a blank would promote its
+          if (wide) rebaseWideBlocks(additional);
+          // Trimming a literal delimiter after a blank would promote its
           // example fence to an executable diagram.
-          const example = wide && first > boundary && /^ {8,}>/.test(additional[0]!);
+          const example = wide && first > boundary && /^ {8,}(?:>|~{3,}|`{3,})/.test(additional[0]!);
           const text = additional.join("\n");
           bodies.push({ content: example ? text.trimEnd() : text.trim(), firstLine: itemLine + first });
         }

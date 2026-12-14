@@ -4,6 +4,13 @@ import { rootBlockMathRanges } from "./block-math";
 export interface MarkdownSourceRange { start: number; end: number }
 type ReferenceNode = { type: string; identifier?: string; children?: readonly ReferenceNode[] };
 
+// An unclosed fence's last source line can itself be a shorter fence.
+export function closesMarkdownFence(opening: string, last: string): boolean {
+  const marker = /^[ \t]*(~{3,}|`{3,})/.exec(opening)?.[1];
+  const closing = /^[ \t]*(~{3,}|`{3,})[ \t]*$/.exec(last)?.[1];
+  return !!marker && !!closing && closing.startsWith(marker);
+}
+
 /** Root blocks and document-scoped references that must not be split apart. */
 export function markdownSourceRanges(body: string, syntax?: { nodes: ReturnType<typeof fromMarkdown>["children"]; offset: number }): MarkdownSourceRange[] {
   // Plain prose needs no container or reference boundary scan.

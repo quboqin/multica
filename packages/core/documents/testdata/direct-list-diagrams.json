@@ -1,0 +1,94 @@
+[
+  {
+    "name": "wide-direct-alpha",
+    "body": "- Parent\n\n  a.    Child\n\n        ~~~mermaid\n        flowchart LR\n          A-->B\n        ~~~~\n\n        > **Child**\n\n  > Parent\n\nEnd",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "    flowchart LR\n      A-->B"
+    ],
+    "startLine": 5,
+    "endLine": 8
+  },
+  {
+    "name": "wide-direct-task",
+    "body": "- [x] Parent\r\n\r\n  a.\tChild\r\n\r\n        ```plantuml\r\n        @startuml\r\n          A -> B\r\n        @enduml\r\n        ```\r\n\r\n        > **Child**\r\n\r\n  > Parent\r\n\r\nEnd",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ],
+    "sources": [
+      "    @startuml\n      A -> B\n    @enduml"
+    ],
+    "startLine": 5,
+    "endLine": 9
+  },
+  {
+    "name": "wide-direct-roman",
+    "body": "IV)    Child\n\n       ~~~plantuml\n       @startuml\n         A -> B\n       @enduml\n       ~~~\n\n       > **Child**\n\nEnd",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ],
+    "sources": [
+      "    @startuml\n      A -> B\n    @enduml"
+    ],
+    "startLine": 3,
+    "endLine": 7
+  },
+  {
+    "name": "wide-direct-open",
+    "body": "IV)    Child\n\n       ~~~~mermaid\n       flowchart LR\n       ~~~",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "    flowchart LR\n    ~~~"
+    ],
+    "startLine": 3,
+    "endLine": 5
+  },
+  {
+    "name": "wide-direct-example",
+    "body": "a.    Child\n\n          ~~~mermaid\n          literal\n          ~~~\n\nEnd",
+    "math": 0,
+    "languages": [],
+    "sources": [],
+    "startLine": 0,
+    "endLine": 0
+  },
+  {
+    "name": "wide-direct-text",
+    "body": "a.    Child\n\n      ~~~~text\n      ~~~mermaid\n      literal\n      ~~~\n      ~~~~\n\nEnd",
+    "math": 0,
+    "languages": [],
+    "sources": [],
+    "startLine": 0,
+    "endLine": 0
+  },
+  {
+    "name": "wide-direct-after-quote",
+    "body": "- Parent\n\n  a.    Child\n\n        > Before\n\n        ~~~mermaid\n        flowchart LR\n          A-->B\n        ~~~~\n\n        > **Child**\n\n  > Parent\n\nEnd",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\n  A-->B"
+    ],
+    "startLine": 7,
+    "endLine": 10
+  },
+  {
+    "name": "wide-direct-formula",
+    "body": "a.    Text\n\n      $$\n      x\n      ~~~mermaid\n      example\n      ~~~\n      $$\n\nEnd",
+    "math": 1,
+    "languages": [],
+    "sources": [],
+    "startLine": 0,
+    "endLine": 0
+  }
+]
