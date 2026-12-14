@@ -2,6 +2,7 @@
 import { isValidElement, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { onlineManager } from "@tanstack/react-query";
+import { useIssueRealtime } from "@/data/realtime/use-issue-realtime";
 import EditDocument from "../app/(app)/[workspace]/document/[id]/edit";
 import DocumentDetail from "../app/(app)/[workspace]/document/[id]";
 import EditIssue from "../app/(app)/[workspace]/issue/[id]/edit";
@@ -184,6 +185,20 @@ beforeEach(() => {
 });
 
 describe("mobile document protection wiring", () => {
+  it.each([true, false])(
+    "only dismisses the deleted document when its detail is focused (%s)",
+    (focused) => {
+      render(DocumentDetail);
+      const [id, onDeleted] = vi.mocked(useIssueRealtime).mock.calls[0];
+      expect(id).toBe("doc");
+      expect(onDeleted).toBeDefined();
+
+      state.focused = focused;
+      onDeleted!();
+      expect(state.back).toHaveBeenCalledTimes(focused ? 1 : 0);
+    },
+  );
+
   it("keeps ordinary editing and revision baselines", async () => {
     const nodes = seed();
     find(nodes, "AutosizeTextArea").props.onChangeText("Local");

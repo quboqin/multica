@@ -1,7 +1,12 @@
 import { useCallback } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import {
+  Stack,
+  router,
+  useLocalSearchParams,
+  useNavigation,
+} from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -25,7 +30,11 @@ export default function DocumentDetailPage() {
   const doc = useQuery(issueDetailOptions(wsId, id));
   const access = useQuery(documentAccessOptions(wsId, id));
   const attachments = useQuery(issueAttachmentsOptions(wsId, id));
-  useIssueRealtime(id, () => router.back());
+  const navigation = useNavigation();
+  const onDeleted = useCallback(() => {
+    if (navigation.isFocused()) router.back();
+  }, [navigation]);
+  useIssueRealtime(id, onDeleted);
   const refresh = useCallback(() => {
     void doc.refetch();
     void access.refetch();
