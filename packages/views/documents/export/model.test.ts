@@ -104,6 +104,30 @@ describe("fixed document exports", () => {
     });
   }
 
+  for (const parent of ["- Parent", "- [ ] Parent", "- [x] Parent"]) {
+    for (const child of ["a.", "IV)"]) {
+      it("keeps " + child + " under " + parent + " without moving its quotes", async () => {
+        const indent = " ".repeat(child.length + 3);
+        const body = [parent, "", "  " + child + " Child", "", indent + "> Child note", "",
+          "  > Parent note", "", "End"].join("\r\n");
+        const { root } = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+        expect(root.querySelector("ul > li > ol > li > p")?.textContent).toBe(child + " Child");
+        expect(root.querySelector("ol > li > blockquote")?.textContent).toBe("Child note");
+        expect(root.querySelector("ul > li > blockquote")?.textContent).toBe("Parent note");
+        expect(root.querySelector("ul > li > p")?.textContent).toBe(parent.slice(2));
+      });
+    }
+  }
+
+  it("leaves task prose, indented examples, fenced code and display formulas literal", async () => {
+    const body = ["- [x] Parent a. Same line", "  b. Still prose", "", "      IV) Example",
+      "", "  ~~~text", "  a. Fenced", "  ~~~", "", "  $$", "", "  IV) Math", "", "  $$",
+      "", "  a. Child", "", "     > Note", "  b. Next", "", "End"].join("\n");
+    const { root } = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    expect([...root.querySelectorAll("ol > li > p")].map(p => p.textContent)).toEqual(["a. Child", "b. Next"]);
+    expect([...root.querySelectorAll("pre")].map(p => p.textContent)).toEqual(["IV) Example", "a. Fenced"]);
+  });
+
   it("ends a Roman child's quote at the next Roman marker without a blank line", async () => {
     const body = ["1. Parent", "", "   IV. Child", "       > Note", "   V. Second", "   > Return"].join("\n");
     const { root } = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());

@@ -16,6 +16,20 @@ describe("bullet continuations inside an ordered item", () => {
     return editor.state.doc.child(0).child(0);
   }
 
+  for (const parent of ["- Parent", "- [ ] Parent", "- [x] Parent"]) {
+    it("separates a lettered sublist from " + parent + " on every save", () => {
+      let body = [parent, "", "  a. Child", "", "     > Child note", "", "  > Parent note", "", "End"].join("\n");
+      for (let pass = 0; pass < 3; pass++) {
+        const outer = load(body);
+        expect(outer.child(1).type.name).toBe("orderedList");
+        expect(outer.child(1).child(0).lastChild!.textContent).toBe("Child note");
+        expect(outer.lastChild!.textContent).toBe("Parent note");
+        body = editor.getMarkdown();
+        expect(body).toMatch(/Parent\n *\n +a\. Child/);
+      }
+    });
+  }
+
   for (const marker of ["1.", "10.", "IV)"]) {
     for (const first of [true, false]) {
       it(`keeps line breaks and extra spaces in ${marker} with a bullet ${first ? "first" : "after prose"}`, () => {

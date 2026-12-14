@@ -8,12 +8,12 @@ import { blockMathPattern, rootBlockMathRanges } from "@multica/core/documents/b
 // GFM accepts up to nine digits, a delimiter and four spaces (14 columns).
 const candidate = /^( *)((?:[a-zA-Z]{1,2}|[ivxlcdmIVXLCDM]{3,12})[.)]) (?=\S)/m;
 
-function* orderedItems(nodes: RootContent[]): Generator<ListItem> {
+function* listItems(nodes: RootContent[]): Generator<ListItem> {
   for (const list of nodes) {
-    if (list.type !== "list" || !list.ordered) continue;
+    if (list.type !== "list") continue;
     for (const item of list.children) {
       yield item;
-      yield* orderedItems(item.children);
+      yield* listItems(item.children);
     }
   }
 }
@@ -34,7 +34,7 @@ function* quoteContinuations(quote: Blockquote, column: number) {
 
 export function readingLists(body: string, tree?: Root) {
   const lines = new Set<number>();
-  if (!candidate.test(body) || !/^ {3,}\S/m.test(body)) return { body, lines };
+  if (!candidate.test(body) || !/^ {2,}\S/m.test(body)) return { body, lines };
   const nodes = (tree ?? fromMarkdown(body)).children;
   const math = body.includes("$$") ? rootBlockMathRanges(body, nodes) : [];
   const source = body.split(/(?<=\n)|(?<=\r)(?!\n)/);
@@ -90,21 +90,26 @@ export function readingLists(body: string, tree?: Root) {
   // Each pass exposes one more typed level to GFM. Bound the work to
   // children and grandchildren and stop once no candidate can change.
   for (let depth = 0; depth < 2; depth++) {
-    if (!source.some(line => (candidate.exec(line)?.[1]?.length ?? 0) >= 3)) break;
+    if (!source.some(line => (candidate.exec(line)?.[1]?.length ?? 0) >= 2)) break;
     const blocks = lines.size ? fromMarkdown(projected).children : nodes;
     const formulas = lines.size && math.length ? rootBlockMathRanges(projected, blocks) : math;
     const before = lines.size;
-    for (const item of orderedItems(blocks)) {
+    for (const item of listItems(blocks)) {
       const start = item.children[0]?.position?.start;
       if (!item.position || !start || start.line !== item.position.start.line) continue;
+      // GFM removes the task checkbox from the paragraph but it is not
+      // structural indentation. Use the bullet and its actual padding.
+      const marker = item.position.start;
+      const bullet = /^[-+*] {1,4}/.exec(source[marker.line - 1]!.slice(marker.column - 1));
+      const contentColumn = bullet ? marker.column + bullet[0].length : start.column;
       let formulaEnd = 0;
       let childColumn: number | undefined;
       for (const block of item.children) {
         if (block.type === "blockquote" && block.position && (block.position.start.offset ?? 0) >= formulaEnd) {
           const quoteColumn = block.position.start.column;
           if (quoteColumn === childColumn) {
-            for (const i of quoteContinuations(block, start.column)) {
-              childColumn = markChild(i, start.column) ?? childColumn;
+            for (const i of quoteContinuations(block, contentColumn)) {
+              childColumn = markChild(i, contentColumn) ?? childColumn;
             }
             continue;
           }
@@ -118,7 +123,7 @@ export function readingLists(body: string, tree?: Root) {
         childColumn = undefined;
         if (block.type !== "paragraph" || !block.position) continue;
         const { line, column, offset } = block.position.start;
-        if (line === start.line || column !== start.column || offset === undefined) continue;
+        if (line === start.line || column !== contentColumn || offset === undefined) continue;
         // Keep a complete expression literal even when its content looks
         // like a new list marker. Use offsets from the same projected tree.
         if (offset < formulaEnd || formulas.some(r => offset >= r.start && offset < r.end)) continue;

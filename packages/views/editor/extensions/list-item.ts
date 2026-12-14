@@ -1,4 +1,4 @@
-import { type Editor, InputRule } from "@tiptap/core";
+import { type Editor, InputRule, type JSONContent } from "@tiptap/core";
 import { getListMarker, ListItem, TaskItem } from "@tiptap/extension-list";
 import { sinkListItem as pmSinkListItem } from "@tiptap/pm/schema-list";
 import { type Command, TextSelection } from "@tiptap/pm/state";
@@ -121,6 +121,10 @@ function listItemKeymap(editor: Editor, name: string) {
   };
 }
 
+function isTypedList(child?: JSONContent) {
+  return child?.type === "orderedList" && !!child.attrs?.type && child.attrs.type !== "1";
+}
+
 // The task and bullet parsers consume two columns from continuation
 // paragraphs. The configured three-column indent otherwise adds one space
 // on each save until the paragraph becomes indented code.
@@ -160,14 +164,14 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
   }
   if (
     context.parentType !== "bulletList" &&
-    !node.content?.some((child, index) => index > 0 && child.type === "paragraph")
+    !node.content?.some((child, index) => index > 0 && (child.type === "paragraph" || isTypedList(child)))
   ) {
     return render(node, helpers, context);
   }
 
-  // Tiptap renders each child before indenting its lines. Keep its original
-  // indent for nested lists, code fences and other blocks in the same item.
-  let paragraph = false;
+  // Tiptap renders each child before indenting its lines. Only change
+  // the indentation for blocks that must align with the bullet text.
+  let useContentColumn = false;
   return render(node, {
     ...helpers,
     renderChildren(children, separator) {
@@ -177,10 +181,19 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
       return context.parentType === "bulletList" ? value.replaceAll("\n", "\n  ") : value;
     },
     renderChild(child, index) {
-      paragraph = child.type === "paragraph";
-      return helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
+      // A typed marker cannot interrupt a paragraph. Align it with the
+      // two-column bullet, excluding the checkbox from the structural prefix.
+      const typed = isTypedList(child);
+      const previous = node.content?.[index - 1];
+      const returnQuote = isTypedList(previous) && child.type === "blockquote";
+      useContentColumn = child.type === "paragraph" || typed || returnQuote;
+      const value = helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
+      // Without a break, the nested parser can join a returning parent
+      // quote to the last quoted line of its child.
+      if ((typed && previous?.type === "paragraph") || returnQuote) return "\n" + value;
+      return value;
     },
-    indent: (line) => (paragraph ? "  " + line : helpers.indent(line)),
+    indent: (line) => (useContentColumn ? "  " + line : helpers.indent(line)),
   }, context);
 };
 
