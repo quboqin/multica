@@ -252,16 +252,43 @@ it("requires a fresh confirmation after a restore conflicts with a newer revisio
   await waitFor(() => expect(api.restoreDocumentVersion).toHaveBeenLastCalledWith("doc", 1, 9, 1));
 });
 
+function HistoryWithDetail() {
+  const { data } = useQuery(issueDetailOptions("ws", "doc"));
+  return data ? <HistoryPage issue={data} /> : null;
+}
+
+it("checks the document and history without repeating a restore when its response is lost", async () => {
+  const issue = { id: "doc", workspace_id: "ws", revision: 8, document_revision: 2 };
+  const restored = { ...storedVersion(1), version: 3, action: "restore", restored_from: 1 };
+  const versions = [storedVersion(2), storedVersion(1)];
+  api.getIssue.mockResolvedValueOnce(issue).mockResolvedValue({ ...issue, revision: 9, document_revision: 3 });
+  api.listDocumentVersions
+    .mockResolvedValueOnce({ versions, next_cursor: null })
+    .mockResolvedValue({ versions: [restored, ...versions], next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, version) => version === 3 ? restored : storedVersion(version));
+  api.restoreDocumentVersion.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+  const { client } = mount(<HistoryWithDetail />);
+  fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+  await screen.findByText("Stored 1");
+  fireEvent.click(screen.getByRole("button", { name: "Restore this version" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(/check the latest version/i);
+  expect(screen.queryByRole("button", { name: "Confirm restore" })).toBeNull();
+  expect(client.getQueryData(issueDetailOptions("ws", "doc").queryKey)).toMatchObject({ revision: 9 });
+  fireEvent.click(await screen.findByRole("button", { name: /v3.*Restored from v1/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Restore this version" })).toBeDisabled());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.restoreDocumentVersion).toHaveBeenCalledTimes(1);
+  expect(api.restoreDocumentVersion).toHaveBeenCalledWith("doc", 1, 8, 1);
+});
+
 it.each([
   "immediate",
   "manual list refresh",
   "detail retry",
 ])("refetches history and the live issue revision after a restore conflict without push (%s)", async (refresh) => {
-  function HistoryWithDetail() {
-    const { data } = useQuery(issueDetailOptions("ws", "doc"));
-    return data ? <HistoryPage issue={data} /> : null;
-  }
-
   const issue = { id: "doc", workspace_id: "ws", title: "Document", revision: 8, document_revision: 2 };
   const versions = [3, 2, 1].map(storedVersion);
   const updated = { ...issue, revision: 9, document_revision: 3 };

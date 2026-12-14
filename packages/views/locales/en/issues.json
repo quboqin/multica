@@ -1366,6 +1366,7 @@
     "compare_current": "Compare with current",
     "restore_consequence": "Restore the title and content as a new version. Existing history and sharing settings are preserved.",
     "confirm_restore": "Confirm restore",
+    "restore_unconfirmed": "We couldn’t confirm the restore. Check the latest version before trying again.",
     "restore_conflict": "The document changed. Compare with the latest version, then start the restore again.",
     "current_saved": "Current saved version",
     "history_baseline": "History starts here",

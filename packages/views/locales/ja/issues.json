@@ -1311,6 +1311,7 @@
     "compare_current": "現在の版と比較",
     "restore_consequence": "タイトルと本文を新しい版として復元します。履歴と共有設定は保持されます。",
     "confirm_restore": "復元を確認",
+    "restore_unconfirmed": "復元が完了したか確認できません。再試行する前に最新版を確認してください。",
     "restore_conflict": "文書が更新されました。最新版と比較してから、もう一度復元を開始してください。",
     "current_saved": "現在の保存済み版",
     "history_baseline": "履歴の開始",

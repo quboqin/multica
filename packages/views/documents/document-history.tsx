@@ -9,7 +9,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { ArrowLeft } from "@multica/ui/icons";
-import { api, errorCode } from "@multica/core/api";
+import { api, ApiError, errorCode } from "@multica/core/api";
 import { documentKeys } from "@multica/core/documents";
 import { useAuthStore } from "@multica/core/auth";
 import { useDocumentDraftPresence } from "@multica/core/documents/session";
@@ -75,7 +75,8 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
     mutationFn: () =>
       api.restoreDocumentVersion(id, current!, restoreRevision!, 1),
     onError: async (error) => {
-      if (errorCode(error) !== "document_conflict") return;
+      // A lost response can follow a committed restore. Reconcile reads without replaying the write.
+      if (error instanceof ApiError && errorCode(error) !== "document_conflict") return;
       setRestoreRevision(null);
       await Promise.all([
         qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id) }),
@@ -247,6 +248,14 @@ export function DocumentVersionPreview({
   const { data: attachments } = useQuery(issueAttachmentsOptions(issue.id));
   const { snapshot, rightSnapshot, restore, compare, latest, hasDraft, confirming } = history;
   const previewError = snapshot.error ?? restore.error ?? (compare ? rightSnapshot.error : null);
+  let errorMessage = previewError?.message;
+  if (restore.error && previewError === restore.error) {
+    if (!(restore.error instanceof ApiError)) {
+      errorMessage = t(($) => $.cortex_docs.restore_unconfirmed);
+    } else if (errorCode(restore.error) === "document_conflict") {
+      errorMessage = t(($) => $.cortex_docs.restore_conflict);
+    }
+  }
   return (
     <section
       aria-label={t(($) => $.cortex_docs.version_preview)}
@@ -302,9 +311,7 @@ export function DocumentVersionPreview({
       )}
       {previewError && (
         <p role="alert" className="px-4 py-2 text-caption text-destructive">
-          {previewError === restore.error && errorCode(previewError) === "document_conflict"
-            ? t(($) => $.cortex_docs.restore_conflict)
-            : previewError.message}
+          {errorMessage}
         </p>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">

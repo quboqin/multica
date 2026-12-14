@@ -2175,6 +2175,7 @@
     "compare_current": "與當前版本對比",
     "restore_consequence": "將此版本的標題和正文還原爲一個新版本，保留已有歷史和共享設置。",
     "confirm_restore": "確認還原",
+    "restore_unconfirmed": "無法確認是否已還原。請先查看最新版本，再決定是否重試。",
     "restore_conflict": "文件已更新。請與最新版本比較，再重新開始還原。",
     "current_saved": "當前已保存版本",
     "history_baseline": "歷史記錄起點",
