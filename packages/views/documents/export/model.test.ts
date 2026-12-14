@@ -222,6 +222,24 @@ describe("fixed document exports", () => {
     expect(child?.querySelector("blockquote")?.textContent).toBe("Real");
   });
 
+  it("counts a typed marker tab from the source column and preserves the ZIP source", async () => {
+    const body = [
+      "IV)\tTop", "", "        a. literal", "", "    > Top note", "", "Control", "",
+      "- Parent", "", "  IV)\tChild", "", "            1. literal", "", "        > Child note", "", "End",
+    ].join("\r\n");
+    const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const files = unzipSync(new Uint8Array(await (await createMarkdownZIP(reading, signal())).arrayBuffer()));
+    expect(strFromU8(files["document.source.md"]!)).toBe(body);
+    const lists = fromMarkdown(strFromU8(files["document.md"]!)).children.filter(node => node.type === "list");
+    const nested = lists[1]?.children[0]?.children[1];
+    expect(nested?.type).toBe("list");
+    const items = [lists[0]?.children[0], nested?.type === "list" ? nested.children[0] : undefined];
+    for (const [i, item] of items.entries()) {
+      expect(item?.children[1]).toMatchObject({ type: "code", value: ["a. literal", "1. literal"][i] });
+      expect(item?.children[2]).toMatchObject({ type: "blockquote" });
+    }
+  });
+
   it("keeps typed-looking examples inside code, math and prose literal", async () => {
     const example = "IV) Item\n\n    > Quote";
     const body = ["~~~text", example, "~~~", "", "$$", example, "$$", "", "Start", example, "", "End"].join("\n");

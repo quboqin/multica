@@ -152,3 +152,14 @@ it("expands only the task continuation for editing, preserving raw line endings 
   expect(preprocessMarkdown(source, { cdnDomain: "", target: "markdown" })).toBe(source);
   expect(preprocessMarkdown(source, { cdnDomain: "" })).toBe(source.replace("\t\tPending", " ".repeat(8) + "Pending"));
 });
+
+it("only resolves typed marker tabs on confirmed item lines in the editor", () => {
+  const literal = [
+    "~~~text", "a.\texample", "", "        1. literal", "~~~",
+    "", "$$", "IV)\tx", "", "    > y", "$$", "", "Start", "a.\tprose", "",
+  ].join("\r\n");
+  const list = "- Parent\r\n\r\n  IV)\tChild\r\n\r\n            a.\tliteral";
+  const raw = literal + "\r\n" + list;
+  expect(preprocessMarkdown(raw, { cdnDomain: "", target: "markdown" })).toBe(raw);
+  expect(preprocessMarkdown(raw, { cdnDomain: "" })).toBe(raw.replace("IV)\tChild", "IV)   Child"));
+});

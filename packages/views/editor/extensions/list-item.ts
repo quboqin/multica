@@ -3,6 +3,8 @@ import { getListMarker, ListItem, TaskItem } from "@tiptap/extension-list";
 import { sinkListItem as pmSinkListItem } from "@tiptap/pm/schema-list";
 import { type Command, TextSelection } from "@tiptap/pm/state";
 import type { NodeType } from "@tiptap/pm/model";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { readingLists } from "../../documents/reading-lists";
 import { isSourceDiagram } from "./ordered-list";
 
 /**
@@ -209,18 +211,50 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
   }, context);
 };
 
+// Marked expands every tab in a bullet's child lines, even inside code.
+// The enclosing item still has the original bytes. Require the same list,
+// item and block positions and an exact expansion match before restoring.
+function restoreChildCodeTabs(raw: string, children: JSONContent[]) {
+  if (!children.some(child => child.type === "orderedList")) return;
+  const outer = fromMarkdown(readingLists(raw).body).children[0];
+  if (outer?.type !== "list" || outer.ordered || outer.children.length !== 1) return;
+  const blocks = outer.children[0]!.children;
+  if (blocks.length !== children.length) return;
+  blocks.forEach((list, i) => {
+    const nested = children[i]!;
+    if (list.type !== "list" || !list.ordered || nested.type !== "orderedList" ||
+        list.children.length !== nested.content?.length) return;
+    list.children.forEach((item, j) => {
+      const parsed = nested.content![j]!.content;
+      if (!parsed || item.children.length !== parsed.length) return;
+      item.children.forEach((code, k) => {
+        if (code.type !== "code" || !code.value.includes("\t") || isSourceDiagram(code.lang ?? null)) return;
+        const block = parsed[k]!;
+        if (block.type !== "codeBlock" || (block.attrs?.language ?? null) !== (code.lang ?? null) ||
+            block.content?.length !== 1) return;
+        const text = block.content[0]!;
+        if (text.text === code.value.replaceAll("\t", "    ")) text.text = code.value;
+      });
+    });
+  });
+}
+
 export const PatchedListItem = ListItem.extend({
   parseMarkdown(token, helpers) {
     // A tight first line can be tokenized as inline text even when a later
     // paragraph sends the entire item through Tiptap's block parser.
     const first = token.tokens?.[0];
     if (first?.type === "text" && first.tokens?.length && token.tokens?.some((t) => t.type === "paragraph")) {
-      return ListItem.config.parseMarkdown!({
+      token = {
         ...token,
         tokens: [{ ...first, type: "paragraph" }, ...token.tokens.slice(1)],
-      }, helpers);
+      };
     }
-    return ListItem.config.parseMarkdown!(token, helpers);
+    const parsed = ListItem.config.parseMarkdown!(token, helpers);
+    if (token.raw?.includes("\t") && /^ {0,3}[-+*][ \t]/.test(token.raw) && !Array.isArray(parsed) && parsed.content) {
+      restoreChildCodeTabs(token.raw, parsed.content);
+    }
+    return parsed;
   },
 
   renderMarkdown: renderListItem,

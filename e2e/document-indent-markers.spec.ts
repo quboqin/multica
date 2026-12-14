@@ -24,9 +24,9 @@ for (const { format, typed } of [0, 1].flatMap(format => [
       const base = (await api.cortexRequest(path)).body;
       const ids = [randomUUID(), randomUUID()];
       const list = (typed ? [
-        "- Parent", "", "  IV)    Roman", "", "         > Before", "", "             a. literal",
-        "             next", "", "         > After", "", "Control", "",
-        "a.  Alpha", "", "        1. literal", "        next", "", "    > Real", "", "b. Sibling",
+        "- Parent", "", format ? "  IV)\tRoman" : "  IV) \tRoman", "", "        > Before", "", "            a. literal",
+        "            next\tvalue", "", "        > After", "", "Control", "",
+        format ? "a. \tAlpha" : "a.\tAlpha", "", "        1. literal", "        next", "", "    > Real", "", "b. Sibling",
       ] : [
         "- Parent", "", "  1. Child", "", "         > sample", "         next", "", "     > Real",
         "", "- Second", "", "  10. Nested", "", "          # title", "          body", "", "      ### Actual",
@@ -52,10 +52,10 @@ for (const { format, typed } of [0, 1].flatMap(format => [
       const check = async (root: Locator) => {
         await expect(root).toContainText(target, { timeout: 60000 });
         if (typed) {
-          expect(await root.locator("li pre code").allTextContents()).toEqual(["a. literal\nnext", "1. literal\nnext"]);
+          expect(await root.locator("li pre code").allTextContents()).toEqual(["a. literal\nnext\tvalue", "1. literal\nnext"]);
           expect((await root.locator("li blockquote").allTextContents()).map(value => value.trim()))
             .toEqual(["Before", "After", "Real"]);
-          expect(await root.locator("ul ol li pre code").allTextContents()).toEqual(["a. literal\nnext"]);
+          expect(await root.locator("ul ol li pre code").allTextContents()).toEqual(["a. literal\nnext\tvalue"]);
           expect(await root.locator("li").filter({ hasText: "Sibling" }).count()).toBe(1);
           return;
         }
@@ -88,7 +88,7 @@ for (const { format, typed } of [0, 1].flatMap(format => [
         expect(saved.body).toContain(target);
         await writeFile(info.outputPath("save-" + pass + ".md"), saved.body);
         if (typed) {
-          expect(saved.body).toMatch(/^ {6}a\. literal\n {6}next$/m);
+          expect(saved.body).toMatch(/^ {6}a\. literal\n {6}next\tvalue$/m);
           expect(saved.body).toMatch(/^ {3}1\. literal\n {3}next$/m);
         } else expect(saved.body).toMatch(/^ {6}1\. literal\n {6}next$/m);
         if (format) {

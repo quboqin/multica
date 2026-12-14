@@ -480,3 +480,37 @@ it.each(["a.  ", "IV)   ", "Z.    "])("counts the entire separator of %s before 
     expect(item.child(2).type.name).toBe("blockquote");
   });
 });
+
+for (const parent of ["", "- Parent", "- [x] Parent"]) {
+  it.each([
+    ["a.\t", 4, 8],
+    ["a. \t", 4, 8],
+    ["IV)\t", 4, 8],
+    ["IV) \t", 4, 8],
+  ] as const)("uses physical tab stops for %s under " + (parent || "the root"), (label, root, nested) => {
+    const pad = " ".repeat(parent ? nested : root);
+    roundTrip([
+      ...(parent ? [parent, ""] : []), (parent ? "  " : "") + label + "Child", "",
+      pad + "    1. literal", pad + "    a.\tvalue", "", pad + "> Real", "", "End",
+    ].join("\r\n"), editor => {
+      const first = editor.state.doc.firstChild!.firstChild!;
+      if (parent.includes("[x]")) expect(first.attrs.checked).toBe(true);
+      const item = parent ? first.child(1).firstChild! : first;
+      expect(item.child(1).type.name).toBe("codeBlock");
+      expect(item.child(1).textContent).toBe("1. literal\na.\tvalue");
+      expect(item.child(2).type.name).toBe("blockquote");
+      expect(item.child(2).textContent).toBe("Real");
+    });
+  });
+}
+
+it("counts only one structural column for a five-column separator", () => {
+  roundTrip([
+    "IV) \tChild", "", "            1. literal", "            next", "", "        > Real", "", "End",
+  ].join("\n"), editor => {
+    const item = editor.state.doc.firstChild!.firstChild!;
+    expect(item.childCount).toBe(2);
+    expect(item.child(1).type.name).toBe("codeBlock");
+    expect(item.child(1).textContent).toBe("    1. literal\n    next\n\n> Real");
+  });
+});

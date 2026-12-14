@@ -1,4 +1,4 @@
-import { taskChildColumns } from "../utils/list-columns";
+import { editorListColumns } from "../../documents/reading-lists";
 import { preprocessFileCards } from "@multica/ui/markdown/file-cards";
 import { startDocumentMeasure } from "@multica/core/documents/performance";
 import { Node, type AnyExtension, type JSONContent, type MarkdownToken } from "@tiptap/core";
@@ -49,7 +49,7 @@ type ParseBlock = (body: string, block?: DocumentSourceBlock) => JSONContent;
 
 function editorMarkdown(body: string) {
   const markdown = body.includes("!file[") ? preprocessFileCards(body, null, "editor") : body;
-  return taskChildColumns(markdown);
+  return editorListColumns(markdown);
 }
 
 function structuredChild(block: DocumentSourceBlock, parseBlock: ParseBlock): JSONContent | null {

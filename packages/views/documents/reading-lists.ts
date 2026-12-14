@@ -1,4 +1,5 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { columns, taskChildColumns } from "../editor/utils/list-columns";
 import type { Blockquote, ListItem, Root, RootContent } from "mdast";
 import { blockMathPattern, rootBlockMathRanges } from "@multica/core/documents/block-math";
 
@@ -6,12 +7,42 @@ import { blockMathPattern, rootBlockMathRanges } from "@multica/core/documents/b
 // numeric prefix for indentation only, keeping the original label as text.
 // Restrict this to paragraph starts with an aligned child, quote or code block.
 // GFM accepts up to nine digits, a delimiter and four spaces (14 columns).
-const candidate = /^( *)((?:[a-zA-Z]{1,2}|[ivxlcdmIVXLCDM]{3,12})[.)] {1,4})(?=\S)/m;
+const candidate = /^( *)((?:[a-zA-Z]{1,2}|[ivxlcdmIVXLCDM]{3,12})[.)])([ \t]{1,4})(?=\S)/m;
 
 function typedStart(line: string) {
   const match = candidate.exec(line);
-  if (!match || match[2]!.length > 14) return;
-  return { indent: match[1]!, width: match[2]!.length };
+  if (!match) return;
+  const indent = match[1]!;
+  const label = match[2]!;
+  const separator = match[3]!;
+  // Tabs advance from the physical column, including ancestor indentation.
+  // As in the editor, a gap wider than four contributes one structural column.
+  const gap = separator.includes("\t")
+    ? columns(match[0]) - indent.length - label.length
+    : separator.length;
+  const width = label.length + (gap <= 4 ? gap : 1);
+  if (width > 14) return;
+  return { indent, width, label, separator };
+}
+
+// The bullet lexer removes ancestor columns before the ordered tokenizer
+// sees its source. Resolve separators on confirmed list lines before that
+// happens, leaving tabs inside code and other literal content untouched.
+export function editorListColumns(raw: string) {
+  const body = taskChildColumns(raw);
+  if (!/[.)] {0,3}\t/.test(body)) return body;
+  const { lines } = readingLists(body);
+  if (!lines.size) return body;
+  const source = body.split(/(?<=\n)|(?<=\r)(?!\n)/);
+  for (const line of lines) {
+    const value = source[line - 1]!;
+    const match = typedStart(value);
+    if (!match?.separator.includes("\t")) continue;
+    const { indent, label, width, separator } = match;
+    source[line - 1] = indent + label + " ".repeat(width - label.length)
+      + value.slice(indent.length + label.length + separator.length);
+  }
+  return source.join("");
 }
 
 function* listItems(nodes: RootContent[]): Generator<ListItem> {
