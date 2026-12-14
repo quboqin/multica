@@ -587,7 +587,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `update` | — | Update the CLI to the latest version | |
 | `version` | — | Print version information | `--output` (`text` or `json`) |
 
-The document editor on web and desktop saves drafts separately for each account, workspace, document and local session. Unsynced drafts remain on the device; after reopening, choose a draft to recover or download its source. If the device cannot save the latest changes, use **Download source** before closing the page. Reopening the document may only recover an earlier draft. Structured source (`multica-document:1`) is preserved by the versioned content endpoint. Legacy `document save` requests receive 412 for these documents; use the current editor and never remove the format header or block IDs to force a save.
+The document editor on web and desktop saves drafts separately for each account, workspace, document and local session. Unsynced drafts remain on the device; after reopening, choose a draft to recover or download its source. If the device cannot save the latest changes, use **Download source** before closing the page. During a conflict, you can keep editing the merge while the storage warning is visible. Reconnecting won’t submit it automatically. Reopening the document may only recover an earlier draft. Structured source (`multica-document:1`) is preserved by the versioned content endpoint. Legacy `document save` requests receive 412 for these documents; use the current editor and never remove the format header or block IDs to force a save.
 
 Recovering a draft creates a separate working copy. Once you save that copy, the original remains available for recovery until you discard it.
 

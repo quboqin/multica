@@ -7,8 +7,8 @@ import type { DocumentCommitInput, DocumentContent, DocumentCopyInput } from "./
 import type { Issue } from "../types";
 import { recordDocumentDraft } from "./draft-presence";
 
-type SaveStatus = "saved" | "local" | "saving" | "pending-retry" | "invalid-local" | "conflict" | "unsafe-local";
-export interface DraftState { draft: ContentDraft | null; status: SaveStatus; error: string | null; copying: boolean }
+type SaveStatus = "saved" | "local" | "saving" | "pending-retry" | "invalid-local" | "conflict";
+export interface DraftState { draft: ContentDraft | null; status: SaveStatus; storageError: string | null; error: string | null; copying: boolean }
 export type DocumentDraftPreflight = (body: string, signal: AbortSignal, source: DocumentSource) => Promise<void>;
 interface DraftTransport {
   preflight?: DocumentDraftPreflight;
@@ -20,7 +20,7 @@ interface DraftTransport {
 
 /** Request completion belongs to the session, so unmounting a view cannot lose an acknowledgment. */
 export function createDocumentDraftController(scope: DraftScope, repository: DocumentDraftRepository, transport: DraftTransport) {
-  const store = createStore<DraftState>(() => ({ draft: null, status: "saved", error: null, copying: false }));
+  const store = createStore<DraftState>(() => ({ draft: null, status: "saved", storageError: null, error: null, copying: false }));
   let active: Promise<void> | null = null;
   let analysis: AbortController | null = null;
   async function preflight(body: string) {
@@ -40,11 +40,15 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
   function persist(draft: ContentDraft): boolean {
     try {
       repository.save(draft);
-      store.setState({ draft, status: active ? "saving" : "local", error: null });
+      store.setState({ draft, status: active ? "saving" : "local", storageError: null, error: null });
       return true;
     } catch (error) {
       recordDocumentDraft(draft.id, scope);
-      store.setState({ draft, status: "unsafe-local", error: message(error) });
+      // Conflict controls and the retry barrier must survive a failed local write.
+      store.setState((state) => ({
+        draft, storageError: message(error),
+        status: state.status === "conflict" ? "conflict" : "pending-retry",
+      }));
       return false;
     }
   }
@@ -104,12 +108,13 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
         if (!latest) return;
         if (latest.generation === operation.generation) {
           repository.remove(scope, latest.id);
-          store.setState({ draft: null, status: "saved", error: null });
+          store.setState({ draft: null, status: "saved", storageError: null, error: null });
           return;
         }
         const rebased = rebaseDocumentDraft(operation.input.body, latest.body, saved.body);
         if (rebased === null) {
-          if (persist({ ...latest, operation: null })) store.setState({ status: "conflict", error: "New edits overlap the acknowledged version" });
+          persist({ ...latest, operation: null });
+          store.setState({ status: "conflict", error: "New edits overlap the acknowledged version" });
           return;
         }
         draft = { ...latest, body: rebased, base: { body: saved.body, version: saved.version, documentRevision: saved.document_revision }, operation: null };
@@ -122,7 +127,8 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
           if (strictCheck) {
             // Analysis never sent this replacement. Changed or invalid bytes
             // require another explicit confirmation against the current version.
-            if (persist({ ...latest, operation: null })) store.setState({ status: "conflict", error: message(error) });
+            persist({ ...latest, operation: null });
+            store.setState({ status: "conflict", error: message(error) });
             return;
           }
           if (latest.generation !== checkedGeneration) { draft = latest; continue; }
@@ -139,13 +145,10 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
             if (!persist(draft)) return;
             continue;
           }
-          if (persist({ ...latest, operation: { ...submitted, rejected: true } })) {
-            store.setState({ status: strict ? "conflict" : "invalid-local", error: message(error) });
-          }
+          persist({ ...latest, operation: { ...submitted, rejected: true } });
+          store.setState({ status: strict ? "conflict" : "invalid-local", error: message(error) });
           return;
         }
-        // A failed request says nothing about whether the latest edit reached storage.
-        if (status !== 409 && store.getState().status === "unsafe-local") return;
         store.setState({ status: status === 409 ? "conflict" : "pending-retry", error: message(error) });
         return;
       }
@@ -207,7 +210,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       const cleared = !!latest && latest.generation === operation.generation;
       if (latest && cleared) {
         repository.remove(scope, latest.id);
-        store.setState({ draft: null, status: "saved", error: null });
+        store.setState({ draft: null, status: "saved", storageError: null, error: null });
       } else if (latest) {
         persist({ ...latest, copyOperation: undefined });
         store.setState({ status: "conflict" });

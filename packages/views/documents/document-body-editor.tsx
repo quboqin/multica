@@ -52,7 +52,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     setAwaitingAutosave(false);
   };
   const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
-  const { query, session, draft, status, error, copying } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
+  const { query, session, draft, status, storageError, error: requestError, copying } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
     // onDraftChange already captured every edit. The controller rebases newer
     // generations; release the debounce guard so its merged value can land.
     flushPendingUpdate();
@@ -122,6 +122,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     session.edit(updated, latest?.base ?? latestBase, referencedAttachments(updated));
     void session.flush();
   } : null;
+  const error = storageError ?? requestError;
   const pending = status === "saving";
   const recoveryChoices = recoveries.drafts.filter((item) => item.id !== draft?.id);
   const recoveryPanel = <>
@@ -151,7 +152,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     {draft && <section className="mt-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
       <p>{t(($) => $.document_editing.read_only_draft)}</p>
       <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{draft.body}</pre>
-      {status === "unsafe-local" && <p role="alert">{t(($) => $.document_editing.unsafe_local)}</p>}
+      {storageError !== null && <p role="alert">{t(($) => $.document_editing.unsafe_local)}</p>}
       <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>
     </section>}
     <DocumentCopyAction key={session.id} available={!!draft && !query.isError} pending={copying}
@@ -205,7 +206,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     </section>}
     <div className="text-caption text-muted-foreground" role="status">
       {pending ? t(($) => $.cortex.saving)
-        : status === "unsafe-local" ? t(($) => $.document_editing.unsafe_local)
+        : storageError !== null ? t(($) => $.document_editing.unsafe_local)
         : draft ? t(($) => $.document_editing.saved_locally) : t(($) => $.cortex.saved)}
     </div>
     {draft && !pending && status !== "conflict" && status !== "invalid-local" && editable && <Button size="sm" variant="outline" onClick={() => { void session.flush(); }}>{t(($) => $.cortex.retry_save)}</Button>}

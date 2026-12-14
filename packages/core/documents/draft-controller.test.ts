@@ -192,10 +192,10 @@ it("does not report local durability or send when storage is full", async () => 
   const { controller, storage, transport } = setup();
   storage.setItem = () => { throw new Error("quota exceeded"); };
   controller.edit("unsaved bytes", base, []);
-  expect(controller.store.getState()).toMatchObject({ status: "unsafe-local", draft: { body: "unsaved bytes" } });
+  expect(controller.store.getState()).toMatchObject({ storageError: "quota exceeded", draft: { body: "unsaved bytes" } });
   await controller.flush();
   expect(transport.commit).not.toHaveBeenCalled();
-  expect(controller.store.getState().status).toBe("unsafe-local");
+  expect(controller.store.getState().storageError).toBe("quota exceeded");
 });
 
 it("keeps the storage warning when reconnect cannot read the current version", async () => {
@@ -207,7 +207,7 @@ it("keeps the storage warning when reconnect cannot read the current version", a
   transport.read.mockRejectedValueOnce(new Error("offline"));
   await controller.flush();
   expect(controller.store.getState()).toMatchObject({
-    status: "unsafe-local", error: "quota exceeded", draft: { body: "latest" },
+    storageError: "quota exceeded", error: "offline", draft: { body: "latest" },
   });
   expect(repository.list(scope).drafts.map((draft) => draft.body)).toEqual(["earlier"]);
   expect(transport.commit).not.toHaveBeenCalled();
@@ -217,6 +217,63 @@ it("keeps the storage warning when reconnect cannot read the current version", a
   expect(transport.commit).toHaveBeenCalledWith(expect.objectContaining({ body: "latest" }));
   expect(controller.store.getState().status).toBe("saved");
   expect(repository.list(scope).drafts).toHaveLength(0);
+});
+
+it("keeps the storage warning and blocks retries when a late 409 meets newer unsaved input", async () => {
+  const { controller, repository, storage, transport } = setup();
+  const sent = deferred<void>(), reply = deferred<void>();
+  transport.commit.mockImplementationOnce(async () => {
+    sent.resolve();
+    await reply.promise;
+    throw Object.assign(new Error("remote changed"), { status: 409 });
+  });
+  controller.edit("sent", base, []);
+  const saving = controller.flush();
+  await sent.promise;
+  const write = storage.setItem;
+  storage.setItem = () => { throw new Error("quota exceeded"); };
+  controller.edit("newer", base, []);
+  reply.resolve();
+  await saving;
+  expect(controller.store.getState()).toMatchObject({
+    status: "conflict", storageError: "quota exceeded", draft: { body: "newer" },
+  });
+
+  controller.edit("manual merge", base, []);
+  expect(controller.store.getState()).toMatchObject({ status: "conflict", storageError: "quota exceeded" });
+  expect(repository.list(scope).drafts[0]?.body).toBe("sent");
+  controller.resolve("manual merge", base, []);
+  await controller.flush();
+  expect(controller.store.getState()).toMatchObject({ status: "conflict", storageError: "quota exceeded" });
+  storage.setItem = write;
+  await controller.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  controller.edit("finished merge", base, []);
+  expect(controller.store.getState()).toMatchObject({ status: "conflict", storageError: null });
+  await controller.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  controller.resolve("finished merge", { ...base, version: 2, documentRevision: 2 }, []);
+  await controller.flush();
+  expect(transport.commit.mock.calls[1]![0]).toMatchObject({ body: "finished merge", base_version: 2 });
+  expect(repository.list(scope).drafts).toHaveLength(0);
+});
+
+it.each(["preflight", "commit"] as const)("requires confirmation after a strict %s refusal even when storage fills", async (phase) => {
+  const { storage, repository, transport } = setup();
+  const refuse = async () => {
+    storage.setItem = () => { throw new Error("quota exceeded"); };
+    throw Object.assign(new Error("invalid"), { status: 422 });
+  };
+  if (phase === "commit") transport.commit.mockImplementationOnce(refuse);
+  const controller = createDocumentDraftController(scope, repository, {
+    ...transport, preflight: phase === "preflight" ? refuse : undefined,
+  });
+  controller.resolve("replacement", base, [], true);
+  await controller.flush();
+  expect(controller.store.getState()).toMatchObject({ status: "conflict", storageError: "quota exceeded" });
+  controller.edit("repaired", base, []);
+  await controller.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(phase === "commit" ? 1 : 0);
 });
 
 it("stops automatic retries on conflict and uses a new mutation after explicit resolution", async () => {
@@ -234,18 +291,21 @@ it("stops automatic retries on conflict and uses a new mutation after explicit r
   expect(transport.commit.mock.calls[1]![0].mutation_id).not.toBe(transport.commit.mock.calls[0]![0].mutation_id);
 });
 
-it("keeps overlapping post-send edits as a conflict rather than choosing a winner", async () => {
-  const { controller, transport, repository } = setup();
+it.each([false, true])("keeps overlapping post-send edits in conflict (storage full: %s)", async (full) => {
+  const { controller, transport, repository, storage } = setup();
   const response = deferred<DocumentContent>(), sent = deferred<void>();
   transport.commit.mockImplementationOnce(() => { sent.resolve(); return response.promise; });
   controller.edit("sent", base, []);
   const saving = controller.flush();
   await sent.promise;
   controller.edit("new typing", base, []);
+  if (full) storage.setItem = () => { throw new Error("quota exceeded"); };
   response.resolve(content("merged remote", 2));
   await saving;
   expect(controller.store.getState().status).toBe("conflict");
-  expect(repository.list(scope).drafts[0]).toMatchObject({ body: "new typing", base, operation: null });
+  expect(controller.store.getState().draft).toMatchObject({ body: "new typing", base, operation: null });
+  if (full) expect(controller.store.getState().storageError).toBe("quota exceeded");
+  else expect(repository.list(scope).drafts[0]).toMatchObject({ body: "new typing", base, operation: null });
 });
 
 it("isolates local sessions and actors and forks recovery without deleting the original", async () => {
