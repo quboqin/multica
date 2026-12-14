@@ -2620,6 +2620,8 @@
     "stale_versions": "版本列表可能已过期，请刷新后再还原。",
     "refresh_versions": "刷新版本列表",
     "left_version": "左侧版本",
+    "right_version_failed": "右侧版本加载失败。",
+    "retry_right_version": "重新加载右侧版本",
     "right_version": "右侧版本",
     "comparison": "版本比较",
     "next_difference": "下一处差异",

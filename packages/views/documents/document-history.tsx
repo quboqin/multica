@@ -252,7 +252,8 @@ export function DocumentVersionPreview({
   }) > 0;
   const { data: attachments } = useQuery(issueAttachmentsOptions(issue.id));
   const { snapshot, rightSnapshot, restore, compare, latest, hasDraft, confirming } = history;
-  const previewError = snapshot.error ?? restore.error ?? (compare ? rightSnapshot.error : null);
+  const rightLoadFailed = compare && !history.denied && rightSnapshot.isLoadingError;
+  const previewError = snapshot.error ?? restore.error ?? (compare && !rightLoadFailed ? rightSnapshot.error : null);
   let errorMessage = previewError?.message;
   if (restore.error && previewError === restore.error) {
     if (!(restore.error instanceof ApiError)) {
@@ -316,6 +317,21 @@ export function DocumentVersionPreview({
           </div>
         </div>
       )}
+      {rightLoadFailed && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 px-4 py-2">
+          <p className="text-caption text-destructive">
+            {t(($) => $.document_history.right_version_failed)}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={rightSnapshot.isFetching}
+            onClick={() => void rightSnapshot.refetch()}
+          >
+            {t(($) => $.document_history.retry_right_version)}
+          </Button>
+        </div>
+      )}
       {previewError && (
         <p role="alert" className="px-4 py-2 text-caption text-destructive">
           {errorMessage}
@@ -334,7 +350,9 @@ export function DocumentVersionPreview({
             compare ? rightSnapshot.data ? <DocumentVersionComparison
               left={snapshot.data} right={rightSnapshot.data}
               documentId={issue.id} workspaceId={issue.workspace_id} attachments={attachments}
-            /> : <p role="status">{t(($) => $.cortex_docs.loading)}</p> : <article className="min-w-0">
+            /> : rightSnapshot.isLoading && (
+              <p role="status">{t(($) => $.cortex_docs.loading)}</p>
+            ) : <article className="min-w-0">
               <p className="mb-3 text-caption text-muted-foreground">{t(($) => $.deliverables.version_short, { version: snapshot.data.version })} · {new Date(snapshot.data.created_at).toLocaleString()}</p>
               <h1 className="mb-4 break-words text-title-lg font-semibold">{snapshot.data.title}</h1>
               <DocumentContent content={snapshot.data.body} documentId={issue.id} workspaceId={issue.workspace_id} historyVersion={snapshot.data.version} snapshot={snapshot.data} attachments={attachments} />

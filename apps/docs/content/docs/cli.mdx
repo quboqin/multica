@@ -715,6 +715,8 @@ If you lose the connection after confirming, the restore may have succeeded. Che
 
 If the version list fails to refresh, select **Refresh versions**. Your selection stays in place. You can restore once the list updates.
 
+If the right version fails to load, select **Retry right version** to reload it without changing either selection.
+
 After the source task or comment is deleted, retained version resources remain readable through the referencing document’s permissions. View-only access cannot read resources that exist only in history. Missing legacy files are reported rather than recreated.
 
 Plugin document reads and comments use the verified member’s current document permissions. Installation credentials alone do not grant document access. The generic Plugin issue patch endpoint rejects document writes (412); save through the versioned document content endpoint. Translation transcripts remain limited to their requester with current read access.

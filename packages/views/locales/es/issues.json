@@ -2717,6 +2717,8 @@
     "stale_versions": "La lista de versiones puede estar desactualizada. Actualízala antes de restaurar.",
     "refresh_versions": "Actualizar versiones",
     "left_version": "Versión izquierda",
+    "right_version_failed": "No se pudo cargar la versión derecha.",
+    "retry_right_version": "Volver a cargar la versión derecha",
     "right_version": "Versión derecha",
     "comparison": "Comparación de versiones",
     "next_difference": "Siguiente diferencia",

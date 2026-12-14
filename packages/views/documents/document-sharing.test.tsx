@@ -437,6 +437,39 @@ it("uses the collection endpoint for named collaborators and a shared edit audie
  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+it("retries only the missing right snapshot and keeps both version selections", async () => {
+  const versions = [3, 2, 1].map(storedVersion);
+  api.listDocumentVersions.mockResolvedValue({ versions, next_cursor: null });
+  let attempts = 0;
+  api.getDocumentVersion.mockImplementation(async (_id, version) => {
+    if (version === 2 && ++attempts === 1) throw new TypeError("Failed to fetch");
+    return storedVersion(version);
+  });
+  mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws", revision: 4 } as Issue} />);
+  await screen.findByText("Stored 3");
+  fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
+  const left = screen.getByLabelText("Left version");
+  const right = screen.getByLabelText("Right version");
+  fireEvent.change(left, { target: { value: "1" } });
+  await screen.findByText("Stored 1");
+  fireEvent.change(right, { target: { value: "2" } });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the right version.");
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Version comparison" })).toBeNull();
+  expect(attempts).toBe(1);
+  api.getDocumentVersion.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Retry right version" }));
+  await screen.findByText("Stored 2");
+  expect(screen.getByText("Stored 1")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(left).toHaveValue("1");
+  expect(right).toHaveValue("2");
+  expect(api.getDocumentVersion).toHaveBeenCalledTimes(1);
+  expect(api.getDocumentVersion).toHaveBeenCalledWith("doc", 2, "ws");
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+});
+
 it.each(["preview", "comparison", "list"])("withdraws retained history after a denied %s refetch", async (mode) => {
   const version = (n: number) => ({ version: n, title: "History", body: `Stored ${n}`, actor_type: "member", actor_id: "owner",
     action: "edit", restored_from: null, created_at: "2026-09-22T10:00:00Z" });
