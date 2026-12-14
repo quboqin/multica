@@ -1,5 +1,5 @@
 import type { MarkdownLexerConfiguration, MarkdownParseHelpers, MarkdownToken } from "@tiptap/core";
-import { detectMarkerType, markerToStart, OrderedList, ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
+import { detectMarkerType, markerToStart, OrderedList, ORDERED_LIST_MARKER_PATTERN, TaskList } from "@tiptap/extension-list";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { blockMathPattern } from "@multica/core/documents/block-math";
 import { splitFenceInfo } from "./code-block";
@@ -37,6 +37,84 @@ function ordinaryFence(token: MarkdownToken) {
   return token.type === "code" && fence.test(token.raw ?? "") && !isSourceDiagram(splitFenceInfo(token.lang).language);
 }
 
+function columns(prefix: string) {
+  let width = 0;
+  for (const char of prefix) width += char === "\t" ? 4 - (width % 4) : 1;
+  return width;
+}
+
+// The collector trims the first continuation and leaves one marker column
+// on later ones. Marked also emits text rather than paragraph inside bullets.
+// Match each direct block to its physical lines before deciding whether the
+// extra indentation reaches the four-column code threshold.
+function restoreContinuations(item: MarkdownToken, lexer: MarkdownLexerConfiguration) {
+  const { raw, tokens: blocks } = item;
+  if (!raw || !blocks || blocks.length < 2) return;
+  for (const block of blocks) {
+    if (block.ordered) block.items?.forEach(child => restoreContinuations(child, lexer));
+  }
+  const prefix = marker.exec(raw);
+  if (!prefix || !/\n[ \t]*\n/.test(raw)) return;
+  // One to four columns after the punctuation belong to the marker.
+  // A longer gap contributes only one column of structural indentation.
+  const punctuation = prefix[0].slice(0, -1);
+  const gap = /^[ \t]+/.exec(raw.slice(punctuation.length))?.[0];
+  if (!gap) return;
+  const end = columns(punctuation);
+  const content = columns(punctuation + gap);
+  const width = content - end <= 4 ? content : end + 1;
+  const lines = raw.split("\n");
+  let line = 0;
+  let previousCode: { token: { raw: string; text: string }; end: number } | undefined;
+  item.tokens = blocks.flatMap<MarkdownToken>((token, index) => {
+    if (token.type === "space" || line >= lines.length) return token;
+    if (token.ordered || !token.raw) {
+      line = lines.length;
+      return token;
+    }
+    const start = line;
+    while (line < lines.length && !lines[line]!.trim()) line++;
+    const body = token.raw.trimEnd().split("\n");
+    const first = line;
+    line += body.length;
+    if (!index || first === start || line > lines.length ||
+        (token.type !== "text" && token.type !== "paragraph" && token.codeBlockStyle !== "indented")) return token;
+    const source = lines.slice(first, line);
+    if (source.some((value, i) => value.trim() !== body[i]!.trim())) return token;
+    const relative = source.map(value => {
+      const indent = /^[ \t]*/.exec(value)![0];
+      return " ".repeat(Math.max(0, columns(indent) - width)) + value.slice(indent.length);
+    });
+    if (relative.every(value => !value || value.startsWith("    "))) {
+      const raw = relative.join("\n");
+      const text = relative.map(value => value.slice(4)).join("\n");
+      // A blank line inside indented code does not end the block. The first
+      // chunk may have been lexed separately after the collector trimmed it.
+      if (previousCode?.end === start) {
+        const gap = "\n".repeat(first - start + 1);
+        previousCode.token.raw += gap + raw;
+        previousCode.token.text += gap + text;
+        previousCode.end = line;
+        return [];
+      }
+      const code = { type: "code", codeBlockStyle: "indented", raw, text };
+      previousCode = { token: code, end: line };
+      return code;
+    }
+    const text = relative.join("\n");
+    // A wide separator can make Marked collect several distinct blocks
+    // as one indented code token. Split it at the corrected content column.
+    if (token.codeBlockStyle === "indented" && /\n[ \t]*\n/.test(text)) {
+      return lexer.blockTokens(text).map(block =>
+        (block.type === "text" || block.type === "paragraph") && block.raw
+          ? { type: "paragraph", raw: block.raw.replace(/\n+$/, "") }
+          : block,
+      );
+    }
+    return { type: "paragraph", raw: text };
+  });
+}
+
 function restoreItem(item: MarkdownToken, helpers: MarkdownParseHelpers): MarkdownToken {
   const { raw, tokens } = item;
   if (!raw || !tokens?.length) return item;
@@ -51,6 +129,11 @@ function restoreItem(item: MarkdownToken, helpers: MarkdownParseHelpers): Markdo
 
   let index = -1;
   const restored = tokens.map((token, position) => {
+    // Tokenize recovered paragraphs only after document-wide link definitions
+    // are known. Their indentation is already relative to the full marker.
+    if (position > 0 && token.type === "paragraph" && !token.tokens && token.raw && helpers.tokenizeInline) {
+      return { ...token, tokens: helpers.tokenizeInline(token.raw) };
+    }
     // Only the first continuation block loses the leftover marker column
     // in Tiptap. Its list writer adds the full prefix to every physical line.
     if (position > 0 && token.type === "paragraph" && token.text && helpers.tokenizeInline) {
@@ -283,7 +366,10 @@ export const DocumentOrderedList = OrderedList.extend({
         },
       });
       if (pending) list?.items?.forEach(item => tokenizeBullets(item, lexer));
-      list?.items?.forEach(item => restoreListScope(item, lexer));
+      list?.items?.forEach(item => {
+        restoreListScope(item, lexer);
+        restoreContinuations(item, lexer);
+      });
       return list;
     },
   },
@@ -292,5 +378,46 @@ export const DocumentOrderedList = OrderedList.extend({
       ? { ...token, items: token.items.map(item => restoreItem(item, helpers)) }
       : token;
     return OrderedList.config.parseMarkdown!(ordered, helpers);
+  },
+});
+
+// TaskList strips two characters before tokenizing the child. A tab in those
+// columns can move a continuation outside its numbered item. Expand only the
+// indentation of direct child continuations, keeping the original token span.
+function taskChildColumns(raw: string) {
+  if (!/\n[ \t]*\n ?\t/.test(raw)) return raw;
+  const lines = raw.split("\n");
+  const tasks = fromMarkdown(raw).children.flatMap(list =>
+    list.type === "list" && !list.ordered ? list.children : [],
+  );
+  const items = tasks.flatMap(task => task.children.flatMap(child =>
+    child.type === "list" && child.ordered ? child.children : [],
+  ));
+  for (const item of items) {
+    for (const block of item.children.slice(1)) {
+      if (!block.position || (block.type !== "paragraph" && block.type !== "code")) continue;
+      const start = block.position.start.line - 1;
+      if (lines[start - 1]?.trim() || !/^ ?\t/.test(lines[start]!)) continue;
+      if (block.type === "code" && /^\s*(?:```|~~~)/.test(lines[start]!)) continue;
+      for (let i = start; i < block.position.end.line; i++) {
+        lines[i] = lines[i]!.replace(/^ ?\t[ \t]*/, indent => " ".repeat(columns(indent)));
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+export const DocumentTaskList = TaskList.extend({
+  markdownTokenizer: {
+    ...TaskList.config.markdownTokenizer!,
+    tokenize(src, tokens, lexer) {
+      const parse = TaskList.config.markdownTokenizer!.tokenize;
+      const list = parse(src, tokens, lexer);
+      if (!list?.raw) return list;
+      const expanded = taskChildColumns(list.raw);
+      if (expanded === list.raw) return list;
+      const restored = parse(expanded, tokens, lexer);
+      return restored?.raw === expanded ? { ...restored, raw: list.raw } : list;
+    },
   },
 });

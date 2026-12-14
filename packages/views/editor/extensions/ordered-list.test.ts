@@ -270,3 +270,89 @@ it.each(["a.", "A.", "i.", "I."])("separates a nested %s marker from its parent 
     expect(lines[2]).toBe("   " + marker + " Child");
   });
 });
+
+for (const parent of ["- Parent", "- [ ] Parent", "- [x] Parent", ""]) {
+  for (const marker of ["1.", "10."]) {
+    it(`keeps the code boundary after a quote in ${parent || "a root list"} / ${marker}`, () => {
+      const prefix = parent ? "  " : "";
+      const pad = prefix + " ".repeat(marker.length + 1);
+      const blocks = [0, 1, 2, 3, 4, 5].flatMap(extra => [
+        "", pad + "> Note", "", pad + " ".repeat(extra) + "**Detail**",
+      ]);
+      roundTrip([...(parent ? [parent, ""] : []), prefix + marker + " Child", ...blocks, "", "End"].join("\r\n"), editor => {
+        const list = editor.state.doc.firstChild!;
+        const item = (parent ? list.firstChild!.child(1) : list).firstChild!;
+        for (let extra = 0; extra < 6; extra++) {
+          const block = item.child(2 + extra * 2);
+          if (extra < 4) {
+            expect(block.type.name).toBe("paragraph");
+            expect(block.textContent).toBe(" ".repeat(extra) + "Detail");
+            expect(block.lastChild!.marks[0]?.type.name).toBe("bold");
+          } else {
+            expect(block.type.name).toBe("codeBlock");
+            expect(block.textContent).toBe(" ".repeat(extra - 4) + "**Detail**");
+          }
+        }
+      });
+    });
+  }
+}
+
+it("restores a first continuation before the list collector trims its indent", () => {
+  roundTrip("1. One\n\n       literal\n         next\n\n2. Two\n\n     **More**\n\nEnd", editor => {
+    const list = editor.state.doc.firstChild!;
+    expect(list.child(0).child(1).type.name).toBe("codeBlock");
+    expect(list.child(0).child(1).textContent).toBe("literal\n  next");
+    expect(list.child(1).child(1).textContent).toBe("  More");
+    expect(list.child(1).child(1).lastChild!.marks[0]?.type.name).toBe("bold");
+  });
+});
+
+it.each(["- Parent", "- [x] Parent", "- [ ] Parent"])("counts tab stops before stripping %s", parent => {
+  roundTrip([
+    parent, "", "  1. Child", "", "     > Note", "", "\t\t**Detail**",
+    "", "  2. Other", "", "\t\t\tliteral", "", "End",
+  ].join("\n"), editor => {
+    const list = editor.state.doc.firstChild!.firstChild!.child(1);
+    const paragraph = list.firstChild!.child(2);
+    expect(paragraph.textContent).toBe("   Detail");
+    expect(paragraph.lastChild!.marks[0]?.type.name).toBe("bold");
+    expect(list.child(1).child(1).type.name).toBe("codeBlock");
+    expect(list.child(1).child(1).textContent).toBe("   literal");
+  });
+});
+
+it("keeps tabs in task child fences literal", () => {
+  roundTrip("- [x] Parent\n\n  1. Child\n\n     ```js\n     first\n\n     \t\tnext\n     ```\n\nEnd", editor => {
+    const item = editor.state.doc.firstChild!.firstChild!.child(1).firstChild!;
+    expect(item.child(1).textContent).toBe("first\n\n\t\tnext");
+  });
+});
+
+it.each([2, 3, 4])("measures the body column after %i marker spaces", gap => {
+  const pad = " ".repeat(5 + gap);
+  roundTrip([
+    "- Parent", "", "  10." + " ".repeat(gap) + "Child", "",
+    pad + "> Note", "", pad + "   **Detail**", "", pad + "> More", "",
+    pad + "    literal", "", "End",
+  ].join("\n"), editor => {
+    const child = editor.state.doc.firstChild!.firstChild!.child(1).firstChild!;
+    expect(child.child(2).type.name).toBe("paragraph");
+    expect(child.child(2).textContent).toBe("   Detail");
+    expect(child.child(4).type.name).toBe("codeBlock");
+    expect(child.child(4).textContent).toBe("literal");
+  });
+});
+
+it("keeps blank lines inside a single indented code block without joining separate fences", () => {
+  roundTrip([
+    "- [x] Parent", "", "  1. Child", "", "         line1", "", "           line2",
+    "", "     ```", "     separate", "     ```", "", "End",
+  ].join("\n"), editor => {
+    const child = editor.state.doc.firstChild!.firstChild!.child(1).firstChild!;
+    expect(child.child(1).type.name).toBe("codeBlock");
+    expect(child.child(1).textContent).toBe("line1\n\n  line2");
+    expect(child.child(2).textContent).toBe("separate");
+    expect(child.childCount).toBe(3);
+  });
+});

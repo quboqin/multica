@@ -32,7 +32,6 @@ import TableRow from "@tiptap/extension-table-row";
 import TableHeader from "@tiptap/extension-table-header";
 import TableCell from "@tiptap/extension-table-cell";
 import { Table } from "@tiptap/extension-table";
-import { TaskList } from "@tiptap/extension-list";
 import { Markdown } from "@tiptap/markdown";
 import { Plugin } from "@tiptap/pm/state";
 import { ReactNodeViewRenderer } from "@tiptap/react";
@@ -53,7 +52,7 @@ import { SuggestionTriggerArmingExtension } from "./suggestion-trigger-arming";
 import { CodeBlockView } from "./code-block-view";
 import { TableView } from "./table-view";
 import { RICH_TABLE_CHROME_ATTRIBUTE } from "../../rich-content/rich-table";
-import { DocumentOrderedList } from "./ordered-list";
+import { DocumentOrderedList, DocumentTaskList } from "./ordered-list";
 import { PatchedListItem, PatchedTaskItem } from "./list-item";
 import { createMarkdownPasteExtension } from "./markdown-paste";
 import { createMarkdownCopyExtension } from "./markdown-copy";
@@ -259,7 +258,7 @@ export function createEditorExtensions(
     // and a checkbox NodeView. The taskList tokenizer is consulted before
     // marked's built-in list tokenizer, so `- [ ]` becomes a task while a plain
     // `- ` still falls through to PatchedListItem's bullet list.
-    TaskList,
+    DocumentTaskList,
     PatchedTaskItem,
     CodeBlockExtension.extend({
       addNodeView() {
