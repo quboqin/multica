@@ -136,7 +136,7 @@ func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) 
 			writeError(w, 404, "attachment not found")
 			return
 		}
-		if !h.requireAttachmentVisible(w, r, uuidToString(doc.WorkspaceID), att) || !h.checkDocumentAttachment(w, r, att) {
+		if !h.requireAttachmentVisible(w, r, uuidToString(doc.WorkspaceID), att.Attachment) || !h.checkDocumentAttachment(w, r, att.Attachment) {
 			return
 		}
 	}

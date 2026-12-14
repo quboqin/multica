@@ -16,24 +16,44 @@ import (
 
 // Writes may reuse a retained file only within the document that pinned it.
 // Callers still check the attachment owner and document permissions.
-func (h *Handler) documentAttachment(ctx context.Context, q *db.Queries, workspaceID, issueID, attachmentID pgtype.UUID) (db.Attachment, error) {
+func (h *Handler) documentAttachment(ctx context.Context, q *db.Queries, workspaceID, issueID, attachmentID pgtype.UUID) (requestedAttachment, error) {
 	att, err := q.GetAttachment(ctx, db.GetAttachmentParams{WorkspaceID: workspaceID, ID: attachmentID})
 	if !errors.Is(err, pgx.ErrNoRows) || !issueID.Valid || h.Storage == nil {
-		return att, err
+		return requestedAttachment{Attachment: att}, err
 	}
 	retained, err := q.FindDocumentResourceInIssue(ctx, db.FindDocumentResourceInIssueParams{
 		WorkspaceID: workspaceID, IssueID: issueID, AttachmentID: attachmentID,
 	})
 	if err != nil {
-		return db.Attachment{}, err
+		return requestedAttachment{}, err
 	}
-	return documentresource.SnapshotAttachment(retained, h.Storage), nil
+	return h.retainedAttachment(retained), nil
 }
 
-// Only a retained object has a checksum from an authorized document version.
+// Keep the pinned version and digest together until access and bytes are checked.
 type requestedAttachment struct {
 	db.Attachment
-	retainedSHA256 string
+	retainedSHA256  string
+	retainedVersion int64
+}
+
+func (h *Handler) retainedAttachment(resource db.DocumentVersionResource) requestedAttachment {
+	return requestedAttachment{
+		Attachment:      documentresource.SnapshotAttachment(resource, h.Storage),
+		retainedSHA256:  resource.ContentSha256,
+		retainedVersion: resource.Version,
+	}
+}
+
+// A viewer can use a retained attachment only while the current version
+// references it. Live uploads keep their original permission boundary.
+func (h *Handler) canReadDocumentAttachment(r *http.Request, q *db.Queries, doc db.Issue, att requestedAttachment) bool {
+	permission := h.requestDocumentPermission(r, q, doc)
+	if permission == "view" && att.retainedVersion != 0 {
+		current, err := q.GetCurrentDocumentVersion(r.Context(), db.GetCurrentDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID})
+		return err == nil && current.Version == att.retainedVersion
+	}
+	return permission != ""
 }
 
 // Check the entire object before serving even a byte range. Use the same open
@@ -86,20 +106,10 @@ func (h *Handler) retainedAttachmentForRequest(r *http.Request, workspaceID, att
 		if !hidden.CanSeeProject(doc.ProjectID) {
 			continue
 		}
-		permission := h.requestDocumentPermission(r, h.Queries, doc)
-		if permission == "" {
-			continue
+		att := h.retainedAttachment(resource)
+		if h.canReadDocumentAttachment(r, h.Queries, doc, att) {
+			return att, nil
 		}
-		if permission == "view" {
-			current, err := h.Queries.GetCurrentDocumentVersion(r.Context(), db.GetCurrentDocumentVersionParams{WorkspaceID: doc.WorkspaceID, IssueID: doc.ID})
-			if err != nil || current.Version != resource.Version {
-				continue
-			}
-		}
-		return requestedAttachment{
-			Attachment:     documentresource.SnapshotAttachment(resource, h.Storage),
-			retainedSHA256: resource.ContentSha256,
-		}, nil
 	}
 	return requestedAttachment{}, pgx.ErrNoRows
 }

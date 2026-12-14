@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path"
 	"strings"
@@ -96,6 +98,10 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	clones, err := h.cloneDocumentUploads(r.Context(), doc.WorkspaceID, actorType, parseUUID(actorID), attachments)
 	if err != nil {
+		if errors.Is(err, errCopyResourceMismatch) {
+			writeErrorCode(w, 422, "document_resource_unavailable", "resource bytes do not match the saved version")
+			return
+		}
 		writeError(w, 502, "failed to copy document resources")
 		return
 	}
@@ -159,7 +165,7 @@ func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i, att := range currentAttachments {
-		if att.Url != attachments[i].Url || att.SizeBytes != attachments[i].SizeBytes || att.ContentType != attachments[i].ContentType {
+		if att.Url != attachments[i].Url || att.SizeBytes != attachments[i].SizeBytes || att.ContentType != attachments[i].ContentType || att.retainedSHA256 != attachments[i].retainedSHA256 {
 			writeError(w, 409, "source resources changed")
 			return
 		}
@@ -263,8 +269,8 @@ func (h *Handler) respondCopiedDocument(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, 201, response)
 }
 
-func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request, q *db.Queries, workspaceID, sourceIssueID pgtype.UUID, ids []string) ([]db.Attachment, bool) {
-	result := make([]db.Attachment, 0, len(ids))
+func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request, q *db.Queries, workspaceID, sourceIssueID pgtype.UUID, ids []string) ([]requestedAttachment, bool) {
+	result := make([]requestedAttachment, 0, len(ids))
 	for _, id := range ids {
 		att, err := h.documentAttachment(r.Context(), q, workspaceID, sourceIssueID, parseUUID(id))
 		if err != nil {
@@ -272,7 +278,7 @@ func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request
 			return nil, false
 		}
 		ownerID := att.IssueID
-		visibleAttachment := att
+		visibleAttachment := att.Attachment
 		if att.SourceContextID.Valid {
 			source, err := q.GetIssueSourceContextByID(r.Context(), db.GetIssueSourceContextByIDParams{WorkspaceID: workspaceID, ID: att.SourceContextID})
 			if err != nil || source.State != "attached" || !source.IssueID.Valid {
@@ -295,7 +301,7 @@ func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request
 		}
 		if ownerID.Valid {
 			owner, err := q.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{WorkspaceID: workspaceID, ID: ownerID})
-			if err != nil || (owner.Kind == "doc" && h.requestDocumentPermission(r, q, owner) == "") {
+			if err != nil || (owner.Kind == "doc" && !h.canReadDocumentAttachment(r, q, owner, att)) {
 				writeError(w, 404, "attachment not found")
 				return nil, false
 			}
@@ -305,7 +311,33 @@ func (h *Handler) documentCopyAttachments(w http.ResponseWriter, r *http.Request
 	return result, true
 }
 
-func (h *Handler) cloneDocumentUploads(ctx context.Context, workspaceID pgtype.UUID, actorType string, actorID pgtype.UUID, sources []db.Attachment) ([]db.Attachment, error) {
+var errCopyResourceMismatch = errors.New("copied bytes do not match the saved version")
+
+// Verify the exact stream used to create the copy, including non-seekable
+// objects. An uploader can stop at the declared length without reading EOF.
+func uploadDocumentCopy(ctx context.Context, uploader sourceContextStreamUploader, key string, src io.Reader, source requestedAttachment) (string, error) {
+	if source.retainedSHA256 == "" {
+		return uploader.UploadStream(ctx, key, src, source.SizeBytes, source.ContentType, source.Filename)
+	}
+	digest := sha256.New()
+	limited := &io.LimitedReader{R: src, N: source.SizeBytes}
+	url, err := uploader.UploadStream(ctx, key, io.TeeReader(limited, digest), source.SizeBytes, source.ContentType, source.Filename)
+	if err != nil {
+		return "", err
+	}
+	if limited.N != 0 || fmt.Sprintf("%x", digest.Sum(nil)) != source.retainedSHA256 {
+		return "", errCopyResourceMismatch
+	}
+	if _, err := io.CopyN(io.Discard, src, 1); err != io.EOF {
+		if err != nil {
+			return "", err
+		}
+		return "", errCopyResourceMismatch
+	}
+	return url, nil
+}
+
+func (h *Handler) cloneDocumentUploads(ctx context.Context, workspaceID pgtype.UUID, actorType string, actorID pgtype.UUID, sources []requestedAttachment) ([]db.Attachment, error) {
 	clones := []db.Attachment{}
 	if len(sources) == 0 {
 		return clones, nil
@@ -322,7 +354,7 @@ func (h *Handler) cloneDocumentUploads(ctx context.Context, workspaceID pgtype.U
 			h.cleanupDocumentCopyUploads(workspaceID, clones)
 			return nil, err
 		}
-		url, uploadErr := uploader.UploadStream(ctx, key, reader, source.SizeBytes, source.ContentType, source.Filename)
+		url, uploadErr := uploadDocumentCopy(ctx, uploader, key, reader, source)
 		closeErr := reader.Close()
 		if uploadErr != nil || closeErr != nil {
 			h.Storage.Delete(context.Background(), key)
@@ -335,7 +367,7 @@ func (h *Handler) cloneDocumentUploads(ctx context.Context, workspaceID pgtype.U
 			h.cleanupDocumentCopyUploads(workspaceID, clones)
 			return nil, err
 		}
-		clone := source
+		clone := source.Attachment
 		clone.ID = id
 		clone.CreatedAt = created.CreatedAt
 		clone.Url = url

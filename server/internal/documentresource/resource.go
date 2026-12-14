@@ -143,7 +143,8 @@ func captureDocumentVersionResources(ctx context.Context, q *db.Queries, store s
 			imageValidated, alreadyValidated = cache.validated[validation]
 		}
 		if !alreadyValidated || (sceneIDs[id] && !imageValidated) {
-			if hash == "" || sceneIDs[id] || allowMissing {
+			// A restore must verify the historical bytes before publishing a new version.
+			if hash == "" || sceneIDs[id] || allowMissing || version.RestoredFrom.Valid {
 				reader, err := store.GetReader(ctx, key)
 				if err != nil {
 					if allowMissing {
