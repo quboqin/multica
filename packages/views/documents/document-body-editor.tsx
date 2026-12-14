@@ -155,7 +155,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       {storageError !== null && <p role="alert">{t(($) => $.document_editing.unsafe_local)}</p>}
       <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>
     </section>}
-    <DocumentCopyAction key={session.id} available={!!draft && !query.isError} pending={copying}
+    <DocumentCopyAction key={session.id} available={!!draft && !query.isError} pending={copying} storageFailed={storageError !== null}
       retrying={!!draft?.copyOperation && !draft.copyOperation.rejected} refused={!!draft?.copyOperation?.rejected}
       needsRepair={!!draft?.copyOperation?.rejected && draft.generation === draft.copyOperation.generation}
       copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
@@ -233,7 +233,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       await session.flush();
       return !session.store.getState().draft;
     }} />
-    <DocumentCopyAction key={session.id} available={status === "conflict" && !!draft} pending={copying}
+    <DocumentCopyAction key={session.id} available={status === "conflict" && !!draft} pending={copying} storageFailed={storageError !== null}
       retrying={!!draft?.copyOperation && !draft.copyOperation.rejected} refused={!!draft?.copyOperation?.rejected}
       needsRepair={!!draft?.copyOperation?.rejected && draft.generation === draft.copyOperation.generation}
       copy={() => { flushPendingUpdate(); return session.copy(remote.title); }} onCreated={onCopyCreated} />

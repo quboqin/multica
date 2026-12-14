@@ -49,6 +49,8 @@
     "retry_copy": "Réessayer la copie privée",
     "copy_failed": "Échec de la copie. Le brouillon est conservé ; réessayez la même copie.",
     "copy_refused": "Copie refusée. Votre brouillon complet est conservé. Corrigez la source avant d’enregistrer une nouvelle copie privée.",
+    "copy_refused_unsafe": "Copie refusée. Téléchargez la source avant de fermer cette page.",
+    "copy_failed_unsafe": "Copie non confirmée. Téléchargez la source avant de fermer cette page.",
     "copy_created": "Copie privée enregistrée. Les modifications plus récentes restent dans ce brouillon.",
     "open_copy": "Ouvrir la copie"
   },

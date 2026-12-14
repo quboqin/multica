@@ -207,6 +207,24 @@ it("disables an unchanged refused copy and re-enables a new copy after source re
   await waitFor(() => expect(navigate).toHaveBeenCalledWith("copy"));
   expect(api.copyDocument).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "repaired source" }), "ws");
 });
+it("warns before closing when a recovered read-only draft cannot persist a copy request", async () => {
+  repository.save({ scope, id: crypto.randomUUID(), generation: 1, body: "offline draft", base: { body: "Original", version: 4, documentRevision: 1 }, attachmentIds: [], operation: null, updatedAt: Date.now() });
+  await mount(original, undefined, vi.fn(), true);
+  fireEvent.click(screen.getByRole("button", { name: /^Recover local drafts / }));
+  const write = vi.spyOn(defaultStorage, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Storage full", "QuotaExceededError");
+  });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Save private copy" }));
+    expect(await screen.findByText("Draft is not safely saved on this device")).toBeVisible();
+    expect(await screen.findByText("Copy not confirmed. Download the source before closing this page.")).toBeVisible();
+    expect(screen.queryByText(/Your draft is preserved/)).toBeNull();
+    expect(api.copyDocument).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+  }
+});
+
 it("recovers a read-only draft and preserves it if current read access is revoked", async () => {
   repository.save({ scope, id: crypto.randomUUID(), generation: 1, body: "offline draft", base: { body: "Original", version: 4, documentRevision: 1 }, attachmentIds: [], operation: null, updatedAt: Date.now() });
   api.copyDocument.mockRejectedValue(Object.assign(new Error("not found"), { status: 404 }));

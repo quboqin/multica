@@ -163,3 +163,104 @@ test("a late conflict keeps the storage warning and manual merge for newer typin
     try { await context.close(); } finally { await api.cleanup(); }
   }
 });
+
+for (const refused of [true, false]) {
+  test(`private copy ${refused ? "refusal" : "lost response"} with full draft storage protects newer typing`, async ({ page, context }) => {
+    test.setTimeout(180000);
+    const api = await createTestApi();
+    const copies = new Set<string>();
+    const requests: { mutation_id: string; body: string }[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      const slug = await loginAsDefault(page);
+      const doc = await api.createIssue("Private draft", { kind: "doc", description: "Initial" });
+      const path = "/api/documents/" + doc.id;
+      const current = async () => (await api.cortexRequest(path + "/content")).body;
+      const initial = await current();
+      await page.goto(`/${slug}/documents/${doc.id}`);
+      const editor = page.locator(`[data-document-owner="${doc.id}"] .tiptap`).first();
+      await expect(editor).toHaveText("Initial", { timeout: 60000 });
+      await context.setOffline(true);
+      const first = "First draft";
+      const latest = "Latest changes 最新输入";
+      await editor.fill(first);
+      await editor.press("Tab");
+      await expect(page.getByText("Saved locally · not yet synced")).toBeVisible();
+      expect((await api.cortexRequest(path + "/content/commit", "POST", {
+        mutation_id: crypto.randomUUID(), body: "Remote", document_format: 0,
+        base_version: initial.version, expected_document_revision: initial.document_revision,
+      })).status).toBe(200);
+      const { version, document_revision } = await current();
+      await context.setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      const draft = page.getByLabel("Your draft — edit to merge");
+      await expect(draft).toHaveValue(first);
+      await page.route("**" + path + "/copies", async (route) => {
+        requests.push(route.request().postDataJSON());
+        // Delay a definite refusal or lose a real success after the server creates the copy.
+        if (refused && requests.length === 1) {
+          await gate;
+          return route.fulfill({ status: 422, json: { code: "document_resource_unavailable", error: "resource bytes do not match the saved version" } });
+        }
+        const response = await route.fetch();
+        expect(response.status()).toBe(201);
+        copies.add((await response.json()).id);
+        if (!refused && requests.length === 1) {
+          await gate;
+          return route.abort("failed");
+        }
+        await route.fulfill({ response });
+      });
+      const save = page.getByRole("button", { name: "Save private copy" });
+      const retry = page.getByRole("button", { name: "Retry private copy" });
+      await save.click();
+      await expect.poll(() => refused ? requests.length : copies.size).toBe(1);
+      const restore = await failWrites(page, doc.id);
+      await draft.fill(latest);
+      const unsafe = page.getByText("Draft is not safely saved on this device");
+      await expect(unsafe).toBeVisible();
+      release();
+      const action = refused ? save : retry;
+      await expect(action).toBeEnabled();
+      await expect(unsafe).toBeVisible();
+      await expect(draft).toHaveValue(latest);
+      await expectSource(page, latest);
+      const savedBodies = () => page.evaluate((id) => Object.keys(localStorage)
+        .filter(key => key.startsWith("document-draft:1:") && key.includes(id))
+        .map(key => JSON.parse(localStorage.getItem(key)!).body), doc.id);
+      expect(await savedBodies()).toEqual([first]);
+      const result = refused ? "Copy refused." : "Copy not confirmed.";
+      await expect(page.getByText(result + " Download the source before closing this page.")).toBeVisible();
+      await expect(page.getByText(/Your (complete )?draft is preserved/)).toHaveCount(0);
+      await unsafe.locator("../..").screenshot({ path: test.info().outputPath("copy-quota.png") });
+      expect(requests).toHaveLength(1);
+      await restore.evaluate((restore) => restore());
+      await action.click();
+      if (refused) {
+        await expect.poll(() => copies.size).toBe(1);
+        expect(requests.map((r) => r.body)).toEqual([first, latest]);
+        expect(requests[1].mutation_id).not.toBe(requests[0].mutation_id);
+      } else {
+        const open = page.getByRole("button", { name: "Open copy" });
+        await expect(open).toBeVisible();
+        await expect(unsafe).toBeHidden();
+        await expect(draft).toHaveValue(latest);
+        expect(requests).toHaveLength(2);
+        expect(requests[1]).toEqual(requests[0]);
+        await open.click();
+      }
+      expect(copies.size).toBe(1);
+      const [id] = copies;
+      await expect(page).toHaveURL(new RegExp(`/documents/${id}$`), { timeout: 20000 });
+      expect(await savedBodies()).toEqual(refused ? [] : [latest]);
+      expect((await api.cortexRequest("/api/documents/" + id + "/access")).body.scope).toBe("private");
+      expect((await api.cortexRequest("/api/documents/" + id + "/content")).body.body).toBe(refused ? latest : first);
+      expect(await current()).toMatchObject({ version, document_revision, body: "Remote" });
+    } finally {
+      release();
+      for (const id of copies) await api.deleteIssue(id);
+      await api.cleanup();
+    }
+  });
+}
