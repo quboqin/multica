@@ -1,6 +1,7 @@
 import { ApiError } from "@multica/core/api";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createQueryClient } from "@multica/core/query-client";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { renderWithI18n } from "../test/i18n";
@@ -48,10 +49,10 @@ beforeEach(() => {
   ]);
   api.listProjects.mockResolvedValue([]);
 });
-function mount(child: React.ReactNode) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+function mount(
+  child: React.ReactNode,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const wrap = (node: React.ReactNode) => (
     <QueryClientProvider client={client}>{node}</QueryClientProvider>
   );
@@ -252,9 +253,10 @@ it("requires a fresh confirmation after a restore conflicts with a newer revisio
 });
 
 it.each([
-  { refresh: "immediate", fails: false },
-  { refresh: "manual after a network failure", fails: true },
-])("refetches history and the live issue revision after a restore conflict without push ($refresh)", async ({ fails }) => {
+  "immediate",
+  "manual list refresh",
+  "detail retry",
+])("refetches history and the live issue revision after a restore conflict without push (%s)", async (refresh) => {
   function HistoryWithDetail() {
     const { data } = useQuery(issueDetailOptions("ws", "doc"));
     return data ? <HistoryPage issue={data} /> : null;
@@ -262,18 +264,26 @@ it.each([
 
   const issue = { id: "doc", workspace_id: "ws", title: "Document", revision: 8, document_revision: 2 };
   const versions = [3, 2, 1].map(storedVersion);
-  api.getIssue
-    .mockResolvedValueOnce(issue)
-    .mockResolvedValue({ ...issue, revision: 9, document_revision: 3 });
+  const updated = { ...issue, revision: 9, document_revision: 3 };
+  const client = createQueryClient();
+  client.setQueryDefaults(issueDetailOptions("ws", "doc").queryKey, { retryDelay: 0 });
+  api.getIssue.mockResolvedValueOnce(issue);
+  const retry = Promise.withResolvers<typeof updated>();
+  if (refresh === "detail retry") {
+    api.getIssue
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockReturnValueOnce(retry.promise);
+  }
+  api.getIssue.mockResolvedValue(updated);
   api.listDocumentVersions.mockResolvedValueOnce({ versions: versions.slice(1), next_cursor: null });
-  if (fails) api.listDocumentVersions.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  if (refresh === "manual list refresh") api.listDocumentVersions.mockRejectedValueOnce(new TypeError("Failed to fetch"));
   api.listDocumentVersions.mockResolvedValue({ versions, next_cursor: null });
   api.getDocumentVersion.mockImplementation(async (_id, version) => storedVersion(version));
   api.restoreDocumentVersion
     .mockRejectedValueOnce(new ApiError("Stale revision", 409, "Conflict", { code: "document_conflict" }))
     .mockResolvedValueOnce({ ...issue, revision: 10, document_revision: 4 });
 
-  mount(<HistoryWithDetail />);
+  mount(<HistoryWithDetail />, client);
   fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
   await screen.findByText("Stored 1");
   expect(screen.queryByRole("button", { name: /v3/ })).toBeNull();
@@ -281,14 +291,22 @@ it.each([
   fireEvent.click(start);
   fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
 
-  if (fails) {
-    const refresh = await screen.findByRole("button", { name: "Refresh versions" });
+  if (refresh === "manual list refresh") {
+    const refreshButton = await screen.findByRole("button", { name: "Refresh versions" });
     expect(screen.getByText(/version list may be out of date/i)).toBeVisible();
     expect(screen.queryByRole("button", { name: /v3/ })).toBeNull();
     expect(start).toBeDisabled();
     expect(screen.getByText("Stored 1")).toBeVisible();
     expect(api.listDocumentVersions).toHaveBeenCalledTimes(2);
-    fireEvent.click(refresh);
+    fireEvent.click(refreshButton);
+  }
+  if (refresh === "detail retry") {
+    expect(await screen.findByRole("button", { name: /v3/ })).toBeVisible();
+    await waitFor(() => expect(api.getIssue).toHaveBeenCalledTimes(3));
+    expect(start).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Confirm restore" })).toBeNull();
+    expect(api.restoreDocumentVersion).toHaveBeenCalledTimes(1);
+    retry.resolve(updated);
   }
   await screen.findByText(/Compare with the latest version/);
   expect(api.restoreDocumentVersion).toHaveBeenCalledWith("doc", 1, 8, 1);
