@@ -1,7 +1,7 @@
 "use client";
 
 import { markDocumentEvent } from "@multica/core/documents/performance";
-import { useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useReducer, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -161,7 +161,13 @@ function DocumentView({ documentId }: { documentId: string }) {
     [actorId, wsId, documentId],
   );
   const warningId = useId();
-  const [unsaved, setUnsaved] = useState<UnsavedDocument | null>(null);
+  const [unsaved, keepUnsaved] = useReducer(
+    (drafts: UnsavedDocument[], draft: UnsavedDocument) => [
+      draft,
+      ...drafts.filter((item) => item.scope !== draft.scope || item.id !== draft.id),
+    ],
+    [],
+  );
   const hasDraft = useDocumentDraftPresence(draftScope);
   const draftBody = useActiveDocumentDraftBody(draftScope);
   useEffect(() => {
@@ -240,12 +246,26 @@ function DocumentView({ documentId }: { documentId: string }) {
         disabled={hasDraft}
       />
     ) : null;
-  const unsavedDownload = actorId && wsId && unsaved?.scope === readingScope && (
-    <div role="alert" className="flex flex-wrap items-center gap-2 border-l-2 border-destructive bg-muted p-3 text-caption">
-      <span id={warningId}>{t(($) => $.document_editing.unsaved_download)}</span>
-      <Button variant="outline" size="sm" aria-describedby={warningId} onClick={() => downloadSource(unsaved.body)}>
-        {t(($) => $.document_editing.download_source)}
-      </Button>
+  const pageDrafts = unsaved.filter((draft) => draft.scope === readingScope);
+  const unsavedDownload = actorId && wsId && pageDrafts.length > 0 && (
+    <div role="alert" className="max-h-40 shrink-0 space-y-2 overflow-y-auto border-l-2 border-destructive bg-muted p-3 text-caption">
+      <p id={warningId}>{t(($) => $.document_editing.unsaved_download)}</p>
+      {pageDrafts.map((draft) => {
+        const timeId = warningId + "-" + draft.id;
+        return (
+          <div key={draft.id} className="flex flex-wrap items-center gap-2">
+            <span id={timeId}>{new Date(draft.updatedAt).toLocaleString()}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-describedby={warningId + " " + timeId}
+              onClick={() => downloadSource(draft.body)}
+            >
+              {t(($) => $.document_editing.download_source)}
+            </Button>
+          </div>
+        );
+      })}
     </div>
   );
   if (issueError || accessError)
@@ -412,7 +432,7 @@ function DocumentView({ documentId }: { documentId: string }) {
             historyOpen ? "hidden" : "flex",
           )}
         >
-          <UnsavedDocumentContext.Provider value={setUnsaved}>
+          <UnsavedDocumentContext.Provider value={keepUnsaved}>
             {issue ? <IssueDetail
               issueId={documentId}
               documentSource={documentSource}

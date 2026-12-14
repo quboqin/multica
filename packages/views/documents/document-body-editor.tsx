@@ -67,7 +67,12 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     return () => {
       const { draft, storageError } = session.store.getState();
       if (draft && storageError !== null) {
-        keepUnsaved({ scope: documentReadingKey(draft.scope), body: draft.body });
+        keepUnsaved({
+          scope: documentReadingKey(draft.scope),
+          id: draft.id,
+          updatedAt: draft.updatedAt,
+          body: draft.body,
+        });
       }
     };
   }, [keepUnsaved, session]);
