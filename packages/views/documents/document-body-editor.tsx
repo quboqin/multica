@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useMemo, useRef, useState, type ComponentProps } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { useDocumentSession } from "@multica/core/documents/session";
 import { DocumentSourceError } from "@multica/core/documents/source";
@@ -10,6 +10,7 @@ import { useT } from "../i18n";
 import { appendExcalidrawImage, documentSceneAttachmentIds } from "@multica/core/documents/excalidraw";
 import { DocumentAnchorPicker } from "./document-anchor-picker";
 import { DocumentReplaceAction } from "./document-replace-action";
+import { DocumentDraftRecovery, downloadSource } from "./document-draft-recovery";
 import { DocumentCopyAction } from "./document-copy-action";
 import { DocumentReadingSurface } from "./document-reading-surface";
 import { DocumentTranslation } from "./document-translation";
@@ -25,15 +26,6 @@ import { DocumentCalculationProvider } from "./native-sheet";
 import { preflightDocumentDiagrams } from "./source-preflight";
 import { MermaidPreflightError } from "./mermaid-browser";
 import { DiagramCapacityError } from "@multica/core/documents/capacity";
-
-function downloadSource(body: string) {
-  const url = URL.createObjectURL(new Blob([body], { type: "text/markdown;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "document.source.md";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOnly = false, documentSource, ...editorProps }: {
   issue: Issue;
@@ -67,21 +59,6 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       throw error;
     }
   });
-  const readRecoveries = useCallback(() => {
-    try { return session.repository.list(session.scope); }
-    catch { return { drafts: [], unreadable: 1 }; }
-  }, [session]);
-  const [recoveries, setRecoveries] = useState(readRecoveries);
-  const hasDraft = !!draft;
-  useEffect(() => {
-    // Same-tab removals emit no storage event. Read again when the active draft clears.
-    if (hasDraft) return;
-    const refresh = () => setRecoveries(readRecoveries());
-    refresh();
-    const unsubscribe = session.repository.subscribe(session.scope, refresh);
-    window.addEventListener("focus", refresh);
-    return () => { unsubscribe(); window.removeEventListener("focus", refresh); };
-  }, [hasDraft, readRecoveries, session]);
   const remote = query.data;
   const body = (readOnly ? undefined : draft?.body) ?? remote?.body ?? "";
   const denied = useDocumentReadDenied(query.error) && readOnly;
@@ -124,21 +101,15 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   } : null;
   const error = storageError ?? requestError;
   const pending = status === "saving";
-  const recoveryChoices = recoveries.drafts.filter((item) => item.id !== draft?.id);
-  const recoveryPanel = <>
-    {!draft && recoveryChoices.length > 0 && <section className="mb-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
-      <p className="text-label">{t(($) => $.document_editing.recover_drafts)}</p>
-      {recoveryChoices.map((item) => <div key={item.id} className="flex items-center gap-2">
-        <Button variant="outline" size="sm" aria-label={t(($) => $.document_editing.recover_drafts) + " " + new Date(item.updatedAt).toLocaleString()} onClick={() => session.recover(item)}>
-          {new Date(item.updatedAt).toLocaleString()}
-        </Button>
-        <span className="min-w-0 flex-1 truncate text-caption">{item.body.slice(0, 120)}</span>
-        <Button variant="ghost" size="sm" onClick={() => downloadSource(item.body)}>{t(($) => $.document_editing.download_source)}</Button>
-        <Button variant="ghost" size="sm" onClick={() => { session.repository.remove(session.scope, item.id); setRecoveries(readRecoveries()); }}>{t(($) => $.document_editing.discard_local)}</Button>
-      </div>)}
-    </section>}
-    {recoveries.unreadable > 0 && <p role="alert">{t(($) => $.document_editing.recovery_unreadable)}</p>}
-  </>;
+  const recoveryPanel = (
+    <DocumentDraftRecovery
+      key={readingScope}
+      scope={session.scope}
+      repository={session.repository}
+      hasDraft={!!draft}
+      onRecover={session.recover}
+    />
+  );
   if (readOnly) return <div>
     {denied ? <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p> : (
       <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}>

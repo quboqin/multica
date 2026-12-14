@@ -1,3 +1,5 @@
+import { defaultStorage } from "@multica/core/platform";
+import { DocumentDraftRepository } from "@multica/core/documents/drafts";
 import { screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { DocumentViewSource } from "./document-view-source";
@@ -162,5 +164,33 @@ it("uses the current reader's validated subtree once per source and rechecks acc
     state.remote = undefined;
     state.denied = false;
     view.unmount();
+  }
+});
+
+it("offers only this account's local downloads when the document is unavailable", () => {
+  const repository = new DocumentDraftRepository(defaultStorage);
+  const scope = { actorId: "alice", workspaceId: "ws", documentId: "doc" };
+  const drafts = [scope, scope, { ...scope, workspaceId: "other" }, { ...scope, documentId: "other" }]
+    .map((scope, index) => ({
+      id: crypto.randomUUID(), scope, body: "Local text " + index, generation: 1,
+      base: { body: "Server text", version: 1, documentRevision: 1 },
+      operation: null, attachmentIds: [], updatedAt: Date.now() + index * 1000,
+    }));
+  for (const draft of drafts) repository.save(draft);
+  state.denied = true;
+  const view = renderWithI18n(<DocumentsPage documentId="doc" />);
+  try {
+    expect(screen.getAllByRole("button", { name: "Download source" })).toHaveLength(2);
+    expect(screen.queryByText(/Local text|Server text/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Save private copy|Discard|Recover/ })).toBeNull();
+    state.actorId = "bob";
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(screen.queryByRole("button", { name: "Download source" })).toBeNull();
+    expect(repository.list(scope).drafts).toHaveLength(2);
+  } finally {
+    view.unmount();
+    state.denied = false;
+    state.actorId = "alice";
+    for (const draft of drafts) repository.remove(draft.scope, draft.id);
   }
 });

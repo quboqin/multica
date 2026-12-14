@@ -34,6 +34,7 @@ import {
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { DocumentBreadcrumb } from "./document-breadcrumb";
+import { DocumentDraftRecovery } from "./document-draft-recovery";
 import { DocumentSharing } from "./document-sharing";
 import { DocumentExport } from "./document-export";
 import { DocumentVersionPreview, useDocumentHistory } from "./document-history";
@@ -155,8 +156,12 @@ function DocumentView({ documentId }: { documentId: string }) {
     (state) => state.toggleFavorite,
   );
   const actorId = useAuthStore((state) => state.user?.id ?? "");
-  const hasDraft = useDocumentDraftPresence({ actorId, workspaceId: wsId, documentId });
-  const draftBody = useActiveDocumentDraftBody({ actorId, workspaceId: wsId, documentId });
+  const draftScope = useMemo(
+    () => ({ actorId, workspaceId: wsId, documentId }),
+    [actorId, wsId, documentId],
+  );
+  const hasDraft = useDocumentDraftPresence(draftScope);
+  const draftBody = useActiveDocumentDraftBody(draftScope);
   useEffect(() => {
     if (wsId) visit(wsId, documentId);
   }, [documentId, wsId, visit]);
@@ -177,7 +182,7 @@ function DocumentView({ documentId }: { documentId: string }) {
   const lifecycle = issue ? documentLifecycle(issue) : "draft";
   const canManage = access?.can_manage === true;
   const body = (access?.can_edit ? draftBody : undefined) ?? issue?.description ?? "";
-  const readingScope = documentReadingKey({ actorId, workspaceId: wsId, documentId });
+  const readingScope = documentReadingKey(draftScope);
   const reading = useDocumentReading((state) => state.views[readingScope] ?? emptyDocumentReading);
   const readOnly = access?.can_edit !== true;
   const unavailable = !issue || issueError || accessError;
@@ -235,8 +240,11 @@ function DocumentView({ documentId }: { documentId: string }) {
     ) : null;
   if (issueError || accessError)
     return (
-      <main className="flex-1 p-8" role="alert">
-        {t(($) => $.cortex_docs.document_unavailable)}
+      <main className="min-w-0 flex-1 space-y-4 overflow-y-auto p-8">
+        <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p>
+        {actorId && wsId && (
+          <DocumentDraftRecovery key={readingScope} scope={draftScope} />
+        )}
       </main>
     );
 
