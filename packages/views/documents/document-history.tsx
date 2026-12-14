@@ -9,7 +9,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { ArrowLeft } from "@multica/ui/icons";
-import { api } from "@multica/core/api";
+import { api, errorCode } from "@multica/core/api";
 import { documentKeys } from "@multica/core/documents";
 import { useAuthStore } from "@multica/core/auth";
 import { useDocumentDraftPresence } from "@multica/core/documents/session";
@@ -41,8 +41,9 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
   const id = issue?.id ?? "";
   const actorId = useAuthStore((state) => state.user?.id ?? "");
   const hasDraft = useDocumentDraftPresence({ actorId, workspaceId: wsId, documentId: id });
+  const versionsKey = ["documents", wsId, "versions", id] as const;
   const versions = useInfiniteQuery({
-    queryKey: ["documents", wsId, "versions", id],
+    queryKey: versionsKey,
     initialPageParam: undefined as number | undefined,
     queryFn: ({ pageParam }) => api.listDocumentVersions(id, wsId, pageParam),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
@@ -73,6 +74,14 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
   const restore = useMutation({
     mutationFn: () =>
       api.restoreDocumentVersion(id, current!, restoreRevision!, 1),
+    onError: async (error) => {
+      if (errorCode(error) !== "document_conflict") return;
+      setRestoreRevision(null);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id) }),
+        qc.invalidateQueries({ queryKey: versionsKey }),
+      ]);
+    },
     onSuccess: async (updated) => {
       qc.setQueryData(issueKeys.detail(wsId, id), updated);
       await qc.invalidateQueries({ queryKey: documentKeys.all(wsId) });
@@ -94,7 +103,10 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
     formatSupported: [0, 1].includes(documentFormat(snapshot.data?.body ?? "")) && [0, 1].includes(documentFormat(issue?.description ?? "")),
     latest: rows[0]?.version === current,
     confirming: restoreRevision !== null,
-    beginRestore: () => setRestoreRevision(issue?.revision ?? 1),
+    beginRestore: () => {
+      restore.reset();
+      setRestoreRevision(issue?.revision ?? 1);
+    },
     cancelRestore: () => setRestoreRevision(null),
     select: (version: number) => {
       setSelected(version);
@@ -219,6 +231,7 @@ export function DocumentVersionPreview({
   }) > 0;
   const { data: attachments } = useQuery(issueAttachmentsOptions(issue.id));
   const { snapshot, rightSnapshot, restore, compare, latest, hasDraft, confirming } = history;
+  const previewError = snapshot.error ?? restore.error ?? (compare ? rightSnapshot.error : null);
   return (
     <section
       aria-label={t(($) => $.cortex_docs.version_preview)}
@@ -272,9 +285,11 @@ export function DocumentVersionPreview({
           </div>
         </div>
       )}
-      {(snapshot.error || restore.error || (compare && rightSnapshot.error)) && (
+      {previewError && (
         <p role="alert" className="px-4 py-2 text-caption text-destructive">
-          {(snapshot.error ?? restore.error ?? rightSnapshot.error)?.message}
+          {previewError === restore.error && errorCode(previewError) === "document_conflict"
+            ? t(($) => $.cortex_docs.restore_conflict)
+            : previewError.message}
         </p>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">

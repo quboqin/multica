@@ -1366,6 +1366,7 @@
     "compare_current": "Comparer à la version actuelle",
     "restore_consequence": "Restaure le titre et le contenu dans une nouvelle version, en conservant l’historique et le partage.",
     "confirm_restore": "Confirmer la restauration",
+    "restore_conflict": "Le document a changé. Comparez cette version à la plus récente, puis relancez la restauration.",
     "current_saved": "Version actuelle enregistrée",
     "history_baseline": "Début de l’historique",
     "restored_from": "Restaurée depuis v{{version}}",

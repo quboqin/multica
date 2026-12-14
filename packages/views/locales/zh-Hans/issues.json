@@ -1311,6 +1311,7 @@
     "compare_current": "与当前版本对比",
     "restore_consequence": "将此版本的标题和正文还原为一个新版本，保留已有历史和共享设置。",
     "confirm_restore": "确认还原",
+    "restore_conflict": "文档已更新。请与最新版本比较，再重新发起还原。",
     "current_saved": "当前已保存版本",
     "history_baseline": "历史记录起点",
     "restored_from": "还原自 v{{version}}",

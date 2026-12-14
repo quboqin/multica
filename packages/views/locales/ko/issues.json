@@ -1311,6 +1311,7 @@
     "compare_current": "현재 버전과 비교",
     "restore_consequence": "제목과 본문을 새 버전으로 복원합니다. 기존 기록과 공유 설정은 유지됩니다.",
     "confirm_restore": "복원 확인",
+    "restore_conflict": "문서가 변경되었습니다. 최신 버전과 비교한 후 복원을 다시 시작하세요.",
     "current_saved": "현재 저장된 버전",
     "history_baseline": "기록 시작점",
     "restored_from": "v{{version}}에서 복원",

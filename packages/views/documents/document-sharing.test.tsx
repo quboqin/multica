@@ -23,9 +23,10 @@ const api = vi.hoisted(() => ({
   getDocumentVersion: vi.fn(),
   restoreDocumentVersion: vi.fn(),
 }));
-vi.mock("@multica/core/api", async original => ({
-  api, ApiError: (await original<typeof import("@multica/core/api")>()).ApiError,
-}));
+vi.mock("@multica/core/api", async original => {
+  const { ApiError, errorCode } = await original<typeof import("@multica/core/api")>();
+  return { api, ApiError, errorCode };
+});
 vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "owner" } };
   return { useAuthStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) };
@@ -169,7 +170,7 @@ it("protects an unmounted editor's local draft from history restore", async () =
     expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
   } finally { repository.remove(scope, draftId); }
 });
-it("previews history then restores with the currently read issue revision", async () => {
+it("requires a fresh confirmation after a restore conflicts with a newer revision", async () => {
   const snapshot = {
     version: 1,
     title: "Old title",
@@ -185,7 +186,9 @@ it("previews history then restores with the currently read issue revision", asyn
     next_cursor: null,
   });
   api.getDocumentVersion.mockImplementation(async (_id, version) => ({ ...snapshot, version, body: version === 1 ? "Old body" : "Saved second body" }));
-  api.restoreDocumentVersion.mockRejectedValue(new Error("Document changed"));
+  api.restoreDocumentVersion.mockRejectedValueOnce(
+    new ApiError("Stale revision", 409, "Conflict", { code: "document_conflict" }),
+  ).mockResolvedValueOnce({ revision: 10 });
   const history = (revision: number) => (
     <HistoryPage
       issue={
@@ -223,6 +226,14 @@ it("previews history then restores with the currently read issue revision", asyn
   await screen.findByRole("alert");
   expect(api.restoreDocumentVersion).toHaveBeenCalledWith("doc", 1, 8, 1);
   expect(screen.getByText("Old body")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Confirm restore" })).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Compare with the latest version");
+  await waitFor(() => expect(api.listDocumentVersions).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Restore this version" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.restoreDocumentVersion).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+  await waitFor(() => expect(api.restoreDocumentVersion).toHaveBeenLastCalledWith("doc", 1, 9, 1));
 });
 
 it("does not fetch history when the Versions tab is inactive or access is read-only", () => {

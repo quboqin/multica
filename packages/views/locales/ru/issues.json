@@ -2442,6 +2442,7 @@
     "compare_current": "Compare with current",
     "restore_consequence": "Restore the title and content as a new version. Existing history and sharing settings are preserved.",
     "confirm_restore": "Confirm restore",
+    "restore_conflict": "Документ изменился. Сравните эту версию с последней и начните восстановление заново.",
     "current_saved": "Current saved version",
     "history_baseline": "History starts here",
     "restored_from": "Restored from v{{version}}",
