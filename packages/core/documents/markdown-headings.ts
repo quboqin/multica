@@ -32,4 +32,3 @@ export function markdownHeadings(body: string, syntax?: { nodes: ReturnType<type
       markerEnd: id ? previous!.position!.end.offset! - positionBase : undefined }];
   });
 }
-

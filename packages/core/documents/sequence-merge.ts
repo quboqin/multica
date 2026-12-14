@@ -62,4 +62,3 @@ export function mergeSequence(base: string[], local: string[], remote: string[])
   }
   return [...result, ...base.slice(position)];
 }
-
