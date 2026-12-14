@@ -135,6 +135,12 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       "IV) LIST_MIDDLE", " $$", " x", " ~~~plantuml", " LIST_FORMULA_ONLY", " ~~~", " $$",
       "mix. LIST_LAST", repeated,
       "", "Nested examples", "",
+      "1. Deep parent", "", "   a. Deep child", "", "      IV) Deep leaf", "",
+      "          > Deep quote", "          > ~~~mermaid", "          > flowchart LR",
+      "          >   G-->H", "          > ~~~", "", "      > Deep return", "", "   > Deep outer", "",
+      "Peer examples", "",
+      "1. Peer parent", "", "   a. Peer first", "", "      > Peer quote", "   b. Peer second", "",
+      "   > Peer outer", "", "Other examples", "",
       "10. Alphabet parent", "", "    a. Alphabet child", "", "       > Alphabet note", "",
       "    > Alphabet return", "", "Next example", "",
       "IV) Roman parent", "", "    IV) Roman child", "", "        > Roman note", "",
@@ -193,9 +199,9 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       ).toBe(format.extension === "pdf" ? "%PDF-" : "PK");
       expect(bytes.length).toBeGreaterThan(1000);
       if (format.extension === "zip") {
-        for (const n of [1, 2, 3, 4, 5])
+        for (const n of [1, 2, 3, 4, 5, 6])
           expect(bytes.includes(Buffer.from(`assets/diagram-${n}.png`))).toBe(true);
-        expect(bytes.includes(Buffer.from("assets/diagram-6.png"))).toBe(false);
+        expect(bytes.includes(Buffer.from("assets/diagram-7.png"))).toBe(false);
       }
       await expect(page.getByRole("dialog")).toBeHidden();
     }
@@ -205,6 +211,27 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     await expect(parent.locator(":scope > blockquote")).toContainText("QUOTED_TAIL");
 
     const checkNested = async (root: Locator, editing = false) => {
+      const deep = root.locator("li").filter({ hasText: "Deep parent" });
+      const middle = deep.locator(":scope > ol > li");
+      const leaf = middle.locator(":scope > ol > li");
+      await expect(leaf).toContainText(editing ? "Deep leaf" : "IV) Deep leaf");
+      const deepQuotes = leaf.locator(":scope > blockquote");
+      await expect(deepQuotes.first()).toHaveText("Deep quote");
+      if (!editing) {
+        await expect(deepQuotes).toHaveCount(2);
+        await leaf.scrollIntoViewIfNeeded();
+        const frame = deepQuotes.nth(1).locator(".mermaid-diagram-frame");
+        await expect(frame).toBeVisible();
+        await expect(frame).toHaveAttribute("srcdoc", /<svg/);
+      }
+      await expect(middle.locator(":scope > blockquote")).toHaveText("Deep return");
+      await expect(deep.locator(":scope > blockquote")).toHaveText("Deep outer");
+      const peer = root.locator("li").filter({ hasText: "Peer parent" });
+      const siblings = peer.locator(":scope > ol > li");
+      await expect(siblings).toHaveCount(2);
+      await expect(siblings.first().locator(":scope > blockquote")).toHaveText("Peer quote");
+      await expect(siblings.nth(1)).toHaveText(editing ? "Peer second" : "b. Peer second");
+      await expect(peer.locator(":scope > blockquote")).toHaveText("Peer outer");
       for (const [title, marker] of [["Alphabet", "a."], ["Roman", "IV)"]] as const) {
         const outer = root.locator("li").filter({ hasText: title + " parent" });
         const child = outer.locator(":scope > ol > li");
@@ -261,6 +288,9 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     await checkNested(article);
     await expect(article.locator('[contenteditable="true"]')).toHaveCount(0);
     await checkNested(history);
+    await history.locator("li").filter({ hasText: "Deep parent" }).screenshot({
+      path: info.outputPath("typed-depth.png"), animations: "disabled",
+    });
     await history.locator("li").filter({ hasText: "Roman parent" }).screenshot({
       path: info.outputPath("typed-children.png"), animations: "disabled",
     });

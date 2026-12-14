@@ -78,6 +78,51 @@ describe("fixed document exports", () => {
     });
   }
 
+  for (const nl of ["\n", "\r\n"]) {
+    for (const [child, leaf] of [["a.", "IV)"], ["IV)", "a."]] as const) {
+      it("preserves the third level and quote ownership for " + child + " / " + leaf + JSON.stringify(nl), async () => {
+        const indent = " ".repeat(4 + child.length + 1);
+        const body = ["IV) Parent", "", "    " + child + " Child", "", indent + leaf + " Leaf", "",
+          indent + " ".repeat(leaf.length + 1) + "> Leaf note", "", indent + "> Child note", "",
+          "    > Parent note", "", "End"].join(nl);
+        const { root } = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+        const item = root.querySelector("ol ol ol > li");
+        expect(item?.firstElementChild?.textContent).toBe(leaf + " Leaf");
+        expect([...root.querySelectorAll("blockquote")].map(b => [b.textContent, b.parentElement?.firstElementChild?.textContent]))
+          .toEqual([["Leaf note", leaf + " Leaf"], ["Child note", child + " Child"], ["Parent note", "IV) Parent"]]);
+      });
+    }
+
+    it("ends a child quote at a sibling but keeps ordinary lazy continuation text " + JSON.stringify(nl), async () => {
+      const body = ["1. Parent", "", "   a. First", "", "      > Quoted", "      b. Inside", "   b. Second", "",
+        "      > Another", "   c. Third", "", "   > Parent note", "", "End"].join(nl);
+      const { root } = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+      expect([...root.querySelectorAll("ol ol > li")].map(li => li.textContent?.replace(/\s+/g, " ")))
+        .toEqual(["a. FirstQuoted b. Inside", "b. SecondAnother", "c. Third"]);
+      expect(root.querySelector("ol ol > li > blockquote")?.textContent).toContain("Quoted");
+      expect(root.querySelector("ol > li > blockquote:last-child")?.textContent).toBe("Parent note");
+    });
+  }
+
+  it("recognizes a peer after a leaf quote without splitting a multiline code span", async () => {
+    const body = ["1. Parent", "", "   a. Child", "", "      a. Leaf", "", "         > See `example",
+      "      b. Literal`", "      b. Peer", "", "End"].join("\n");
+    const { root } = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const items = root.querySelectorAll("ol ol ol > li");
+    expect(items).toHaveLength(2);
+    expect(items[0]?.querySelector("blockquote code")?.textContent).toContain("b. Literal");
+    expect(items[1]?.textContent).toBe("b. Peer");
+  });
+
+  it("excludes literal third-level markers in prose, complete formulas and code", async () => {
+    const body = ["1. Parent", "", "   a. Child", "", "      Prose", "      IV) Continued", "",
+      "      $$", "", "      a. Expression", "", "      $$", "", "      ~~~text", "      IV) Example", "      ~~~", "",
+      "          IV) Indented", "", "      IV) Leaf", "", "End"].join("\n");
+    const { root } = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    expect([...root.querySelectorAll("ol ol ol > li")].map(li => li.textContent)).toEqual(["IV) Leaf"]);
+    expect([...root.querySelectorAll("pre")].map(n => n.textContent)).toEqual(["IV) Example", "IV) Indented"]);
+  });
+
   it("keeps a typed child without a quote and excludes literal examples in the same item", async () => {
     const body = ["IV) Item", "", "    a. Child", "", "    b. Sibling", "",
       "    ~~~text", "    a. Fenced", "    ~~~", "",
