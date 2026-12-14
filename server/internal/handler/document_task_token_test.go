@@ -91,6 +91,30 @@ func TestDocumentTranslationTaskTokenIsReadOnly(t *testing.T) {
 	}
 }
 
+func TestDocumentTranslationTaskTokenLosesAccessWithReader(t *testing.T) {
+	doc := createTestDocument(t, "")
+	saved := commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), "Selected text"), 200)
+	reader := newWorkspaceMember(t, "translation-reader")
+	runner := newWorkspaceMember(t, "translation-runner")
+	agentID, _ := agentOnRuntimeOwnedBy(t, runner)
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": reader, "role": "view"}}, 1, 200)
+	input := documentTranslationInput{AgentID: agentID, SourceVersion: saved.Version, Quote: "Selected", End: 8, TargetLanguage: "zh"}
+	id := translateSelection(t, reader, doc.ID, input, 201)
+	token := documentTaskToken(t, id, runner)
+	path := "/api/documents/" + doc.ID + "/content"
+	documentTokenRequest(t, token, "GET", path, nil).Want(200)
+	documentTokenRequest(t, token, "POST", "/api/issues/"+doc.ID+"/comments", map[string]any{"content": "forbidden"}).Want(403)
+
+	// Recheck the original reader while the same task is still running.
+	shareDocument(t, doc.ID, "private", "view", nil, nil, 2, 200)
+	documentTokenRequest(t, token, "GET", path, nil).Want(404)
+	testutil.Call(t, testHandler.GetDocumentTranslation, translationRequest(reader, doc.ID, id)).Want(404)
+	translateSelection(t, reader, doc.ID, input, 404)
+	if current := readContent(t, doc.ID); current.Body != saved.Body || current.Version != saved.Version {
+		t.Fatal("translation or revocation changed the saved document")
+	}
+}
+
 func documentTokenRequest(t *testing.T, token, method, path string, body any) *testutil.Response {
 	t.Helper()
 	req := newRequest(method, path, body)

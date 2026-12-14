@@ -18,7 +18,7 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();client.clear();window.getSelection()?.removeAllRanges();});
 function mount(){
-  return renderWithI18n(<QueryClientProvider client={client}><DocumentTranslation actorId="alice" workspaceId="ws" documentId="doc" body="Hello world" version={2}><div data-document-reading-content=""><div data-rich-content=""><p>Hello world</p></div></div></DocumentTranslation></QueryClientProvider>);
+  return renderWithI18n(<QueryClientProvider client={client}><DocumentTranslation actorId="alice" workspaceId="ws" documentId="doc" body="Hello world" version={2}><div data-document-reading-content=""><div data-rich-content=""><p>Hello world</p></div><div data-rich-content=""><p>Another block</p></div></div></DocumentTranslation></QueryClientProvider>);
 }
 async function select(){
   const paragraph=screen.getByText("Hello world");
@@ -67,4 +67,27 @@ it("keeps the task when a toolbar mouseup occurs before cancellation",async()=>{
   fireEvent.mouseUp(cancel);fireEvent.click(cancel);
   await waitFor(()=>expect(api.cancelDocumentTranslation).toHaveBeenCalledWith("doc",id,"ws"));
   await screen.findByText("Cancelled");
+});
+
+it("clears the previous translation selection when keyboard selection crosses blocks", async () => {
+  mount();
+  await select();
+  const translate = screen.getByRole("button", { name: "Translate selection" });
+  expect(translate).toBeEnabled();
+  const start = screen.getByText("Hello world");
+  const end = screen.getByText("Another block");
+  const range = document.createRange();
+  range.setStart(start.firstChild!, 0);
+  range.setEnd(end.firstChild!, 4);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  fireEvent.keyUp(end, { key: "ArrowDown", shiftKey: true });
+
+  expect(translate).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("Select saved text within one block");
+  fireEvent.click(translate);
+  expect(api.createDocumentTranslation).not.toHaveBeenCalled();
+  await select();
+  expect(translate).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -2724,6 +2724,7 @@
     "translate": "Translate selection",
     "cancel": "Cancel translation",
     "close": "Close translation",
+    "invalid_selection": "Select saved text within one block (up to 4 KB).",
     "failed": "Translation failed or access changed. Select saved text (up to 4 KB) and retry.",
     "result": "Translation",
     "original": "Original",

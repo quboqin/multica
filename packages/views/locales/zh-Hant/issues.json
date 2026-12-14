@@ -2627,6 +2627,7 @@
     "translate": "翻譯選取內容",
     "cancel": "取消翻譯",
     "close": "關閉翻譯",
+    "invalid_selection": "請在同一個內容區塊內選取已儲存的文字（最多 4 KB）。",
     "failed": "翻譯失敗或權限已變更。請選取已儲存的文字（最多4 KB）後重試。",
     "result": "譯文",
     "original": "原文",

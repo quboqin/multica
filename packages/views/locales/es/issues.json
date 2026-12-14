@@ -2724,6 +2724,7 @@
     "translate": "Traducir selección",
     "cancel": "Cancelar traducción",
     "close": "Cerrar traducción",
+    "invalid_selection": "Selecciona texto guardado de un solo bloque (hasta 4 KB).",
     "failed": "La traducción falló o cambió el acceso. Selecciona texto guardado (hasta 4 KB) y vuelve a intentarlo.",
     "result": "Traducción",
     "original": "Original",

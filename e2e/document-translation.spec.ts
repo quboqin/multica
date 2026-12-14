@@ -39,7 +39,7 @@ test("translates only selected sentences; cancellation and failure preserve the 
     // A deterministic simulated worker result; no installed agent CLI runs.
     await db.query(`UPDATE agent_task_queue SET status='completed',started_at=now(),completed_at=now(),result=$2 WHERE id=$1`,[task,JSON.stringify({output:"你好，世界。选中的第二句话。"})]);
     await expect(page.getByRole("status").filter({hasText:"你好"})).toBeVisible({timeout:15000});
-    await page.screenshot({path:".artifacts/MAGI-77/document-translation.png",fullPage:true});
+    await page.screenshot({path:test.info().outputPath("document-translation.png"),fullPage:true});
     await select(text.indexOf("world"),text.indexOf("world")+5);
     const second=page.waitForResponse(response=>response.url().endsWith(`/documents/${doc.id}/translations`)&&response.request().method()==="POST");
     await page.getByRole("button",{name:"Translate selection",exact:true}).click();expect((await second).status()).toBe(201);
@@ -62,7 +62,7 @@ test("translates only selected sentences; cancellation and failure preserve the 
   }
 });
 
-test("a viewer translates formatted column text; only the requester can retrieve it and revocation hides the result", async ({page,browser}) => {
+test("a viewer replaces a column selection without sending stale text and loses access on revocation", async ({page,browser}) => {
   test.setTimeout(180000);
   const api=await createTestApi(), reader=new TestApiClient();
   const context=await browser.newContext({viewport:{width:1600,height:1100}});
@@ -79,7 +79,8 @@ test("a viewer translates formatted column text; only the requester can retrieve
     agentId=(await db.query(`INSERT INTO agent (workspace_id,name,description,instructions,runtime_mode,runtime_config,runtime_id,visibility,permission_mode,max_concurrent_tasks,owner_id) VALUES ($1,'Viewer translator','','','cloud','{}',$2,'workspace','public_to',1,$3) RETURNING id`,[doc.workspace_id,runtimeId,owner])).rows[0].id;
     await db.query("INSERT INTO agent_invocation_target (agent_id,target_type,target_id) VALUES ($1,'workspace',$2)",[agentId,doc.workspace_id]);
     const block=randomUUID(), raw=createColumns(), columns=readColumns(raw);
-    const nested=documentSourceHeader+"\n\n"+documentBlock(block,"Before 😀 **你好** after");
+    const nested=documentSourceHeader+"\n\n"+documentBlock(block,"Before 😀 **你好** between **再见** after")
+      +documentBlock(randomUUID(),"Other **结束** text");
     const payload=writeColumns(raw,columns.columns.map((column,i)=>i?column:{...column,body:nested}));
     const body=documentSourceHeader+"\n\n"+documentBlock(columns.id,documentFence("multica-columns",payload));
     const base=(await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
@@ -92,23 +93,98 @@ test("a viewer translates formatted column text; only the requester can retrieve
     const text=viewer.locator('[data-document-reading-content] strong').filter({hasText:"你好"});
     await expect(text).toBeVisible({timeout:60000});
     await expect(viewer.locator('[data-document-body] [contenteditable="true"]')).toHaveCount(0);
-    await text.evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);window.getSelection()!.removeAllRanges();window.getSelection()!.addRange(range);node.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));});
-    await viewer.getByLabel("Agent",{exact:true}).selectOption(agentId);
+    const endpoint = `/api/documents/${doc.id}/translations`;
+    const panel = viewer.getByRole("region", { name: "Translation", exact: true });
+    const translate = async (quote: string) => {
+      const span = viewer.locator("[data-document-reading-content]").getByText(quote, { exact: true });
+      await span.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        window.getSelection()!.removeAllRanges();
+        window.getSelection()!.addRange(range);
+        node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      });
+      const created = viewer.waitForResponse(r => r.url().endsWith(endpoint) && r.request().method() === "POST");
+      await viewer.getByRole("button", { name: "Translate selection", exact: true }).click();
+      const response = await created;
+      expect(response.status()).toBe(201);
+      const task: string = (await response.json()).task_id;
+      const { rows } = await db.query(
+        `SELECT t.context, g.permission, g.source_kind, g.granted_by
+         FROM agent_task_queue t JOIN document_run_grant g ON g.task_id=t.id AND g.agent_id=t.agent_id
+         WHERE t.id=$1 AND g.workspace_id=$2 AND g.issue_id=$3 AND t.agent_id=$4`,
+        [task, doc.workspace_id, doc.id, agentId],
+      );
+      expect(rows).toEqual([{
+        context: { type: "document_translation", quote, block_id: block, source_version: commit.body.version, target_language: "en" },
+        permission: "view", source_kind: "translation", granted_by: identity.user.id,
+      }]);
+      await expect(panel.getByText(quote, { exact: true })).toBeVisible();
+      return task;
+    };
+    const complete = async (task: string, output: string) => {
+      const result = await db.query(
+        `UPDATE agent_task_queue SET status='completed',started_at=now(),completed_at=now(),result=$2
+         WHERE id=$1 AND agent_id=$3 AND status IN ('queued','running')`,
+        [task, JSON.stringify({ output }), agentId],
+      );
+      expect(result.rowCount).toBe(1);
+    };
+    await viewer.getByLabel("Agent", { exact: true }).selectOption(agentId);
     await viewer.getByLabel("Target language code").fill("en");
-    const created=viewer.waitForResponse(r=>r.url().endsWith(`/documents/${doc.id}/translations`)&&r.request().method()==="POST");
-    await viewer.getByRole("button",{name:"Translate selection",exact:true}).click();
-    const response=await created;expect(response.status()).toBe(201);const task=(await response.json()).task_id;
-    const taskContext=(await db.query("SELECT context FROM agent_task_queue WHERE id=$1",[task])).rows[0].context;
-    expect(taskContext).toMatchObject({quote:"你好",block_id:block,target_language:"en"});
-    expect(JSON.stringify(taskContext)).not.toContain("Before");
-    await db.query(`UPDATE agent_task_queue SET status='completed',started_at=now(),completed_at=now(),result=$2 WHERE id=$1`,[task,JSON.stringify({output:"Hello"})]);
-    await expect(viewer.getByRole("status").filter({hasText:"Hello"})).toBeVisible({timeout:15000});
-    expect((await api.cortexRequest(`/api/documents/${doc.id}/translations/${task}`)).status).toBe(404);
-    await viewer.screenshot({path:".artifacts/MAGI-77/document-translation-viewer.png",fullPage:true});
-    expect((await api.cortexRequest(`/api/documents/${doc.id}/access`,"PUT",{scope:"private",scope_role:"view",expected_revision:2,collaborators:[]})).status).toBe(200);
-    await expect(viewer.getByRole("status").filter({hasText:"Hello"})).toHaveCount(0,{timeout:15000});
-    expect((await reader.cortexRequest(`/api/documents/${doc.id}/translations/${task}`)).status).toBe(404);
-    expect((await api.cortexRequest(`/api/documents/${doc.id}/content`)).body.body).toBe(body);
+    const first = await translate("你好");
+    expect((await api.cortexRequest(`${endpoint}/${first}/cancel`, "POST")).status).toBe(404);
+    // A queued task owns the pending slot until the simulated worker picks it up.
+    const started = await db.query(
+      "UPDATE agent_task_queue SET status='running',started_at=now() WHERE id=$1 AND agent_id=$2 AND status='queued'",
+      [first, agentId],
+    );
+    expect(started.rowCount).toBe(1);
+    const last = viewer.locator("[data-document-reading-content] strong").filter({ hasText: "结束" });
+    const from = (await text.boundingBox())!;
+    const to = (await last.boundingBox())!;
+    await viewer.mouse.move(from.x + 1, from.y + from.height / 2);
+    await viewer.mouse.down();
+    await viewer.mouse.move(to.x + to.width - 1, to.y + to.height / 2, { steps: 8 });
+    await viewer.mouse.up();
+    const highlighted = await viewer.evaluate(() => window.getSelection()?.toString());
+    expect(highlighted).toMatch(/你好[\s\S]*结束/);
+    const button = viewer.getByRole("button", { name: "Translate selection", exact: true });
+    await expect(button).toBeDisabled();
+    await expect(viewer.getByRole("alert").filter({ hasText: "Select saved text within one block" })).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    await viewer.locator("[data-document-body]").first().screenshot({ path: test.info().outputPath("translation-range.png") });
+
+    const second = await translate("再见");
+    expect(first).not.toBe(second);
+
+
+    // The first result arrives after the reader has switched to the second selection.
+    await complete(first, "Hello");
+    const original = await reader.cortexRequest(`${endpoint}/${first}`);
+    expect(original.status).toBe(200);
+    expect(original.body).toMatchObject({ quote: "你好", output: "Hello" });
+    await expect(panel.getByRole("status")).toHaveText("Translating…");
+    await complete(second, "Goodbye");
+    await expect(panel.getByText("再见", { exact: true })).toBeVisible();
+    await expect(panel.getByRole("status")).toHaveText("Goodbye", { timeout: 15000 });
+    for (const task of [first, second]) {
+      expect((await api.cortexRequest(`${endpoint}/${task}`)).status).toBe(404);
+    }
+    await viewer.screenshot({ path: test.info().outputPath("document-translation-viewer.png"), fullPage: true });
+    expect((await api.cortexRequest(`/api/documents/${doc.id}/access`, "PUT", {
+      scope: "private", scope_role: "view", expected_revision: 2, collaborators: [],
+    })).status).toBe(200);
+    await expect(panel).toHaveCount(0, { timeout: 15000 });
+    await expect(text).toHaveCount(0);
+    for (const task of [first, second]) {
+      const denied = await reader.cortexRequest(`${endpoint}/${task}`);
+      expect(denied.status).toBe(404);
+      expect(JSON.stringify(denied.body)).not.toMatch(/你好|再见|Hello|Goodbye/);
+    }
+    const after = await api.cortexRequest(`/api/documents/${doc.id}/content`);
+    expect(after.status).toBe(200);
+    expect(after.body).toMatchObject({ body, version: commit.body.version, document_revision: commit.body.document_revision });
     expect((await db.query("SELECT count(*)::int AS count FROM comment WHERE issue_id=$1",[doc.id])).rows[0].count).toBe(0);
     expect(errors).toEqual([]);
   } finally {
