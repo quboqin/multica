@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
@@ -27,15 +30,43 @@ func (h *Handler) documentAttachment(ctx context.Context, q *db.Queries, workspa
 	return documentresource.SnapshotAttachment(retained, h.Storage), nil
 }
 
+// Only a retained object has a checksum from an authorized document version.
+type requestedAttachment struct {
+	db.Attachment
+	retainedSHA256 string
+}
+
+// Check the entire object before serving even a byte range. Use the same open
+// handle for verification and delivery so a path replacement cannot swap files.
+func (a requestedAttachment) verifyRetainedBytes(w http.ResponseWriter, r *http.Request, src io.ReadSeeker) bool {
+	if a.retainedSHA256 == "" {
+		return true
+	}
+	digest := sha256.New()
+	n, err := io.Copy(digest, io.LimitReader(src, a.SizeBytes+1))
+	if writeRequestCancellation(w, r, r.Context().Err()) {
+		return false
+	}
+	if err != nil || n != a.SizeBytes || fmt.Sprintf("%x", digest.Sum(nil)) != a.retainedSHA256 {
+		writeErrorCode(w, http.StatusUnprocessableEntity, "document_resource_unavailable", "resource bytes do not match the saved version")
+		return false
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		writeError(w, http.StatusBadGateway, "failed to rewind attachment")
+		return false
+	}
+	return true
+}
+
 // Called only after the live attachment lookup returned no rows. Existing
 // uploads keep their original project/document permission boundary.
-func (h *Handler) retainedAttachmentForRequest(r *http.Request, workspaceID, attachmentID pgtype.UUID) (db.Attachment, error) {
+func (h *Handler) retainedAttachmentForRequest(r *http.Request, workspaceID, attachmentID pgtype.UUID) (requestedAttachment, error) {
 	if h.Storage == nil || requestUserID(r) == "" {
-		return db.Attachment{}, pgx.ErrNoRows
+		return requestedAttachment{}, pgx.ErrNoRows
 	}
 	resources, err := h.Queries.ListRetainedDocumentResourceOwners(r.Context(), attachmentID)
 	if err != nil {
-		return db.Attachment{}, err
+		return requestedAttachment{}, err
 	}
 	for _, resource := range resources {
 		if workspaceID.Valid && workspaceID != resource.WorkspaceID {
@@ -50,7 +81,7 @@ func (h *Handler) retainedAttachmentForRequest(r *http.Request, workspaceID, att
 		}
 		hidden, err := h.hiddenProjects(r, uuidToString(resource.WorkspaceID))
 		if err != nil {
-			return db.Attachment{}, err
+			return requestedAttachment{}, err
 		}
 		if !hidden.CanSeeProject(doc.ProjectID) {
 			continue
@@ -65,7 +96,10 @@ func (h *Handler) retainedAttachmentForRequest(r *http.Request, workspaceID, att
 				continue
 			}
 		}
-		return documentresource.SnapshotAttachment(resource, h.Storage), nil
+		return requestedAttachment{
+			Attachment:     documentresource.SnapshotAttachment(resource, h.Storage),
+			retainedSHA256: resource.ContentSha256,
+		}, nil
 	}
-	return db.Attachment{}, pgx.ErrNoRows
+	return requestedAttachment{}, pgx.ErrNoRows
 }

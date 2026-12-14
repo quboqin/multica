@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -744,7 +745,7 @@ func (h *Handler) GetAttachmentByID(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.writeSignedAttachmentMetadata(w, r, att)
+	h.writeSignedAttachmentMetadata(w, r, att.Attachment)
 }
 
 // GetAttachmentForDownload resolves the workspace from the attachment, as the
@@ -756,7 +757,7 @@ func (h *Handler) GetAttachmentForDownload(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	h.writeSignedAttachmentMetadata(w, r, att)
+	h.writeSignedAttachmentMetadata(w, r, att.Attachment)
 }
 
 func (h *Handler) writeSignedAttachmentMetadata(w http.ResponseWriter, r *http.Request, att db.Attachment) {
@@ -834,39 +835,40 @@ func (h *Handler) writeSignedAttachmentMetadata(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Request) (db.Attachment, bool) {
+func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Request) (requestedAttachment, bool) {
 	attachmentID := chi.URLParam(r, "id")
 	workspaceID := h.resolveWorkspaceID(r)
 	if workspaceID == "" {
 		writeError(w, http.StatusBadRequest, "workspace_id is required")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 
 	attUUID, ok := parseUUIDOrBadRequest(w, attachmentID, "attachment id")
 	if !ok {
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok {
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 
-	att, err := h.Queries.GetAttachment(r.Context(), db.GetAttachmentParams{
+	live, err := h.Queries.GetAttachment(r.Context(), db.GetAttachmentParams{
 		ID:          attUUID,
 		WorkspaceID: wsUUID,
 	})
+	att := requestedAttachment{Attachment: live}
 	if errors.Is(err, pgx.ErrNoRows) {
 		att, err = h.retainedAttachmentForRequest(r, wsUUID, attUUID)
 	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "attachment not found")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
-	if !h.requireAttachmentVisible(w, r, workspaceID, att) {
-		return db.Attachment{}, false
+	if !h.requireAttachmentVisible(w, r, workspaceID, att.Attachment) {
+		return requestedAttachment{}, false
 	}
 
-	return att, h.checkDocumentAttachment(w, r, att)
+	return att, h.checkDocumentAttachment(w, r, att.Attachment)
 }
 
 // loadAttachmentForDownload is a workspace-self-resolving variant used by the
@@ -885,47 +887,48 @@ func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Reques
 //
 // A denied membership check returns 404 so the route does not reveal
 // attachment IDs belonging to a different workspace.
-func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Request) (db.Attachment, bool) {
+func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Request) (requestedAttachment, bool) {
 	attachmentID := chi.URLParam(r, "id")
 	attUUID, ok := parseUUIDOrBadRequest(w, attachmentID, "attachment id")
 	if !ok {
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
-	att, err := h.Queries.GetAttachmentByIDOnly(r.Context(), attUUID)
+	live, err := h.Queries.GetAttachmentByIDOnly(r.Context(), attUUID)
+	att := requestedAttachment{Attachment: live}
 	if errors.Is(err, pgx.ErrNoRows) {
 		att, err = h.retainedAttachmentForRequest(r, pgtype.UUID{}, attUUID)
 	}
 	if err != nil {
 		// Non-member and non-existent look identical to outside callers.
 		writeError(w, http.StatusNotFound, "attachment not found")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 
 	userID, ok := requireUserID(w, r)
 	if !ok {
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 
 	workspaceID := uuidToString(att.WorkspaceID)
 	if workspaceID == "" {
 		writeError(w, http.StatusNotFound, "attachment not found")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 	if h.MembershipCache.Get(r.Context(), userID, workspaceID) {
-		if !h.requireAttachmentVisible(w, r, workspaceID, att) {
-			return db.Attachment{}, false
+		if !h.requireAttachmentVisible(w, r, workspaceID, att.Attachment) {
+			return requestedAttachment{}, false
 		}
-		return att, h.checkDocumentAttachment(w, r, att)
+		return att, h.checkDocumentAttachment(w, r, att.Attachment)
 	}
 	if _, err := h.getWorkspaceMember(r.Context(), userID, workspaceID); err != nil {
 		writeError(w, http.StatusNotFound, "attachment not found")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 	h.MembershipCache.Set(r.Context(), userID, workspaceID)
-	if !h.requireAttachmentVisible(w, r, workspaceID, att) {
-		return db.Attachment{}, false
+	if !h.requireAttachmentVisible(w, r, workspaceID, att.Attachment) {
+		return requestedAttachment{}, false
 	}
-	return att, h.checkDocumentAttachment(w, r, att)
+	return att, h.checkDocumentAttachment(w, r, att.Attachment)
 }
 
 // DownloadAttachment — GET /api/attachments/{id}/download
@@ -1048,7 +1051,7 @@ func shouldProxyAttachmentURL(rawURL string) bool {
 	return false
 }
 
-func (h *Handler) proxyAttachmentDownload(w http.ResponseWriter, r *http.Request, att db.Attachment, key string, forceAttachment bool) {
+func (h *Handler) proxyAttachmentDownload(w http.ResponseWriter, r *http.Request, att requestedAttachment, key string, forceAttachment bool) {
 	reader, err := h.Storage.GetReader(r.Context(), key)
 	if err != nil {
 		if writeRequestCancellation(w, r, err) {
@@ -1060,6 +1063,11 @@ func (h *Handler) proxyAttachmentDownload(w http.ResponseWriter, r *http.Request
 	}
 	defer reader.Close()
 	if writeRequestCancellation(w, r, r.Context().Err()) {
+		return
+	}
+
+	seekable, canSeek := reader.(io.ReadSeeker)
+	if canSeek && !att.verifyRetainedBytes(w, r, seekable) {
 		return
 	}
 
@@ -1085,13 +1093,13 @@ func (h *Handler) proxyAttachmentDownload(w http.ResponseWriter, r *http.Request
 	// modTime disables Last-Modified / If-Modified-Since (we keep no-store);
 	// ServeContent still honors Range and sets Accept-Ranges / Content-Length /
 	// Content-Range / status itself, and respects the headers we set above.
-	if seeker, ok := reader.(io.ReadSeeker); ok {
-		http.ServeContent(w, r, att.Filename, time.Time{}, seeker)
+	if canSeek {
+		http.ServeContent(w, r, att.Filename, time.Time{}, seekable)
 		return
 	}
 
 	// Non-seekable backend: single-range fallback.
-	h.serveProxyRange(w, r, att, reader)
+	h.serveProxyRange(w, r, att.Attachment, reader)
 }
 
 // A socket write can report a closed connection instead of context.Canceled.
@@ -1419,6 +1427,10 @@ func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 	}
 	if int64(len(body)) > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
+		return
+	}
+
+	if !att.verifyRetainedBytes(w, r, bytes.NewReader(body)) {
 		return
 	}
 

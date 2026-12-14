@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -101,5 +103,72 @@ func TestDocumentResourceCaptureFailureRollsBackSource(t *testing.T) {
 	dbfx.QueryRow(t, "SELECT count(*) FROM document_operation WHERE issue_id=$1 AND mutation_id=$2", doc.ID, input.MutationID).Scan(&count)
 	if count != 0 {
 		t.Fatal("resource failure recorded successful receipt")
+	}
+}
+
+func TestDocumentResourceRetainedDownloadIntegrity(t *testing.T) {
+	store := documentResourceStorage(t)
+	source := createTestIssue(t, "File source", "todo", "none")
+	id := documentResourceUpload(t, store, source, "original")
+	officeID := documentResourceUpload(t, store, source, "document")
+	dbfx.Exec(t, "UPDATE attachment SET filename='sample.txt',content_type='text/plain' WHERE id=$1", id)
+	dbfx.Exec(t, "UPDATE attachment SET filename='sample.docx',content_type='application/octet-stream' WHERE id=$1", officeID)
+	doc := createTestDocument(t, "")
+	reader := newWorkspaceMember(t, "reader")
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": reader, "role": "view"}}, 1, 200)
+	commitContent(t, doc.ID, contentInput(readContent(t, doc.ID), "[resource](/api/attachments/"+id+"/download)\n\n[document](/api/attachments/"+officeID+"/download)"), 200)
+	testutil.Call(t, testHandler.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+source, nil), "id", source)).Want(204)
+
+	replace := func(t *testing.T, id, data string) {
+		t.Helper()
+		if _, err := store.Upload(t.Context(), "document-resource/"+id, []byte(data), "application/octet-stream", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	download := func(t *testing.T, user, span string) *testutil.Response {
+		t.Helper()
+		req := withURLParam(newRequestAs(user, "GET", "/file", nil), "id", id)
+		if span != "" {
+			req.Header.Set("Range", span)
+		}
+		return testutil.Call(t, testHandler.DownloadAttachment, req)
+	}
+	// A restored object can have the right length and even the right prefix.
+	replace(t, id, "origXXXX")
+	for _, tc := range []struct{ name, user, span string }{
+		{"full", testUserID, ""},
+		{"range", reader, "bytes=0-3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := download(t, tc.user, tc.span).Want(422)
+			if !strings.Contains(res.Text(), "document_resource_unavailable") || res.Header().Get("Content-Disposition") != "" || res.Header().Get("Content-Range") != "" {
+				t.Fatal("expected a resource error before any download headers")
+			}
+		})
+	}
+	t.Run("text", func(t *testing.T) {
+		req, _ := newPreviewRequest(t, id, testWorkspaceID)
+		testutil.Call(t, testHandler.GetAttachmentContent, req).Want(422)
+	})
+	t.Run("office", func(t *testing.T) {
+		replace(t, officeID, "swapped!")
+		converter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Error("mismatched bytes reached the converter")
+			w.WriteHeader(400)
+		}))
+		defer converter.Close()
+		previous := testHandler.cfg.OfficePreviewURL
+		testHandler.cfg.OfficePreviewURL = converter.URL
+		defer func() { testHandler.cfg.OfficePreviewURL = previous }()
+		req, _ := newPreviewRequest(t, officeID, testWorkspaceID)
+		testutil.Call(t, testHandler.GetAttachmentOfficePreview, req).Want(422)
+	})
+	replace(t, id, "original")
+	req, _ := newPreviewRequest(t, id, testWorkspaceID)
+	if testutil.Call(t, testHandler.GetAttachmentContent, req).Want(200).Text() != "original" {
+		t.Fatal("restored text was not previewed correctly")
+	}
+	if download(t, reader, "bytes=1-3").Want(206).Text() != "rig" || download(t, testUserID, "").Want(200).Text() != "original" {
+		t.Fatal("restored file was not served correctly")
 	}
 }

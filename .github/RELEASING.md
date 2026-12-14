@@ -322,6 +322,33 @@ migration is only safe before structured source has been written, or after an
 explicit, backed-up data conversion; dropping the guard alone allows old writers
 to discard data they cannot represent.
 
+## Document backup and recovery
+
+Keep the extended schema for an application rollback. Rolling migration 689
+down drops `document_operation`, including the receipts that let clients safely
+replay a commit or copy after losing the response. Reapplying migrations
+689–691 creates an empty table and indexes. It cannot recover those results.
+If receipts are missing, reconcile outstanding requests with their recorded
+versions and copy destinations before allowing retries.
+
+1. Stop writers and object cleanup. Capture a consistent database and storage
+   backup. Include objects referenced only by historical versions, even when
+   the original issue and attachment row are gone. Keep local metadata sidecars
+   with their objects. Record the recovery point for both stores.
+2. Restore into an isolated database and storage location with no fallback to
+   the original files. Match every `document_version_resource` row by
+   `storage_key` and verify the actual byte count and SHA-256 against
+   `size_bytes` and `content_sha256`. Two versions can have the same filename
+   and size. Stop on missing or mismatched bytes and recover the correct
+   objects from backup. Do not rewrite checksums to match recovered files.
+3. Before reopening traffic, check receipt uniqueness and results, the format
+   guard, and current access grants. Keep the authorization restrictions above.
+   Verify downloads against the backup for both a current and an older version,
+   then check that a viewer cannot read history and a revoked viewer cannot
+   retrieve either file. Verify object storage independently even if the local
+   download checks pass. Redirects and forward-only streams do not perform
+   the local seekable-file check.
+
 ## Collection database compatibility (v0.8.0)
 
 Upgrading from v0.7.7 applies migrations 590–592. The upgrade adds a nullable
