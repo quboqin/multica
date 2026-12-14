@@ -135,6 +135,11 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
           store.setState({ status: status === 413 || status === 422 || error instanceof DiagramCapacityError ? "invalid-local" : "pending-retry", error: message(error) });
           return;
         }
+        if (submitted && status === 409) {
+          // Keep the refusal with the immutable request, even if the user has edited ahead.
+          const latest = store.getState().draft;
+          if (latest) persist({ ...latest, operation: { ...submitted, conflicted: true } });
+        }
         if (submitted && (status === 413 || status === 422)) {
           // Only an explicit refusal releases the immutable request; lost responses still replay it.
           const latest = store.getState().draft;
@@ -165,7 +170,9 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     if (active || store.getState().draft) throw new Error("Save or resolve the active draft before recovering another");
     if (draft.scope.actorId !== scope.actorId || draft.scope.workspaceId !== scope.workspaceId || draft.scope.documentId !== scope.documentId) throw new Error("Cannot recover a draft from another account or document");
     // Recovery forks the local session; another window may still own the original key.
-    if (!persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() })) return;
+    const saved = persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() });
+    if (draft.operation?.conflicted) store.setState({ status: "conflict" });
+    if (!saved) return;
     if (draft.operation?.rejected) store.setState({ status: draft.operation.input.require_current_version ? "conflict" : "invalid-local" });
     if (draft.copyOperation) store.setState({ status: "conflict" });
   }

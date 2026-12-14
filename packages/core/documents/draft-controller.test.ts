@@ -276,6 +276,36 @@ it.each(["preflight", "commit"] as const)("requires confirmation after a strict 
   expect(transport.commit).toHaveBeenCalledTimes(phase === "commit" ? 1 : 0);
 });
 
+it.each([false, true])("keeps a recovered merge paused after a confirmed 409 (storage full: %s)", async (full) => {
+  const { controller, storage, repository, transport } = setup();
+  transport.commit.mockRejectedValueOnce({ status: 409 });
+  controller.edit("first edit", base, []);
+  await controller.flush();
+  controller.edit("unfinished merge", base, []);
+  const original = repository.list(scope).drafts[0]!;
+  const recovered = createDocumentDraftController(scope, repository, transport);
+  const write = storage.setItem;
+  if (full) storage.setItem = () => { throw new Error("quota exceeded"); };
+  recovered.recover(original);
+  storage.setItem = write;
+  await recovered.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  expect(recovered.store.getState()).toMatchObject({
+    status: "conflict", storageError: full ? "quota exceeded" : null,
+    draft: { body: "unfinished merge", operation: { input: transport.commit.mock.calls[0]![0] } },
+  });
+  expect(recovered.store.getState().draft?.id).not.toBe(original.id);
+  recovered.edit("reviewed merge", base, []);
+  await recovered.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  recovered.resolve("reviewed merge", { body: "peer", version: 2, documentRevision: 2 }, []);
+  await recovered.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(2);
+  expect(transport.commit.mock.calls[1]![0]).toMatchObject({ base_version: 2, body: "reviewed merge" });
+  expect(transport.commit.mock.calls[1]![0].mutation_id).not.toBe(original.operation!.input.mutation_id);
+  expect(repository.list(scope).drafts).toEqual([original]);
+});
+
 it("stops automatic retries on conflict and uses a new mutation after explicit resolution", async () => {
   const { controller, transport } = setup();
   controller.edit("local", base, []);
