@@ -181,8 +181,12 @@ it("protects an unmounted editor's local draft from history restore", async () =
     fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
     const restore = await screen.findByRole("button", { name: "Restore this version" });
     expect(restore).toBeDisabled();
+    const guidance = screen.getByText(/Saving a recovered copy keeps the original/);
+    expect(guidance).toBeVisible();
+    expect(screen.queryByText("Save the draft first")).toBeNull();
     repository.remove(scope, draftId);
     await waitFor(() => expect(restore).toBeEnabled());
+    expect(guidance).not.toBeInTheDocument();
     expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
   } finally { repository.remove(scope, draftId); }
 });

@@ -1354,6 +1354,7 @@
     "status_published": "公開済み",
     "submit_review": "レビューに提出",
     "publish": "公開",
+    "local_drafts_block_restore": "ローカルの下書きがある間は過去のバージョンに戻せません。復元したコピーを保存しても元の下書きは残ります。ドキュメントに戻って下書きを確認してください。",
     "unsaved_blocks_transition": "先に下書きを保存してください",
     "versions": "バージョン",
     "share": "共有",

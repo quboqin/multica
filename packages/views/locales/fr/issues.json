@@ -1409,6 +1409,7 @@
     "status_published": "Publié",
     "submit_review": "Soumettre en relecture",
     "publish": "Publier",
+    "local_drafts_block_restore": "Les brouillons locaux empêchent la restauration. Enregistrer une copie récupérée conserve le brouillon d’origine. Revenez au document pour vérifier vos brouillons.",
     "unsaved_blocks_transition": "Enregistrez d’abord le brouillon",
     "versions": "Versions",
     "share": "Partager",

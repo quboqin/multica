@@ -12,7 +12,7 @@ import { ArrowLeft } from "@multica/ui/icons";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { documentKeys } from "@multica/core/documents";
 import { useAuthStore } from "@multica/core/auth";
-import { useDocumentDraftPresence } from "@multica/core/documents/session";
+import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import { documentFormat } from "@multica/core/documents/source";
 import {
   issueAttachmentsOptions,
@@ -242,6 +242,11 @@ export function DocumentVersionPreview({
 }) {
   const { t } = useT("issues");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
+  const activeDraft = useActiveDocumentDraftBody({
+    actorId,
+    workspaceId: issue.workspace_id,
+    documentId: issue.id,
+  });
   const rendering = useIsFetching({
     queryKey: plantUMLPreviewKey(actorId, issue.workspace_id, issue.id),
   }) > 0;
@@ -280,7 +285,9 @@ export function DocumentVersionPreview({
         </Button>
         {hasDraft && (
           <p className="w-full text-caption text-muted-foreground">
-            {t(($) => $.cortex_docs.unsaved_blocks_transition)}
+            {activeDraft !== undefined
+              ? t(($) => $.cortex_docs.unsaved_blocks_transition)
+              : t(($) => $.cortex_docs.local_drafts_block_restore)}
           </p>
         )}
       </div>

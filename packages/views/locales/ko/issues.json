@@ -1354,6 +1354,7 @@
     "status_published": "게시됨",
     "submit_review": "검토 요청",
     "publish": "게시",
+    "local_drafts_block_restore": "로컬 초안이 있으면 이전 버전으로 복원할 수 없습니다. 복구한 사본을 저장해도 원본 초안은 남습니다. 문서로 돌아가 초안을 확인하세요.",
     "unsaved_blocks_transition": "먼저 초안을 저장하세요",
     "versions": "버전",
     "share": "공유",

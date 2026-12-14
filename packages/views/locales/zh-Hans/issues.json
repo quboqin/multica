@@ -1354,6 +1354,7 @@
     "status_published": "已发布",
     "submit_review": "提交评审",
     "publish": "发布",
+    "local_drafts_block_restore": "有本地草稿时无法还原版本。保存恢复副本后，原草稿仍会保留。请返回文档核对草稿。",
     "unsaved_blocks_transition": "请先保存草稿",
     "versions": "版本",
     "share": "分享",

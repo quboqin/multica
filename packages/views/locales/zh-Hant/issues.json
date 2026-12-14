@@ -2218,6 +2218,7 @@
     "status_published": "已發佈",
     "submit_review": "提交評審",
     "publish": "發佈",
+    "local_drafts_block_restore": "有本機草稿時無法還原版本。儲存復原的副本後，原始草稿仍會保留。請返回文件查看草稿。",
     "unsaved_blocks_transition": "請先保存草稿",
     "versions": "版本",
     "share": "分享",

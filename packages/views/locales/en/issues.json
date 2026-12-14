@@ -1409,6 +1409,7 @@
     "status_published": "Published",
     "submit_review": "Submit for review",
     "publish": "Publish",
+    "local_drafts_block_restore": "Local drafts prevent version restores. Saving a recovered copy keeps the original. Go back to the document to review your drafts.",
     "unsaved_blocks_transition": "Save the draft first",
     "versions": "Versions",
     "share": "Share",
