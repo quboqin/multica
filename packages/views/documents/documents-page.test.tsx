@@ -1,6 +1,6 @@
 import { defaultStorage } from "@multica/core/platform";
 import { DocumentDraftRepository } from "@multica/core/documents/drafts";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { DocumentViewSource } from "./document-view-source";
 import { renderWithI18n } from "../test/i18n";
@@ -15,7 +15,7 @@ vi.mock("../editor", () => ({ ContentEditor: ({ value }: { value: string }) => <
 vi.mock("../editor/readonly-content", () => ({ ReadonlyContent: ({ content }: { content: string }) => <div data-testid="reader">{content}</div> }));
 vi.mock("./document-translation", () => ({ DocumentTranslation: ({ children }: { children: React.ReactNode }) => children }));
 const state = vi.hoisted(() => ({ issue: undefined as undefined | { id: string; description: string },
-  actorId: "alice", denied: false, remote: undefined as string | undefined,
+  actorId: "alice", denied: false, detailError: false, remote: undefined as string | undefined,
   session: { store: { getState: vi.fn((): {
     storageError: string | null; draft: { id: string; updatedAt: number; body: string; scope: { actorId: string; workspaceId: string; documentId: string } } | null;
   } => ({ storageError: null, draft: null })) }, repository: { list: () => ({ drafts: [], unreadable: 0 }), subscribe: () => () => {} } },
@@ -26,8 +26,10 @@ vi.mock("@multica/core/auth", () => ({ useAuthStore: Object.assign(
 ) }));
 vi.mock("@tanstack/react-query", async (original) => ({
   ...await original<typeof import("@tanstack/react-query")>(),
-  useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === "detail"
-    ? state.issue : queryKey[0] === "access" ? state.access : [], isError: queryKey[0] === "access" && state.denied }),
+  useQuery: ({ queryKey }: { queryKey: string[] }) => ({
+    data: queryKey[0] === "detail" ? state.issue : queryKey[0] === "access" ? state.access : [],
+    isError: queryKey[0] === "detail" ? state.detailError : queryKey[0] === "access" && state.denied,
+  }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 vi.mock("@multica/core/issues/queries", () => ({
@@ -50,8 +52,16 @@ vi.mock("../issues/actions/use-issue-actions", () => ({ useIssueActions: () => (
 vi.mock("./document-breadcrumb", () => ({ DocumentBreadcrumb: () => null }));
 vi.mock("./document-sharing", () => ({ DocumentSharing: () => null }));
 vi.mock("./document-export", () => ({ DocumentExport: () => null }));
-vi.mock("./document-history", () => ({ useDocumentHistory: () => ({}), DocumentVersionPreview: () => null }));
-vi.mock("./document-rail", () => ({ DocumentRail: (props: unknown) => { state.rail(props); return null; } }));
+vi.mock("./document-history", () => ({
+  useDocumentHistory: () => ({ cancelRestore: vi.fn() }),
+  DocumentVersionPreview: () => <section aria-label="Version preview" />,
+}));
+vi.mock("./document-rail", () => ({
+  DocumentRail: (props: { onTabChange: (tab: "versions") => void }) => {
+    state.rail(props);
+    return <button type="button" onClick={() => props.onTabChange("versions")}>Versions</button>;
+  },
+}));
 vi.mock("../issues/components/issue-detail", () => ({
   IssueDetail: (props: { documentSource?: DocumentViewSource }) => { state.detail(props);
     if (state.remote === undefined) return <div>Loaded detail</div>;
@@ -166,6 +176,32 @@ it("uses the current reader's validated subtree once per source and rechecks acc
     state.remote = undefined;
     state.denied = false;
     view.unmount();
+  }
+});
+
+it("hides open history and cached content when the detail refresh fails despite edit access", () => {
+  state.issue = { id: "doc", description: "Cached body" };
+  state.remote = state.issue.description;
+  state.access = { can_edit: true, can_manage: false, collaborators: [] };
+  const view = renderWithI18n(<DocumentsPage documentId="doc" />);
+  try {
+    expect(screen.getByTestId("editor")).toHaveTextContent("Cached body");
+    fireEvent.click(screen.getByRole("button", { name: "Versions" }));
+    expect(screen.getByRole("region", { name: "Version preview" })).toBeVisible();
+
+    state.detailError = true;
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(screen.queryByRole("region", { name: "Version preview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Versions" })).toBeNull();
+    expect(screen.queryByTestId("editor")).toBeNull();
+    expect(screen.queryByText("Cached body")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/document is unavailable/i);
+  } finally {
+    view.unmount();
+    state.detailError = false;
+    state.issue = undefined;
+    state.access = undefined;
+    state.remote = undefined;
   }
 });
 
