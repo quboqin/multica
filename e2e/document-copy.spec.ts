@@ -114,7 +114,7 @@ for (const lostResponse of [false, true]) {
         await expect(editor).toContainText("Newer input after the copy");
         expect(requests).toHaveLength(2);
         expect(requests[1]).toEqual(requests[0]);
-        await page.screenshot({ path: ".artifacts/MAGI-77/document-copy-retained.png", fullPage: true });
+        await page.screenshot({ path: test.info().outputPath("document-copy-retained.png"), fullPage: true });
         await page.getByRole("button", { name: "Open copy", exact: true }).click();
       }
       await expect(page).not.toHaveURL(new RegExp(`/documents/${doc.id}$`), { timeout: 20000 });
@@ -125,7 +125,7 @@ for (const lostResponse of [false, true]) {
       const access = (await api.cortexRequest(`/api/documents/${copyId}/access`)).body;
       expect(access.scope).toBe("private");
       expect((await api.cortexRequest(`/api/documents/${doc.id}/content`)).body.body).toBe("Remote paragraph");
-      if (!lostResponse) await page.screenshot({ path: ".artifacts/MAGI-77/document-private-copy.png", fullPage: true });
+      if (!lostResponse) await page.screenshot({ path: test.info().outputPath("document-private-copy.png"), fullPage: true });
       expect(errors).toEqual([]);
     } finally {
       await context.setOffline(false);

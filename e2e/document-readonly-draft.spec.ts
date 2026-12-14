@@ -40,7 +40,7 @@ test("keeps drafts through edit downgrade, revoked copy and reload, then saves a
     await viewer.getByRole("button", { name: /^Recover local drafts / }).first().click();
     await expect(viewer.locator("pre").filter({ hasText: "Offline retained text" })).toBeVisible();
     await expect(viewer.getByRole("button", { name: "Save merged draft", exact: true })).toHaveCount(0);
-    await viewer.screenshot({ path: ".artifacts/MAGI-77/document-readonly-draft.png", fullPage: true });
+    await viewer.screenshot({ path: test.info().outputPath("document-readonly-draft.png"), fullPage: true });
     await viewer.route(`**/api/documents/${doc.id}/copies`, async (route) => {
       await share(null);
       await route.continue();
@@ -60,7 +60,7 @@ test("keeps drafts through edit downgrade, revoked copy and reload, then saves a
     await expect(viewer.locator('[data-document-body]')).toContainText("Offline retained text");
     expect((await owner.cortexRequest(`/api/documents/${doc.id}/content`)).body.body).toBe("Saved source");
     expect((await reader.cortexRequest(`/api/documents/${copyId}/access`)).body.scope).toBe("private");
-    await viewer.screenshot({ path: ".artifacts/MAGI-77/document-readonly-copy.png", fullPage: true });
+    await viewer.screenshot({ path: test.info().outputPath("document-readonly-copy.png"), fullPage: true });
     expect(errors).toEqual([]);
   } finally {
     await context.setOffline(false);
