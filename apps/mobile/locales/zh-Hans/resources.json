@@ -14,6 +14,8 @@
   "read_only": "只读",
   "load_failed": "加载失败，请重试。",
   "save_failed": "保存失败，请重试。",
+  "document_save_unconfirmed": "无法确认保存结果。当前输入仍在此页，离开前请先复制。",
+  "document_conflict": "已保存的版本有变化。加载最新版本会替换当前输入。",
   "conflict": "内容已在别处更改。你的编辑仍在，请查看最新版本后重试。",
   "saved": "已保存",
   "cancel": "取消",

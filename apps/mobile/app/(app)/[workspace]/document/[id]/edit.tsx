@@ -75,6 +75,12 @@ export default function EditDocumentPage() {
     setBody(next.body);
   }
 
+  const refreshDocument = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id) }),
+      qc.invalidateQueries({ queryKey: documentKeys.list(wsId) }),
+    ]);
+
   const save = async () => {
     if (
       !base ||
@@ -106,15 +112,22 @@ export default function EditDocumentPage() {
         Alert.alert(t("unsupported_document"));
         return;
       }
-      await api.updateIssue(id, buildDocumentUpdate(base, title, body));
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id) }),
-        qc.invalidateQueries({ queryKey: documentKeys.list(wsId) }),
-      ]);
+      const update = buildDocumentUpdate(base, title, body);
+      try {
+        await api.updateIssue(id, update);
+      } catch (error) {
+        if (error instanceof ApiError && error.status !== 0) throw error;
+        // The PUT may have committed without a response or a realtime event.
+        // Refresh the readers without advancing the editor's revision.
+        void refreshDocument();
+        Alert.alert(t("document_save_unconfirmed"));
+        return;
+      }
+      await refreshDocument();
       router.back();
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        Alert.alert(t("conflict"), undefined, [
+        Alert.alert(t("document_conflict"), undefined, [
           { text: t("cancel"), style: "cancel" },
           {
             text: t("replace_input_with_latest"),

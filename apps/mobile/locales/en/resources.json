@@ -14,6 +14,8 @@
   "read_only": "Read-only",
   "load_failed": "Could not load this resource. Please retry.",
   "save_failed": "Could not save. Please try again.",
+  "document_save_unconfirmed": "Couldn’t confirm the save. Your edits are still on this screen. Copy them before leaving.",
+  "document_conflict": "The saved version has changed. Loading it will replace your current input.",
   "conflict": "This item changed elsewhere. Your edits are still here; review the latest version before saving again.",
   "saved": "Saved",
   "cancel": "Cancel",

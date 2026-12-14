@@ -14,6 +14,8 @@
   "read_only": "只讀",
   "load_failed": "加載失敗，請重試。",
   "save_failed": "保存失敗，請重試。",
+  "document_save_unconfirmed": "無法確認儲存結果。目前輸入的內容仍在此頁，離開前請先複製。",
+  "document_conflict": "已儲存的版本有變更。載入最新版本會取代目前的輸入內容。",
   "conflict": "內容已在別處更改。你的編輯仍在，請查看最新版本後重試。",
   "saved": "已保存",
   "cancel": "取消",

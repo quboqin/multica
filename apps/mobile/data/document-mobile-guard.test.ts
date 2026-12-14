@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   refetch: vi.fn(),
   permission: vi.fn(),
   update: vi.fn(),
+  invalidate: vi.fn(),
   mutate: vi.fn(),
   back: vi.fn(),
   alert: vi.fn(),
@@ -95,7 +96,7 @@ vi.mock("@/data/queries/issues", () => ({
 }));
 vi.mock("@/data/queries/resources", () => ({
   documentAccessOptions: () => "access",
-  documentKeys: { list: () => ["documents"] },
+  documentKeys: { list: (wsId: string) => ["documents", wsId, "list"] },
 }));
 vi.mock("@/data/mutations/issues", () => ({
   useUpdateIssue: () => ({ isPending: false, mutate: state.mutate }),
@@ -128,7 +129,7 @@ vi.mock("@tanstack/react-query", () => ({
             isError: !!state.accessError,
           }
         : { data: [] },
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries: state.invalidate }),
 }));
 
 // Native modules are replaced with prop probes; this verifies callbacks, not device rendering.
@@ -195,6 +196,57 @@ describe("mobile document protection wiring", () => {
     expect(state.back).toHaveBeenCalledOnce();
   });
 
+  it.each(["disconnect", "timeout"])(
+    "refreshes an unconfirmed write without adopting it or resubmitting (%s)",
+    async (failure) => {
+      const { ApiError } = await import("@/data/api");
+      const nodes = seed();
+      find(nodes, "TextInput").props.onChangeText("New title");
+      find(nodes, "AutosizeTextArea").props.onChangeText("New body");
+      state.update.mockRejectedValueOnce(
+        failure === "timeout"
+          ? new ApiError("timeout", 0)
+          : new TypeError("connection lost"),
+      );
+      saveButton(render()).props.onPress();
+      await vi.waitFor(() => expect(state.alert).toHaveBeenCalledOnce());
+      expect(state.alert).toHaveBeenCalledWith("document_save_unconfirmed");
+      expect(state.invalidate).toHaveBeenCalledWith({
+        queryKey: ["issues", "ws", "detail", "doc"],
+      });
+      expect(state.invalidate).toHaveBeenCalledWith({
+        queryKey: ["documents", "ws", "list"],
+      });
+      expect(state.back).not.toHaveBeenCalled();
+      const local = render();
+      expect(find(local, "TextInput").props.value).toBe("New title");
+      expect(find(local, "AutosizeTextArea").props.value).toBe("New body");
+      find(local, "AutosizeTextArea").props.onChangeText("Further edits");
+      state.document = {
+        ...state.document,
+        title: "New title",
+        description: "New body",
+        document_revision: 5,
+      };
+      const retry = render();
+      expect(find(retry, "AutosizeTextArea").props.value).toBe("Further edits");
+      expect(state.update).toHaveBeenCalledOnce();
+      state.update.mockRejectedValueOnce(new ApiError("conflict", 409));
+      saveButton(retry).props.onPress();
+      await vi.waitFor(() => expect(state.alert).toHaveBeenCalledTimes(2));
+      expect(state.update).toHaveBeenLastCalledWith("doc", {
+        title: "New title",
+        title_base: "Before",
+        description: "Further edits",
+        description_base: "Old",
+        expected_document_revision: 4,
+      });
+      expect(state.alert.mock.lastCall?.[0]).toBe("document_conflict");
+      expect(find(render(), "AutosizeTextArea").props.value).toBe("Further edits");
+      expect(state.back).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects a format upgrade discovered by the final read and retains local input", async () => {
     const nodes = seed();
     find(nodes, "AutosizeTextArea").props.onChangeText("Local unsaved");
@@ -256,6 +308,7 @@ describe("mobile document protection wiring", () => {
       expect(state.permission).toHaveBeenCalledBefore(state.update);
       expect(state.refetch).toHaveBeenCalledBefore(state.update);
       expect(state.update).toHaveBeenCalledExactlyOnceWith("doc", update);
+      expect(state.invalidate).not.toHaveBeenCalled();
       expect(state.back).not.toHaveBeenCalled();
 
       // Simulate the access query refreshing while the editor stays mounted.
@@ -290,7 +343,7 @@ describe("mobile document protection wiring", () => {
 
       expect(state.back).not.toHaveBeenCalled();
       const [message, , actions] = state.alert.mock.lastCall!;
-      expect(message).toBe("conflict");
+      expect(message).toBe("document_conflict");
       expect(find(render(), "TextInput").props.value).toBe(update.title);
       expect(find(render(), "AutosizeTextArea").props.value).toBe(
         update.description,
@@ -382,6 +435,7 @@ describe("mobile document protection wiring", () => {
       expect(state.alert).toHaveBeenCalledWith("read_only"),
     );
     expect(state.update).not.toHaveBeenCalled();
+    expect(state.invalidate).not.toHaveBeenCalled();
     expect(find(render(), "AutosizeTextArea").props.value).toBe("Local");
   });
 
