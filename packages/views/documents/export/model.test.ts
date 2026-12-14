@@ -104,6 +104,16 @@ describe("fixed document exports", () => {
     });
   }
 
+  it("ends a Roman child's quote at the next Roman marker without a blank line", async () => {
+    const body = ["1. Parent", "", "   IV. Child", "       > Note", "   V. Second", "   > Return"].join("\n");
+    const { root } = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const items = root.querySelectorAll("ol ol > li");
+    expect(items).toHaveLength(2);
+    expect(items[0]?.querySelector("blockquote")?.textContent).toBe("Note");
+    expect(items[1]?.textContent).toBe("V. Second");
+    expect(root.querySelector(":scope > ol > li > blockquote")?.textContent).toBe("Return");
+  });
+
   it("recognizes a peer after a leaf quote without splitting a multiline code span", async () => {
     const body = ["1. Parent", "", "   a. Child", "", "      a. Leaf", "", "         > See `example",
       "      b. Literal`", "      b. Peer", "", "End"].join("\n");

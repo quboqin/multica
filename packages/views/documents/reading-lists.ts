@@ -100,11 +100,20 @@ export function readingLists(body: string, tree?: Root) {
       let formulaEnd = 0;
       let childColumn: number | undefined;
       for (const block of item.children) {
-        if (block.type === "blockquote" && childColumn && block.position?.start.column === childColumn) {
-          for (const i of quoteContinuations(block, start.column)) {
-            childColumn = markChild(i, start.column) ?? childColumn;
+        if (block.type === "blockquote" && block.position && (block.position.start.offset ?? 0) >= formulaEnd) {
+          const quoteColumn = block.position.start.column;
+          if (quoteColumn === childColumn) {
+            for (const i of quoteContinuations(block, start.column)) {
+              childColumn = markChild(i, start.column) ?? childColumn;
+            }
+            continue;
           }
-          continue;
+          // A wide prefix can hide the quote inside paragraph text until
+          // the item itself has a GFM marker. Its peers align with that marker.
+          if (lines.has(start.line) && quoteColumn === start.column) {
+            const column = item.position.start.column;
+            for (const i of quoteContinuations(block, column)) markChild(i, column);
+          }
         }
         childColumn = undefined;
         if (block.type !== "paragraph" || !block.position) continue;
