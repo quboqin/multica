@@ -1,7 +1,8 @@
 import type { MarkdownLexerConfiguration, MarkdownParseHelpers, MarkdownToken } from "@tiptap/core";
-import { detectMarkerType, markerToStart, OrderedList, ORDERED_LIST_MARKER_PATTERN, TaskList } from "@tiptap/extension-list";
+import { detectMarkerType, markerToStart, OrderedList, ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { blockMathPattern } from "@multica/core/documents/block-math";
+import { columns } from "../utils/list-columns";
 import { splitFenceInfo } from "./code-block";
 
 const marker = new RegExp(`^([ \\t]*)(${ORDERED_LIST_MARKER_PATTERN})[.)]\\s`);
@@ -35,12 +36,6 @@ function literalBlocks(raw: string) {
 
 function ordinaryFence(token: MarkdownToken) {
   return token.type === "code" && fence.test(token.raw ?? "") && !isSourceDiagram(splitFenceInfo(token.lang).language);
-}
-
-function columns(prefix: string) {
-  let width = 0;
-  for (const char of prefix) width += char === "\t" ? 4 - (width % 4) : 1;
-  return width;
 }
 
 // The collector trims the first continuation and leaves one marker column
@@ -378,46 +373,5 @@ export const DocumentOrderedList = OrderedList.extend({
       ? { ...token, items: token.items.map(item => restoreItem(item, helpers)) }
       : token;
     return OrderedList.config.parseMarkdown!(ordered, helpers);
-  },
-});
-
-// TaskList strips two characters before tokenizing the child. A tab in those
-// columns can move a continuation outside its numbered item. Expand only the
-// indentation of direct child continuations, keeping the original token span.
-function taskChildColumns(raw: string) {
-  if (!/\n[ \t]*\n ?\t/.test(raw)) return raw;
-  const lines = raw.split("\n");
-  const tasks = fromMarkdown(raw).children.flatMap(list =>
-    list.type === "list" && !list.ordered ? list.children : [],
-  );
-  const items = tasks.flatMap(task => task.children.flatMap(child =>
-    child.type === "list" && child.ordered ? child.children : [],
-  ));
-  for (const item of items) {
-    for (const block of item.children.slice(1)) {
-      if (!block.position || (block.type !== "paragraph" && block.type !== "code")) continue;
-      const start = block.position.start.line - 1;
-      if (lines[start - 1]?.trim() || !/^ ?\t/.test(lines[start]!)) continue;
-      if (block.type === "code" && /^\s*(?:```|~~~)/.test(lines[start]!)) continue;
-      for (let i = start; i < block.position.end.line; i++) {
-        lines[i] = lines[i]!.replace(/^ ?\t[ \t]*/, indent => " ".repeat(columns(indent)));
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
-export const DocumentTaskList = TaskList.extend({
-  markdownTokenizer: {
-    ...TaskList.config.markdownTokenizer!,
-    tokenize(src, tokens, lexer) {
-      const parse = TaskList.config.markdownTokenizer!.tokenize;
-      const list = parse(src, tokens, lexer);
-      if (!list?.raw) return list;
-      const expanded = taskChildColumns(list.raw);
-      if (expanded === list.raw) return list;
-      const restored = parse(expanded, tokens, lexer);
-      return restored?.raw === expanded ? { ...restored, raw: list.raw } : list;
-    },
   },
 });

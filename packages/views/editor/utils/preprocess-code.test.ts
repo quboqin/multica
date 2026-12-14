@@ -142,3 +142,13 @@ describe("list continuation paragraphs", () => {
     }
   });
 });
+
+it("expands only the task continuation for editing, preserving raw line endings and example tabs", () => {
+  const source = [
+    "- Item", "", "- [ ] Task", "", "  1. Step", "", "\t\tPending",
+    "", "     ```js", "     first", "", "     \t\tsecond", "     ```",
+    "", "End", "", "~~~", "- [x] Example", "", "  1. Step", "", "\t\tSample", "~~~",
+  ].join("\r\n");
+  expect(preprocessMarkdown(source, { cdnDomain: "", target: "markdown" })).toBe(source);
+  expect(preprocessMarkdown(source, { cdnDomain: "" })).toBe(source.replace("\t\tPending", " ".repeat(8) + "Pending"));
+});

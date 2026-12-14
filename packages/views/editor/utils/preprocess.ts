@@ -1,3 +1,4 @@
+import { taskChildColumns } from "./list-columns";
 import {
   preprocessLinks,
   preprocessMentionShortcodes,
@@ -55,5 +56,5 @@ export function preprocessMarkdown(
     : step1;
   const step3 = preprocessLinks(step2);
   const step4 = preprocessFileCards(step3, cdnDomain, opts.target ?? "editor");
-  return step4;
+  return opts.target === "markdown" ? step4 : taskChildColumns(step4);
 }

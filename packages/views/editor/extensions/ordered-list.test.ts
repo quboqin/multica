@@ -356,3 +356,11 @@ it("keeps blank lines inside a single indented code block without joining separa
     expect(child.childCount).toBe(3);
   });
 });
+
+it("retains a tab-indented continuation when a task shares a list with ordinary bullets", () => {
+  roundTrip("- First\n\n- [x] Task\n\n  1. Child\n\n     > Note\n\n\t\tPending\n\nEnd", editor => {
+    const task = editor.state.doc.child(1).firstChild!;
+    expect(task.attrs.checked).toBe(true);
+    expect(task.child(1).firstChild!.child(2).textContent).toBe("   Pending");
+  });
+});
