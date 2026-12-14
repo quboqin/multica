@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { JSDOM } from "jsdom";
+import { JSDOM } from "./mermaid-dom.mjs";
 import { analyzeMermaidDiagram } from "../documents/mermaid-element-analysis.ts";
 import { diagramElementsContract, mermaidElementsParser } from "../../core/documents/mermaid-elements.ts";
 

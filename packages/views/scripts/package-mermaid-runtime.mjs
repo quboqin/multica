@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { patchMermaidReset } from "./patch-mermaid-reset.mjs";
 
 // Export the locked parser dependency closure, retaining every package's license.
@@ -68,5 +69,27 @@ for (const file of [
   await mkdir(dirname(join(destination, file)), { recursive: true });
   await cp(join(root, file), join(destination, file));
 }
+// Each disposable worker otherwise resolves hundreds of DOM modules. Bundle
+// from the exported closure only, keeping the original files and licenses.
+// jsdom reads its stylesheet relative to computed-style.js and resolves the
+// XHR worker relative to its caller. Keep both paths valid after relocation.
+const domEntry = "packages/views/scripts/mermaid-dom.mjs";
+const jsdomRoot = await realpath(join(destination, "node_modules/jsdom"));
+const helpers = join(jsdomRoot, "lib/jsdom/living/css/helpers");
+const bundle = join(helpers, "mermaid-dom.mjs");
+await symlink("../../xhr/xhr-sync-worker.js", join(helpers, "xhr-sync-worker.js"));
+await build({
+  absWorkingDir: destination,
+  stdin: { contents: await readFile(join(root, domEntry), "utf8"), sourcefile: domEntry, resolveDir: destination },
+  outfile: bundle,
+  platform: "node",
+  format: "esm",
+  banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url); const __dirname = import.meta.dirname;' },
+  target: "node22",
+  bundle: true,
+  // css-tree reads package data using import.meta.url. Canvas is optional.
+  external: ["css-tree", "canvas", "./xhr-sync-worker.js"],
+});
+await symlink(relative(dirname(join(destination, domEntry)), bundle), join(destination, domEntry));
 await link("@multica/core", join(destination, "packages/core"), destination);
 await writeFile(join(destination, "runtime-packages.json"), JSON.stringify(inventory, null, 2) + "\n");

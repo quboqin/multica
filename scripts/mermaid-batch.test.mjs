@@ -143,3 +143,26 @@ test("reset failure closes the real session instead of accepting another diagram
     await assert.rejects(session.analyze("flowchart LR\nA-->B"), /session_unavailable/);
   } finally { delete diagram.db.clear; session.close(); }
 });
+
+test("packaged DOM keeps the locked stylesheet, parser and inert document defaults", { skip: !enabled }, async () => {
+  const { JSDOM } = await moduleAt("packages/views/scripts/mermaid-dom.mjs");
+  const { JSDOM: original } = await moduleAt("node_modules/jsdom/lib/api.js");
+  function inspect(DOM) {
+    const dom = new DOM('<article><b>flow &amp; chart</b></article><script>window.ran = true</script>');
+    try {
+      const { document, DOMParser } = dom.window;
+      const svg = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg"><title>A</title></svg>', "image/svg+xml");
+      return {
+        display: dom.window.getComputedStyle(document.querySelector("article")).display,
+        label: document.querySelector("b").textContent,
+        title: svg.querySelector("title").textContent,
+        ran: dom.window.ran,
+      };
+    } finally {
+      dom.window.close();
+    }
+  }
+  const result = inspect(JSDOM);
+  assert.deepEqual(result, inspect(original));
+  assert.deepEqual(result, { display: "block", label: "flow & chart", title: "A", ran: undefined });
+});

@@ -183,6 +183,7 @@
     "@typescript-eslint/parser": "^8.35.0",
     "@typescript/native": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "esbuild": "catalog:",
     "eslint": "^9.0.0",
     "eslint-plugin-i18next": "catalog:",
     "jsdom": "catalog:",

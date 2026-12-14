@@ -29,6 +29,14 @@ memory/swap ceiling and 32 PID ceiling. Internal peers can reach one another;
 this network prevents external egress, not communication with authorized peers.
 JSDOM itself is not the OS network boundary.
 
+The image build bundles the DOM entry from the exported dependency tree with
+esbuild. The original packages and licenses remain in the image. The bundle
+resolves the default stylesheet and XHR worker inside that tree. CSS-tree still
+loads its own package data. Both worker entry points use this same module.
+Each new process creates its own DOM. No document, model or parse result is
+included in the bundle. Run the packaged-runtime checks below after updating
+jsdom, including from the final read-only image to verify relative paths.
+
 `POST /analyze` accepts exact UTF-8 source bytes (2 MiB maximum) and returns the
 bounded analysis object; it is not a public or authenticated document endpoint.
 All API replicas must use the same service instance: its single admission slot

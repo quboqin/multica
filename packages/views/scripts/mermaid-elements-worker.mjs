@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { JSDOM } from "jsdom";
+import { JSDOM } from "./mermaid-dom.mjs";
 import { diagramElementsContract, mermaidElementsParser } from "../../core/documents/mermaid-elements.ts";
 import { analyzeMermaidDiagram } from "../documents/mermaid-element-analysis.ts";
 
