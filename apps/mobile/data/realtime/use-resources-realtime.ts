@@ -13,8 +13,10 @@ export function useResourcesRealtime() {
       ws.on("issue:updated", ({ issue }) => { if (issue.kind === "doc") void refreshDocuments(); }),
       ws.on("issue:deleted", () => { void refreshDocuments(); }),
       ws.on("document:access_changed", ({ document_id }) => {
+        // The document prefix includes access. Attachment changes may have
+        // been missed while the reader was outside the document audience.
         void refreshDocuments();
-        void qc.invalidateQueries({ queryKey: documentKeys.access(wsId, document_id) });
+        void qc.resetQueries({ queryKey: issueKeys.attachments(wsId, document_id) });
         void qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, document_id) });
       }),
       ws.on("collection:updated", refreshCollections),
