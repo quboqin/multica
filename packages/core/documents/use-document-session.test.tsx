@@ -5,7 +5,8 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { refreshDataSource } from "../data-source/query";
-import { useDocumentSession } from "./use-document-session";
+import type { DocumentContent } from "./schema";
+import { documentContentKey, useDocumentSession } from "./use-document-session";
 
 vi.mock("../api", () => ({
   api: { getDocumentContent: vi.fn(), commitDocumentContent: vi.fn() },
@@ -16,16 +17,16 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-async function mountEditor() {
+async function mountEditor(current?: DocumentContent) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const scope = { actorId: "actor", workspaceId: "workspace", documentId: "doc" };
-  const base = { body: "original", version: 1, documentRevision: 1 };
-  const snapshot = {
-    title: "doc", body: base.body, version: 1, document_revision: 1, source_hash: "a".repeat(64),
+  const snapshot = current ?? {
+    title: "doc", body: "original", version: 1, document_revision: 1, source_hash: "a".repeat(64),
     document_format: 0, supported_format_versions: [0, 1], merged: false,
   };
+  const base = { body: snapshot.body, version: snapshot.version, documentRevision: snapshot.document_revision };
   vi.mocked(api.getDocumentContent).mockResolvedValue(snapshot);
-  const { result, unmount } = renderHook(() => useDocumentSession(scope, 1), {
+  const { result, unmount } = renderHook(() => useDocumentSession(scope, snapshot.document_revision), {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
@@ -67,6 +68,45 @@ it("submits after an unchanged but successfully refreshed version", async () => 
   expect(session.store.getState().draft).toBeNull();
   unmount();
   client.clear();
+});
+
+it("replays a recovered save on focus without replacing a newer version with the old receipt", async () => {
+  const first = await mountEditor();
+  const { scope, snapshot } = first;
+  const receipt = { ...snapshot, body: "my edit", version: 2, document_revision: 2, source_hash: "b".repeat(64) };
+  const current = { ...snapshot, body: "later edit", version: 3, document_revision: 3, source_hash: "c".repeat(64) };
+  const commit = vi.mocked(api.commitDocumentContent);
+  commit.mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce(receipt);
+  await act(async () => {
+    first.session.edit(receipt.body, first.base, []);
+    await first.session.flush();
+  });
+  first.unmount();
+  first.client.clear();
+
+  const { session, client, unmount } = await mountEditor(current);
+  const [original] = session.repository.list(scope).drafts;
+  try {
+    expect(original?.operation?.input).toEqual(commit.mock.calls[0]![1]);
+    act(() => session.recover(original!));
+    const fork = session.store.getState().draft!;
+    expect(fork.id).not.toBe(original!.id);
+    expect(session.repository.read(scope, fork.id)?.body).toBe(receipt.body);
+    expect(commit).toHaveBeenCalledTimes(1);
+
+    vi.mocked(api.getDocumentContent).mockClear();
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(session.store.getState().status).toBe("saved"));
+    expect(api.getDocumentContent).toHaveBeenCalledWith(scope.documentId, expect.objectContaining({ workspaceId: scope.workspaceId }));
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(commit.mock.calls[1]).toEqual(commit.mock.calls[0]);
+    expect(client.getQueryData(documentContentKey(scope.workspaceId, scope.documentId))).toEqual(current);
+    expect(session.repository.list(scope).drafts).toEqual([original]);
+  } finally {
+    unmount();
+    client.clear();
+    for (const draft of session.repository.list(scope).drafts) session.repository.remove(scope, draft.id);
+  }
 });
 
 it.each(["allowed", "denied", "unsupported", "unmount"] as const)(
