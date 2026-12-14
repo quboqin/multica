@@ -686,19 +686,31 @@ func (h *Handler) ListAttachments(w http.ResponseWriter, r *http.Request) {
 		IssueID:     issue.ID,
 		WorkspaceID: issue.WorkspaceID,
 	})
+	if writeQueryCancellation(w, r, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("failed to list attachments", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to list attachments")
 		return
 	}
 
+	if writeQueryCancellation(w, r, r.Context().Err()) {
+		return
+	}
 	origins, err := h.attachmentCommentOrigins(r.Context(), issue, attachments)
+	if writeQueryCancellation(w, r, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("failed to load attachment comment origins", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to list attachments")
 		return
 	}
 
+	if writeQueryCancellation(w, r, r.Context().Err()) {
+		return
+	}
 	mode := attachmentURLModeFromRequest(r)
 	resp := make([]AttachmentResponse, len(attachments))
 	for i, a := range attachments {
