@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { AutosizeTextArea } from "@/components/ui/autosize-textarea";
@@ -81,6 +81,26 @@ export default function EditDocumentPage() {
       qc.invalidateQueries({ queryKey: documentKeys.list(wsId) }),
     ]);
 
+  const readForSave = async () => {
+    if (!onlineManager.isOnline()) return null;
+    // Shared queries can pause until reconnect. End this save without
+    // cancelling other readers or letting a resumed check submit old input.
+    let unsubscribe: (() => void) | undefined;
+    const offline = new Promise<null>((resolve) => {
+      unsubscribe = onlineManager.subscribe((online) => {
+        if (!online) resolve(null);
+      });
+    });
+    try {
+      return await Promise.race([
+        offline,
+        Promise.all([doc.refetch(), access.refetch()]),
+      ]);
+    } finally {
+      unsubscribe?.();
+    }
+  };
+
   const save = async () => {
     if (
       !base ||
@@ -94,10 +114,12 @@ export default function EditDocumentPage() {
       return;
     setSaving(true);
     try {
-      const [latest, permission] = await Promise.all([
-        doc.refetch(),
-        access.refetch(),
-      ]);
+      const checks = await readForSave();
+      if (!checks || !onlineManager.isOnline()) {
+        Alert.alert(t("document_save_offline"));
+        return;
+      }
+      const [latest, permission] = checks;
       if (
         latest.isError ||
         permission.isError ||

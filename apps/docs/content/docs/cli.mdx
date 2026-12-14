@@ -739,7 +739,9 @@ On mobile, open **More → Documents**, tap **+**, and enter a title to create a
 
 On mobile, ordinary Markdown documents remain editable from the document page. Documents using a new or unknown structured format show their source read-only; use web or desktop to view and edit the full content. If the format changes while editing, saving is blocked and current input stays on screen for copying before leaving. Generic issue edit links cannot save documents; open the document page instead.
 
-If you lose the connection while saving, the server may already have saved your changes. The app requests the latest document and list without resending your edits. Copy your input before leaving the editor or replacing it with the latest version.
+If the app detects that you’re offline before it sends a save request, you can keep editing on this screen. Reconnect and tap **Save** again. Copy any edits you want to keep before leaving.
+
+If the connection drops after the request was sent, the server may already have saved your changes. The app requests the latest document and list without resending your edits. Copy your input before replacing it with the latest version.
 
 If you lose access, the document page hides the title and Edit button. Unsaved input stays on the open editing screen only. You can save again once edit access returns. When access returns, the document page refreshes the attachment list so it can show images added while you had no access.
 

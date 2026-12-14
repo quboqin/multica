@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { isValidElement, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
 import EditDocument from "../app/(app)/[workspace]/document/[id]/edit";
 import DocumentDetail from "../app/(app)/[workspace]/document/[id]";
 import EditIssue from "../app/(app)/[workspace]/issue/[id]/edit";
@@ -112,7 +113,9 @@ vi.mock("@/data/api", () => ({
     }
   },
 }));
-vi.mock("@tanstack/react-query", () => ({
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  onlineManager: (await importOriginal<typeof import("@tanstack/react-query")>())
+    .onlineManager,
   useQuery: (key: string) =>
     key === "doc"
       ? {
@@ -195,6 +198,60 @@ describe("mobile document protection wiring", () => {
     );
     expect(state.back).toHaveBeenCalledOnce();
   });
+
+  it.each(["before", "during"])(
+    "keeps editing available when disconnected %s the save checks",
+    async (when) => {
+      const nodes = seed();
+      find(nodes, "TextInput").props.onChangeText("Local title");
+      find(nodes, "AutosizeTextArea").props.onChangeText("Local body");
+      const permission = Promise.withResolvers<{ data: { can_edit: boolean } }>();
+      if (when === "during") {
+        state.permission.mockReturnValueOnce(permission.promise);
+      }
+      try {
+        if (when === "before") onlineManager.setOnline(false);
+        saveButton(render()).props.onPress();
+        if (when === "during") {
+          expect(state.permission).toHaveBeenCalledOnce();
+          onlineManager.setOnline(false);
+        }
+        await vi.waitFor(() =>
+          expect(state.alert).toHaveBeenCalledWith("document_save_offline"),
+        );
+        if (when === "before") {
+          expect(state.refetch).not.toHaveBeenCalled();
+          expect(state.permission).not.toHaveBeenCalled();
+        }
+        const editor = render();
+        expect(find(editor, "TextInput").props).toMatchObject({
+          editable: true,
+          value: "Local title",
+        });
+        const body = find(editor, "AutosizeTextArea").props;
+        expect(body).toMatchObject({ editable: true, value: "Local body" });
+        body.onChangeText("Edited offline");
+      } finally {
+        onlineManager.setOnline(true);
+        permission.resolve({ data: { can_edit: true } });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state.update).not.toHaveBeenCalled();
+      expect(state.back).not.toHaveBeenCalled();
+      const save = saveButton(render());
+      expect(save.props.disabled).toBe(false);
+      save.props.onPress();
+      await vi.waitFor(() => expect(state.back).toHaveBeenCalledOnce());
+      expect(state.permission).toHaveBeenCalledTimes(when === "before" ? 1 : 2);
+      expect(state.update).toHaveBeenCalledExactlyOnceWith("doc", {
+        title: "Local title",
+        title_base: "Before",
+        description: "Edited offline",
+        description_base: "Old",
+        expected_document_revision: 4,
+      });
+    },
+  );
 
   it.each(["disconnect", "timeout"])(
     "refreshes an unconfirmed write without adopting it or resubmitting (%s)",
