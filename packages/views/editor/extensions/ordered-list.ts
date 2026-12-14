@@ -369,8 +369,13 @@ function codeMarkers(raw: string) {
   while (used.has(`\uE000${id};`)) id++;
   const guard = `\uE000${id};`;
   let count = 0;
-  for (const item of list.children) {
+  const items = [...list.children];
+  for (const item of items) {
     for (const block of item.children) {
+      if (block.type === "list" && block.ordered) {
+        for (const child of block.children) items.push(child);
+        continue;
+      }
       if (block.type !== "code" || !block.position || isSourceDiagram(block.lang ?? null)) continue;
       for (let i = block.position.start.line - 1; i < block.position.end.line; i++) {
         const match = marker.exec(lines[i]!);
@@ -387,9 +392,15 @@ function codeMarkers(raw: string) {
 // Only accept a second collection if every protected line became literal
 // code. Other extensions (for example block math) can own the same ranges.
 function restoreCodeMarkers(list: MarkdownToken, guard: string, count: number) {
-  for (const item of list.items ?? []) {
+  const items = [...(list.items ?? [])];
+  for (const item of items) {
     if (item.raw) item.raw = item.raw.replaceAll(guard, "");
     for (const block of item.tokens ?? []) {
+      if (block.ordered) {
+        if (block.raw) block.raw = block.raw.replaceAll(guard, "");
+        for (const child of block.items ?? []) items.push(child);
+        continue;
+      }
       if (block.type !== "code" || !block.text?.includes(guard)) continue;
       const parts = block.text.split(guard);
       count -= parts.length - 1;

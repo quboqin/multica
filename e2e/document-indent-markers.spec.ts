@@ -14,7 +14,7 @@ for (const format of [0, 1]) {
     const reader = new TestApiClient();
     const context = await browser.newContext();
     try {
-      await page.setViewportSize({ width: 1600, height: 1350 });
+      await page.setViewportSize({ width: 1600, height: 1600 });
       const slug = await loginAsDefault(page);
       const doc = await api.createIssue("Literal list markers", { kind: "doc" });
       const path = "/api/documents/" + doc.id + "/content";
@@ -25,6 +25,8 @@ for (const format of [0, 1]) {
         "", "- Second", "", "  10. Nested", "", "          # title", "          body", "", "      ### Actual",
         "", "- Number", "", "  1. Ordered", "", "         1. literal", "         next", "", "     > After",
         "", "- [x] Task", "", "  1. Checked", "", "         - item", "         text", "", "     > Note",
+        "", "Control", "", "1. Outer", "", "   10. Inner", "", "           1. example", "           more",
+        "", "       > Return", "", "   11. Sibling",
       ].join("\n");
       const original = documentBlock(ids[0]!, list);
       const adjacent = documentBlock(ids[1]!, "End");
@@ -49,6 +51,11 @@ for (const format of [0, 1]) {
         expect((await items.locator("blockquote").allTextContents()).map(value => value.trim()))
           .toEqual(["Real", "After", "Note"]);
         expect(await items.locator("h3").allTextContents()).toEqual(["Actual"]);
+        const nested = root.locator("ol ol > li");
+        await expect(nested).toHaveCount(2);
+        expect(await nested.locator("pre code").allTextContents()).toEqual(["1. example\nmore"]);
+        await expect(nested.first().locator("blockquote")).toHaveText("Return");
+        await expect(nested.last()).toHaveText("Sibling");
         await expect(root.locator('input[type="checkbox"]')).toBeChecked();
       };
       await check(editor);

@@ -425,3 +425,17 @@ it.each([0, 1, 2, 3])("keeps a real quote with %i extra columns outside code", e
     expect(parent.child(2).type.name).toBe("heading");
   });
 });
+
+it("keeps literal numbering in a nested ordered item without absorbing its real sibling", () => {
+  roundTrip([
+    "1. Parent", "", "   10. Child", "", "           1. literal", "           next", "",
+    "       > Real", "", "   11. Sibling", "", "End",
+  ].join("\n"), editor => {
+    const nested = editor.state.doc.firstChild!.firstChild!.child(1);
+    const child = nested.firstChild!;
+    expect(child.child(1).type.name).toBe("codeBlock");
+    expect(child.child(1).textContent).toBe("1. literal\nnext");
+    expect(child.child(2).textContent).toBe("Real");
+    expect(nested.child(1).textContent).toBe("Sibling");
+  });
+});
