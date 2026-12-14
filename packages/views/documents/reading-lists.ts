@@ -4,7 +4,7 @@ import { blockMathPattern, rootBlockMathRanges } from "@multica/core/documents/b
 
 // GFM has no alphabetic or Roman list marker. Give it an equally wide
 // numeric prefix for indentation only, keeping the original label as text.
-// Restrict this to paragraph starts with an aligned child or quote.
+// Restrict this to paragraph starts with an aligned child, quote or code block.
 // GFM accepts up to nine digits, a delimiter and four spaces (14 columns).
 const candidate = /^( *)((?:[a-zA-Z]{1,2}|[ivxlcdmIVXLCDM]{3,12})[.)]) (?=\S)/m;
 
@@ -72,9 +72,12 @@ export function readingLists(body: string, tree?: Root) {
       while (current < source.length) {
         const value = source[current]!;
         if (value.trim() && !value.startsWith(indent + " ")) break;
-        if (value.startsWith(" ".repeat(width)) &&
-          (/^(?:>|(?:\d+[.)]|[-+*])[ \t])/.test(value.slice(width)) || candidate.exec(value)?.[1]?.length === width))
-          nested = true;
+        if (value.startsWith(" ".repeat(width))) {
+          const rest = value.slice(width);
+          if (/^(?:>|(?:\d+[.)]|[-+*])[ \t])/.test(rest) || candidate.exec(value)?.[1]?.length === width ||
+              /^ {0,3}(?:`{3,}|~{3,})/.test(rest) ||
+              (!source[current - 1]!.trim() && /^ {4,}\S/.test(rest))) nested = true;
+        }
         current++;
       }
     }

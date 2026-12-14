@@ -196,6 +196,21 @@ describe("fixed document exports", () => {
     expect(left[2]).toBeGreaterThan(left[3]!);
   });
 
+  it.each(["a.", "IV)"])("preserves code as the only continuation of %s in a ZIP", async label => {
+    const pad = " ".repeat(label.length + 1);
+    for (const lines of [["    1. sample", "    a. literal"], ["~~~", "1. sample", "a. literal", "~~~"]]) {
+      const body = [label + " Item", "", ...lines.map(line => pad + line), "", "End"].join("\r\n");
+      const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+      const zip = await createMarkdownZIP(reading, signal());
+      const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+      expect(strFromU8(files["document.source.md"]!)).toBe(body);
+      const tree = fromMarkdown(strFromU8(files["document.md"]!));
+      const item = tree.children.find(node => node.type === "list")?.children[0];
+      expect(item?.children[0]).toMatchObject({ children: [{ value: label + " Item" }] });
+      expect(item?.children[1]).toMatchObject({ type: "code", value: "1. sample\na. literal" });
+    }
+  });
+
   it("keeps typed-looking examples inside code, math and prose literal", async () => {
     const example = "IV) Item\n\n    > Quote";
     const body = ["~~~text", example, "~~~", "", "$$", example, "$$", "", "Start", example, "", "End"].join("\n");

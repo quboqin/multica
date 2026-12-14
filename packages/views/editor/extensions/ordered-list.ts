@@ -2,6 +2,7 @@ import type { MarkdownLexerConfiguration, MarkdownParseHelpers, MarkdownToken } 
 import { detectMarkerType, markerToStart, OrderedList, ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { blockMathPattern } from "@multica/core/documents/block-math";
+import { readingLists } from "../../documents/reading-lists";
 import { columns } from "../utils/list-columns";
 import { splitFenceInfo } from "./code-block";
 
@@ -360,9 +361,15 @@ function restoreListScope(item: MarkdownToken, lexer: MarkdownLexerConfiguration
 // direct code block. The temporary prefix must be absent from the source and is
 // removed before returning any raw source or code text.
 function codeMarkers(raw: string) {
-  if (!/^ {0,3}\d+[.)][ \t]/.test(raw) || !/\n[ \t]+\S+[.)][ \t]/.test(raw)) return;
+  if (!/\n[ \t]+\S+[.)][ \t]/.test(raw)) return;
+  const prefix = marker.exec(raw);
+  if (!prefix || !/^ {0,3}$/.test(prefix[1]!)) return;
   const lines = raw.split("\n");
-  const list = fromMarkdown(raw).children[0];
+  // Use the reader's content columns for lettered and Roman parents.
+  // Only take line numbers from the projection, never its synthetic labels.
+  const tree = fromMarkdown(raw);
+  const projected = readingLists(raw, tree);
+  const list = (projected.lines.size ? fromMarkdown(projected.body) : tree).children[0];
   if (list?.type !== "list" || !list.ordered) return;
   const used = new Set(raw.match(/\uE000\d+;/g));
   let id = 0;

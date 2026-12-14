@@ -439,3 +439,32 @@ it("keeps literal numbering in a nested ordered item without absorbing its real 
     expect(nested.child(1).textContent).toBe("Sibling");
   });
 });
+
+for (const label of ["a.", "IV)", "AA."]) {
+  it.each(["1. literal", "a. literal"])("keeps %s as indented code under " + label, value => {
+    const pad = " ".repeat(label.length + 1);
+    roundTrip([
+      label + " Parent", "", pad + "    " + value, pad + "      next", "",
+      pad + "> Real", "", pad + "1. Child", "", "End",
+    ].join("\r\n"), editor => {
+      const parent = editor.state.doc.firstChild!.firstChild!;
+      expect(parent.child(1).type.name).toBe("codeBlock");
+      expect(parent.child(1).textContent).toBe(value + "\n  next");
+      expect(parent.child(2).type.name).toBe("blockquote");
+      expect(parent.child(3).type.name).toBe("orderedList");
+      expect(parent.child(3).textContent).toBe("Child");
+    });
+  });
+}
+
+it("keeps fenced numbering inside a Roman sibling with no following quote", () => {
+  roundTrip([
+    "IV) First", "", "V) Second", "", "   ~~~text", "   1. literal", "   a. value", "   ~~~", "", "End",
+  ].join("\n"), editor => {
+    const list = editor.state.doc.firstChild!;
+    expect(list.childCount).toBe(2);
+    const code = list.lastChild!.child(1);
+    expect(code.type.name).toBe("codeBlock");
+    expect(code.textContent).toBe("1. literal\na. value");
+  });
+});

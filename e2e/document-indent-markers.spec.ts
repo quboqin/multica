@@ -7,8 +7,11 @@ import { createTestApi, loginAsDefault } from "./helpers";
 
 test.use({ trace: "off" });
 
-for (const format of [0, 1]) {
-  test("keeps Markdown markers literal inside numbered item code in format " + format, async ({ page, browser }, info) => {
+for (const { format, typed } of [0, 1].flatMap(format => [
+  { format, typed: false }, { format, typed: true },
+])) {
+  const kind = typed ? "typed" : "numbered";
+  test(`keeps Markdown markers literal inside ${kind} item code in format ${format}`, async ({ page, browser }, info) => {
     test.setTimeout(180000);
     const api = await createTestApi();
     const reader = new TestApiClient();
@@ -20,14 +23,18 @@ for (const format of [0, 1]) {
       const path = "/api/documents/" + doc.id + "/content";
       const base = (await api.cortexRequest(path)).body;
       const ids = [randomUUID(), randomUUID()];
-      const list = [
+      const list = (typed ? [
+        "- Parent", "", "  IV) Roman", "", "      > Before", "", "          a. literal",
+        "          next", "", "      > After", "", "Control", "",
+        "a. Alpha", "", "       1. literal", "       next", "", "   > Real", "", "b. Sibling",
+      ] : [
         "- Parent", "", "  1. Child", "", "         > sample", "         next", "", "     > Real",
         "", "- Second", "", "  10. Nested", "", "          # title", "          body", "", "      ### Actual",
         "", "- Number", "", "  1. Ordered", "", "         1. literal", "         next", "", "     > After",
         "", "- [x] Task", "", "  1. Checked", "", "         - item", "         text", "", "     > Note",
         "", "Control", "", "1. Outer", "", "   10. Inner", "", "           1. example", "           more",
         "", "       > Return", "", "   11. Sibling",
-      ].join("\n");
+      ]).join("\n");
       const original = documentBlock(ids[0]!, list);
       const adjacent = documentBlock(ids[1]!, "End");
       const body = format
@@ -44,6 +51,14 @@ for (const format of [0, 1]) {
       let target = format ? "Parent" : "End";
       const check = async (root: Locator) => {
         await expect(root).toContainText(target, { timeout: 60000 });
+        if (typed) {
+          expect(await root.locator("li pre code").allTextContents()).toEqual(["a. literal\nnext", "1. literal\nnext"]);
+          expect((await root.locator("li blockquote").allTextContents()).map(value => value.trim()))
+            .toEqual(["Before", "After", "Real"]);
+          expect(await root.locator("ul ol li pre code").allTextContents()).toEqual(["a. literal\nnext"]);
+          expect(await root.locator("li").filter({ hasText: "Sibling" }).count()).toBe(1);
+          return;
+        }
         const items = root.locator("ul ol > li");
         expect(await items.locator("pre code").allTextContents()).toEqual([
           "> sample\nnext", "# title\nbody", "1. literal\nnext", "- item\ntext",
@@ -72,7 +87,10 @@ for (const format of [0, 1]) {
         expect(saved.version).toBe(seed.body.version + pass);
         expect(saved.body).toContain(target);
         await writeFile(info.outputPath("save-" + pass + ".md"), saved.body);
-        expect(saved.body).toMatch(/^ {6}1\. literal\n {6}next$/m);
+        if (typed) {
+          expect(saved.body).toMatch(/^ {6}a\. literal\n {6}next$/m);
+          expect(saved.body).toMatch(/^ {3}1\. literal\n {3}next$/m);
+        } else expect(saved.body).toMatch(/^ {6}1\. literal\n {6}next$/m);
         if (format) {
           const parsed = parseDocumentSource(saved.body);
           expect(parsed.blocks.map(block => block.id)).toEqual(ids);
