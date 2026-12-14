@@ -11,35 +11,9 @@ export async function checkDocumentGrants(
   info: TestInfo,
   simulateFailure: boolean,
 ) {
-  const runner = new TestApiClient();
-  const db = new pg.Client(process.env.DATABASE_URL);
-  await db.connect();
-  const ids: string[] = [];
-  let runtime: string | undefined;
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
-  try {
-    const identity = await runner.login(`comment-runner-${randomUUID()}@multica.ai`, "Runtime owner");
-    const workspace = (await api.getWorkspaces()).find((entry) => entry.slug === slug)!;
-    await api.addTestWorkspaceMember(workspace.id, identity.user.id);
-    runner.setWorkspaceId(workspace.id);
-    runner.setWorkspaceSlug(slug);
-    // This synthetic provider has no daemon or executable.
-    runtime = (await db.query(
-      `INSERT INTO agent_runtime (workspace_id,name,runtime_mode,provider,status,device_info,metadata,owner_id,last_seen_at,visibility)
-       VALUES ($1,'Grant fixture','cloud','e2e_grant','online','E2E','{}',$2,now(),'public') RETURNING id`,
-      [workspace.id, identity.user.id],
-    )).rows[0].id;
-    const names = ["AtlasReview", "BirchReview"];
-    for (const name of names) {
-      const id = (await db.query(
-        `INSERT INTO agent (workspace_id,name,description,instructions,runtime_mode,runtime_config,runtime_id,visibility,permission_mode,max_concurrent_tasks,owner_id)
-         VALUES ($1,$2,'','','cloud','{}',$3,'workspace','public_to',1,$4) RETURNING id`,
-        [workspace.id, name, runtime, identity.user.id],
-      )).rows[0].id;
-      ids.push(id);
-      await db.query("INSERT INTO agent_invocation_target (agent_id,target_type,target_id) VALUES ($1,'workspace',$2)", [id, workspace.id]);
-    }
+  await withGrantAgents(api, slug, async ({ db, runner, names, ids }) => {
     const body = `Reference only [@AtlasReview](mention://agent/${ids[0]})`;
     const doc = await api.createIssue("Run permissions", { kind: "doc", description: body });
     const content = `/api/documents/${doc.id}/content`;
@@ -123,8 +97,43 @@ export async function checkDocumentGrants(
     expect(queued).toHaveLength(2);
     expect((await runner.cortexRequest(content)).status).toBe(404);
     expect((await api.cortexRequest(content)).body).toMatchObject({ body, version: original.version });
+  }).finally(release);
+}
+
+export async function withGrantAgents(
+  api: TestApiClient,
+  slug: string,
+  run: (fixture: { db: pg.Client; runner: TestApiClient; names: string[]; ids: string[] }) => Promise<void>,
+) {
+  const runner = new TestApiClient();
+  const db = new pg.Client(process.env.DATABASE_URL);
+  await db.connect();
+  const ids: string[] = [];
+  let runtime: string | undefined;
+  try {
+    const identity = await runner.login(`comment-runner-${randomUUID()}@multica.ai`, "Runtime owner");
+    const workspace = (await api.getWorkspaces()).find((entry) => entry.slug === slug)!;
+    await api.addTestWorkspaceMember(workspace.id, identity.user.id);
+    runner.setWorkspaceId(workspace.id);
+    runner.setWorkspaceSlug(slug);
+    // This synthetic provider has no daemon or executable.
+    runtime = (await db.query(
+      `INSERT INTO agent_runtime (workspace_id,name,runtime_mode,provider,status,device_info,metadata,owner_id,last_seen_at,visibility)
+       VALUES ($1,'Grant fixture','cloud','e2e_grant','online','E2E','{}',$2,now(),'public') RETURNING id`,
+      [workspace.id, identity.user.id],
+    )).rows[0].id;
+    const names = ["AtlasReview", "BirchReview"];
+    for (const name of names) {
+      const id = (await db.query(
+        `INSERT INTO agent (workspace_id,name,description,instructions,runtime_mode,runtime_config,runtime_id,visibility,permission_mode,max_concurrent_tasks,owner_id)
+         VALUES ($1,$2,'','','cloud','{}',$3,'workspace','public_to',1,$4) RETURNING id`,
+        [workspace.id, name, runtime, identity.user.id],
+      )).rows[0].id;
+      ids.push(id);
+      await db.query("INSERT INTO agent_invocation_target (agent_id,target_type,target_id) VALUES ($1,'workspace',$2)", [id, workspace.id]);
+    }
+    await run({ db, runner, names, ids });
   } finally {
-    release();
     if (ids.length) {
       for (const table of ["document_run_grant", "comment_agent_grant", "agent_task_queue", "agent_invocation_target"]) {
         await db.query(`DELETE FROM ${table} WHERE agent_id=ANY($1::uuid[])`, [ids]);
