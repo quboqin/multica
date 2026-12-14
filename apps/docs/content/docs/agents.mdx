@@ -75,6 +75,8 @@ Configuration that may contain credentials, such as environment variables and MC
 
 When you mention an agent in a document comment, an explicit temporary grant applies only to the run handling that comment. If a later comment merges into the same queued run, its selected permission replaces the previous temporary grant; omitting a grant removes it. A new retry does not inherit that grant. Existing document sharing stays unchanged, and access is always limited by the grantor’s current permission.
 
+If you send a document comment or reply before the recipient preview updates, Multica checks the recipients before asking for access. If that check fails, the comment stays in your drafts.
+
 ## Online, offline, and workload status
 
 The agent list shows two kinds of status side by side:

@@ -117,6 +117,7 @@ function StickyHeaderShell({
 // Types
 
 interface CommentCardProps {
+  documentComment?: boolean;
   issueId: string;
   replyScrollParent?: HTMLElement | null;
   runs?: CommentRun[];
@@ -1154,6 +1155,7 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
 // Provenance still lives on `quick_action_id`; it is data, not decoration.
 
 function CommentCardImpl({
+  documentComment,
   issueId,
   replyScrollParent,
   runs = EMPTY_COMMENT_RUNS,
@@ -1706,6 +1708,7 @@ function CommentCardImpl({
               {/* Reply input */}
               <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5">
                 <ReplyInput
+                  documentComment={documentComment}
                   handleRef={replyBoxRef}
                   issueId={issueId}
                   parentId={replyTargetId}

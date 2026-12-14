@@ -23,7 +23,7 @@ export function DocumentCommentInput({ onSubmit, ...props }: Omit<Props, "onSubm
       <span className="min-w-0 flex-1 truncate">{t(($) => $.document_anchor[anchor.kind])}{anchor.quote ? ` · ${anchor.quote}` : ""}</span>
       <Button size="sm" variant="ghost" onClick={() => useDocumentAnchorDraft.getState().set(key, undefined)}>{t(($) => $.document_anchor.remove)}</Button>
     </div>}
-    <CommentInput {...props} onSubmit={(content, attachments, suppress, steer, grants) => {
+    <CommentInput {...props} documentComment onSubmit={(content, attachments, suppress, steer, grants) => {
       if (!actorId || useAuthStore.getState().user?.id !== actorId) return Promise.resolve(false);
       return onSubmit(content, attachments, suppress, steer, grants, anchor).then((result) => {
         if (result && anchor) useDocumentAnchorDraft.getState().clearIfUnchanged(key, anchor);

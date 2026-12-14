@@ -47,6 +47,7 @@ interface ReplyInputHandle {
 }
 
 interface ReplyInputProps {
+  documentComment?: boolean;
   handleRef?: Ref<ReplyInputHandle>;
   issueId: string;
   parentId: string;
@@ -76,6 +77,7 @@ const NEVER_STEER_BY_DEFAULT = () => false;
 // ReplyInput
 
 function ReplyInput({
+  documentComment,
   handleRef,
   issueId,
   parentId,
@@ -216,8 +218,10 @@ function ReplyInput({
       // recipient this comment no longer addresses: never stop a run on it.
       const previewMatches = triggerPreview.isCurrent && commentTriggerPreviewSignature(content) === commentTriggerPreviewSignature(composedContent);
       const restartTaskIds = previewMatches ? routing.restartTaskIds : [];
-      const triggering = triggerPreview.agents.filter((agent) => !suppressAgentIds.includes(agent.id));
-      const agentGrants = await grantPrompt.ask(triggering);
+      const agentGrants = await grantPrompt.ask(triggerPreview.agents, {
+        suppressAgentIds,
+        refresh: documentComment && !previewMatches ? { issueId, content, parentId: currentParentId } : undefined,
+      });
       if (agentGrants === null) return false;
       if (!(await stopRunsBeforeSend(restartTaskIds))) return false;
       if (draftKey) {
