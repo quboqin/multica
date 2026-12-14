@@ -7,8 +7,12 @@ import { createTestApi, loginAsDefault } from "./helpers";
 
 test.use({ trace: "off" });
 
-for (const format of [0, 1]) {
-  test("keeps sublists under bullets and tasks after saving in format " + format, async ({ page, browser }, info) => {
+for (const { format, numeric } of [0, 1].flatMap(format => [
+  { format, numeric: false },
+  { format, numeric: true },
+])) {
+  const kind = numeric ? "numeric" : "lettered";
+  test(`keeps ${kind} sublists under bullets and tasks after saving in format ${format}`, async ({ page, browser }, info) => {
     test.setTimeout(180000);
     const api = await createTestApi();
     const reader = new TestApiClient();
@@ -20,10 +24,15 @@ for (const format of [0, 1]) {
       const base = (await api.cortexRequest(path)).body;
       const ids = [randomUUID(), randomUUID()];
       const list = [
-        "- Heading", "", "  a. Letter", "", "     > First note", "", "  > Bullet return", "",
+        "- Heading", "", numeric ? "  10. Tenth" : "  a. Letter", "",
+        numeric ? "      > First note" : "     > First note", "", "  > Bullet return", "",
+        ...(numeric ? [
+          "More", "",
+          "- Parent", "", "  1. Child", "", "     > Child note", "", "  **Parent note**", "",
+        ] : []),
         "Tasks", "",
-        "- [ ] Pending", "", "  IV) Roman", "", "      > Second note", "", "  > Pending return", "",
-        "- [x] Done", "", "  a. Final", "", "     > Last note", "", "  > Done return",
+        "- [ ] Pending", "", numeric ? "  10. Pending step" : "  IV) Roman", "", "      > Second note", "", "  > Pending return", "",
+        "- [x] Done", "", numeric ? "  1. Final" : "  a. Final", "", "     > Last note", "", "  > Done return",
       ].join("\n");
       const original = documentBlock(ids[0]!, list);
       const adjacent = documentBlock(ids[1]!, "End");
@@ -41,10 +50,17 @@ for (const format of [0, 1]) {
       const target = format ? "Heading" : "End";
       const check = async (root: Locator, text: string) => {
         await expect(root).toContainText(text, { timeout: 60000 });
+        if (numeric) {
+          expect(await root.locator("ul ol").evaluateAll(lists =>
+            lists.map(list => (list as HTMLOListElement).start))).toEqual([10, 1, 10, 1]);
+          expect(await root.locator("strong").evaluateAll(nodes => nodes.map(node =>
+            [node.textContent, !!node.closest("ul"), !!node.closest("ol")]))).toEqual([["Parent note", true, false]]);
+        }
         const shape = await root.locator("blockquote").evaluateAll(quotes => quotes.map(quote =>
           [quote.textContent?.trim(), !!quote.closest("ul ol")]));
         expect(shape).toEqual([
           ["First note", true], ["Bullet return", false],
+          ...(numeric ? [["Child note", true]] : []),
           ["Second note", true], ["Pending return", false],
           ["Last note", true], ["Done return", false],
         ]);
@@ -95,7 +111,7 @@ for (const format of [0, 1]) {
       await page.getByRole("button", { name: new RegExp("^v" + seed.body.version + " ·") }).click();
       await expect(history).not.toContainText(edited);
       await check(history, target);
-      await history.screenshot({ path: info.outputPath("bullet-children-" + format + ".png") });
+      await history.screenshot({ path: info.outputPath(kind + "-children-" + format + ".png") });
       expect((await api.cortexRequest(path)).body).toMatchObject({
         body: saved.body, version: saved.version, document_revision: saved.document_revision,
       });

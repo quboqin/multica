@@ -16,7 +16,43 @@ describe("bullet continuations inside an ordered item", () => {
     return editor.state.doc.child(0).child(0);
   }
 
+  it("reads a compact bullet followed by a nested list and a loose paragraph", () => {
+    const outer = load("- **Parent**\n   1. Child\n      > Child note\n\n  **Parent note**\n\nEnd");
+    expect(outer.child(0).type.name).toBe("paragraph");
+    expect(outer.child(0).firstChild!.marks[0]?.type.name).toBe("bold");
+    expect(outer.child(1).type.name).toBe("orderedList");
+    expect(outer.child(2).textContent).toBe("Parent note");
+  });
+
+  it("keeps a simple nested list starting at one compact", () => {
+    load("- Heading\n   1. Child\n\nEnd");
+    expect(editor.getMarkdown()).toBe("- Heading\n   1. Child\n\nEnd");
+  });
+
+  it("separates a sublist starting at ten even without a returning block", () => {
+    load("- Heading\n\n  10. Child\n\nEnd");
+    expect(editor.getMarkdown()).toMatch(/Heading\n *\n {2}10\. Child/);
+  });
+
   for (const parent of ["- Parent", "- [ ] Parent", "- [x] Parent"]) {
+    for (const start of [1, 10]) {
+      it(`keeps ${start}. and the returning quote separate under ${parent}`, () => {
+        const pad = " ".repeat(4 + String(start).length);
+        let body = [parent, "", `  ${start}. Child`, "", pad + "> Child note", "", "  > Parent note", "", "End"].join("\r\n");
+        for (let pass = 0; pass < 3; pass++) {
+          const outer = load(body);
+          const list = outer.child(1);
+          expect(list.type.name).toBe("orderedList");
+          expect(list.attrs.start).toBe(start);
+          expect(list.child(0).lastChild!.textContent).toBe("Child note");
+          expect(outer.child(2).type.name).toBe("blockquote");
+          expect(outer.child(2).textContent).toBe("Parent note");
+          if (parent.includes("[")) expect(outer.attrs.checked).toBe(parent.includes("[x]"));
+          body = editor.getMarkdown();
+        }
+      });
+    }
+
     it("separates a lettered sublist from " + parent + " on every save", () => {
       let body = [parent, "", "  a. Child", "", "     > Child note", "", "  > Parent note", "", "End"].join("\n");
       for (let pass = 0; pass < 3; pass++) {

@@ -121,8 +121,15 @@ function listItemKeymap(editor: Editor, name: string) {
   };
 }
 
-function isTypedList(child?: JSONContent) {
-  return child?.type === "orderedList" && !!child.attrs?.type && child.attrs.type !== "1";
+function canInterruptParagraph(list: JSONContent) {
+  return getListMarker(list.attrs?.type, (list.attrs?.start ?? 1) - 1) === "1. ";
+}
+
+function needsListBreak(child: JSONContent, next?: JSONContent) {
+  if (child.type !== "orderedList") return false;
+  // Only "1." can interrupt a paragraph. Keep compact sublists unless
+  // the parent resumes with its own paragraph or quote.
+  return !canInterruptParagraph(child) || next?.type === "paragraph" || next?.type === "blockquote";
 }
 
 // The task and bullet parsers consume two columns from continuation
@@ -151,7 +158,7 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
         // Only a numeric 1 can interrupt a paragraph. Alphabetic and Roman
         // lists can also start at index zero, so check the emitted marker.
         if (child.type === "orderedList" && node.content?.[index - 1]?.type === "paragraph" &&
-            getListMarker(child.attrs?.type, (child.attrs?.start ?? 1) - 1) !== "1. ") return "\n" + value;
+            !canInterruptParagraph(child)) return "\n" + value;
         if (!firstDiagram || index !== 1) return value;
         // Offset only the shared column of a first diagram, never relative
         // indentation in newly written code.
@@ -164,7 +171,9 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
   }
   if (
     context.parentType !== "bulletList" &&
-    !node.content?.some((child, index) => index > 0 && (child.type === "paragraph" || isTypedList(child)))
+    !node.content?.some((child, index, blocks) =>
+      index > 0 && (child.type === "paragraph" || needsListBreak(child, blocks[index + 1])),
+    )
   ) {
     return render(node, helpers, context);
   }
@@ -181,16 +190,15 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
       return context.parentType === "bulletList" ? value.replaceAll("\n", "\n  ") : value;
     },
     renderChild(child, index) {
-      // A typed marker cannot interrupt a paragraph. Align it with the
-      // two-column bullet, excluding the checkbox from the structural prefix.
-      const typed = isTypedList(child);
+      // The checkbox is not part of the two-column bullet prefix.
+      const separate = needsListBreak(child, node.content?.[index + 1]);
       const previous = node.content?.[index - 1];
-      const returnQuote = isTypedList(previous) && child.type === "blockquote";
-      useContentColumn = child.type === "paragraph" || typed || returnQuote;
+      const returnQuote = previous?.type === "orderedList" && child.type === "blockquote";
+      useContentColumn = child.type === "paragraph" || separate || returnQuote;
       const value = helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
       // Without a break, the nested parser can join a returning parent
       // quote to the last quoted line of its child.
-      if ((typed && previous?.type === "paragraph") || returnQuote) return "\n" + value;
+      if ((separate && previous?.type === "paragraph") || returnQuote) return "\n" + value;
       return value;
     },
     indent: (line) => (useContentColumn ? "  " + line : helpers.indent(line)),
@@ -198,6 +206,19 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
 };
 
 export const PatchedListItem = ListItem.extend({
+  parseMarkdown(token, helpers) {
+    // A tight first line can be tokenized as inline text even when a later
+    // paragraph sends the entire item through Tiptap's block parser.
+    const first = token.tokens?.[0];
+    if (first?.type === "text" && first.tokens?.length && token.tokens?.some((t) => t.type === "paragraph")) {
+      return ListItem.config.parseMarkdown!({
+        ...token,
+        tokens: [{ ...first, type: "paragraph" }, ...token.tokens.slice(1)],
+      }, helpers);
+    }
+    return ListItem.config.parseMarkdown!(token, helpers);
+  },
+
   renderMarkdown: renderListItem,
 
   addKeyboardShortcuts() {
