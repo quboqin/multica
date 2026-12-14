@@ -468,3 +468,15 @@ it("keeps fenced numbering inside a Roman sibling with no following quote", () =
     expect(code.textContent).toBe("1. literal\na. value");
   });
 });
+
+it.each(["a.  ", "IV)   ", "Z.    "])("counts the entire separator of %s before indented code", prefix => {
+  const pad = " ".repeat(prefix.length);
+  roundTrip([
+    prefix + "Child", "", pad + "    1. literal", pad + "    next", "", pad + "> Real", "", "End",
+  ].join("\n"), editor => {
+    const item = editor.state.doc.firstChild!.firstChild!;
+    expect(item.child(1).type.name).toBe("codeBlock");
+    expect(item.child(1).textContent).toBe("1. literal\nnext");
+    expect(item.child(2).type.name).toBe("blockquote");
+  });
+});

@@ -211,6 +211,17 @@ describe("fixed document exports", () => {
     }
   });
 
+  it("keeps the quote outside indented code under a padded Roman child", async () => {
+    const body = [
+      "- Parent", "", "  IV)    Child", "", "             a. literal", "             next", "",
+      "         > Real", "", "End",
+    ].join("\n");
+    const reading = await buildReading(await snapshot(body), new Map(), vi.fn(), signal());
+    const child = reading.root.querySelector("ul ol > li");
+    expect(child?.querySelector("code")?.textContent).toBe("a. literal\nnext");
+    expect(child?.querySelector("blockquote")?.textContent).toBe("Real");
+  });
+
   it("keeps typed-looking examples inside code, math and prose literal", async () => {
     const example = "IV) Item\n\n    > Quote";
     const body = ["~~~text", example, "~~~", "", "$$", example, "$$", "", "Start", example, "", "End"].join("\n");

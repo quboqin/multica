@@ -24,9 +24,9 @@ for (const { format, typed } of [0, 1].flatMap(format => [
       const base = (await api.cortexRequest(path)).body;
       const ids = [randomUUID(), randomUUID()];
       const list = (typed ? [
-        "- Parent", "", "  IV) Roman", "", "      > Before", "", "          a. literal",
-        "          next", "", "      > After", "", "Control", "",
-        "a. Alpha", "", "       1. literal", "       next", "", "   > Real", "", "b. Sibling",
+        "- Parent", "", "  IV)    Roman", "", "         > Before", "", "             a. literal",
+        "             next", "", "         > After", "", "Control", "",
+        "a.  Alpha", "", "        1. literal", "        next", "", "    > Real", "", "b. Sibling",
       ] : [
         "- Parent", "", "  1. Child", "", "         > sample", "         next", "", "     > Real",
         "", "- Second", "", "  10. Nested", "", "          # title", "          body", "", "      ### Actual",

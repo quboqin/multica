@@ -6,7 +6,13 @@ import { blockMathPattern, rootBlockMathRanges } from "@multica/core/documents/b
 // numeric prefix for indentation only, keeping the original label as text.
 // Restrict this to paragraph starts with an aligned child, quote or code block.
 // GFM accepts up to nine digits, a delimiter and four spaces (14 columns).
-const candidate = /^( *)((?:[a-zA-Z]{1,2}|[ivxlcdmIVXLCDM]{3,12})[.)]) (?=\S)/m;
+const candidate = /^( *)((?:[a-zA-Z]{1,2}|[ivxlcdmIVXLCDM]{3,12})[.)] {1,4})(?=\S)/m;
+
+function typedStart(line: string) {
+  const match = candidate.exec(line);
+  if (!match || match[2]!.length > 14) return;
+  return { indent: match[1]!, width: match[2]!.length };
+}
 
 function* listItems(nodes: RootContent[]): Generator<ListItem> {
   for (const list of nodes) {
@@ -39,16 +45,18 @@ export function readingLists(body: string, tree?: Root) {
   const math = body.includes("$$") ? rootBlockMathRanges(body, nodes) : [];
   const source = body.split(/(?<=\n)|(?<=\r)(?!\n)/);
   const mark = (index: number, indent: string, width: number) => {
-    const marker = "1.".padEnd(Math.min(width, 5)).padStart(width, "0");
+    // Count all separator spaces in the content column. Reserve the
+    // final one for the gap before the original, unmodified label.
+    const marker = "1.".padEnd(Math.min(width - 1, 5)).padStart(width - 1, "0");
     source[index] = indent + marker + " " + source[index]!.slice(indent.length);
     lines.add(index + 1);
   };
 
   const markChild = (index: number, column: number) => {
-    const match = candidate.exec(source[index]!);
-    if (!match || match[1]!.length !== column - 1) return;
-    mark(index, match[1]!, match[2]!.length);
-    return match[0].length + 1;
+    const match = typedStart(source[index]!);
+    if (!match || match.indent.length !== column - 1) return;
+    mark(index, match.indent, match.width);
+    return match.indent.length + match.width + 1;
   };
 
   let consumed = 0;
@@ -57,24 +65,24 @@ export function readingLists(body: string, tree?: Root) {
     const { line, offset } = node.position.start;
     if (line <= consumed || offset === undefined || math.some(r => offset >= r.start && offset < r.end)) continue;
     let current = line - 1;
-    const indent = candidate.exec(source[current]!)?.[1];
+    const indent = typedStart(source[current]!)?.indent;
     if (indent === undefined || indent.length > 3) continue;
     // GFM may absorb the next marker as lazy quote text. Only follow
     // siblings aligned with this confirmed start, across indented content.
     const items: { index: number; width: number }[] = [];
     let nested = false;
     while (current < source.length) {
-      const match = candidate.exec(source[current]!);
-      if (!match || match[1] !== indent) break;
-      items.push({ index: current, width: match[2]!.length });
-      const width = match[0].length;
+      const match = typedStart(source[current]!);
+      if (!match || match.indent !== indent) break;
+      items.push({ index: current, width: match.width });
+      const width = match.indent.length + match.width;
       current++;
       while (current < source.length) {
         const value = source[current]!;
         if (value.trim() && !value.startsWith(indent + " ")) break;
         if (value.startsWith(" ".repeat(width))) {
           const rest = value.slice(width);
-          if (/^(?:>|(?:\d+[.)]|[-+*])[ \t])/.test(rest) || candidate.exec(value)?.[1]?.length === width ||
+          if (/^(?:>|(?:\d+[.)]|[-+*])[ \t])/.test(rest) || typedStart(value)?.indent.length === width ||
               /^ {0,3}(?:`{3,}|~{3,})/.test(rest) ||
               (!source[current - 1]!.trim() && /^ {4,}\S/.test(rest))) nested = true;
         }
@@ -93,7 +101,7 @@ export function readingLists(body: string, tree?: Root) {
   // Each pass exposes one more typed level to GFM. Bound the work to
   // children and grandchildren and stop once no candidate can change.
   for (let depth = 0; depth < 2; depth++) {
-    if (!source.some(line => (candidate.exec(line)?.[1]?.length ?? 0) >= 2)) break;
+    if (!source.some(line => (typedStart(line)?.indent.length ?? 0) >= 2)) break;
     const blocks = lines.size ? fromMarkdown(projected).children : nodes;
     const formulas = lines.size && math.length ? rootBlockMathRanges(projected, blocks) : math;
     const before = lines.size;
