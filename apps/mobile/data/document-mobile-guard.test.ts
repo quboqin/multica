@@ -220,6 +220,93 @@ describe("mobile document protection wiring", () => {
     });
   });
 
+  it.each(["unchanged", "renamed"])(
+    "keeps both inputs after a post-refetch 403 and retries against the original base (%s)",
+    async (remote) => {
+      const { ApiError } = await import("@/data/api");
+      const nodes = seed();
+      find(nodes, "TextInput").props.onChangeText("本机标题");
+      find(nodes, "AutosizeTextArea").props.onChangeText("本机正文");
+      const update = {
+        title: "本机标题",
+        title_base: "Before",
+        description: "本机正文",
+        description_base: "Old",
+        expected_document_revision: 4,
+      };
+      state.update.mockRejectedValueOnce(new ApiError("forbidden", 403));
+      saveButton(render()).props.onPress();
+      await vi.waitFor(() =>
+        expect(state.alert).toHaveBeenCalledWith("save_failed"),
+      );
+      expect(state.permission).toHaveBeenCalledBefore(state.update);
+      expect(state.refetch).toHaveBeenCalledBefore(state.update);
+      expect(state.update).toHaveBeenCalledExactlyOnceWith("doc", update);
+      expect(state.back).not.toHaveBeenCalled();
+
+      // Simulate the access query refreshing while the editor stays mounted.
+      state.canEdit = false;
+      const locked = render();
+      expect(find(locked, "TextInput").props).toMatchObject({
+        value: update.title,
+        editable: false,
+      });
+      expect(find(locked, "AutosizeTextArea").props).toMatchObject({
+        value: update.description,
+        editable: false,
+      });
+      expect(saveButton(locked).props.disabled).toBe(true);
+      if (remote === "renamed") {
+        state.document = { ...state.document, title: "Remote" };
+        state.update.mockRejectedValueOnce(new ApiError("conflict", 409));
+      }
+      state.canEdit = true;
+      const retry = saveButton(render());
+      expect(retry.props.disabled).toBe(false);
+      expect(state.update).toHaveBeenCalledOnce();
+      retry.props.onPress();
+      await vi.waitFor(() => {
+        if (remote === "unchanged") expect(state.back).toHaveBeenCalledOnce();
+        else expect(state.alert).toHaveBeenCalledTimes(2);
+      });
+      expect(state.update).toHaveBeenCalledTimes(2);
+      expect(state.update).toHaveBeenLastCalledWith("doc", update);
+      expect(state.permission).toHaveBeenCalledTimes(2);
+      if (remote === "unchanged") return;
+
+      expect(state.back).not.toHaveBeenCalled();
+      const [message, , actions] = state.alert.mock.lastCall!;
+      expect(message).toBe("conflict");
+      expect(find(render(), "TextInput").props.value).toBe(update.title);
+      expect(find(render(), "AutosizeTextArea").props.value).toBe(
+        update.description,
+      );
+      // The owner edits again while the conflict prompt is open.
+      state.document = {
+        ...state.document,
+        description: "New body",
+        document_revision: 5,
+      };
+      actions[1].onPress();
+      await vi.waitFor(() =>
+        expect(find(render(), "AutosizeTextArea").props.value).toBe("New body"),
+      );
+      expect(find(render(), "TextInput").props.value).toBe("Remote");
+      expect(state.update).toHaveBeenCalledTimes(2);
+      find(render(), "AutosizeTextArea").props.onChangeText("再次编辑");
+      saveButton(render()).props.onPress();
+      await vi.waitFor(() => expect(state.back).toHaveBeenCalledOnce());
+      expect(state.update).toHaveBeenCalledTimes(3);
+      expect(state.update).toHaveBeenLastCalledWith("doc", {
+        title: "Remote",
+        title_base: "Remote",
+        description: "再次编辑",
+        description_base: "New body",
+        expected_document_revision: 5,
+      });
+    },
+  );
+
   it("disables an unsupported direct edit link even with edit permission", () => {
     state.document.description = "<!-- multica-document:99 -->\nunknown bytes";
     const nodes = seed();
