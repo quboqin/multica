@@ -4037,6 +4037,10 @@ func (h *Handler) updateIssueAtomicallyOnce(ctx context.Context, workspaceID pgt
 				return db.Issue{}, current, false, err
 			}
 		}
+		// A title-only document save can explicitly depend on the body revision.
+		if params.Title.Valid && !params.Description.Valid && documentRevision != nil && *documentRevision != current.DocumentRevision {
+			return db.Issue{}, current, false, errDocumentConflict
+		}
 	}
 
 	if current.Kind == "doc" && params.Description.Valid {

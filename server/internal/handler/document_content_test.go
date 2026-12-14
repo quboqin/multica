@@ -318,3 +318,33 @@ func TestDocumentCapacityRejectsWithoutCreatingVersion(t *testing.T) {
 	commitContent(t, doc.ID, input, 413)
 	copyDocument(t, testUserID, doc.ID, documentCopyInput{MutationID: uuidToString(dbid.NewV7()), SourceVersion: base.Version, Title: "Oversized copy", Body: body, DocumentFormat: 1}, 413)
 }
+
+func TestDocumentTitleOnlySaveChecksSuppliedBodyRevision(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"plain", "Current body"},
+		{"structured", documentcontent.Header + "\n\n<!-- multica:block " + uuidToString(dbid.NewV7()) + " -->\nCurrent body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := createTestDocument(t, "")
+			base := readContent(t, doc.ID)
+			current := commitContent(t, doc.ID, contentInput(base, tc.body), 200)
+			saveTitle := func(revision int64, status int) {
+				t.Helper()
+				testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest("PUT", "/api/issues/"+doc.ID, map[string]any{
+					"title": "Renamed", "expected_document_revision": revision,
+				}), "id", doc.ID)).Want(status)
+			}
+			saveTitle(base.DocumentRevision, 409)
+			if got := readContent(t, doc.ID); got.Title != current.Title || got.Version != current.Version || got.Body != current.Body {
+				t.Fatal("rejected rename changed the document")
+			}
+			saveTitle(current.DocumentRevision, 200)
+			if got := readContent(t, doc.ID); got.Title != "Renamed" || got.Version != current.Version+1 || got.Body != current.Body || got.DocumentRevision != current.DocumentRevision {
+				t.Fatal("rename must create one version without modifying the body revision")
+			}
+		})
+	}
+}

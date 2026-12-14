@@ -90,12 +90,12 @@ var documentCreateCmd = &cobra.Command{
 
 var documentSaveCmd = &cobra.Command{
 	Use:   "save <document>",
-	Short: "Save a document's body against the revision you read",
-	Long: `Save the body. --expected-revision is the "document_revision" you read before
-editing; the save lands only while that is still the current one, and the
-revision then goes up by one.
+	Short: "Save a document's body or title against the revision you read",
+	Long: `Use the document_revision you read before editing as --expected-revision.
+Changing the body increments this revision. Saving only --title checks the
+same revision and leaves it unchanged.
 
-When someone else saved first, nothing is written. Read the document again,
+If the body revision has changed, nothing is written. Read the document again,
 merge your change into the current body, and save against the new revision —
 never retry with the new number alone, which would overwrite their work.
 
