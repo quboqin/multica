@@ -259,3 +259,14 @@ it("keeps an unmarked lazy continuation in the child quote", () => {
     expect(parent.child(2).textContent).toBe("Outer");
   });
 });
+
+it.each(["a.", "A.", "i.", "I."])("separates a nested %s marker from its parent paragraph", marker => {
+  roundTrip(["1. Parent", "", "   " + marker + " Child", "", "      > Note", "", "End"].join("\n"), editor => {
+    const parent = editor.state.doc.child(0).child(0);
+    expect(parent.child(1).type.name).toBe("orderedList");
+    const lines = editor.getMarkdown().split("\n");
+    expect(lines[0]).toBe("1. Parent");
+    expect(lines[1]).toMatch(/^ *$/);
+    expect(lines[2]).toBe("   " + marker + " Child");
+  });
+});
