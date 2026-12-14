@@ -1,5 +1,6 @@
 "use client";
 import { useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import type { DraftBase } from "@multica/core/documents/drafts";
 import { useAuthStore } from "@multica/core/auth";
 import { useDocumentSession } from "@multica/core/documents/session";
 import { DocumentSourceError } from "@multica/core/documents/source";
@@ -201,19 +202,23 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     {draft && <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>}
     {(error || status === "conflict") && <section className="mt-3 space-y-2 rounded-md border border-destructive p-3" aria-label={t(($) => $.cortex.conflict)}>
       {error && <p role="alert">{error}</p>}
-      {status === "conflict" && draft && <>
-        <Button size="sm" variant="outline" onClick={() => { void query.refetch(); }}>{t(($) => $.document_editing.compare_latest)}</Button>
-        <details open><summary>{t(($) => $.cortex.current_version)} · {remote.version}</summary>
-          <pre className="max-h-60 overflow-auto whitespace-pre-wrap">{remote.body}</pre>
-        </details>
-        <label className="block">{t(($) => $.cortex.your_draft)}
-          <textarea className="min-h-40 w-full rounded-sm border bg-background p-2" value={draft.body} onChange={(event) => edit(event.target.value)} />
-        </label>
-        <Button disabled={pending || copying || !!draft.copyOperation} onClick={() => {
-          session.resolve(draft.body, baseline, referencedAttachments(draft.body));
+      {status === "conflict" && draft && <DocumentMergeForm
+        key={session.id}
+        body={draft.body}
+        baseline={baseline}
+        disabled={copying || !!draft.copyOperation}
+        edit={edit}
+        compare={async () => {
+          const result = await query.refetch();
+          if (!result.isSuccess) return;
+          const { body, version, document_revision } = result.data;
+          return { body, version, documentRevision: document_revision };
+        }}
+        save={(base) => {
+          session.resolve(draft.body, base, referencedAttachments(draft.body));
           void session.flush();
-        }}>{t(($) => $.cortex.merge_retry)}</Button>
-      </>}
+        }}
+      />}
     </section>}
     <DocumentReplaceAction available={status === "conflict" && !draft?.copyOperation} body={draft?.body ?? body} baseline={baseline} replace={async (body, base) => {
       if (useAuthStore.getState().user?.id !== actorId || session.store.getState().draft?.body !== body) return false;
@@ -226,4 +231,36 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       needsRepair={!!draft?.copyOperation?.rejected && draft.generation === draft.copyOperation.generation}
       copy={() => { flushPendingUpdate(); return session.copy(remote.title); }} onCreated={onCopyCreated} />
   </div></DocumentAnchorPicker></DocumentCalculationProvider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
+}
+
+function DocumentMergeForm({ body, baseline, disabled, edit, compare, save }: {
+  body: string;
+  baseline: DraftBase;
+  disabled: boolean;
+  edit: (body: string) => void;
+  compare: () => Promise<DraftBase | undefined>;
+  save: (base: DraftBase) => void;
+}) {
+  const { t } = useT("issues");
+  // A background refresh must not rebase a merge written against the displayed version.
+  const [reviewed, setReviewed] = useState(baseline);
+  const stale = reviewed.version !== baseline.version;
+  return <>
+    <Button size="sm" variant="outline" onClick={async () => {
+      const latest = await compare();
+      if (latest) setReviewed(latest);
+    }}>{t(($) => $.document_editing.compare_latest)}</Button>
+    <details open>
+      <summary aria-live="polite">
+        {stale
+          ? t(($) => $.document_editing.newer_version, { version: reviewed.version })
+          : t(($) => $.cortex.current_version) + " · " + reviewed.version}
+      </summary>
+      <pre className="max-h-60 overflow-auto whitespace-pre-wrap">{reviewed.body}</pre>
+    </details>
+    <label className="block">{t(($) => $.cortex.your_draft)}
+      <textarea className="min-h-40 w-full rounded-sm border bg-background p-2" value={body} onChange={(event) => edit(event.target.value)} />
+    </label>
+    <Button disabled={disabled} onClick={() => save(reviewed)}>{t(($) => $.cortex.merge_retry)}</Button>
+  </>;
 }

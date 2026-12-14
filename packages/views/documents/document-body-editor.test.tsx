@@ -437,3 +437,39 @@ it("offers only the original recovery after the current tab saves its repaired f
   expect(repository.list(scope).drafts).toHaveLength(0);
   expect(screen.queryByRole("button", { name: /^Recover local drafts / })).toBeNull();
 });
+it("keeps a manual merge based on the compared version through a background refresh", async () => {
+  const conflict = Object.assign(new Error("conflict"), { status: 409 });
+  api.commitDocumentContent.mockReset()
+    .mockRejectedValueOnce(conflict)
+    .mockRejectedValueOnce(conflict)
+    .mockResolvedValue(snapshot("Revised merge", 8, 4));
+  const { client } = await mount();
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Local" } });
+  api.getDocumentContent.mockResolvedValue(snapshot("First change", 5, 2));
+  fireEvent.blur(screen.getByLabelText("Body"));
+  await screen.findByText("First change");
+  api.getDocumentContent.mockResolvedValue(snapshot("Reviewed", 6, 3));
+  fireEvent.click(screen.getByRole("button", { name: "Compare latest version" }));
+  await screen.findByText("Reviewed");
+  const merge = () => screen.getByRole("textbox", { name: "Your draft — edit to merge" });
+  const save = () => screen.getByRole("button", { name: "Save merged draft" });
+  fireEvent.change(merge(), { target: { value: "Proposed merge" } });
+  api.getDocumentContent.mockResolvedValue(snapshot("Later change", 7, 4));
+  await act(async () => { await client.refetchQueries({ queryKey: ["documents", "ws", "content", "doc"] }); });
+  await screen.findByText("Newer version available. Comparing with v6.");
+  expect(screen.getByText("Reviewed")).toBeTruthy();
+  expect(api.commitDocumentContent).toHaveBeenCalledTimes(1);
+  fireEvent.click(save());
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalledTimes(2));
+  expect(api.commitDocumentContent.mock.calls[1]![1]).toMatchObject({
+    body: "Proposed merge", base_version: 6, expected_document_revision: 3,
+  });
+  expect(repository.list(scope).drafts[0]?.body).toBe("Proposed merge");
+  await screen.findByText("Later change");
+  fireEvent.change(merge(), { target: { value: "Revised merge" } });
+  fireEvent.click(save());
+  await waitFor(() => expect(repository.list(scope).drafts).toEqual([]));
+  expect(api.commitDocumentContent.mock.calls[2]![1]).toMatchObject({
+    body: "Revised merge", base_version: 7, expected_document_revision: 4,
+  });
+});

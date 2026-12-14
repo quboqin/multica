@@ -41,6 +41,7 @@
     "unsaved_download": "這些修改未儲存到此裝置。請在關閉或重新載入頁面前下載原始碼。",
     "unsafe_local": "草稿尚未安全儲存至此裝置",
     "saved_locally": "已儲存至本機 · 尚未同步",
+    "newer_version": "已有更新版本，目前與 v{{version}} 比較。",
     "compare_latest": "比較最新版本",
     "replace": "用草稿取代",
     "replace_consequence": "將已存版本 v{{version}} 取代為此草稿。若遠端再次變更，需要重新確認。",

@@ -41,6 +41,7 @@
     "unsaved_download": "Estos cambios no se guardaron en este dispositivo. Descarga el código fuente antes de cerrar o recargar la página.",
     "unsafe_local": "El borrador no se ha guardado de forma segura en este dispositivo",
     "saved_locally": "Guardado localmente · sin sincronizar",
+    "newer_version": "Hay una versión más reciente. Comparando con la v{{version}}.",
     "compare_latest": "Comparar la última versión",
     "replace": "Reemplazar con borrador",
     "replace_consequence": "Reemplazar la versión guardada v{{version}} con este borrador. Los cambios posteriores del servidor requieren otra confirmación.",

@@ -41,6 +41,7 @@
     "unsaved_download": "These edits weren’t saved on this device. Download their source before closing or reloading this page.",
     "unsafe_local": "Draft is not safely saved on this device",
     "saved_locally": "Saved locally · not yet synced",
+    "newer_version": "Newer version available. Comparing with v{{version}}.",
     "compare_latest": "Compare latest version",
     "replace": "Replace with draft",
     "replace_consequence": "Replace saved version v{{version}} with this draft. Later server changes require confirmation again.",

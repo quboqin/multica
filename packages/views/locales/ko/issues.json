@@ -41,6 +41,7 @@
     "unsaved_download": "이 기기에 변경 사항이 저장되지 않았습니다. 페이지를 닫거나 새로고침하기 전에 원본 소스를 다운로드하세요.",
     "unsafe_local": "초안이 이 기기에 안전하게 저장되지 않았습니다",
     "saved_locally": "기기에 저장됨 · 동기화되지 않음",
+    "newer_version": "새 버전이 있습니다. 현재 v{{version}}과 비교 중입니다.",
     "compare_latest": "최신 버전과 비교",
     "replace": "초안으로 바꾸기",
     "replace_consequence": "저장된 v{{version}}을 이 초안으로 바꿉니다. 이후 서버 변경 사항은 다시 확인해야 합니다.",

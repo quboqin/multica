@@ -41,6 +41,7 @@
     "unsaved_download": "Ces modifications n’ont pas été enregistrées sur cet appareil. Téléchargez la source avant de fermer ou de recharger cette page.",
     "unsafe_local": "Le brouillon n’est pas enregistré en sécurité sur cet appareil",
     "saved_locally": "Enregistré localement · non synchronisé",
+    "newer_version": "Une version plus récente est disponible. Comparaison avec la v{{version}}.",
     "compare_latest": "Comparer la dernière version",
     "replace": "Remplacer par le brouillon",
     "replace_consequence": "Remplacer la version enregistrée v{{version}} par ce brouillon. Toute modification ultérieure du serveur nécessite une nouvelle confirmation.",
