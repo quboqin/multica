@@ -2615,6 +2615,8 @@
   },
   "document_history": {
     "compare_versions": "저장된 버전 비교",
+    "stale_versions": "버전 목록이 최신 상태가 아닐 수 있습니다. 복원하기 전에 목록을 새로 고치세요.",
+    "refresh_versions": "버전 목록 새로 고침",
     "left_version": "왼쪽 버전",
     "right_version": "오른쪽 버전",
     "comparison": "버전 비교",

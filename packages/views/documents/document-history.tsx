@@ -70,7 +70,7 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
   const comparisonDenied = useDocumentReadDenied(rightSnapshot.error);
   const denied = listDenied || previewDenied || (compare && comparisonDenied);
   // A later successful refresh must not reactivate an old confirmation.
-  if (denied && restoreRevision !== null) setRestoreRevision(null);
+  if ((denied || versions.isRefetchError) && restoreRevision !== null) setRestoreRevision(null);
   const restore = useMutation({
     mutationFn: () =>
       api.restoreDocumentVersion(id, current!, restoreRevision!, 1),
@@ -149,13 +149,28 @@ export function DocumentVersionList({
           </select>
         </label>
       </div>}
+      {versions.isRefetchError && (
+        <div className="shrink-0 space-y-2 border-b p-3">
+          <p role="alert" className="text-caption text-destructive">
+            {t(($) => $.document_history.stale_versions)}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={versions.isFetching}
+            onClick={() => void versions.refetch()}
+          >
+            {t(($) => $.document_history.refresh_versions)}
+          </Button>
+        </div>
+      )}
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
         {versions.isLoading && (
           <p role="status" className="text-caption">
             {t(($) => $.cortex_docs.loading)}
           </p>
         )}
-        {versions.error && (
+        {versions.error && !versions.isRefetchError && (
           <p role="alert" className="text-caption text-destructive">
             {versions.error.message}
           </p>
@@ -204,7 +219,7 @@ export function DocumentVersionList({
           <Button
             variant="ghost"
             size="sm"
-            disabled={versions.isFetchingNextPage}
+            disabled={versions.isFetchingNextPage || versions.isRefetchError}
             onClick={() => void versions.fetchNextPage()}
           >
             {t(($) => $.cortex_docs.more_versions)}
@@ -249,7 +264,7 @@ export function DocumentVersionPreview({
         </Button>
         <Button
           size="sm"
-          disabled={history.denied || !snapshot.data || latest || hasDraft || restore.isPending || !history.formatSupported}
+          disabled={history.denied || history.versions.isRefetchError || !snapshot.data || latest || hasDraft || restore.isPending || !history.formatSupported}
           onClick={history.beginRestore}
         >
           {t(($) => $.cortex_docs.restore_version)}

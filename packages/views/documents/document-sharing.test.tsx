@@ -251,7 +251,10 @@ it("requires a fresh confirmation after a restore conflicts with a newer revisio
   await waitFor(() => expect(api.restoreDocumentVersion).toHaveBeenLastCalledWith("doc", 1, 9, 1));
 });
 
-it("refetches history and the live issue revision after a restore conflict without a push update", async () => {
+it.each([
+  { refresh: "immediate", fails: false },
+  { refresh: "manual after a network failure", fails: true },
+])("refetches history and the live issue revision after a restore conflict without push ($refresh)", async ({ fails }) => {
   function HistoryWithDetail() {
     const { data } = useQuery(issueDetailOptions("ws", "doc"));
     return data ? <HistoryPage issue={data} /> : null;
@@ -262,9 +265,9 @@ it("refetches history and the live issue revision after a restore conflict witho
   api.getIssue
     .mockResolvedValueOnce(issue)
     .mockResolvedValue({ ...issue, revision: 9, document_revision: 3 });
-  api.listDocumentVersions
-    .mockResolvedValueOnce({ versions: versions.slice(1), next_cursor: null })
-    .mockResolvedValue({ versions, next_cursor: null });
+  api.listDocumentVersions.mockResolvedValueOnce({ versions: versions.slice(1), next_cursor: null });
+  if (fails) api.listDocumentVersions.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  api.listDocumentVersions.mockResolvedValue({ versions, next_cursor: null });
   api.getDocumentVersion.mockImplementation(async (_id, version) => storedVersion(version));
   api.restoreDocumentVersion
     .mockRejectedValueOnce(new ApiError("Stale revision", 409, "Conflict", { code: "document_conflict" }))
@@ -278,9 +281,20 @@ it("refetches history and the live issue revision after a restore conflict witho
   fireEvent.click(start);
   fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
 
-  await screen.findByRole("alert");
+  if (fails) {
+    const refresh = await screen.findByRole("button", { name: "Refresh versions" });
+    expect(screen.getByText(/version list may be out of date/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /v3/ })).toBeNull();
+    expect(start).toBeDisabled();
+    expect(screen.getByText("Stored 1")).toBeVisible();
+    expect(api.listDocumentVersions).toHaveBeenCalledTimes(2);
+    fireEvent.click(refresh);
+  }
+  await screen.findByText(/Compare with the latest version/);
   expect(api.restoreDocumentVersion).toHaveBeenCalledWith("doc", 1, 8, 1);
   expect(await screen.findByRole("button", { name: /v3/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Refresh versions" })).toBeNull();
+  expect(start).toBeEnabled();
   fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
   await screen.findByText("Stored 3");
   expect(screen.getByText("Stored 1")).toBeVisible();

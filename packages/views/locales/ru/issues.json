@@ -2912,6 +2912,8 @@
   },
   "document_history": {
     "compare_versions": "Сравнить сохранённые версии",
+    "stale_versions": "Список версий мог устареть. Обновите его перед восстановлением.",
+    "refresh_versions": "Обновить список версий",
     "left_version": "Левая версия",
     "right_version": "Правая версия",
     "comparison": "Сравнение версий",
