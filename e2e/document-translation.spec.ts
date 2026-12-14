@@ -141,14 +141,15 @@ test("a viewer replaces a column selection without sending stale text and loses 
     );
     expect(started.rowCount).toBe(1);
     const last = viewer.locator("[data-document-reading-content] strong").filter({ hasText: "结束" });
-    const from = (await text.boundingBox())!;
+    // Start outside the active selection so Chromium extends a new range instead of dragging text.
+    const from = (await viewer.locator("[data-document-reading-content] strong").filter({ hasText: "再见" }).boundingBox())!;
     const to = (await last.boundingBox())!;
     await viewer.mouse.move(from.x + 1, from.y + from.height / 2);
     await viewer.mouse.down();
     await viewer.mouse.move(to.x + to.width - 1, to.y + to.height / 2, { steps: 8 });
     await viewer.mouse.up();
     const highlighted = await viewer.evaluate(() => window.getSelection()?.toString());
-    expect(highlighted).toMatch(/你好[\s\S]*结束/);
+    expect(highlighted).toMatch(/再见[\s\S]*结束/);
     const button = viewer.getByRole("button", { name: "Translate selection", exact: true });
     await expect(button).toBeDisabled();
     await expect(viewer.getByRole("alert").filter({ hasText: "Select saved text within one block" })).toBeVisible();
