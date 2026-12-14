@@ -30,9 +30,11 @@ function SavedViewNode({
   const fresh = node.attrs.autoOpen === true && !viewId;
   const [open, setOpen] = useState(fresh);
   const inserted = useRef(false);
-  const { data: view, isError } = useQuery(
+  const { data, isError } = useQuery(
     issueViewDetailOptions(wsId, viewId),
   );
+  // A failed refetch can retain the previous result after access is revoked.
+  const view = isError ? undefined : data;
   const editable = editor.isEditable;
   return (
     <NodeViewWrapper
@@ -42,7 +44,7 @@ function SavedViewNode({
     >
       <div className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2">
         <LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-label font-medium">
+        <span role={isError ? "alert" : undefined} className="min-w-0 flex-1 truncate text-label font-medium">
           {viewId
             ? view?.name ||
               (isError
@@ -69,7 +71,7 @@ function SavedViewNode({
           </Button>
         )}
       </div>
-      {viewId && (
+      {viewId && !isError && (
         <Suspense fallback={<p className="p-3">{t(($) => $.cortex_docs.loading)}</p>}>
           <EmbeddedSavedView key={`${wsId}:${viewId}`} viewId={viewId} />
         </Suspense>

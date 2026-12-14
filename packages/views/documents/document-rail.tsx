@@ -308,6 +308,14 @@ function ViewReferenceCard({ reference }: { reference: DocumentReference }) {
   const { data: view, isError } = useQuery(
     issueViewDetailOptions(wsId, reference.id),
   );
+  if (isError) {
+    return (
+      <span className="flex items-center gap-1.5 rounded-lg border bg-card px-3 py-2 text-label text-muted-foreground">
+        <LayoutGrid className="size-3.5 shrink-0" />
+        {t(($) => $.cortex_docs.view_unavailable)}
+      </span>
+    );
+  }
   const href = view?.collection_id
     ? paths.collectionDetail(view.collection_id)
     : paths.issues();
@@ -316,10 +324,7 @@ function ViewReferenceCard({ reference }: { reference: DocumentReference }) {
       <span className="flex items-center gap-1.5 text-label font-medium">
         <LayoutGrid className="size-3.5 shrink-0 text-brand" />
         <span className="truncate">
-          {view?.name ||
-            (isError
-              ? t(($) => $.cortex_docs.view_unavailable)
-              : t(($) => $.cortex_docs.saved_view))}
+          {view?.name || t(($) => $.cortex_docs.saved_view)}
         </span>
       </span>
       <span className="mt-0.5 block text-caption text-muted-foreground">
