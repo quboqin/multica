@@ -14,6 +14,7 @@
   "read_only": "Read-only",
   "load_failed": "Could not load this resource. Please retry.",
   "save_failed": "Could not save. Please try again.",
+  "document_replace_offline": "You’re offline. Your input hasn’t been replaced. Reconnect and tap Save to review the conflict again.",
   "document_save_offline": "You’re offline. Your changes weren’t sent. Save again when you reconnect, or copy your edits before leaving.",
   "document_save_unconfirmed": "Couldn’t confirm the save. Your edits are still on this screen. Copy them before leaving.",
   "document_conflict": "The saved version has changed. Loading it will replace your current input.",

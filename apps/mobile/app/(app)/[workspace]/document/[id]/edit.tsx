@@ -26,6 +26,24 @@ import {
 import { useIssueRealtime } from "@/data/realtime/use-issue-realtime";
 import { useT } from "@/lib/i18n";
 
+// A shared query may pause until reconnect. Stop waiting for this action
+// without cancelling other readers or applying its result to later edits.
+async function readWhileOnline<T>(read: () => Promise<T>): Promise<T | null> {
+  if (!onlineManager.isOnline()) return null;
+  let unsubscribe: (() => void) | undefined;
+  const offline = new Promise<null>((resolve) => {
+    unsubscribe = onlineManager.subscribe((online) => {
+      if (!online) resolve(null);
+    });
+  });
+  try {
+    const result = await Promise.race([offline, read()]);
+    return onlineManager.isOnline() ? result : null;
+  } finally {
+    unsubscribe?.();
+  }
+}
+
 export default function EditDocumentPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -81,26 +99,6 @@ export default function EditDocumentPage() {
       qc.invalidateQueries({ queryKey: documentKeys.list(wsId) }),
     ]);
 
-  const readForSave = async () => {
-    if (!onlineManager.isOnline()) return null;
-    // Shared queries can pause until reconnect. End this save without
-    // cancelling other readers or letting a resumed check submit old input.
-    let unsubscribe: (() => void) | undefined;
-    const offline = new Promise<null>((resolve) => {
-      unsubscribe = onlineManager.subscribe((online) => {
-        if (!online) resolve(null);
-      });
-    });
-    try {
-      return await Promise.race([
-        offline,
-        Promise.all([doc.refetch(), access.refetch()]),
-      ]);
-    } finally {
-      unsubscribe?.();
-    }
-  };
-
   const save = async () => {
     if (
       !base ||
@@ -114,8 +112,10 @@ export default function EditDocumentPage() {
       return;
     setSaving(true);
     try {
-      const checks = await readForSave();
-      if (!checks || !onlineManager.isOnline()) {
+      const checks = await readWhileOnline(() =>
+        Promise.all([doc.refetch(), access.refetch()]),
+      );
+      if (!checks) {
         Alert.alert(t("document_save_offline"));
         return;
       }
@@ -156,9 +156,12 @@ export default function EditDocumentPage() {
             style: "destructive",
             onPress: () => {
               setSaving(true);
-              void doc
-                .refetch()
+              void readWhileOnline(() => doc.refetch())
                 .then((latest) => {
+                  if (!latest) {
+                    Alert.alert(t("document_replace_offline"));
+                    return;
+                  }
                   if (
                     latest.isError ||
                     latest.data?.id !== id ||

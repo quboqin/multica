@@ -566,6 +566,53 @@ describe("mobile document protection wiring", () => {
     expect(state.back).not.toHaveBeenCalled();
   });
 
+  it.each(["before", "during"])(
+    "keeps local input if offline %s loading a conflict resolution",
+    async (when) => {
+      const { ApiError } = await import("@/data/api");
+      state.update.mockRejectedValueOnce(new ApiError("conflict", 409));
+      const nodes = seed();
+      find(nodes, "TextInput").props.onChangeText("Local title");
+      find(nodes, "AutosizeTextArea").props.onChangeText("Local body");
+      saveButton(render()).props.onPress();
+      await vi.waitFor(() =>
+        expect(state.alert.mock.lastCall?.[0]).toBe("document_conflict"),
+      );
+      const replace = state.alert.mock.lastCall?.[2][1];
+      const pending = Promise.withResolvers<{ data: typeof state.document }>();
+      state.refetch.mockImplementation(() => pending.promise);
+      try {
+        if (when === "before") onlineManager.setOnline(false);
+        replace.onPress();
+        if (when === "during") onlineManager.setOnline(false);
+        await vi.waitFor(() =>
+          expect(state.alert).toHaveBeenCalledWith("document_replace_offline"),
+        );
+        expect(state.refetch).toHaveBeenCalledTimes(when === "before" ? 1 : 2);
+        const editor = render();
+        expect(find(editor, "TextInput").props).toMatchObject({
+          editable: true,
+          value: "Local title",
+        });
+        const body = find(editor, "AutosizeTextArea").props;
+        expect(body).toMatchObject({ editable: true, value: "Local body" });
+        body.onChangeText("More local edits");
+      } finally {
+        onlineManager.setOnline(true);
+        pending.resolve({ data: { ...state.document, title: "Newer remote" } });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const editor = render();
+      expect(find(editor, "TextInput").props.value).toBe("Local title");
+      expect(find(editor, "AutosizeTextArea").props.value).toBe(
+        "More local edits",
+      );
+      expect(saveButton(editor).props.disabled).toBe(false);
+      expect(state.update).toHaveBeenCalledOnce();
+      expect(state.back).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps local input when conflict retry fetches a structured remote version", async () => {
     const { ApiError } = await import("@/data/api");
     state.update.mockRejectedValueOnce(new ApiError("conflict", 409));

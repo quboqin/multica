@@ -14,6 +14,7 @@
   "read_only": "只读",
   "load_failed": "加载失败，请重试。",
   "save_failed": "保存失败，请重试。",
+  "document_replace_offline": "网络已断开，当前输入未被替换。联网后请点按“保存”，再次处理冲突。",
   "document_save_offline": "网络已断开，更改尚未发送。请联网后再次保存，或在离开前复制当前输入。",
   "document_save_unconfirmed": "无法确认保存结果。当前输入仍在此页，离开前请先复制。",
   "document_conflict": "已保存的版本有变化。加载最新版本会替换当前输入。",
