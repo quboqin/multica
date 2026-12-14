@@ -1,11 +1,17 @@
 import { readFile } from "node:fs/promises";
+import type { Locator } from "@playwright/test";
 import { TestApiClient } from "../fixtures";
 import { expect, test } from "./fixtures";
 
 test.use({ recordDesktop: false, trace: "off" });
 
-for (const offline of [true, false]) {
-  const mode = offline ? "offline without notifications" : "online with a deletion notification";
+for (const mode of [
+  "offline without notifications",
+  "online with a deletion notification",
+  "online with draft storage full",
+]) {
+  const offline = mode === "offline without notifications";
+  const storageFull = mode === "online with draft storage full";
   test(`downloads the desktop draft after deletion (${mode})`, async ({ desktop }, info) => {
     const { api: owner, app, page, slug } = desktop;
     const editor = new TestApiClient();
@@ -92,6 +98,45 @@ for (const offline of [true, false]) {
         scope: { actorId: user.id, workspaceId: doc.workspace_id, documentId: doc.id },
       }]);
       const saved = await drafts();
+      const latest = "仅在内存 · newer unsaved changes";
+      const source = { name: "Download source", exact: true };
+      const expectSource = async (button: Locator, filename: string, body: string) => {
+        const output = info.outputPath(filename);
+        const download = await app.evaluateHandle(({ BrowserWindow }, destination) => ({
+          done: new Promise<{ name: string; state: string }>(resolve => {
+            BrowserWindow.getAllWindows()[0].webContents.session.once("will-download", (_, item) => {
+              const name = item.getFilename();
+              item.setSavePath(destination);
+              item.once("done", (_, state) => resolve({ name, state }));
+            });
+          }),
+        }), output);
+        try {
+          await button.click();
+          expect(await download.evaluate(item => item.done)).toEqual({ name: "document.source.md", state: "completed" });
+          expect(await readFile(output)).toEqual(Buffer.from(body));
+        } finally {
+          await download.dispose();
+        }
+      };
+      if (storageFull) {
+        await page.evaluate(id => {
+          const target = Object.keys(localStorage).find(key =>
+            key.startsWith("document-draft:1:") && key.endsWith(id));
+          if (!target) throw new Error("Missing draft record");
+          const write = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (key, value) {
+            if (this === localStorage && key === target) {
+              throw new DOMException("Draft storage is full", "QuotaExceededError");
+            }
+            write.call(this, key, value);
+          };
+        }, saved[0].id);
+        await field.fill(latest);
+        await expect(page.getByText("Draft is not safely saved on this device", { exact: true })).toBeVisible();
+        await expectSource(page.getByRole("button", source), "editing.md", latest);
+        expect(await drafts()).toEqual(saved);
+      }
       expect((await owner.cortexRequest(path + "/content")).body.body).toBe(original);
       if (!offline) await expect.poll(() => verifying).toBe(true);
       expect((await owner.cortexRequest("/api/issues/" + doc.id, "DELETE")).status).toBe(204);
@@ -103,7 +148,6 @@ for (const offline of [true, false]) {
 
       if (offline) await app.context().setOffline(false);
       for (const reload of [false, true]) {
-        const output = info.outputPath(reload ? "after.md" : "before.md");
         if (reload) await page.reload();
         await expect(page.getByText("This document is unavailable or you no longer have access.", {
           exact: true,
@@ -116,22 +160,17 @@ for (const offline of [true, false]) {
         await expect(page.getByText(original, { exact: true })).toHaveCount(0);
         await expect(page.getByText(local, { exact: true })).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Save private copy" })).toHaveCount(0);
-        const download = await app.evaluateHandle(({ BrowserWindow }, destination) => ({
-          done: new Promise<{ name: string; state: string }>(resolve => {
-            BrowserWindow.getAllWindows()[0].webContents.session.once("will-download", (_, item) => {
-              const name = item.getFilename();
-              item.setSavePath(destination);
-              item.once("done", (_, state) => resolve({ name, state }));
-            });
-          }),
-        }), output);
-        try {
-          await page.getByRole("button", { name: "Download source", exact: true }).click();
-          expect(await download.evaluate(item => item.done)).toEqual({ name: "document.source.md", state: "completed" });
-          expect(await readFile(output)).toEqual(Buffer.from(local));
-        } finally {
-          await download.dispose();
+        const warning = page.getByRole("alert").filter({ hasText: "before closing or reloading" });
+        if (storageFull && !reload) {
+          await expect(warning).toBeVisible();
+          await expectSource(warning.getByRole("button", source), "memory.md", latest);
+        } else {
+          await expect(warning).toHaveCount(0);
+          await expect(page.getByRole("button", source)).toHaveCount(1);
         }
+        await expect(page.getByText(latest, { exact: true })).toHaveCount(0);
+        const recovery = page.getByRole("region", { name: "Recover local drafts" });
+        await expectSource(recovery.getByRole("button", source), reload ? "after.md" : "before.md", local);
         expect(await drafts()).toEqual(saved);
         expect(writes).toEqual([]);
       }
