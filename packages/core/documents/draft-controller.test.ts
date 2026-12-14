@@ -198,6 +198,27 @@ it("does not report local durability or send when storage is full", async () => 
   expect(controller.store.getState().status).toBe("unsafe-local");
 });
 
+it("keeps the storage warning when reconnect cannot read the current version", async () => {
+  const { controller, storage, repository, transport } = setup();
+  controller.edit("earlier", base, []);
+  const write = storage.setItem;
+  storage.setItem = () => { throw new Error("quota exceeded"); };
+  controller.edit("latest", base, []);
+  transport.read.mockRejectedValueOnce(new Error("offline"));
+  await controller.flush();
+  expect(controller.store.getState()).toMatchObject({
+    status: "unsafe-local", error: "quota exceeded", draft: { body: "latest" },
+  });
+  expect(repository.list(scope).drafts.map((draft) => draft.body)).toEqual(["earlier"]);
+  expect(transport.commit).not.toHaveBeenCalled();
+
+  storage.setItem = write;
+  await controller.flush();
+  expect(transport.commit).toHaveBeenCalledWith(expect.objectContaining({ body: "latest" }));
+  expect(controller.store.getState().status).toBe("saved");
+  expect(repository.list(scope).drafts).toHaveLength(0);
+});
+
 it("stops automatic retries on conflict and uses a new mutation after explicit resolution", async () => {
   const { controller, transport } = setup();
   controller.edit("local", base, []);

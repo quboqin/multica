@@ -144,6 +144,8 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
           }
           return;
         }
+        // A failed request says nothing about whether the latest edit reached storage.
+        if (status !== 409 && store.getState().status === "unsafe-local") return;
         store.setState({ status: status === 409 ? "conflict" : "pending-retry", error: message(error) });
         return;
       }

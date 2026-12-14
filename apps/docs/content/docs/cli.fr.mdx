@@ -544,7 +544,7 @@ Les tableaux ci-dessous couvrent toutes les commandes de premier niveau actuelle
 | `update` | — | Mettre à jour le CLI vers la dernière version | |
 | `version` | — | Afficher les informations de version | `--output` (`text` ou `json`) |
 
-L’éditeur de documents web et bureau conserve les brouillons séparément par compte, espace de travail, document et session locale. Les brouillons non synchronisés restent sur l’appareil ; à la réouverture, choisissez un brouillon à récupérer ou téléchargez sa source. Un échec de stockage est signalé et ne constitue pas un enregistrement local réussi. La source structurée (`multica-document:1`) est préservée par l’API de contenu versionné. Les anciennes requêtes `document save` renvoient 412 pour ces documents : utilisez l’éditeur actuel sans supprimer l’en-tête de format ni les identifiants de blocs.
+L’éditeur de documents web et bureau conserve les brouillons séparément par compte, espace de travail, document et session locale. Les brouillons non synchronisés restent sur l’appareil ; à la réouverture, choisissez un brouillon à récupérer ou téléchargez sa source. Si l’appareil ne peut pas enregistrer vos dernières modifications, choisissez **Télécharger la source** avant de fermer la page. À la réouverture, seul un brouillon antérieur pourrait être disponible. La source structurée (`multica-document:1`) est préservée par l’API de contenu versionné. Les anciennes requêtes `document save` renvoient 412 pour ces documents : utilisez l’éditeur actuel sans supprimer l’en-tête de format ni les identifiants de blocs.
 
 La récupération crée une copie de travail distincte. Une fois la copie enregistrée, le brouillon d’origine reste disponible tant que vous ne le supprimez pas.
 
