@@ -580,9 +580,11 @@ export const RichContent = memo(function RichContent({
   const markdownBody = useMemo(
     () =>
       highlightToHtml(
-        preprocessMarkdown(content, { cdnDomain, autolinkIssueIdentifiers: true, target: "markdown" }),
+        preprocessMarkdown(content, {
+          cdnDomain, autolinkIssueIdentifiers: true, target: "markdown", allowIndentedCards: !inDocument,
+        }),
       ),
-    [content, cdnDomain],
+    [content, cdnDomain, inDocument],
   );
 
   const { body: processed, lines } = useMemo(

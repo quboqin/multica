@@ -299,6 +299,16 @@ describe("collectImageSequence", () => {
       .toEqual(["https://cdn.example/photo.png"]);
   });
 
+  it("does not page into document code when the same body was previewed as a message", () => {
+    const content = "    !file[photo.png](/uploads/photo.png)";
+    expect(collectImageSequence([{ content }])).toHaveLength(1);
+    expect(collectImageSequence([{ content, documentBody: true }])).toEqual([]);
+    expect(collectImageSequence([{ content }])).toHaveLength(1);
+    for (const code of [content + "\n    more", "- Item\n\n  " + content, "~~~\n" + content + "\n~~~"]) {
+      expect(collectImageSequence([{ content: code }])).toEqual([]);
+    }
+  });
+
   it("returns an empty sequence for empty input", () => {
     expect(collectImageSequence([])).toEqual([]);
     expect(collectImageSequence([null, undefined, {}])).toEqual([]);

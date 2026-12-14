@@ -137,6 +137,7 @@ export function preprocessFileCards(
   markdown: string,
   cdnDomain: string | null,
   target: 'markdown' | 'editor' = 'markdown',
+  { allowIndentedCards = false }: { allowIndentedCards?: boolean } = {},
 ): string {
   if (!markdown.includes('](')) return markdown
   const lines = markdown.split('\n')
@@ -196,7 +197,27 @@ export function preprocessFileCards(
       lines[index] = open + toFileCardHtml(file.filename, file.href) + eol + end
     }
   }
-  visit(fromMarkdown(markdown))
+  const tree = fromMarkdown(markdown)
+  if (allowIndentedCards) {
+    // Messages historically accept a lone indented !file line. Keep actual
+    // code samples, nested containers and document bodies literal.
+    for (const node of tree.children) {
+      if (node.type !== 'code' || !node.position) continue
+      const { start, end } = node.position
+      if (start.line !== end.line || start.offset === undefined) continue
+      const index = start.line - 1
+      const line = lines[index]!
+      const file = parseFileCardLine(line.trim())
+      if (!file) continue
+      const offset = start.offset
+      // The code range itself starts here. An enclosing math range starts earlier.
+      if (protectedRanges.some(range => range.start < offset && offset < range.end)) continue
+      const eol = line.endsWith('\r') ? '\r' : ''
+      const blank = lines[index + 1]?.trim() ? '\n' + eol : ''
+      lines[index] = toFileCardHtml(file.filename, file.href) + eol + blank
+    }
+  }
+  visit(tree)
   return lines.join('\n')
 }
 

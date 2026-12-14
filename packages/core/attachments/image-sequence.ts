@@ -193,6 +193,7 @@ interface InlineRef {
    * still has to pass the caller's inclusion rule.
    */
   isFileCard: boolean;
+  indentedCard?: boolean;
 }
 
 const INLINE_REF_CACHE_LIMIT = 500;
@@ -298,7 +299,7 @@ function extractInlineRefs(rawContent: string, parsedTree?: ReturnType<typeof fr
     }
   }
 
-  const codeRanges: Array<{ start: number; end: number }> = [];
+  const codeRanges: Array<{ start: number; end: number; standalone: boolean }> = [];
   for (const node of nodes) {
     const index = node.position?.start.offset ?? 0;
     if (node.type === "image" || node.type === "imageReference") {
@@ -329,13 +330,10 @@ function extractInlineRefs(rawContent: string, parsedTree?: ReturnType<typeof fr
         }
       }
     } else if (node.type === "code" || node.type === "inlineCode") {
-      // File-card preprocessing trims indentation and renders indented cards.
-      // Fenced blocks and code spans still display their contents literally.
-      const fenced = node.type === "code" && /^ {0,3}(?:`{3}|~{3})/.test(rawContent.slice(index));
-      if (node.type === "inlineCode" || fenced) {
-        const end = node.position?.end.offset ?? index;
-        codeRanges.push({ start: index, end });
-      }
+      // Only a single top-level line can be a message's indented file card.
+      const standalone = node.type === "code" && node.position?.start.column === 1 &&
+        node.position.start.line === node.position.end.line;
+      codeRanges.push({ start: index, end: node.position?.end.offset ?? index, standalone });
     }
   }
 
@@ -346,7 +344,8 @@ function extractInlineRefs(rawContent: string, parsedTree?: ReturnType<typeof fr
       codeIndex++;
     }
     const code = codeRanges[codeIndex];
-    if (code && index + m[0].length > code.start) continue;
+    const inCode = code && index + m[0].length > code.start;
+    if (inCode && (parsedTree || !code.standalone)) continue;
     const url = (m[2] ?? "").trim();
     if (!url) continue;
     refs.push({
@@ -354,6 +353,7 @@ function extractInlineRefs(rawContent: string, parsedTree?: ReturnType<typeof fr
       url,
       filename: unescapeLabel(m[1] ?? ""),
       isFileCard: true,
+      indentedCard: inCode,
     });
   }
 
@@ -406,6 +406,8 @@ export interface ImageSequenceBlock {
   id?: string;
   content?: string | null;
   references?: ReturnType<typeof attachmentReferences>;
+  /** Documents keep indented code literal, including a standalone !file line. */
+  documentBody?: boolean;
   attachments?: ReadonlyArray<Attachment> | null;
   /**
    * Whether the surface renders this block's unreferenced attachments as cards
@@ -459,6 +461,7 @@ export function collectAttachmentSequence(
       ? block.references.refs
       : extractInlineRefs(content);
     for (const ref of refs) {
+      if (ref.indentedCard && block.documentBody) continue;
       const attachment = matchAttachmentByURL(ref.url, attachments);
       if (
         ref.isFileCard &&

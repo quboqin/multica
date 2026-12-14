@@ -613,6 +613,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // from here on.
         preprocessMarkdown(initialMarkdown, {
           cdnDomain: configStore.getState().cdnDomain,
+          allowIndentedCards: !documentMode,
         })
       : "";
     // With `immediatelyRender: false` the Tiptap instance is created after
@@ -880,6 +881,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         const incoming = structured ? markdown : markdown
           ? preprocessMarkdown(markdown, {
               cdnDomain: configStore.getState().cdnDomain,
+              allowIndentedCards: !documentMode,
             })
           : "";
         const incomingNormalized = normalizeMarkdown(incoming);

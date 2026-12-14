@@ -41,7 +41,7 @@ import { stripChannelMediaMarkers } from "@multica/core/types";
  */
 export function preprocessMarkdown(
   markdown: string,
-  opts: { cdnDomain: string; autolinkIssueIdentifiers?: boolean; target?: "markdown" | "editor" },
+  opts: { cdnDomain: string; autolinkIssueIdentifiers?: boolean; target?: "markdown" | "editor"; allowIndentedCards?: boolean },
 ): string {
   if (!markdown) return "";
   const { cdnDomain } = opts;
@@ -55,6 +55,8 @@ export function preprocessMarkdown(
     ? preprocessIssueIdentifiers(step1)
     : step1;
   const step3 = preprocessLinks(step2);
-  const step4 = preprocessFileCards(step3, cdnDomain, opts.target ?? "editor");
+  const step4 = preprocessFileCards(step3, cdnDomain, opts.target ?? "editor", {
+    allowIndentedCards: opts.allowIndentedCards,
+  });
   return opts.target === "markdown" ? step4 : editorListColumns(step4);
 }

@@ -14,6 +14,7 @@ it("derives ordered previews from the document parse, including references defin
   const body = documentSourceHeader + "\n\n" + documentBlock(
     "019abcde-1111-7111-8111-111111111111",
     '![reference][later]\n\n<img src="https://example.test/html.png?a=1&amp;b=2" alt="HTML">\n\n'
+    + '    !file[example.png](/uploads/example.png)\n\n'
     + '!file[report.pdf](https://example.test/report.pdf)\n\n'
     + '```md\n![excluded](https://example.test/code.png)\n!file[excluded](https://example.test/code.pdf)\n```\n\n',
   ) + documentBlock(

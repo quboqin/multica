@@ -2,6 +2,24 @@
 import { expect, it } from 'vitest'
 import { preprocessFileCards } from './file-cards'
 
+it('allows only a standalone explicit indented card outside documents', () => {
+  const card = '!file[photo.png](/uploads/photo.png)'
+  const line = '    ' + card
+  const html = '<div data-type="fileCard" data-href="/uploads/photo.png" data-filename="photo.png"></div>'
+  for (const target of ['editor', 'markdown'] as const) {
+    const convert = (body: string) => preprocessFileCards(body, '', target, { allowIndentedCards: true })
+    expect(convert(line)).toBe(html)
+    expect(convert(line + '\n**Tail**')).toBe(html + '\n\n**Tail**')
+    expect(convert('\t' + card + '\r\n\r\nTail')).toBe(html + '\r\n\r\nTail')
+    expect(preprocessFileCards(line, '', target)).toBe(line)
+    for (const body of [
+      line + '\n    more', '- Item\n\n  ' + line, '> ' + line,
+      '~~~text\n' + line + '\n~~~', '$$\n\n' + line + '\n\n$$',
+      '    !file[bad](javascript:bad)', '    ![image](/uploads/photo.png)',
+    ]) expect(convert(body)).toBe(body)
+  }
+})
+
 it('keeps legacy CDN links in code literal and closes the real card before prose', () => {
   const link = '[report.txt](https://cdn.example.org/report.txt)'
   const code = ['~~~txt', link, '~~~', '', '    ' + link, '', '`open', link, 'close`'].join('\n')

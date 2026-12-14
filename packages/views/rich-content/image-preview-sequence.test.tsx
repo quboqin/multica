@@ -62,6 +62,7 @@ vi.mock("../editor/use-download-attachment", () => ({
   useDownloadAttachment: () => vi.fn(),
 }));
 
+import { DocumentRenderContext } from "../documents/document-render-context";
 import { RichContent } from "./rich-content";
 import { collectPreviewSequence, PreviewSequenceProvider } from "../editor/preview-sequence-context";
 
@@ -89,6 +90,23 @@ beforeEach(() => {
 });
 
 describe("RichContent image preview sequence", () => {
+  it("keeps an indented file card literal when switching from a message to a document", () => {
+    const content = "    !file[image.png](/uploads/image.png)";
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const view = (document: boolean) => (
+      <QueryClientProvider client={client}>
+        <DocumentRenderContext.Provider value={document ? { documentId: "doc", workspaceId: "ws" } : null}>
+          <RichContent content={content} />
+        </DocumentRenderContext.Provider>
+      </QueryClientProvider>
+    );
+    const { container, rerender } = render(view(false));
+    expect(screen.getByRole("img", { name: "image.png" })).toBeInTheDocument();
+    rerender(view(true));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(container.querySelector("pre")?.textContent).toContain(content.trim());
+  });
+
   it.each([
     ["reference attachment", "![Reference][shot]", `[shot]: /api/attachments/${ID}/download`, [attachment], attachment.markdown_url, "Reference"],
     ["external reference", "![Reference][shot]", "[shot]: https://cdn.example/chart.png", [], "https://cdn.example/chart.png", "Reference"],
