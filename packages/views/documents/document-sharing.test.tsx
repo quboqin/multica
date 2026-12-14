@@ -1,7 +1,8 @@
 import { ApiError } from "@multica/core/api";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { issueDetailOptions } from "@multica/core/issues/queries";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { renderWithI18n } from "../test/i18n";
 import { DocumentSharing, ResourceSharing } from "./document-sharing";
 import {
@@ -19,6 +20,7 @@ const api = vi.hoisted(() => ({
   listMembers: vi.fn(),
   listProjects: vi.fn(),
   listIssueAttachments: vi.fn().mockResolvedValue([]),
+  getIssue: vi.fn(),
   listDocumentVersions: vi.fn(),
   getDocumentVersion: vi.fn(),
   restoreDocumentVersion: vi.fn(),
@@ -133,6 +135,19 @@ it("does not adopt a background sharing revision while editing the form", async 
     "ws",
   );
 });
+function storedVersion(version: number) {
+  return {
+    version,
+    title: `Title ${version}`,
+    body: `Stored ${version}`,
+    actor_type: "member",
+    actor_id: "owner",
+    action: "edit",
+    restored_from: null,
+    created_at: "2026-09-22T10:00:00Z",
+  };
+}
+
 function HistoryPage({
   issue,
   enabled = true,
@@ -236,6 +251,45 @@ it("requires a fresh confirmation after a restore conflicts with a newer revisio
   await waitFor(() => expect(api.restoreDocumentVersion).toHaveBeenLastCalledWith("doc", 1, 9, 1));
 });
 
+it("refetches history and the live issue revision after a restore conflict without a push update", async () => {
+  function HistoryWithDetail() {
+    const { data } = useQuery(issueDetailOptions("ws", "doc"));
+    return data ? <HistoryPage issue={data} /> : null;
+  }
+
+  const issue = { id: "doc", workspace_id: "ws", title: "Document", revision: 8, document_revision: 2 };
+  const versions = [3, 2, 1].map(storedVersion);
+  api.getIssue
+    .mockResolvedValueOnce(issue)
+    .mockResolvedValue({ ...issue, revision: 9, document_revision: 3 });
+  api.listDocumentVersions
+    .mockResolvedValueOnce({ versions: versions.slice(1), next_cursor: null })
+    .mockResolvedValue({ versions, next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, version) => storedVersion(version));
+  api.restoreDocumentVersion
+    .mockRejectedValueOnce(new ApiError("Stale revision", 409, "Conflict", { code: "document_conflict" }))
+    .mockResolvedValueOnce({ ...issue, revision: 10, document_revision: 4 });
+
+  mount(<HistoryWithDetail />);
+  fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+  await screen.findByText("Stored 1");
+  expect(screen.queryByRole("button", { name: /v3/ })).toBeNull();
+  const start = screen.getByRole("button", { name: "Restore this version" });
+  fireEvent.click(start);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+
+  await screen.findByRole("alert");
+  expect(api.restoreDocumentVersion).toHaveBeenCalledWith("doc", 1, 8, 1);
+  expect(await screen.findByRole("button", { name: /v3/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
+  await screen.findByText("Stored 3");
+  expect(screen.getByText("Stored 1")).toBeVisible();
+  fireEvent.click(start);
+  expect(api.restoreDocumentVersion).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+  await waitFor(() => expect(api.restoreDocumentVersion).toHaveBeenLastCalledWith("doc", 1, 9, 1));
+});
+
 it("does not fetch history when the Versions tab is inactive or access is read-only", () => {
   mount(
     <HistoryPage
@@ -256,9 +310,8 @@ it("does not fetch history when the Versions tab is inactive or access is read-o
 });
 
 it("selects two arbitrary stored versions and never renders the live body or local draft", async () => {
-  const version = (n: number) => ({ version: n, title: `Title ${n}`, body: `Stored ${n}`, actor_type: "member", actor_id: "owner", action: "edit", restored_from: null, created_at: "2026-09-22T10:00:00Z" });
-  api.listDocumentVersions.mockResolvedValue({ versions: [version(3), version(2), version(1)], next_cursor: null });
-  api.getDocumentVersion.mockImplementation(async (_id, n) => version(n));
+  api.listDocumentVersions.mockResolvedValue({ versions: [storedVersion(3), storedVersion(2), storedVersion(1)], next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, n) => storedVersion(n));
   mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws", title: "Live", description: "Unsaved live projection", revision: 4 } as Issue} />);
   await screen.findByText("Stored 3");
   fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
