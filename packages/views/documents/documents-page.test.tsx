@@ -8,6 +8,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
 import type { Issue } from "@multica/core/types";
 import { DocumentBodyEditor } from "./document-body-editor";
+import * as recovery from "./document-draft-recovery";
 import { DocumentsPage } from "./documents-page";
 
 vi.mock("mdast-util-from-markdown", { spy: true });
@@ -238,6 +239,7 @@ it("keeps separate unsaved drafts across access failures only for the current us
   state.remote = state.issue.description;
   state.access = { can_edit: true, can_manage: false, collaborators: [] };
   const view = renderWithI18n(<DocumentsPage documentId="doc" />);
+  const download = vi.spyOn(recovery, "downloadSource").mockImplementation(() => {});
   try {
     expect(screen.getByTestId("editor")).toBeVisible();
     state.session.store.getState.mockReturnValueOnce({
@@ -263,11 +265,24 @@ it("keeps separate unsaved drafts across access failures only for the current us
       expect(buttons[index]).toHaveAccessibleDescription(expect.stringContaining(new Date(time).toLocaleString()));
     }
     expect(screen.queryByText(/Memory only|Another edit|Server text/)).toBeNull();
+
+    state.denied = false;
+    view.rerender(<DocumentsPage documentId="doc" />);
+    fireEvent.click(screen.getByRole("button", { name: "Versions" }));
+    expect(screen.getByRole("region", { name: "Version preview" })).toBeVisible();
+    expect(screen.getByText(/before closing or reloading/)).toBeVisible();
+    for (const button of screen.getAllByRole("button", { name: "Download source" })) {
+      fireEvent.click(button);
+    }
+    expect(download.mock.calls).toEqual([["Another edit"], ["Memory only"]]);
+
+    state.denied = true;
     state.actorId = "bob";
     view.rerender(<DocumentsPage documentId="doc" />);
     expect(screen.queryByRole("button", { name: "Download source" })).toBeNull();
     expect(screen.queryByText(/before closing or reloading/)).toBeNull();
   } finally {
+    download.mockRestore();
     view.unmount();
     state.actorId = "alice";
     state.denied = false;
