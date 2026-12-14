@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   invalidate: vi.fn(),
   mutate: vi.fn(),
   back: vi.fn(),
+  focused: true,
   alert: vi.fn(),
 }));
 vi.mock("react", async (original) => ({
@@ -56,6 +57,7 @@ vi.mock("react-native", () => ({
 vi.mock("expo-router", () => ({
   Stack: { Screen: "Screen" },
   router: { back: state.back, push: vi.fn() },
+  useNavigation: () => ({ isFocused: () => state.focused }),
   useLocalSearchParams: () => ({ id: "doc" }),
 }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -163,6 +165,7 @@ beforeEach(() => {
   state.slots = [];
   state.cursor = 0;
   state.canEdit = true;
+  state.focused = true;
   state.docError = null;
   state.accessError = null;
   state.document = {
@@ -197,6 +200,28 @@ describe("mobile document protection wiring", () => {
       }),
     );
     expect(state.back).toHaveBeenCalledOnce();
+  });
+
+  it("does not navigate back if the editor loses focus during cache refresh", async () => {
+    const refresh = Promise.withResolvers<void>();
+    state.invalidate.mockReturnValueOnce(refresh.promise);
+    find(seed(), "AutosizeTextArea").props.onChangeText("Local");
+    saveButton(render()).props.onPress();
+    await vi.waitFor(() => expect(state.invalidate).toHaveBeenCalledTimes(2));
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(state.invalidate).toHaveBeenCalledWith({
+      queryKey: ["issues", "ws", "detail", "doc"],
+    });
+    expect(state.invalidate).toHaveBeenCalledWith({
+      queryKey: ["documents", "ws", "list"],
+    });
+
+    state.focused = false;
+    refresh.resolve();
+    await vi.waitFor(() =>
+      expect(saveButton(render()).props.disabled).toBe(false),
+    );
+    expect(state.back).not.toHaveBeenCalled();
   });
 
   it.each(["before", "during"])(

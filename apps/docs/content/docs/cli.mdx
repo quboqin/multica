@@ -747,6 +747,8 @@ If you lose access, the document page hides the title and Edit button. Unsaved i
 
 For protected images in ordinary Markdown documents, the mobile app requests a temporary link when the image loads and checks access again when you tap to enlarge it. A link issued before access was revoked may still work until it expires.
 
+Closing the editor after tapping **Save** may still allow the save to finish. When it succeeds, the app refreshes the document and list without closing the screen you opened next.
+
 For an ordinary Markdown conflict, **Replace input with latest version** explicitly discards the current input and loads the saved version. If that version uses a structured format, input is preserved instead.
 
 If the app detects a disconnection while loading the latest version, it keeps your input on this screen. Reconnecting won’t replace it. Tap **Save** again to revisit the conflict.

@@ -7,7 +7,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import {
+  Stack,
+  router,
+  useLocalSearchParams,
+  useNavigation,
+} from "expo-router";
 import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -47,6 +52,7 @@ async function readWhileOnline<T>(read: () => Promise<T>): Promise<T | null> {
 export default function EditDocumentPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const navigation = useNavigation();
   const qc = useQueryClient();
   const { t } = useT("resources");
   const doc = useQuery(issueDetailOptions(wsId, id));
@@ -146,7 +152,7 @@ export default function EditDocumentPage() {
         return;
       }
       await refreshDocument();
-      router.back();
+      if (navigation.isFocused()) router.back();
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         Alert.alert(t("document_conflict"), undefined, [
