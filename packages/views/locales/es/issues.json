@@ -38,6 +38,7 @@
     "download_source": "Descargar código fuente",
     "recovery_unreadable": "No se pudieron leer algunos borradores locales. Siguen guardados en este dispositivo.",
     "unsupported_source": "Esta versión no puede editar la fuente del documento. Descárgala para conservar el original.",
+    "unsaved_download": "Estos cambios no se guardaron en este dispositivo. Descarga el código fuente antes de cerrar o recargar la página.",
     "unsafe_local": "El borrador no se ha guardado de forma segura en este dispositivo",
     "saved_locally": "Guardado localmente · sin sincronizar",
     "compare_latest": "Comparar la última versión",

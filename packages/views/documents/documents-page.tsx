@@ -1,7 +1,7 @@
 "use client";
 
 import { markDocumentEvent } from "@multica/core/documents/performance";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -34,7 +34,7 @@ import {
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { DocumentBreadcrumb } from "./document-breadcrumb";
-import { DocumentDraftRecovery } from "./document-draft-recovery";
+import { DocumentDraftRecovery, downloadSource, UnsavedDocumentContext, type UnsavedDocument } from "./document-draft-recovery";
 import { DocumentSharing } from "./document-sharing";
 import { DocumentExport } from "./document-export";
 import { DocumentVersionPreview, useDocumentHistory } from "./document-history";
@@ -160,6 +160,8 @@ function DocumentView({ documentId }: { documentId: string }) {
     () => ({ actorId, workspaceId: wsId, documentId }),
     [actorId, wsId, documentId],
   );
+  const warningId = useId();
+  const [unsaved, setUnsaved] = useState<UnsavedDocument | null>(null);
   const hasDraft = useDocumentDraftPresence(draftScope);
   const draftBody = useActiveDocumentDraftBody(draftScope);
   useEffect(() => {
@@ -238,10 +240,19 @@ function DocumentView({ documentId }: { documentId: string }) {
         disabled={hasDraft}
       />
     ) : null;
+  const unsavedDownload = actorId && wsId && unsaved?.scope === readingScope && (
+    <div role="alert" className="flex flex-wrap items-center gap-2 border-l-2 border-destructive bg-muted p-3 text-caption">
+      <span id={warningId}>{t(($) => $.document_editing.unsaved_download)}</span>
+      <Button variant="outline" size="sm" aria-describedby={warningId} onClick={() => downloadSource(unsaved.body)}>
+        {t(($) => $.document_editing.download_source)}
+      </Button>
+    </div>
+  );
   if (issueError || accessError)
     return (
       <main className="min-w-0 flex-1 space-y-4 overflow-y-auto p-8">
         <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p>
+        {unsavedDownload}
         {actorId && wsId && (
           <DocumentDraftRecovery key={readingScope} scope={draftScope} />
         )}
@@ -375,6 +386,7 @@ function DocumentView({ documentId }: { documentId: string }) {
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
+        {unsavedDownload}
         {(command.error || creator.error) && (
           <p
             role="alert"
@@ -400,59 +412,61 @@ function DocumentView({ documentId }: { documentId: string }) {
             historyOpen ? "hidden" : "flex",
           )}
         >
-          {issue ? <IssueDetail
-            issueId={documentId}
-            documentSource={documentSource}
-            variant="document"
-            defaultSidebarOpen={false}
-            onDelete={() => {
-              void queryClient.invalidateQueries({
-                queryKey: documentKeys.all(wsId),
-              });
-              navigation.push(paths.documents());
-            }}
-            documentSlots={
-              issue
-                ? {
-                    beforeTitle: (
-                      <div className="mb-3 flex items-center gap-2 text-caption text-muted-foreground">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-2 rounded-full",
-                              LIFECYCLE_DOT[lifecycle],
-                            )}
-                          />
-                          {lifecycleLabel}
-                        </span>
-                        <span aria-hidden>·</span>
-                        <span className="rounded-sm bg-brand/10 px-1.5 py-0.5 font-mono text-micro text-brand">
-                          {t(($) => $.cortex_docs.kind_doc)}
-                        </span>
-                      </div>
-                    ),
-                    afterTitle: (
-                      <AuthorLine
-                        issue={issue}
-                        authorName={getActorName(
-                          issue.creator_type,
-                          issue.creator_id,
-                        )}
-                        edited={timeAgo(issue.updated_at)}
-                        childCount={children.length}
-                        referenceCount={incomingCount}
-                        onReferences={() => setTab("backlinks")}
-                      />
-                    ),
-                    afterBody:
-                      children.length > 0 ? (
-                        <ChildPages pages={children} />
-                      ) : undefined,
-                  }
-                : undefined
-            }
-          /> : <IssueDetailSkeleton sidebar={false} />}
+          <UnsavedDocumentContext.Provider value={setUnsaved}>
+            {issue ? <IssueDetail
+              issueId={documentId}
+              documentSource={documentSource}
+              variant="document"
+              defaultSidebarOpen={false}
+              onDelete={() => {
+                void queryClient.invalidateQueries({
+                  queryKey: documentKeys.all(wsId),
+                });
+                navigation.push(paths.documents());
+              }}
+              documentSlots={
+                issue
+                  ? {
+                      beforeTitle: (
+                        <div className="mb-3 flex items-center gap-2 text-caption text-muted-foreground">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              aria-hidden
+                              className={cn(
+                                "size-2 rounded-full",
+                                LIFECYCLE_DOT[lifecycle],
+                              )}
+                            />
+                            {lifecycleLabel}
+                          </span>
+                          <span aria-hidden>·</span>
+                          <span className="rounded-sm bg-brand/10 px-1.5 py-0.5 font-mono text-micro text-brand">
+                            {t(($) => $.cortex_docs.kind_doc)}
+                          </span>
+                        </div>
+                      ),
+                      afterTitle: (
+                        <AuthorLine
+                          issue={issue}
+                          authorName={getActorName(
+                            issue.creator_type,
+                            issue.creator_id,
+                          )}
+                          edited={timeAgo(issue.updated_at)}
+                          childCount={children.length}
+                          referenceCount={incomingCount}
+                          onReferences={() => setTab("backlinks")}
+                        />
+                      ),
+                      afterBody:
+                        children.length > 0 ? (
+                          <ChildPages pages={children} />
+                        ) : undefined,
+                    }
+                  : undefined
+              }
+            /> : <IssueDetailSkeleton sidebar={false} />}
+          </UnsavedDocumentContext.Provider>
         </div>
       </main>
       {issue && access && (

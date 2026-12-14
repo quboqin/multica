@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useEffect, useState } from "react";
 import {
   DocumentDraftRepository,
   type ContentDraft,
@@ -7,6 +7,9 @@ import {
 import { defaultStorage } from "@multica/core/platform";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../i18n";
+
+export type UnsavedDocument = { scope: string; body: string };
+export const UnsavedDocumentContext = createContext<((draft: UnsavedDocument) => void) | null>(null);
 
 const localDrafts = new DocumentDraftRepository(defaultStorage);
 

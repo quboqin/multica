@@ -1,10 +1,29 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
 
 test.use({ trace: "off", video: "off", viewport: { width: 1440, height: 960 } });
 
-test("a collaborator can download only the local draft after the owner deletes the document", async ({ page, context }) => {
+test("a collaborator can download only the local draft after the owner deletes the document", async ({ page }) => {
+  await checkDeletedDraft(page, false);
+});
+
+test("the latest unsaved edit survives deletion even when draft storage is full", async ({ page }) => {
+  await checkDeletedDraft(page, true);
+});
+
+async function expectSource(page: Page, button: Locator, body: string) {
+  const pending = page.waitForEvent("download");
+  await button.click();
+  const file = await pending;
+  expect(file.suggestedFilename()).toBe("document.source.md");
+  const chunks: Buffer[] = [];
+  for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+  expect(Buffer.concat(chunks)).toEqual(Buffer.from(body));
+}
+
+async function checkDeletedDraft(page: Page, storageFull: boolean) {
+  const context = page.context();
   test.setTimeout(120000);
   const owner = new TestApiClient();
   const editor = new TestApiClient();
@@ -43,6 +62,24 @@ test("a collaborator can download only the local draft after the owner deletes t
       actorId: user.id, workspaceId: ws.id, documentId: doc.id,
     } }]);
     const [saved] = await drafts();
+    const download = page.getByRole("button", { name: "Download source", exact: true });
+    const latest = "Only in memory 最新修改";
+    const warning = page.getByText("Draft is not safely saved on this device", { exact: true });
+    if (storageFull) {
+      await page.evaluate(id => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key.startsWith("document-draft:1:") && key.endsWith(id)) {
+            throw new DOMException("Draft storage is full", "QuotaExceededError");
+          }
+          write.call(this, key, value);
+        };
+      }, saved.id);
+      await field.fill(latest);
+      await expect(warning).toBeVisible();
+      await expectSource(page, download, latest);
+      expect(await drafts()).toEqual([saved]);
+    }
     const initial = (await owner.cortexRequest(path + "/content")).body;
     expect(initial.body).toBe(original);
     expect((await owner.cortexRequest("/api/issues/" + doc.id, "DELETE")).status).toBe(204);
@@ -70,7 +107,6 @@ test("a collaborator can download only the local draft after the owner deletes t
     });
     await context.setOffline(false);
     const unavailable = page.getByText("This document is unavailable or you no longer have access.", { exact: true });
-    const download = page.getByRole("button", { name: "Download source", exact: true });
     for (const reload of [false, true]) {
       if (reload) await page.reload();
       await expect(unavailable).toBeVisible({ timeout: 30000 });
@@ -79,19 +115,19 @@ test("a collaborator can download only the local draft after the owner deletes t
       await expect(page.getByRole("button", { name: "Save private copy" })).toHaveCount(0);
       expect(await drafts()).toMatchObject([{ id: saved.id, body: local, scope: saved.scope }]);
       await expect(page.getByText(local, { exact: true })).toHaveCount(0);
-      await expect(download).toBeVisible();
-      if (reload) {
-        await unavailable.locator("..").screenshot({
-          path: test.info().outputPath("local-draft.png"),
-        });
+      await expect(page.getByText(latest, { exact: true })).toHaveCount(0);
+      if (storageFull && !reload) {
+        const current = page.getByRole("alert").filter({ hasText: "before closing" });
+        await expect(current).toBeVisible();
+        await expectSource(page, current.getByRole("button", { name: "Download source" }), latest);
+      } else {
+        await expect(download).toHaveCount(1);
       }
-      const pending = page.waitForEvent("download");
-      await download.click();
-      const file = await pending;
-      expect(file.suggestedFilename()).toBe("document.source.md");
-      const chunks: Buffer[] = [];
-      for await (const chunk of await file.createReadStream()) chunks.push(chunk);
-      expect(Buffer.concat(chunks).toString("utf8")).toBe(local);
+      if (storageFull ? !reload : reload) {
+        await unavailable.locator("..").screenshot({ path: test.info().outputPath("local-draft.png") });
+      }
+      const stored = page.getByRole("region", { name: "Recover local drafts" });
+      await expectSource(page, stored.getByRole("button", { name: "Download source" }), local);
     }
     expect(await drafts()).toMatchObject([{ id: saved.id, body: local, scope: saved.scope }]);
     expect(writes).toEqual([]);
@@ -100,4 +136,4 @@ test("a collaborator can download only the local draft after the owner deletes t
     if (!deleted) await owner.cleanup();
     await editor.cleanup();
   }
-});
+}

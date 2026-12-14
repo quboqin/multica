@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef, useState, type ComponentProps } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { useDocumentSession } from "@multica/core/documents/session";
 import { DocumentSourceError } from "@multica/core/documents/source";
@@ -10,7 +10,7 @@ import { useT } from "../i18n";
 import { appendExcalidrawImage, documentSceneAttachmentIds } from "@multica/core/documents/excalidraw";
 import { DocumentAnchorPicker } from "./document-anchor-picker";
 import { DocumentReplaceAction } from "./document-replace-action";
-import { DocumentDraftRecovery, downloadSource } from "./document-draft-recovery";
+import { DocumentDraftRecovery, downloadSource, UnsavedDocumentContext } from "./document-draft-recovery";
 import { DocumentCopyAction } from "./document-copy-action";
 import { DocumentReadingSurface } from "./document-reading-surface";
 import { DocumentTranslation } from "./document-translation";
@@ -59,6 +59,18 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       throw error;
     }
   });
+  const keepUnsaved = useContext(UnsavedDocumentContext);
+  useEffect(() => {
+    if (!keepUnsaved) return;
+    // The document page can outlive its editor when a read fails. Hand off
+    // only local input that the draft repository could not save.
+    return () => {
+      const { draft, storageError } = session.store.getState();
+      if (draft && storageError !== null) {
+        keepUnsaved({ scope: documentReadingKey(draft.scope), body: draft.body });
+      }
+    };
+  }, [keepUnsaved, session]);
   const remote = query.data;
   const body = (readOnly ? undefined : draft?.body) ?? remote?.body ?? "";
   const denied = useDocumentReadDenied(query.error) && readOnly;

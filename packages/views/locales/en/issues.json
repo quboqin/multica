@@ -38,6 +38,7 @@
     "download_source": "Download source",
     "recovery_unreadable": "Some local drafts could not be read. They remain stored on this device.",
     "unsupported_source": "This document source cannot be edited by this version. Download it to keep the original.",
+    "unsaved_download": "These edits weren’t saved on this device. Download their source before closing or reloading this page.",
     "unsafe_local": "Draft is not safely saved on this device",
     "saved_locally": "Saved locally · not yet synced",
     "compare_latest": "Compare latest version",

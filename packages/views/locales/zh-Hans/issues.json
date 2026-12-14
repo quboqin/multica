@@ -38,6 +38,7 @@
     "download_source": "下载源码",
     "recovery_unreadable": "部分本地草稿无法读取，原始记录仍保留在此设备上。",
     "unsupported_source": "当前版本无法编辑此文档源码，可下载以保留原稿。",
+    "unsaved_download": "这些修改未保存到此设备。请在关闭或刷新页面前下载源码。",
     "unsafe_local": "草稿尚未安全保存到此设备",
     "saved_locally": "已保存到本地 · 尚未同步",
     "compare_latest": "比较最新版本",
