@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuthStore } from "../auth";
 import { defaultStorage } from "../platform/storage";
@@ -71,7 +71,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         requireActor();
         const queryKey = documentContentKey(workspaceId, documentId);
         const before = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
-        const current = await queryClient.fetchQuery({
+        let read = queryClient.fetchQuery({
           queryKey,
           queryFn: async ({ signal }) => {
             const content = await api.getDocumentContent(documentId, { workspaceId, signal });
@@ -80,12 +80,26 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
           },
           staleTime: 0,
         });
-        // Cancelling the last observer can resolve fetchQuery with the previous
-        // cached value. A reverted read cannot authorize sending the draft.
-        if ((queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0) <= before) {
-          throw new DOMException("Document refresh cancelled", "AbortError");
+        // Workspace reconnect can cancel verification and start a newer read.
+        // Follow only an actual replacement for this query, never a reverted
+        // cached value or an extra request initiated by the save.
+        const entry = queryClient.getQueryCache().find<DocumentContent>({ queryKey });
+        while (true) {
+          const pending = entry?.promise;
+          try {
+            const current = await read;
+            if (entry && entry.state.dataUpdateCount > before && entry.promise === pending) {
+              requireActor();
+              return current;
+            }
+          } catch (error) {
+            if (!(error instanceof CancelledError)) throw error;
+          }
+          if (!entry?.promise || entry.promise === pending) {
+            throw new DOMException("Document refresh cancelled", "AbortError");
+          }
+          read = entry.promise;
         }
-        return current;
       },
       commit: (input) => {
         requireActor();

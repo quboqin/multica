@@ -5,6 +5,10 @@ export async function refreshDataSource(
   client: QueryClient,
   queryKey: QueryKey,
 ): Promise<void> {
-  await client.cancelQueries({ queryKey });
-  await client.invalidateQueries({ queryKey });
+  // TanStack cancels synchronously. Start the replacement in the same turn so
+  // callers awaiting the superseded read can follow the new request.
+  await Promise.all([
+    client.cancelQueries({ queryKey }),
+    client.invalidateQueries({ queryKey }),
+  ]);
 }
