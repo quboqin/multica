@@ -190,6 +190,44 @@ it("protects an unmounted editor's local draft from history restore", async () =
     expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
   } finally { repository.remove(scope, draftId); }
 });
+it("blocks an open restore confirmation when another tab saves a local draft", async () => {
+  const issue = { id: "peer-document", workspace_id: "ws", revision: 3, description: "Stored 2" } as Issue;
+  const scope = { actorId: "owner", workspaceId: issue.workspace_id, documentId: issue.id };
+  const id = crypto.randomUUID();
+  const key = "document-draft:1:" + JSON.stringify([scope.actorId, scope.workspaceId, scope.documentId]) + ":" + id;
+  const newValue = JSON.stringify({
+    id, scope, generation: 1, body: "Pending changes",
+    base: { body: issue.description, version: 2, documentRevision: 2 },
+    attachmentIds: [], operation: null, updatedAt: Date.now(),
+  });
+  api.listDocumentVersions.mockResolvedValue({ versions: [storedVersion(2), storedVersion(1)], next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, version) => storedVersion(version));
+  mount(<HistoryPage issue={issue} />);
+  fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+  await screen.findByText("Stored 1");
+  const restore = screen.getByRole("button", { name: "Restore this version" });
+  fireEvent.click(restore);
+  const confirm = screen.getByRole("button", { name: "Confirm restore" });
+  expect(confirm).toBeEnabled();
+
+  // A write in another tab updates storage without touching this tab's draft index.
+  try {
+    localStorage.setItem(key, newValue);
+    fireEvent(window, new StorageEvent("storage", { key, newValue, storageArea: localStorage }));
+    expect(confirm).toBeDisabled();
+    expect(screen.getByText(/Local drafts prevent version restores/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).not.toBeInTheDocument();
+    expect(restore).toBeDisabled();
+    expect(localStorage.getItem(key)).toBe(newValue);
+  } finally {
+    localStorage.removeItem(key);
+    fireEvent(window, new StorageEvent("storage", { key, oldValue: newValue, storageArea: localStorage }));
+  }
+  expect(restore).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Confirm restore" })).toBeNull();
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+});
 it("requires a fresh confirmation after a restore conflicts with a newer revision", async () => {
   const snapshot = {
     version: 1,
