@@ -90,5 +90,18 @@
     "sources": [],
     "startLine": 0,
     "endLine": 0
+  },
+  {
+    "name": "wide-direct-open-indented",
+    "body": "a.    Child\n\n      ~~~mermaid\n      a\n          ~~~",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "    a\n        ~~~"
+    ],
+    "startLine": 3,
+    "endLine": 5
   }
 ]

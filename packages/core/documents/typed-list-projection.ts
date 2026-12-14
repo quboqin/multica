@@ -43,7 +43,10 @@ function rebaseWideBlocks(lines: string[]) {
         continue;
       }
       lines[start] = relative[start]!;
-      if (end > start && closesMarkdownFence(relative[start]!, relative[end]!)) lines[end] = relative[end]!;
+      const closing = relative[end]!;
+      if (end > start && /^ {0,3}[~`]/.test(closing) && closesMarkdownFence(relative[start]!, closing)) {
+        lines[end] = closing;
+      }
     }
   }
 }
