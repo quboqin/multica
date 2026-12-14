@@ -44,10 +44,26 @@ export default function EditDocumentPage() {
     isUnsupportedDocument(doc.data ?? {}) ||
     isUnsupportedDocument({ description: base?.body });
   const unsupportedDraft = isUnsupportedDocument({ description: body });
+  // A denied refetch can still carry old edit rights. Keep manual rechecks
+  // available after transient network failures.
+  const denied = [doc.error, access.error].some(
+    (error) =>
+      error instanceof ApiError && (error.status === 403 || error.status === 404),
+  );
   const invalid =
-    doc.data?.id !== id || doc.data?.kind !== "doc" || !access.data?.can_edit;
+    denied ||
+    doc.data?.id !== id ||
+    doc.data?.kind !== "doc" ||
+    !access.data?.can_edit;
 
-  if (doc.data?.id === id && doc.data.kind === "doc" && base?.id !== id) {
+  if (
+    base?.id !== id &&
+    !doc.isError &&
+    !access.isError &&
+    access.data &&
+    doc.data?.id === id &&
+    doc.data.kind === "doc"
+  ) {
     const next = {
       id,
       title: doc.data.title,

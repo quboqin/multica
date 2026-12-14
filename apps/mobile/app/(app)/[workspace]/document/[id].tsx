@@ -31,7 +31,13 @@ export default function DocumentDetailPage() {
     void access.refetch();
   }, [doc, access]);
   const document =
-    doc.data?.id === id && doc.data.kind === "doc" ? doc.data : null;
+    !doc.isError &&
+    !access.isError &&
+    access.data &&
+    doc.data?.id === id &&
+    doc.data.kind === "doc"
+      ? doc.data
+      : null;
   const unsupported = document ? isUnsupportedDocument(document) : false;
   const canEdit = access.data?.can_edit === true && !unsupported;
 
@@ -56,14 +62,10 @@ export default function DocumentDetailPage() {
               : undefined,
         }}
       />
-      {doc.isLoading ||
-      access.isLoading ||
-      doc.isError ||
-      access.isError ||
-      !document ? (
+      {!document ? (
         <ResourceState
           loading={doc.isLoading || access.isLoading}
-          error={doc.isError || access.isError || !document}
+          error={!doc.isLoading && !access.isLoading}
           retry={refresh}
         />
       ) : (

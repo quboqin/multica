@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
     document_format: 0,
   },
   canEdit: true,
+  docError: null as Error | null,
+  accessError: null as Error | null,
   refetch: vi.fn(),
   permission: vi.fn(),
   update: vi.fn(),
@@ -112,9 +114,19 @@ vi.mock("@/data/api", () => ({
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (key: string) =>
     key === "doc"
-      ? { data: state.document, refetch: state.refetch }
+      ? {
+          data: state.document,
+          refetch: state.refetch,
+          error: state.docError,
+          isError: !!state.docError,
+        }
       : key === "access"
-        ? { data: { can_edit: state.canEdit }, refetch: state.permission }
+        ? {
+            data: { can_edit: state.canEdit },
+            refetch: state.permission,
+            error: state.accessError,
+            isError: !!state.accessError,
+          }
         : { data: [] },
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
@@ -147,6 +159,8 @@ beforeEach(() => {
   state.slots = [];
   state.cursor = 0;
   state.canEdit = true;
+  state.docError = null;
+  state.accessError = null;
   state.document = {
     id: "doc",
     kind: "doc",
@@ -306,6 +320,70 @@ describe("mobile document protection wiring", () => {
       });
     },
   );
+
+  it.each(["docError", "accessError"] as const)(
+    "ignores cached document and edit rights after %s denies access",
+    async (key) => {
+      const { ApiError } = await import("@/data/api");
+      const nodes = seed();
+      find(nodes, "TextInput").props.onChangeText("Unsaved title");
+      find(nodes, "AutosizeTextArea").props.onChangeText("Unsaved body");
+      // A failed refetch leaves the previous successful data on both queries.
+      state[key] = new ApiError("denied", key === "docError" ? 404 : 403);
+      const detail = render(DocumentDetail);
+      const header = find(detail, "Screen").props.options;
+      expect(header.title).toBe("untitled");
+      expect(header.headerRight).toBeUndefined();
+      expect(find(detail, "ResourceState").props.error).toBe(true);
+      const editor = render();
+      expect(saveButton(editor).props.disabled).toBe(true);
+      saveButton(editor).props.onPress();
+      expect(state.refetch).not.toHaveBeenCalled();
+      expect(find(editor, "TextInput").props).toMatchObject({
+        value: "Unsaved title",
+        editable: false,
+      });
+      expect(find(editor, "AutosizeTextArea").props).toMatchObject({
+        value: "Unsaved body",
+        editable: false,
+      });
+
+      state[key] = null;
+      expect(saveButton(render()).props.disabled).toBe(false);
+      expect(find(render(), "AutosizeTextArea").props.value).toBe(
+        "Unsaved body",
+      );
+      expect(state.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it("never seeds a new editor from stale data after revocation", async () => {
+    const { ApiError } = await import("@/data/api");
+    state.accessError = new ApiError("not found", 404);
+    const nodes = seed();
+    expect(nodes.some((node) => node.type === "TextInput")).toBe(false);
+    expect(find(nodes, "ResourceState").props.error).toBe(true);
+    state.document = { ...state.document, description: "Authorized content" };
+    state.accessError = null;
+    expect(find(seed(), "AutosizeTextArea").props.value).toBe(
+      "Authorized content",
+    );
+  });
+
+  it("allows a manual permission recheck after a transient refresh failure", async () => {
+    const nodes = seed();
+    find(nodes, "AutosizeTextArea").props.onChangeText("Local");
+    state.accessError = new Error("offline");
+    const button = saveButton(render());
+    expect(button.props.disabled).toBe(false);
+    state.permission.mockResolvedValueOnce({ isError: true });
+    button.props.onPress();
+    await vi.waitFor(() =>
+      expect(state.alert).toHaveBeenCalledWith("read_only"),
+    );
+    expect(state.update).not.toHaveBeenCalled();
+    expect(find(render(), "AutosizeTextArea").props.value).toBe("Local");
+  });
 
   it("disables an unsupported direct edit link even with edit permission", () => {
     state.document.description = "<!-- multica-document:99 -->\nunknown bytes";
