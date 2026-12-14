@@ -364,3 +364,64 @@ it("retains a tab-indented continuation when a task shares a list with ordinary 
     expect(task.child(1).firstChild!.child(2).textContent).toBe("   Pending");
   });
 });
+
+it.each(["> sample", "# title", "- item", "1. literal", "IV) literal", "plain"])(
+  "keeps %s literal at the start of indented code before a real quote and heading",
+  first => {
+    roundTrip([
+      "- [x] Task", "", "  10. Child", "", "          " + first, "            next", "",
+      "      > Real", "", "      ### Actual", "", "End",
+    ].join("\r\n"), editor => {
+      const task = editor.state.doc.firstChild!.firstChild!;
+      expect(task.attrs.checked).toBe(true);
+      const child = task.child(1).firstChild!;
+      expect(child.child(1).type.name).toBe("codeBlock");
+      expect(child.child(1).textContent).toBe(first + "\n  next");
+      expect(child.child(2).type.name).toBe("blockquote");
+      expect(child.child(3).type.name).toBe("heading");
+    });
+  },
+);
+
+it("keeps numbered code after an earlier block separate from the following child list", () => {
+  roundTrip([
+    "1. Parent", "", "   > Note", "", "       1. literal", "       2. next", "",
+    "   1. Real", "", "End",
+  ].join("\n"), editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    expect(parent.child(2).type.name).toBe("codeBlock");
+    expect(parent.child(2).textContent).toBe("1. literal\n2. next");
+    expect(parent.child(3).type.name).toBe("orderedList");
+    expect(parent.child(3).textContent).toBe("Real");
+  });
+});
+
+it("keeps a numbered line in code when a compact bullet leaves a leading column", () => {
+  roundTrip([
+    "- Parent", "", "  1. Child", "", "         1. literal", "         next", "",
+    "     > Real", "", "End",
+  ].join("\n"), editor => {
+    const child = editor.state.doc.firstChild!.firstChild!.child(1).firstChild!;
+    expect(child.child(1).textContent).toBe("1. literal\nnext");
+    expect(child.child(1).type.name).toBe("codeBlock");
+    expect(child.child(2).textContent).toBe("Real");
+  });
+});
+
+it("preserves private-use characters, marker punctuation and fence metadata", () => {
+  roundTrip("1. Read \uE0000;\n\n   ~~~js info\n   1) literal \uE0000;\n   i. text\n   ~~~\n\nEnd", editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    expect(parent.firstChild!.textContent).toBe("Read \uE0000;");
+    expect(parent.child(1).textContent).toBe("1) literal \uE0000;\ni. text");
+    expect(parent.child(1).attrs).toMatchObject({ language: "js", meta: "info" });
+  });
+});
+
+it.each([0, 1, 2, 3])("keeps a real quote with %i extra columns outside code", extra => {
+  const quote = " ".repeat(3 + extra) + "> Actual";
+  roundTrip(["1. Parent", "", quote, "", "   ### Heading", "", "End"].join("\n"), editor => {
+    const parent = editor.state.doc.firstChild!.firstChild!;
+    expect(parent.child(1).type.name).toBe("blockquote");
+    expect(parent.child(2).type.name).toBe("heading");
+  });
+});

@@ -38,6 +38,17 @@ function ordinaryFence(token: MarkdownToken) {
   return token.type === "code" && fence.test(token.raw ?? "") && !isSourceDiagram(splitFenceInfo(token.lang).language);
 }
 
+function contentColumn(raw: string, prefix: RegExpExecArray) {
+  // One to four columns after the punctuation belong to the marker.
+  // A longer gap contributes only one column of structural indentation.
+  const punctuation = prefix[0].slice(0, -1);
+  const gap = /^[ \t]+/.exec(raw.slice(punctuation.length))?.[0];
+  if (!gap) return columns(prefix[0]);
+  const end = columns(punctuation);
+  const content = columns(punctuation + gap);
+  return content - end <= 4 ? content : end + 1;
+}
+
 // The collector trims the first continuation and leaves one marker column
 // on later ones. Marked also emits text rather than paragraph inside bullets.
 // Match each direct block to its physical lines before deciding whether the
@@ -50,14 +61,7 @@ function restoreContinuations(item: MarkdownToken, lexer: MarkdownLexerConfigura
   }
   const prefix = marker.exec(raw);
   if (!prefix || !/\n[ \t]*\n/.test(raw)) return;
-  // One to four columns after the punctuation belong to the marker.
-  // A longer gap contributes only one column of structural indentation.
-  const punctuation = prefix[0].slice(0, -1);
-  const gap = /^[ \t]+/.exec(raw.slice(punctuation.length))?.[0];
-  if (!gap) return;
-  const end = columns(punctuation);
-  const content = columns(punctuation + gap);
-  const width = content - end <= 4 ? content : end + 1;
+  const width = contentColumn(raw, prefix);
   const lines = raw.split("\n");
   let line = 0;
   let previousCode: { token: { raw: string; text: string }; end: number } | undefined;
@@ -192,23 +196,32 @@ function bulletBlocks(content: string, indent: string, lexer: MarkdownLexerConfi
   return blocks;
 }
 
-// The ordered collector trims the start of its first block but keeps the
-// remaining lines relative to the marker's punctuation. Wait for item.raw
-// before lexing a leading bullet so its siblings and code share that origin.
-function tokenizeBullets(item: MarkdownToken, lexer: MarkdownLexerConfiguration) {
+// The collector trims the opening of its first continuation before lexing.
+// Wait for item.raw so a literal heading or quote is lexed at code depth.
+function tokenizeBlocks(item: MarkdownToken, lexer: MarkdownLexerConfiguration) {
   if (!item.tokens) return;
-  const index = item.tokens.findIndex(token => token.type === "pendingBullets");
+  const index = item.tokens.findIndex(token => token.type === "pendingBlocks");
   if (index >= 0) {
     const raw = item.raw ?? "";
     const prefix = marker.exec(raw);
-    const indent = /\n([ \t]*)[-+*][ \t]/.exec(raw)?.[1] ?? "";
-    const offset = prefix ? prefix[0].length - 1 : indent.length;
     const content = item.tokens[index]!.raw!;
-    const children = bulletBlocks(content, indent.slice(offset), lexer);
+    const lines = raw.split("\n");
+    const start = item.tokens[0]?.type === "paragraph" ? item.tokens[0].raw?.split("\n").length ?? 1 : 1;
+    let first = start;
+    while (first < lines.length && !lines[first]!.trim()) first++;
+    const indent = /^[ \t]*/.exec(lines[first] ?? "")![0];
+    let children: MarkdownToken[];
+    if (prefix && first > start && columns(indent) >= contentColumn(raw, prefix) + 4) {
+      children = lexer.blockTokens("    " + content);
+    } else if (/^[-+*][ \t]/.test(content)) {
+      children = bulletBlocks(content, indent.slice(prefix ? prefix[0].length - 1 : indent.length), lexer);
+    } else {
+      children = lexer.blockTokens(content);
+    }
     item.tokens = [...item.tokens.slice(0, index), ...children, ...item.tokens.slice(index + 1)];
   }
   for (const token of item.tokens) {
-    if (token.ordered) token.items?.forEach(child => tokenizeBullets(child, lexer));
+    if (token.ordered) token.items?.forEach(child => tokenizeBlocks(child, lexer));
   }
 }
 
@@ -342,12 +355,56 @@ function restoreListScope(item: MarkdownToken, lexer: MarkdownLexerConfiguration
   if (start) group.items = children.slice(start);
 }
 
+// Tiptap collects ordered markers before it asks the block lexer about
+// code. Only retry a list when CommonMark places such a line inside a
+// direct code block. The temporary prefix must be absent from the source and is
+// removed before returning any raw source or code text.
+function codeMarkers(raw: string) {
+  if (!/^ {0,3}\d+[.)][ \t]/.test(raw) || !/\n[ \t]+\S+[.)][ \t]/.test(raw)) return;
+  const lines = raw.split("\n");
+  const list = fromMarkdown(raw).children[0];
+  if (list?.type !== "list" || !list.ordered) return;
+  const used = new Set(raw.match(/\uE000\d+;/g));
+  let id = 0;
+  while (used.has(`\uE000${id};`)) id++;
+  const guard = `\uE000${id};`;
+  let count = 0;
+  for (const item of list.children) {
+    for (const block of item.children) {
+      if (block.type !== "code" || !block.position || isSourceDiagram(block.lang ?? null)) continue;
+      for (let i = block.position.start.line - 1; i < block.position.end.line; i++) {
+        const match = marker.exec(lines[i]!);
+        if (!match) continue;
+        const offset = match[1]!.length;
+        lines[i] = lines[i]!.slice(0, offset) + guard + lines[i]!.slice(offset);
+        count++;
+      }
+    }
+  }
+  return count ? { source: lines.join("\n"), guard, count } : undefined;
+}
+
+// Only accept a second collection if every protected line became literal
+// code. Other extensions (for example block math) can own the same ranges.
+function restoreCodeMarkers(list: MarkdownToken, guard: string, count: number) {
+  for (const item of list.items ?? []) {
+    if (item.raw) item.raw = item.raw.replaceAll(guard, "");
+    for (const block of item.tokens ?? []) {
+      if (block.type !== "code" || !block.text?.includes(guard)) continue;
+      const parts = block.text.split(guard);
+      count -= parts.length - 1;
+      block.text = parts.join("");
+      block.raw = block.raw?.replaceAll(guard, "");
+    }
+  }
+  return count === 0;
+}
+
 export const DocumentOrderedList = OrderedList.extend({
   markdownTokenizer: {
     ...OrderedList.config.markdownTokenizer!,
     tokenize(src, tokens, lexer) {
-      let pending = false;
-      const list = OrderedList.config.markdownTokenizer!.tokenize(src, tokens, {
+      const collect = (source: string) => OrderedList.config.markdownTokenizer!.tokenize(source, tokens, {
         ...lexer,
         inlineTokens(content) {
           // The ordered collector stops at the punctuation. Consume the
@@ -355,16 +412,30 @@ export const DocumentOrderedList = OrderedList.extend({
           return lexer.inlineTokens(content.replace(/\n /g, "\n"));
         },
         blockTokens(content) {
-          if (!/^[-+*][ \t]/.test(content)) return lexer.blockTokens(content);
-          pending = true;
-          return [{ type: "pendingBullets", raw: content }];
+          return [{ type: "pendingBlocks", raw: content }];
         },
       });
-      if (pending) list?.items?.forEach(item => tokenizeBullets(item, lexer));
-      list?.items?.forEach(item => {
-        restoreListScope(item, lexer);
-        restoreContinuations(item, lexer);
-      });
+      const list = collect(src);
+      if (!list?.raw) return list;
+      const restore = (result: MarkdownToken) => {
+        result.items?.forEach(item => {
+          tokenizeBlocks(item, lexer);
+          restoreListScope(item, lexer);
+          restoreContinuations(item, lexer);
+        });
+      };
+      const projected = codeMarkers(list.raw);
+      if (projected) {
+        const retry = collect(projected.source);
+        if (retry?.raw === projected.source) {
+          restore(retry);
+          if (restoreCodeMarkers(retry, projected.guard, projected.count)) {
+            retry.raw = list.raw;
+            return retry;
+          }
+        }
+      }
+      restore(list);
       return list;
     },
   },
