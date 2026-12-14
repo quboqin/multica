@@ -44,8 +44,14 @@ test("desktop document tabs keep separate folds and searches without changing so
       ).status,
     ).toBe(200);
   }
-  const before = (await api.cortexRequest(`/api/documents/${first.id}/content`))
-    .body;
+  const snapshot = async (id: string) => {
+    const response = await api.cortexRequest(`/api/documents/${id}/content`);
+    expect(response.status).toBe(200);
+    const { body, version, document_revision } = response.body;
+    return { body, version, document_revision };
+  };
+  const beforeFirst = await snapshot(first.id);
+  const beforeSecond = await snapshot(second.id);
   const body = page.locator("[data-document-reading-content]");
   await desktop.openDocument(first.id);
   await page
@@ -84,14 +90,23 @@ test("desktop document tabs keep separate folds and searches without changing so
   await page.screenshot({
     path: info.outputPath("desktop-section-search.png"),
   });
+  const active = body.locator("[data-document-search-active]");
+  await desktop.openDocument(second.id);
+  await expect(find).toHaveValue("First body");
+  await expect(active).toHaveText("First body");
+  await desktop.openDocument(first.id);
+  await expect(find).toHaveValue("Needle");
+  await expect(active).toHaveText("Needle two");
   await find.press("Escape");
   await expect(body.getByText("Needle one", { exact: true })).toBeHidden();
   await expect(body.getByText("Needle two", { exact: true })).toBeHidden();
   expect(await body.textContent()).toContain("Needle one");
   await desktop.openDocument(second.id);
   await expect(find).toHaveValue("First body");
-  const after = (await api.cortexRequest(`/api/documents/${first.id}/content`))
-    .body;
-  expect(after.body).toBe(before.body);
-  expect(after.version).toBe(before.version);
+  await expect(active).toHaveText("First body");
+  await find.press("Escape");
+  await expect(body.getByText("Needle one", { exact: true })).toBeVisible();
+  await expect(body.getByText("Needle two", { exact: true })).toBeVisible();
+  expect(await snapshot(first.id)).toEqual(beforeFirst);
+  expect(await snapshot(second.id)).toEqual(beforeSecond);
 });
