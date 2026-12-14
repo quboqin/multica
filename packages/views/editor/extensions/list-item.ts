@@ -125,11 +125,16 @@ function canInterruptParagraph(list: JSONContent) {
   return getListMarker(list.attrs?.type, (list.attrs?.start ?? 1) - 1) === "1. ";
 }
 
+function resumesParent(block?: JSONContent) {
+  return block?.type === "blockquote" || block?.type === "heading" ||
+    block?.type === "codeBlock" || block?.type === "blockMath";
+}
+
 function needsListBreak(child: JSONContent, next?: JSONContent) {
   if (child.type !== "orderedList") return false;
   // Only "1." can interrupt a paragraph. Keep compact sublists unless
-  // the parent resumes with its own paragraph or quote.
-  return !canInterruptParagraph(child) || next?.type === "paragraph" || next?.type === "blockquote";
+  // the parent resumes after the sublist.
+  return !canInterruptParagraph(child) || next?.type === "paragraph" || resumesParent(next);
 }
 
 // The task and bullet parsers consume two columns from continuation
@@ -193,12 +198,11 @@ const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node
       // The checkbox is not part of the two-column bullet prefix.
       const separate = needsListBreak(child, node.content?.[index + 1]);
       const previous = node.content?.[index - 1];
-      const returnQuote = previous?.type === "orderedList" && child.type === "blockquote";
-      useContentColumn = child.type === "paragraph" || separate || returnQuote;
+      const returnBlock = previous?.type === "orderedList" && resumesParent(child);
+      useContentColumn = child.type === "paragraph" || separate || returnBlock;
       const value = helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
-      // Without a break, the nested parser can join a returning parent
-      // quote to the last quoted line of its child.
-      if ((separate && previous?.type === "paragraph") || returnQuote) return "\n" + value;
+      // An explicit break ends the inner list before the next parent block.
+      if ((separate && previous?.type === "paragraph") || returnBlock) return "\n" + value;
       return value;
     },
     indent: (line) => (useContentColumn ? "  " + line : helpers.indent(line)),

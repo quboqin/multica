@@ -33,6 +33,12 @@ for (const { format, numeric } of [0, 1].flatMap(format => [
         "Tasks", "",
         "- [ ] Pending", "", numeric ? "  10. Pending step" : "  IV) Roman", "", "      > Second note", "", "  > Pending return", "",
         "- [x] Done", "", numeric ? "  1. Final" : "  a. Final", "", "     > Last note", "", "  > Done return",
+        ...(numeric ? [
+          "", "Blocks", "",
+          "- Section", "", "  1. Title step", "", "     > Title note", "", "  ### Section title", "",
+          "- Example", "", "  10. Code step", "", "      > Code note", "", "  ~~~js", "    code", "  ~~~", "",
+          "- Calculation", "", "  1. Math step", "", "     > Math note", "", "  $$", "  a + b", "  $$",
+        ] : []),
       ].join("\n");
       const original = documentBlock(ids[0]!, list);
       const adjacent = documentBlock(ids[1]!, "End");
@@ -52,7 +58,13 @@ for (const { format, numeric } of [0, 1].flatMap(format => [
         await expect(root).toContainText(text, { timeout: 60000 });
         if (numeric) {
           expect(await root.locator("ul ol").evaluateAll(lists =>
-            lists.map(list => (list as HTMLOListElement).start))).toEqual([10, 1, 10, 1]);
+            lists.map(list => (list as HTMLOListElement).start))).toEqual([10, 1, 10, 1, 1, 10, 1]);
+          await expect(root.locator("ul h3")).toHaveText("Section title");
+          expect(await root.locator("ul pre code").allTextContents()).toEqual(["  code"]);
+          await expect(root.locator("ul ol :is(h3, pre, [data-type=block-math])")).toHaveCount(0);
+          if (root === editor) {
+            await expect(root.locator("ul [data-type=block-math]")).toHaveAttribute("data-expression", "a + b");
+          }
           expect(await root.locator("strong").evaluateAll(nodes => nodes.map(node =>
             [node.textContent, !!node.closest("ul"), !!node.closest("ol")]))).toEqual([["Parent note", true, false]]);
         }
@@ -63,6 +75,7 @@ for (const { format, numeric } of [0, 1].flatMap(format => [
           ...(numeric ? [["Child note", true]] : []),
           ["Second note", true], ["Pending return", false],
           ["Last note", true], ["Done return", false],
+          ...(numeric ? [["Title note", true], ["Code note", true], ["Math note", true]] : []),
         ]);
         expect(await root.locator('li input[type="checkbox"]').evaluateAll(boxes =>
           boxes.map(box => (box as HTMLInputElement).checked))).toEqual([false, true]);

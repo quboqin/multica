@@ -53,6 +53,15 @@ describe("bullet continuations inside an ordered item", () => {
       });
     }
 
+    it("returns to " + parent + " for headings, code and display math after a sublist", () => {
+      for (const block of ["### Title", "~~~js\n    code\n  ~~~", "$$\n  a + b\n  $$"]) {
+        const item = load([parent, "", "  1. Child", "", "     > Child note", "", "  " + block, "", "End"].join("\n"));
+        expect(item.childCount).toBe(3);
+        const original = item.toJSON();
+        expect(load(editor.getMarkdown()).toJSON()).toEqual(original);
+      }
+    });
+
     it("separates a lettered sublist from " + parent + " on every save", () => {
       let body = [parent, "", "  a. Child", "", "     > Child note", "", "  > Parent note", "", "End"].join("\n");
       for (let pass = 0; pass < 3; pass++) {
