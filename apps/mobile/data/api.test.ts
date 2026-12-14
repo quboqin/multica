@@ -96,3 +96,17 @@ describe("api.sendChatMessage steering", () => {
     expect(body.content).toBe("use the new path");
   });
 });
+
+describe("api.getAttachment", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("requests one record on the API origin and rejects malformed image metadata", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ id: "image", download_url: 42 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.getAttachment("image")).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "https://api.example.test/api/attachments/image",
+      expect.any(Object),
+    );
+  });
+});

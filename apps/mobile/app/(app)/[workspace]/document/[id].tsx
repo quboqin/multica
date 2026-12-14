@@ -89,6 +89,7 @@ export default function DocumentDetailPage() {
             <Text testID="document-source" selectable>{document.description}</Text>
           ) : document.description ? (
             <Markdown
+              documentId={id}
               content={document.description}
               attachments={attachments.data}
             />
