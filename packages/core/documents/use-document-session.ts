@@ -67,10 +67,12 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         await preflightRef.current?.(body, signal, parsed);
         requireActor();
       },
-      read: () => {
+      read: async () => {
         requireActor();
-        return queryClient.fetchQuery({
-          queryKey: documentContentKey(workspaceId, documentId),
+        const queryKey = documentContentKey(workspaceId, documentId);
+        const before = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+        const current = await queryClient.fetchQuery({
+          queryKey,
           queryFn: async ({ signal }) => {
             const content = await api.getDocumentContent(documentId, { workspaceId, signal });
             requireActor();
@@ -78,6 +80,12 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
           },
           staleTime: 0,
         });
+        // Cancelling the last observer can resolve fetchQuery with the previous
+        // cached value. A reverted read cannot authorize sending the draft.
+        if ((queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0) <= before) {
+          throw new DOMException("Document refresh cancelled", "AbortError");
+        }
+        return current;
       },
       commit: (input) => {
         requireActor();
