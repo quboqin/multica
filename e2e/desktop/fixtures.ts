@@ -21,8 +21,9 @@ interface DesktopSession {
   openDocument(id: string): Promise<void>;
 }
 
-export const test = base.extend<{ desktop: DesktopSession }>({
-  desktop: async ({}, use, info) => {
+export const test = base.extend<{ desktop: DesktopSession; recordDesktop: boolean }>({
+  recordDesktop: [true, { option: true }],
+  desktop: async ({ recordDesktop }, use, info) => {
     const probeMode = rendererProbeMode(process.env.DESKTOP_E2E_PROBE_MODE);
     const repo = process.cwd();
     if (!existsSync(resolve("apps/desktop/out/main/index.js")))
@@ -66,7 +67,7 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       app = await phase("launch", () => _electron.launch({
         executablePath,
         args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), resolve("e2e/desktop/runtime.cjs")],
-        recordVideo: { dir: info.outputPath("video") },
+        recordVideo: recordDesktop ? { dir: info.outputPath("video") } : undefined,
         env: {
           ...process.env,
           DESKTOP_APP_SUFFIX: "",
@@ -112,8 +113,10 @@ export const test = base.extend<{ desktop: DesktopSession }>({
       await phase("first-assertion", () => expect(
         page.getByRole("button", { name: "New Issue", exact: true }).first(),
       ).toBeVisible({ timeout: 45000 }));
-      await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
-      tracing = true;
+      if (recordDesktop) {
+        await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
+        tracing = true;
+      }
       const currentApi = api;
       const slug = (await phase("workspace-query", () => currentApi.getWorkspaces()))[0]!.slug;
       await phase("test", () => use({
