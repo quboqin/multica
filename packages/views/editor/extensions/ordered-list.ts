@@ -201,7 +201,7 @@ function bulletBlocks(content: string, indent: string, lexer: MarkdownLexerConfi
 // The collector strips through the punctuation but trims the first block.
 // With a four-column separator, Marked reads later quote markers and closing
 // fences as indented code. Rebase only confirmed container delimiters. Leave
-// literal lines and the source diagram projection untouched.
+// literal lines and unquoted source diagram fences untouched.
 function wideBlockColumns(raw: string, first: number, content: string) {
   const delimiter = /^ {4,7}(?:>|`{3,}|~{3,})/m;
   if (!delimiter.test(content)) return content;
@@ -218,8 +218,7 @@ function wideBlockColumns(raw: string, first: number, content: string) {
     if (!block.position) continue;
     const start = block.position.start.line - 1;
     const end = block.position.end.line - 1;
-    if (block.type === "blockquote" &&
-        !block.children.some(child => child.type === "code" && isSourceDiagram(child.lang ?? null))) {
+    if (block.type === "blockquote") {
       for (let i = start; i <= end; i++) {
         if (/^ *>/.test(literal.lines[i]!)) rebase(i);
       }

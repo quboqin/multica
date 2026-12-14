@@ -3,16 +3,90 @@ package documentcontent
 import (
 	"bytes"
 	"regexp"
+	"slices"
+	"unicode"
 
+	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
-var typedListMarker = regexp.MustCompile(`^([ \t]*)([0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)][ \t]+(.*)$`)
+var typedListMarker = regexp.MustCompile(`^([ \t]*)([0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]([ \t]+)(.*)$`)
 var typedListBlock = regexp.MustCompile(`^(?:[-+*]\s+|(?:[0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+|#{1,6}(?:\s|$)|>|` + "```" + `|~~~|\$\$|(?:\*\s*){3,}$|(?:_\s*){3,}$)`)
 
 type typedListProjection struct {
 	start, end int
 	bodies     [][]byte
+}
+
+var wideQuote = regexp.MustCompile(`^ {4,7}>`)
+var literalQuote = regexp.MustCompile(`^ {8,}>`)
+
+// A separator tab advances from the physical column, including any parent
+// bullet. Gaps wider than four columns contribute only one structural space.
+func typedSeparatorWidth(match [][]byte) int {
+	gap := match[3]
+	if len(gap) > 4 {
+		return 1
+	}
+	if bytes.IndexByte(gap, '\t') < 0 {
+		return len(gap)
+	}
+	advance := func(col int, whitespace []byte) int {
+		for _, c := range whitespace {
+			if c == '\t' {
+				col += 4 - col%4
+			} else {
+				col++
+			}
+		}
+		return col
+	}
+	column := advance(0, match[1]) + len(match[2]) + 1
+	if width := advance(column, gap) - column; width <= 4 {
+		return width
+	}
+	return 1
+}
+
+func expandBulletTabs(line []byte, indent int, paragraph bool) []byte {
+	if bytes.IndexByte(line, '\t') < 0 {
+		return line
+	}
+	if child := typedListMarker.FindSubmatch(line); paragraph && child != nil && len(child[1]) == indent && bytes.IndexByte(child[3], '\t') >= 0 {
+		end := indent + len(child[2]) + 1
+		line = bytes.Join([][]byte{line[:end], child[4]}, bytes.Repeat([]byte(" "), typedSeparatorWidth(child)))
+	}
+	return bytes.ReplaceAll(line, []byte("\t"), []byte("    "))
+}
+
+// Mirror the editor's four-column separator correction. Parse at the item
+// content column to distinguish quote delimiters from literal code lines.
+func rebaseTypedQuotes(lines [][]byte) {
+	if !slices.ContainsFunc(lines, wideQuote.Match) {
+		return
+	}
+	relative := make([][]byte, len(lines))
+	for i, line := range lines {
+		relative[i] = bytes.TrimPrefix(line, []byte("    "))
+	}
+	raw := bytes.Join(relative, []byte("\n"))
+	root := goldmark.New().Parser().Parse(text.NewReader(raw))
+	i, offset := 0, 0
+	for block := root.FirstChild(); block != nil; block = block.NextSibling() {
+		if block.Kind() != ast.KindBlockquote {
+			continue
+		}
+		start := bytes.LastIndexByte(raw[:block.Pos()], '\n') + 1
+		end := typedContainerEnd(raw, block)
+		for i < len(lines) && offset < end {
+			if offset >= start && wideQuote.Match(lines[i]) {
+				lines[i] = lines[i][4:]
+			}
+			offset += len(relative[i]) + 1
+			i++
+		}
+	}
 }
 
 // The existing AST determines block entry; only the typed-list continuation
@@ -39,8 +113,10 @@ func typedListProjections(raw []byte, root ast.Node) []typedListProjection {
 				if start < 0 || start >= end {
 					continue
 				}
-				content := bytes.ReplaceAll(raw[start:end], []byte("\r\n"), []byte("\n"))
-				lines := bytes.Split(content, []byte("\n"))
+				lines := bytes.Split(raw[start:end], []byte("\n"))
+				for i, line := range lines {
+					lines[i] = bytes.TrimSuffix(line, []byte("\r"))
+				}
 				if container.Kind() == ast.KindBlockquote {
 					for i, line := range lines {
 						lines[i] = mathQuotePrefix.ReplaceAll(line, nil)
@@ -51,9 +127,18 @@ func typedListProjections(raw []byte, root ast.Node) []typedListProjection {
 						continue
 					}
 					indent := len(prefix[0]) + start - (bytes.LastIndexByte(raw[:start], '\n') + 1)
+					// Compare positions in the original bytes, including CRLF.
+					starts := make(map[int]bool)
+					for child := container.FirstChild(); child != nil; child = child.NextSibling() {
+						if child.Kind() == ast.KindParagraph || child.Kind() == ast.KindTextBlock {
+							starts[child.Pos()] = true
+						}
+					}
+					offset := start
 					lines[0] = lines[0][len(prefix[0]):]
 					for i := 1; i < len(lines); i++ {
-						line := bytes.ReplaceAll(lines[i], []byte("\t"), []byte("    "))
+						offset += bytes.IndexByte(raw[offset:], '\n') + 1
+						line := expandBulletTabs(lines[i], indent, starts[offset+indent])
 						leading := len(line) - len(bytes.TrimLeft(line, " "))
 						if len(bytes.TrimSpace(line)) == 0 || leading >= indent {
 							lines[i] = line[min(indent, len(line)):]
@@ -100,8 +185,9 @@ func typedListProjections(raw []byte, root ast.Node) []typedListProjection {
 			if match == nil {
 				break
 			}
-			content := [][]byte{match[3]}
+			content := [][]byte{match[4]}
 			indent := len(match[1]) + len(match[2]) + 1
+			wide := typedSeparatorWidth(match) == 4
 			advance()
 			blank := false
 			for p.end < len(raw) && !typedListMarker.Match(lineAt(p.end)) {
@@ -121,7 +207,24 @@ func typedListProjections(raw []byte, root ast.Node) []typedListProjection {
 			}
 			for i, line := range content {
 				if len(bytes.TrimSpace(line)) == 0 || i > 0 && typedListBlock.Match(bytes.TrimLeft(line, " \t")) {
-					additional := bytes.TrimSpace(bytes.Join(content[i:], []byte("\n")))
+					first := i
+					for first < len(content) && len(bytes.TrimSpace(content[first])) == 0 {
+						first++
+					}
+					if first == len(content) {
+						break
+					}
+					lines := content[first:]
+					if wide {
+						rebaseTypedQuotes(lines)
+					}
+					additional := bytes.Join(lines, []byte("\n"))
+					// A literal quote after a blank is already at code depth.
+					if wide && first > i && literalQuote.Match(lines[0]) {
+						additional = bytes.TrimRightFunc(additional, unicode.IsSpace)
+					} else {
+						additional = bytes.TrimSpace(additional)
+					}
 					if len(additional) > 0 {
 						p.bodies = append(p.bodies, additional)
 					}

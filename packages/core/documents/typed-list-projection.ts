@@ -1,10 +1,39 @@
-import type { fromMarkdown } from "mdast-util-from-markdown";
+import { fromMarkdown } from "mdast-util-from-markdown";
 
-const marker = /^([ \t]*)(\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)][ \t]+(.*)$/;
+const marker = /^([ \t]*)(\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]([ \t]+)(.*)$/;
 const interrupt = /^(?:#{1,6}(?:\s|$)|[-+*]\s+|```|~~~|\$\$|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/;
 const block = /^(?:[-+*]\s+|(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s+|#{1,6}(?:\s|$)|>|```|~~~|\$\$|(?:\*\s*){3,}$|(?:_\s*){3,}$)/;
 
 type ProjectedBody = { content: string; firstLine: number };
+
+// Resolve separator tabs at the physical marker column, before removing
+// any bullet prefix. More than four columns contribute one list column.
+function separatorWidth(match: RegExpExecArray) {
+  const gap = match[3]!;
+  if (gap.length > 4) return 1;
+  if (!gap.includes("\t")) return gap.length;
+  let column = 0;
+  for (const ch of match[1]!) column += ch === "\t" ? 4 - column % 4 : 1;
+  column += match[2]!.length + 1;
+  let width = 0;
+  for (const ch of gap) width += ch === "\t" ? 4 - (column + width) % 4 : 1;
+  return width <= 4 ? width : 1;
+}
+
+// The list collector trims the first delimiter but leaves the separator
+// columns on the remaining lines. Four columns turn a quoted fence's body
+// into a separate indented block. Only rebase explicit markers belonging to
+// a direct quote, never quote-like lines inside another literal.
+function rebaseQuotes(lines: string[]) {
+  if (!lines.some(line => /^ {4,7}>/.test(line))) return;
+  const relative = lines.map(line => line.replace(/^ {4}/, "")).join("\n");
+  for (const block of fromMarkdown(relative).children) {
+    if (block.type !== "blockquote" || !block.position) continue;
+    for (let i = block.position.start.line - 1; i < block.position.end.line; i++) {
+      if (/^ {4,7}>/.test(lines[i]!)) lines[i] = lines[i]!.slice(4);
+    }
+  }
+}
 
 /** Project only AST-confirmed block starts into the editor's typed-list lexer view. */
 export function typedListProjections(body: string, nodes: ReturnType<typeof fromMarkdown>["children"]) {
@@ -27,9 +56,18 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
           const prefix = /^[*+-]( +)/.exec(lines[0]!);
           if (!prefix || prefix[1]!.length > 4) continue;
           const indent = prefix[0].length + (container.position!.start.column - 1);
+          // Marker-like lines in a fenced example retain the collector's
+          // literal tab expansion. Only adjust actual paragraph starts.
+          const starts = new Set(container.children.flatMap(child =>
+            child.type === "paragraph" && child.position ? [child.position.start.line - firstLine] : []));
           const content = lines.map((line, i) => {
             if (i === 0) return line.slice(prefix[0].length);
-            // Marked's bullet collector expands each tab before stripping the item indent.
+            // Marked otherwise expands every tab to four spaces.
+            const child = line.includes("\t") && starts.has(i) && marker.exec(line);
+            if (child && child[1]!.length === indent && child[3]!.includes("\t")) {
+              const end = indent + child[2]!.length + 1;
+              line = line.slice(0, end) + " ".repeat(separatorWidth(child)) + child[4]!;
+            }
             const expanded = line.replace(/\t/g, "    ");
             return !line.trim() || expanded.search(/\S/) >= indent ? expanded.slice(indent) : line;
           }).join("\n");
@@ -56,8 +94,9 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
       const match = marker.exec(lineAt(consumed));
       if (!match) break;
       const itemLine = lineNumber;
-      const content = [match[3]!];
+      const content = [match[4]!];
       const indent = match[1]!.length + match[2]!.length + 1;
+      const wide = separatorWidth(match) === 4;
       const advance = () => {
         lineNumber++;
         const newline = body.indexOf("\n", consumed);
@@ -79,7 +118,13 @@ export function typedListProjections(body: string, nodes: ReturnType<typeof from
         let first = boundary;
         while (first < content.length && !content[first]!.trim()) first++;
         if (first < content.length) {
-          bodies.push({ content: content.slice(first).join("\n").trim(), firstLine: itemLine + first });
+          const additional = content.slice(first);
+          if (wide) rebaseQuotes(additional);
+          // Trimming a literal quote after a blank would promote its
+          // example fence to an executable diagram.
+          const example = wide && first > boundary && /^ {8,}>/.test(additional[0]!);
+          const text = additional.join("\n");
+          bodies.push({ content: example ? text.trimEnd() : text.trim(), firstLine: itemLine + first });
         }
       }
     }

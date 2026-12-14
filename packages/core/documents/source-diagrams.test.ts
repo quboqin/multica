@@ -1,4 +1,5 @@
 // @vitest-environment node
+import quotedListDiagrams from "./testdata/quoted-list-diagrams.json";
 import inlineFixtures from "./testdata/inline-code-diagrams.json";
 import typedListDiagrams from "./testdata/typed-list-diagrams.json";
 import orderedTabDiagrams from "./testdata/ordered-tab-diagrams.json";
@@ -9,7 +10,7 @@ import containerMathDiagrams from "./testdata/container-math-diagrams.json";
 import mathDiagrams from "./testdata/math-diagrams.json";
 import { expect, it, vi } from "vitest";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { documentBlock, documentFence, documentSourceDiagrams, documentSourceHeader, parseDocumentSource } from "./source";
+import { markdownDiagramFences, documentBlock, documentFence, documentSourceDiagrams, documentSourceHeader, parseDocumentSource } from "./source";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 vi.mock("mdast-util-from-markdown", { spy: true });
@@ -62,4 +63,12 @@ it.each([...inlineFixtures, ...mathDiagrams, ...containerMathDiagrams, ...prefix
     if ("sources" in fixture) expect(diagrams.map(diagram => diagram.source.replaceAll("\r\n", "\n"))).toEqual(fixture.sources);
     expect(parsed.preamble + parsed.blocks.map(block => block.raw).join("")).toBe(body);
   }
+});
+
+it.each(quotedListDiagrams)("retains physical fence locations and literal boundaries: $name", fixture => {
+  const fences = markdownDiagramFences(fixture.body);
+  expect(fences).toEqual(fixture.sources.map((source, i) => {
+    const startLine = fixture.body.split("\n").findIndex(line => line.includes("~~~" + fixture.languages[i])) + 1;
+    return { language: fixture.languages[i], source, startLine, endLine: startLine + source.split("\n").length + 1 };
+  }));
 });

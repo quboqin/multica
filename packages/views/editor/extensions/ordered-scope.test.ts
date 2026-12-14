@@ -1,3 +1,5 @@
+import quotedFixtures from "../../../core/documents/testdata/quoted-list-diagrams.json";
+import { preprocessMarkdown } from "../utils/preprocess";
 import inlineFixtures from "../../../core/documents/testdata/inline-code-diagrams.json";
 import typedFixtures from "../../../core/documents/testdata/typed-list-diagrams.json";
 import { afterEach, expect, it } from "vitest";
@@ -20,4 +22,20 @@ it.each([...inlineFixtures, ...fixtures, ...tabFixtures, ...typedFixtures])("ren
   const diagrams = nodes(parsed, "codeBlock").filter(node => node.attrs?.language === "mermaid" || node.attrs?.language === "plantuml");
   expect(diagrams.map(node => node.attrs?.language)).toEqual(fixture.languages);
   if ("sources" in fixture) expect(diagrams.map(node => (node.content ?? []).map(child => child.text ?? "").join(""))).toEqual(fixture.sources);
+});
+
+it.each(quotedFixtures)("reads the original source in a list quote: $name", fixture => {
+  editor = new Editor({ extensions: createEditorExtensions({ disableMentions: true }) });
+  let body = fixture.body;
+  for (let pass = 0; pass < 2; pass++) {
+    editor.commands.setContent(preprocessMarkdown(body, { cdnDomain: "" }), { contentType: "markdown" });
+    editor.state.doc.check();
+    const doc = editor.getJSON();
+    expect(nodes(doc, "blockMath")).toHaveLength(fixture.math);
+    const diagrams = nodes(doc, "codeBlock").filter(node =>
+      node.attrs?.language === "mermaid" || node.attrs?.language === "plantuml");
+    expect(diagrams.map(node => node.attrs?.language)).toEqual(fixture.languages);
+    expect(diagrams.map(node => node.content?.map(text => text.text).join(""))).toEqual(fixture.sources);
+    body = editor.getMarkdown();
+  }
 });

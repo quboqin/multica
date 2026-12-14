@@ -282,6 +282,23 @@ describe("fixed document exports", () => {
       );
     }
   }
+  it("passes both complete quoted sources to the renderer and keeps the parent quote separate", async () => {
+    const body = [
+      "- [x] Parent", "", "  a. \tChild", "",
+      "        > ~~~mermaid", "        > flowchart LR", "        >   A-->B", "        > ~~~", "",
+      "        > ~~~plantuml", "        > @startuml", "        >   A -> B", "        > @enduml", "        > ~~~",
+      "", "  > Return", "", "End",
+    ].join("\r\n");
+    const render = vi.fn(async () => new Blob([png], { type: "image/png" }));
+    const { root } = await buildReading(await snapshot(body), new Map(), render, signal());
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(render).toHaveBeenNthCalledWith(1, "mermaid", "flowchart LR\n  A-->B", expect.any(Map));
+    expect(render).toHaveBeenNthCalledWith(2, "plantuml", "@startuml\n  A -> B\n@enduml", expect.any(Map));
+    expect(root.querySelectorAll("ul ol > li > blockquote img")).toHaveLength(2);
+    expect(root.querySelector("ul > li > blockquote")?.textContent).toBe("Return");
+    expect(root.querySelector("pre")).toBeNull();
+  });
+
   for (const nl of ["\n", "\r\n"]) {
     it.each(["mermaid", "plantuml"])(
       "projects a quoted diagram under a wide typed marker (%s) " + JSON.stringify(nl),
