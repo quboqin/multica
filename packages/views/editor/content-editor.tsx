@@ -133,6 +133,18 @@ function isInNodeViewChrome(target: HTMLElement): boolean {
   return wrapper !== null && !(content !== null && wrapper.contains(content));
 }
 
+// A document starts empty while its source is parsed. Loading that source
+// (or adopting a server update) must never make the placeholder undoable.
+// emitUpdate alone only suppresses the update callback.
+function loadContent(
+  editor: Editor,
+  documentMode: boolean,
+  ...args: Parameters<Editor["commands"]["setContent"]>
+) {
+  if (!documentMode) return editor.commands.setContent(...args);
+  return editor.chain().setMeta("addToHistory", false).setContent(...args).run();
+}
+
 // Link and attachment preprocessing can change offsets before Tiptap sees the text.
 function chunkRanges(source: DocumentViewSource | undefined, markdown: string, scope: string | undefined) {
   return source && source.scope === scope && !source.readOnly && source.body === markdown
@@ -639,18 +651,18 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         if (mountStructured && ed.markdown) {
           const parsed = parseDocumentEditorSource(initialContent, (body) => ed.markdown!.parse(body), documentSourceRef.current);
           const finish = startDocumentMeasure("editor-set-content");
-          try { ed.commands.setContent(parsed, { emitUpdate: false }); } finally { finish(); }
+          try { loadContent(ed, documentMode, parsed, { emitUpdate: false }); } finally { finish(); }
         } else if (mountChunked) {
           const manager = (
             ed.storage as { markdown?: { manager?: MarkdownManagerLike } }
           ).markdown?.manager;
           if (manager) {
-            ed.commands.setContent(
+            loadContent(ed, documentMode,
               parseMarkdownChunked(manager, initialContent, undefined, chunkRanges(documentSourceRef.current, initialContent, documentReadingScope)),
               { emitUpdate: false },
             );
           } else {
-            ed.commands.setContent(initialContent, {
+            loadContent(ed, documentMode, initialContent, {
               emitUpdate: false,
               contentType: "markdown",
             });
@@ -900,13 +912,13 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
                 .markdown?.manager
             : undefined;
         if (structured && editor.markdown) {
-          editor.commands.setContent(parseDocumentEditorSource(incoming, (body) => editor.markdown!.parse(body), documentSourceRef.current), { emitUpdate: false });
+          loadContent(editor, documentMode, parseDocumentEditorSource(incoming, (body) => editor.markdown!.parse(body), documentSourceRef.current), { emitUpdate: false });
         } else if (manager) {
-          editor.commands.setContent(parseMarkdownChunked(manager, incoming, undefined, chunkRanges(documentSourceRef.current, incoming, documentReadingScope)), {
+          loadContent(editor, documentMode, parseMarkdownChunked(manager, incoming, undefined, chunkRanges(documentSourceRef.current, incoming, documentReadingScope)), {
             emitUpdate: false,
           });
         } else {
-          editor.commands.setContent(incoming, {
+          loadContent(editor, documentMode, incoming, {
             emitUpdate: false,
             contentType: "markdown",
           });

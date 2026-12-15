@@ -110,6 +110,11 @@ vi.mock("@tiptap/react", async (importOriginal) => ({
         get isDestroyed() {
           return editorState.isDestroyed;
         },
+        chain: () => ({
+          setMeta() { return this; },
+          setContent(...args: unknown[]) { mockSetContent(...args); return this; },
+          run: () => true,
+        }),
         commands: {
           focus: mockFocus,
           clearContent: vi.fn(),
