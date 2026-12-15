@@ -21,11 +21,14 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
   const client = useQueryClient();
   const [session] = useState(() => webDocumentSession(client,actorId,workspaceId));
   const [id, setId] = useState(route);
-  const [status,setStatus] = useState<"pending"|"ready"|"locked">("pending");
+  const [status,setStatus] = useState<"pending"|"ready"|"locked"|"unavailable">("pending");
   const [notice,setNotice] = useState("");
   useEffect(() => {
     let sequence = 0;
-    const lock = () => { sequence++; setStatus("locked"); };
+    const lock = (reason?: number) => {
+      sequence++;
+      setStatus(reason === 403 || reason === 404 ? "unavailable" : "locked");
+    };
     let rechecking = false;
     const verify = async () => {
       if (document.hidden) { session.invalidate(); return; }
@@ -46,7 +49,7 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
       }
     };
     const unsubscribe = session.subscribe(reason => {
-      lock();
+      lock(reason);
       if (!rechecking && (reason === 403 || reason === 404)) {
         rechecking = true;
         // Reverify after the failed query settles, never using the cached response.
@@ -108,6 +111,7 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
       setId(target);
     }
   }
+  if (status === "unavailable") return <main role="alert">{t($ => $.cortex_docs.document_unavailable)}</main>;
   if (status === "locked") return <main role="alert">{t($ => $.document_editing.editor_changed)}</main>;
   if (status === "pending") return <main role="status">{t($ => $.cortex_docs.loading)}</main>;
   return <WebDocumentContext.Provider value={session}>

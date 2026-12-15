@@ -9,6 +9,12 @@ function invalidateDocumentTabs() {
 
 export function setLoggedInCookie() {
   invalidateDocumentTabs();
+  restoreLoggedInCookie();
+}
+
+// A new tab's successful /me read only renews the middleware hint.
+// It has not replaced any credentials in existing document tabs.
+export function restoreLoggedInCookie() {
   document.cookie = `${COOKIE_NAME}=1; path=/; max-age=31536000; samesite=lax`;
 }
 
