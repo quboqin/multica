@@ -14,6 +14,8 @@ test("native document edit and source guards preserve server content", async () 
   let cleaned = false;
   try {
     const args = ["--device", device, "test", "--format", "junit", "--output", join(output, "mobile.xml"), "--test-output-dir", join(output, "maestro-results")];
+    if (process.env.DIAGNOSTIC_MOBILE_PLATFORM === "android" && process.env.NATIVE_ANDROID_LAUNCH_DIRECTORY)
+      args.push("--debug-output", process.env.NATIVE_ANDROID_LAUNCH_DIRECTORY, "--flatten-debug-output");
     for (const [key, value] of Object.entries(fixture.variables)) args.push("-e", `${key}=${value}`);
     args.push(resolve("e2e/mobile/documents.yaml"));
     controls = await runCommand(maestro, args, {

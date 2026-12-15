@@ -168,7 +168,7 @@ export async function stopService(service, receipt) {
   if (!result.exit || !result.closed || result.writeError) throw new Error('Service exit, close or log incomplete');
 }
 
-function loopbackReachable(port) {
+export function loopbackReachable(port) {
   return new Promise((done) => {
     const socket = createConnection({ host: '127.0.0.1', port });
     const finish = (value) => { socket.destroy(); done(value); };

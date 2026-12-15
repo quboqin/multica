@@ -18,6 +18,16 @@ This is a native core document diagnostic, not complete T10 or Stage acceptance.
 
 ## Lifecycle and actual coverage
 
+On Android the driver watches the existing Maestro command states and filters
+ADB events in memory from launch to the first email tap. The timeline uses
+host receipt times. A missing resume event does not prove the app never ran.
+On failure it checks the focused window once. Only a target window permits
+sampling login markers. Only matching process events can identify a crash.
+Missing evidence stays unknown. The private debug directory and raw device
+output are excluded from the report. The driver closes its event stream
+and stops only its own foreground ADB server. Server, emulator, controls,
+Maestro, fixture and service completion are separate receipts.
+
 - The driver refuses non-GitHub-hosted execution, shared local environment files,
   dirty candidate source and mismatched commits. It owns a fresh PostgreSQL 17
   cluster, migrations, API PID/SHA, synthetic user/workspace and local uploads.

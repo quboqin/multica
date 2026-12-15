@@ -5,7 +5,8 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, read
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { diagnose, redact, runCommand, stopService, summarizeTests } from './native-desktop-diagnostic.mjs';
+import { diagnose, loopbackReachable, redact, runCommand, stopService, summarizeTests } from './native-desktop-diagnostic.mjs';
+import { observeAndroidLaunch } from './android-launch.mjs';
 import { observeBuild } from './native-build-progress.mjs';
 
 export const maestroRelease = { version: '2.13.0', url: 'https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip', sha256: 'ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff' };
@@ -62,6 +63,8 @@ export function readMobileReceipt(directory) {
   return {
     fixture: cleaned === true ? 'removed' : 'unconfirmed',
     maestro: {
+      pid: Number.isSafeInteger(controls?.pid) ? controls.pid : null,
+      descendants: 'unconfirmed',
       terminationRequested: timedOut === true, closed: closed === true,
       exitCode: Number.isInteger(exit?.code) ? exit.code : null,
       signal: /^SIG[A-Z]+$/.test(exit?.signal) ? exit.signal : null,
@@ -86,7 +89,7 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
   const mobile = join(candidate, 'apps/mobile');
   const outputs = mobileOutput(privateDir);
   const controls = outputs.NATIVE_MOBILE_OUTPUT;
-  let emulator, simulator;
+  let emulator, simulator, adbServer;
   const result = report.mobile = { ...plan, cases: [], cleanup: [] };
   try {
     await run('java-version', 'java', ['-version']);
@@ -109,6 +112,13 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
       await run('android-acceleration', join(sdk, 'emulator/emulator'), ['-accel-check']);
       mkdirSync(nativeEnv.ANDROID_AVD_HOME);
       await run('android-avd', join(sdk, 'cmdline-tools/latest/bin/avdmanager'), ['create', 'avd', '--name', 'multica-document-test', '--package', plan.androidImage, '--device', 'pixel_6']);
+      // Keep a handle to our own server. Never kill a daemon inherited from the runner.
+      if (await loopbackReachable(5037)) result.adb = { ownership: 'external', terminationRequested: false };
+      else {
+        result.adb = { ownership: 'driver' };
+        adbServer = await runCommand(adb, ['nodaemon', 'server'], { cwd: candidate, env: nativeEnv,
+          log: join(privateDir, 'adb.log'), background: true });
+      }
       emulator = await runCommand(join(sdk, 'emulator/emulator'), ['-avd', 'multica-document-test', '-port', '5580', '-no-window', '-no-audio', '-no-snapshot', '-gpu', 'swiftshader', '-memory', '2048'], { cwd: candidate, env: nativeEnv, log: join(privateDir, 'emulator.log'), background: true });
       device = plan.serial;
       await run('android-device', adb, ['-s', device, 'wait-for-device'], { timeoutMs: 180000 });
@@ -141,9 +151,22 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
     }
     const require = createRequire(join(candidate, 'package.json'));
     const testEnv = { ...nativeEnv, ...outputs, NATIVE_MAESTRO_BIN: maestro, NATIVE_MOBILE_DEVICE: device };
+    let finish;
+    if (plan.platform === 'android') {
+      try {
+        const directory = join(controls, 'android-launch');
+        mkdirSync(directory, { mode: 0o700 });
+        finish = observeAndroidLaunch(join(env.ANDROID_HOME, 'platform-tools/adb'), device, directory);
+        testEnv.NATIVE_ANDROID_LAUNCH_DIRECTORY = directory;
+      } catch { result.launch = { unavailable: true }; }
+    }
     try {
       await run('native-controls', process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.mobile.config.ts', '--reporter=line,json'], { env: testEnv, timeoutMs: 720000 });
     } finally {
+      if (finish) result.launch = await finish().catch(() => ({ unavailable: true }));
+      const control = report.stages.find(stage => stage.name === 'native-controls');
+      result.control = control ? { pid: control.pid, terminationRequested: control.timedOut,
+        exit: control.exit, closed: control.closed } : { unconfirmed: true };
       result.receipt = readMobileReceipt(controls);
       if (existsSync(outputs.PLAYWRIGHT_JSON_OUTPUT_NAME)) try {
         result.tests = summarizeTests(JSON.parse(readFileSync(outputs.PLAYWRIGHT_JSON_OUTPUT_NAME, 'utf8')));
@@ -168,6 +191,11 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
       await clean('simulator-delete', () => run('ios-delete', 'xcrun', ['simctl', 'delete', simulator]));
     }
     if (emulator) await clean('emulator-stop', () => stopService(emulator, result.emulator = {}));
+    if (adbServer) await clean('adb-stop', async () => {
+      await stopService(adbServer, result.adb);
+      result.adb.reachable = await loopbackReachable(5037);
+      if (result.adb.reachable) throw new Error('ADB stop unconfirmed');
+    });
     await clean('evidence', () => {
       result.visuals ??= visuals(join(controls, 'maestro-results'), join(reportDir, 'public/mobile-visuals'));
       for (const [name, folder] of [['emulator', privateDir], ['maestro', controls]]) {
