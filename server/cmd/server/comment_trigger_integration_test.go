@@ -67,7 +67,7 @@ func mintAgentTaskToken(t *testing.T, agentID, taskID, boundUserID string) strin
 	return raw
 }
 
-// ensureAgentTask returns a task UUID belonging to the given agent, inserting a
+// ensureAgentTask returns a live, non-translation task for the given agent, inserting a
 // queued one if none exists. authRequestWithAgent binds its mat_ token to that
 // task, so callers keep treating "name the agent" as the single knob for
 // posing as one.
@@ -76,7 +76,10 @@ func ensureAgentTask(t *testing.T, agentID string) string {
 	ctx := context.Background()
 	var taskID string
 	if err := testPool.QueryRow(ctx,
-		`SELECT id::text FROM agent_task_queue WHERE agent_id = $1 LIMIT 1`,
+		`SELECT id::text FROM agent_task_queue
+		 WHERE agent_id = $1 AND status NOT IN ('completed', 'failed', 'cancelled')
+		   AND context->>'type' IS DISTINCT FROM 'document_translation'
+		 LIMIT 1`,
 		agentID,
 	).Scan(&taskID); err == nil && taskID != "" {
 		return taskID
@@ -753,5 +756,20 @@ func TestCommentTriggerMentionAssigneeDoneIssue(t *testing.T) {
 
 	if n := countPendingTasks(t, issueID); n != 1 {
 		t.Errorf("expected 1 pending task after @mention of assignee on done issue, got %d", n)
+	}
+}
+
+func TestAgentTokenFixtureDoesNotReuseFinishedTask(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+	ctx := context.Background()
+	agentID := createSecondAgent(t)
+	first := ensureAgentTask(t, agentID)
+	if _, err := testPool.Exec(ctx, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", first); err != nil {
+		t.Fatal(err)
+	}
+	if ensureAgentTask(t, agentID) == first {
+		t.Fatal("task token fixture reused a terminal task")
 	}
 }

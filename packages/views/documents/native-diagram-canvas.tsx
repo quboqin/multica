@@ -51,7 +51,7 @@ import { DocumentPrintImage } from "./document-print-image";
 
 const handleSize = 12;
 type ShapeData = {
-  kind: DiagramNode["type"];
+  type: DiagramNode["type"];
   label: string;
   fields: string;
   methods: string;
@@ -79,10 +79,9 @@ function ResizeControls({ id, visible }: { id: string; visible: boolean }) {
 
 // React Flow positions the wrapper. Only the resize controls need the
 // current writer when another node moves and the source is revalidated.
-const Shape = memo(function Shape({
-  id, selected, kind, label, fields, methods, editable,
-}: ShapeData & { id: string; selected: boolean }) {
-  const decision = kind === "decision";
+const Shape = memo(function Shape(props: ShapeData & { id: string; selected: boolean }) {
+  const { id, selected, label, fields, methods, editable } = props;
+  const decision = props.type === "decision";
   return (
     <>
       <ResizeControls id={id} visible={editable && selected} />
@@ -101,8 +100,8 @@ const Shape = memo(function Shape({
         <div
           className={
             "absolute inset-0 bg-background " +
-            (kind === "text" ? "" : "border border-foreground/70 ") +
-            (kind === "rounded" ? "rounded-lg" : "")
+            (props.type === "text" ? "" : "border border-foreground/70 ") +
+            (props.type === "rounded" ? "rounded-lg" : "")
           }
           style={
             decision
@@ -128,7 +127,7 @@ const Shape = memo(function Shape({
           <div className="whitespace-pre-wrap break-words text-center">
             {label}
           </div>
-          {kind === "class" && (
+          {props.type === "class" && (
             <>
               <div className="mt-2 border-t pt-1 whitespace-pre-wrap">
                 {fields}
@@ -304,7 +303,7 @@ function Canvas({ raw, diagram, onChange }: CanvasProps) {
         position: model.position,
         style: { width: model.width, height: model.height },
         data: {
-          kind: model.type,
+          type: model.type,
           label: model.label,
           fields: memberText(model.fields),
           methods: memberText(model.methods),
