@@ -661,6 +661,8 @@ If the connection drops while you save, the change may already have taken effect
 
 If you reopen Share before the check finishes, the form may show earlier settings. When it detects a newer version, it warns you and keeps your choices. Cancel and reopen Share to see the current permissions.
 
+When workspace members have the same name, check the email address below the collaborator’s name before changing permissions or removing them.
+
 Use `/view` to embed a saved view by reference. Document editors need access to the view and, for a collection view, to the collection itself. If the view becomes unavailable, the editor hides its name and results and lets you replace the reference. Read-only documents and version previews show the reference.
 
 **Insert PlantUML** adds editable source and a PNG preview from your private renderer. Offline, invalid or failed renders keep the source and offer a retry. Saved versions render their own source. The self-hosted Compose service pins PlantUML 1.2026.10 by digest, uses SANDBOX with an internal network, a read-only filesystem and 512 MiB memory. Standalone APIs set `PLANTUML_URL` to a private instance with the same isolation; never use a public renderer. Requests allow one render per API process, time out after 10 seconds, and reject source above 2 MiB or PNG output above 8 MiB / 16 million pixels. When redistributing the renderer, retain its GPL license and [matching source](https://github.com/plantuml/plantuml-server/tree/v1.2026.10).

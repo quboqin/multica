@@ -145,6 +145,68 @@ function SharingWithAccess() {
   return access?.can_manage ? <DocumentSharing id="doc" wsId="ws" access={access} /> : null;
 }
 
+it.each(["edit", "remove"])("distinguishes same-name collaborators after reopening to %s one", async (action) => {
+  const user = userEvent.setup();
+  const first = { user_id: "first", role: "view" };
+  const second = { user_id: "second", role: "view" };
+  const initial = {
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [],
+  };
+  const saved = { ...initial, revision: 4, collaborators: [first, second] };
+  api.listMembers.mockResolvedValue([
+    { user_id: "owner", name: "Owner", email: "owner@example.test" },
+    { user_id: "first", name: "Alex Lee", email: "alex.one@example.test" },
+    { user_id: "second", name: "Alex Lee", email: "alex.two@example.test" },
+  ]);
+  api.getDocumentAccess.mockResolvedValueOnce(initial).mockResolvedValue(saved);
+  api.updateDocumentAccess.mockResolvedValueOnce(saved).mockRejectedValue(new Error("Test rejection"));
+  mount(<SharingWithAccess />, createQueryClient());
+
+  const open = async () => user.click(await screen.findByRole("button", { name: "Share" }));
+  const save = () => user.click(screen.getByRole("button", { name: "Save sharing" }));
+  await open();
+  await user.click(await screen.findByRole("button", { name: /^Alex Lee.*alex\.one@example\.test$/ }));
+  await user.click(screen.getByRole("button", { name: /^Alex Lee.*alex\.two@example\.test$/ }));
+  expect(screen.getByText("alex.one@example.test")).toBeVisible();
+  expect(screen.getByText("alex.two@example.test")).toBeVisible();
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  await save();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(api.updateDocumentAccess).toHaveBeenCalledWith(
+    "doc", expect.objectContaining({ collaborators: [first, second], expected_revision: 3 }), "ws",
+  );
+
+  await open();
+  expect(await screen.findAllByText("Alex Lee")).toHaveLength(2);
+  for (const email of ["alex.one@example.test", "alex.two@example.test"]) {
+    expect(screen.getByText(email)).toBeVisible();
+    expect(screen.getByRole("combobox", { name: `Permission · Alex Lee (${email})` })).toHaveTextContent("Can read");
+    expect(screen.getByRole("button", { name: `Remove · Alex Lee (${email})` })).toBeEnabled();
+  }
+  if (action === "edit") {
+    await user.click(screen.getByRole("combobox", { name: /alex\.two@/ }));
+    await user.click(await screen.findByRole("option", { name: "Can edit" }));
+  } else {
+    await user.click(screen.getByRole("button", { name: /Remove.*alex\.two@/ }));
+    expect(screen.getByRole("button", { name: /^Alex Lee.*alex\.two@example\.test$/ })).toBeVisible();
+  }
+  expect(screen.getByRole("combobox", { name: /alex\.one@/ })).toHaveTextContent("Can read");
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+  await save();
+  await screen.findByText("Test rejection");
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2);
+  expect(api.updateDocumentAccess).toHaveBeenLastCalledWith(
+    "doc", {
+      scope: "private", scope_role: "view", project_id: null, expected_revision: 4,
+      collaborators: action === "edit" ? [first, { ...second, role: "edit" }] : [first],
+    }, "ws",
+  );
+  expect(api.listMembers).toHaveBeenCalledTimes(1);
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(2);
+  expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+});
+
 it.each(["unchanged", "replacement", "private"])("handles an unlisted sharing project with %s selection", async (mode) => {
   const user = userEvent.setup();
   const original = "01950000-0000-7000-8000-000000000011";

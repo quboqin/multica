@@ -196,6 +196,7 @@ function SharingForm({
   });
   const conflict = isSharingConflict(save.error);
   const savingDocument = kind === "document" && save.isPending;
+  const removeLabel = t(($) => $.cortex_docs.remove_collaborator);
   const candidates = members.filter(
     (m) =>
       m.user_id !== access.owner_id &&
@@ -219,36 +220,52 @@ function SharingForm({
             {t(($) => $.cortex_docs.document_owner)}
           </span>
         </div>
-        {people.map((person) => (
-          <div key={person.user_id} className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-body">
-              {members.find((m) => m.user_id === person.user_id)?.name ??
-                person.user_id}
-            </span>
-            <RolePicker
-              disabled={savingDocument}
-              value={person.role}
-              label={t(($) => $.cortex_docs.permission)}
-              onChange={(role) =>
-                setPeople(
-                  people.map((p) =>
-                    p.user_id === person.user_id ? { ...p, role } : p,
-                  ),
-                )
-              }
-            />
-            <Button
-              disabled={savingDocument}
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                setPeople(people.filter((p) => p.user_id !== person.user_id))
-              }
-            >
-              {t(($) => $.cortex_docs.remove_collaborator)}
-            </Button>
-          </div>
-        ))}
+        {people.map((person) => {
+          const member = members.find((m) => m.user_id === person.user_id);
+          const name = member?.name ?? person.user_id;
+          const email =
+            kind === "document" &&
+            member &&
+            members.some((m) => m.user_id !== person.user_id && m.name === name)
+              ? member.email
+              : undefined;
+          const suffix = email ? ` · ${name} (${email})` : "";
+          return (
+            <div key={person.user_id} className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-body">{name}</div>
+                {email && (
+                  <div className="break-all text-caption text-muted-foreground">
+                    {email}
+                  </div>
+                )}
+              </div>
+              <RolePicker
+                disabled={savingDocument}
+                value={person.role}
+                label={t(($) => $.cortex_docs.permission) + suffix}
+                onChange={(role) =>
+                  setPeople(
+                    people.map((p) =>
+                      p.user_id === person.user_id ? { ...p, role } : p,
+                    ),
+                  )
+                }
+              />
+              <Button
+                disabled={savingDocument}
+                aria-label={email ? removeLabel + suffix : undefined}
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setPeople(people.filter((p) => p.user_id !== person.user_id))
+                }
+              >
+                {removeLabel}
+              </Button>
+            </div>
+          );
+        })}
         <Input
           aria-label={t(($) => $.cortex_docs.find_collaborator)}
           placeholder={t(($) => $.cortex_docs.find_collaborator)}
