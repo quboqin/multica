@@ -1,8 +1,8 @@
 "use client";
 
 import { markDocumentEvent } from "@multica/core/documents/performance";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useState } from "react";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   FilePlus,
@@ -144,20 +144,22 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
   const { data: access, isError: accessError, error: accessFailure } = useQuery(
     documentAccessOptions(wsId, documentId),
   );
+  // The editor owns the content query. A second observer with a disabled
+  // query function can interfere with the editor's refresh after a restore.
+  const subscribe = useCallback((notify: () => void) => queryClient.getQueryCache().subscribe(notify), [queryClient]);
+  const contentError = useSyncExternalStore(subscribe, () =>
+    queryClient.getQueryState(documentContentKey(wsId, documentId))?.error, () => null);
+  const contentDenied = useDocumentReadDenied(contentError);
   const accessDenied = useDocumentReadDenied(accessFailure);
   useEffect(() => {
     // Offline deletion can miss the socket event and leave a stale title
     // in the navigator until its next periodic refresh.
-    if (accessDenied && !web && wsId) {
-      void queryClient.invalidateQueries({ queryKey: documentKeys.tree(wsId), exact: true });
+    if (web || !wsId || (!accessDenied && !contentDenied)) return;
+    void queryClient.invalidateQueries({ queryKey: documentKeys.tree(wsId), exact: true });
+    if (contentDenied && !accessDenied) {
+      void queryClient.invalidateQueries({ queryKey: documentAccessOptions(wsId, documentId).queryKey, exact: true });
     }
-  }, [accessDenied, web, wsId, documentId, queryClient]);
-  // Observe the editor's read without initiating a second content request.
-  const { error: contentError } = useQuery({
-    queryKey: documentContentKey(wsId, documentId),
-    queryFn: skipToken,
-  });
-  const contentDenied = useDocumentReadDenied(contentError);
+  }, [accessDenied, contentDenied, web, wsId, documentId, queryClient]);
   const { data: timeline = [] } = useQuery(issueTimelineOptions(documentId));
   const actions = useIssueActions(issue ?? null);
   const command = useDocumentCommand(wsId);

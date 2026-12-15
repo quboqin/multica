@@ -31,7 +31,10 @@ vi.mock("@tanstack/react-query", async (original) => ({
     data: queryKey[0] === "detail" ? state.issue : queryKey[0] === "access" ? state.access : [],
     isError: queryKey[0] === "detail" ? state.detailError : queryKey[0] === "access" && state.denied,
   }),
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({
+    invalidateQueries: vi.fn(), getQueryState: () => undefined,
+    getQueryCache: () => ({ subscribe: () => () => {} }),
+  }),
 }));
 vi.mock("@multica/core/issues/queries", () => ({
   issueDetailOptions: () => ({ queryKey: ["detail"] }), issueTimelineOptions: () => ({ queryKey: ["timeline"] }),
