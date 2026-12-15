@@ -4,12 +4,16 @@ import { TestApiClient } from "./fixtures";
 
 test.use({ trace: "off", video: "off", viewport: { width: 1440, height: 960 } });
 
-test("a collaborator can download only the local draft after the owner deletes the document", async ({ page }) => {
-  await checkDeletedDraft(page, false);
+test("deletion conceals the collaborator's draft without clearing it, including on reload", async ({ page }) => {
+  await checkDraft(page, "delete");
 });
 
-test("the latest unsaved edit survives deletion even when draft storage is full", async ({ page }) => {
-  await checkDeletedDraft(page, true);
+test("deletion also locks the latest in-memory edit when draft storage is full", async ({ page }) => {
+  await checkDraft(page, "delete-full");
+});
+
+test("renewed access recovers the author's latest in-memory edit separately from the stored draft", async ({ page }) => {
+  await checkDraft(page, "revoke-full");
 });
 
 async function expectSource(page: Page, button: Locator, body: string) {
@@ -22,7 +26,8 @@ async function expectSource(page: Page, button: Locator, body: string) {
   expect(Buffer.concat(chunks)).toEqual(Buffer.from(body));
 }
 
-async function checkDeletedDraft(page: Page, storageFull: boolean) {
+async function checkDraft(page: Page, scenario: "delete" | "delete-full" | "revoke-full") {
+  const storageFull = scenario !== "delete";
   const context = page.context();
   test.setTimeout(120000);
   const owner = new TestApiClient();
@@ -40,10 +45,15 @@ async function checkDeletedDraft(page: Page, storageFull: boolean) {
     const original = "Original server paragraph";
     const doc = await owner.createIssue("Shared draft", { kind: "doc", description: original });
     const path = "/api/documents/" + doc.id;
-    expect((await owner.cortexRequest(path + "/access", "PUT", {
-      scope: "private", scope_role: "view", expected_revision: 1,
-      collaborators: [{ user_id: user.id, role: "edit" }],
-    })).status).toBe(200);
+    const share = async (revision: number, allow: boolean) => {
+      const change = await owner.cortexRequest(path + "/access", "PUT", {
+        scope: "private", scope_role: "view", expected_revision: revision,
+        collaborators: allow ? [{ user_id: user.id, role: "edit" }] : [],
+      });
+      expect(change.status).toBe(200);
+      return change.body.revision;
+    };
+    const revision = await share(1, true);
     await page.addInitScript(token => {
       localStorage.setItem("multica_token", token!);
       localStorage.setItem("multica:chat:isOpen", "false");
@@ -62,6 +72,9 @@ async function checkDeletedDraft(page: Page, storageFull: boolean) {
       actorId: user.id, workspaceId: ws.id, documentId: doc.id,
     } }]);
     const [saved] = await drafts();
+    const originalKey = await page.evaluate(id => Object.keys(localStorage).find(key =>
+      key.startsWith("document-draft:1:") && key.endsWith(id)), saved.id);
+    expect(originalKey).toBeTruthy();
     const download = page.getByRole("button", { name: "Download source", exact: true });
     const latest = "Only in memory 最新修改";
     const warning = page.getByText("Draft is not safely saved on this device", { exact: true });
@@ -82,6 +95,47 @@ async function checkDeletedDraft(page: Page, storageFull: boolean) {
     }
     const initial = (await owner.cortexRequest(path + "/content")).body;
     expect(initial.body).toBe(original);
+    const writes: string[] = [];
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith(path + "/") && !["GET", "OPTIONS"].includes(request.method())) {
+        writes.push(request.method());
+      }
+    });
+    const unavailable = page.getByText("This document is unavailable or you no longer have access.", { exact: true });
+    const stored = page.getByRole("region", { name: "Recover local drafts" });
+    const locked = async () => {
+      await expect(unavailable).toBeVisible({ timeout: 30000 });
+      await expect(field).toHaveCount(0);
+      for (const value of [doc.title, original, local, latest]) {
+        await expect(page.locator("body")).not.toContainText(value);
+        expect(await page.title()).not.toContain(value);
+      }
+      await expect(download).toHaveCount(0);
+      await expect(stored).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Save private copy|Discard|Delete draft/ })).toHaveCount(0);
+      expect(await drafts()).toEqual([saved]);
+      expect(await page.evaluate(key => localStorage.getItem(key!), originalKey)).toBeTruthy();
+      expect(writes).toEqual([]);
+    };
+    if (scenario === "revoke-full") {
+      const revoked = await share(revision, false);
+      expect([403, 404]).toContain((await editor.cortexRequest(path + "/access")).status);
+      await context.setOffline(false);
+      await locked();
+      await share(revoked, true);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(field).toHaveText(original, { timeout: 30000 });
+      const memory = page.getByRole("alert").filter({ hasText: "before closing" });
+      await expectSource(page, memory.getByRole("button", { name: "Download source" }), latest);
+      await expectSource(page, stored.getByRole("button", { name: "Download source" }), local);
+      expect(await drafts()).toEqual([saved]);
+      expect(writes).toEqual([]);
+      expect((await owner.cortexRequest(path + "/content")).body).toMatchObject({
+        body: original, version: initial.version,
+      });
+      return;
+    }
     expect((await owner.cortexRequest("/api/issues/" + doc.id, "DELETE")).status).toBe(204);
     deleted = true;
     for (const api of [editor, owner]) {
@@ -98,36 +152,13 @@ async function checkDeletedDraft(page: Page, storageFull: boolean) {
       title: "Private draft", document_format: 0, body: local,
     })).status).toBe(404);
 
-    const writes: string[] = [];
-    page.on("request", request => {
-      const url = new URL(request.url());
-      if (url.pathname.startsWith(path + "/") && request.method() !== "GET" && request.method() !== "OPTIONS") {
-        writes.push(request.method());
-      }
-    });
     await context.setOffline(false);
-    const unavailable = page.getByText("This document is unavailable or you no longer have access.", { exact: true });
     for (const reload of [false, true]) {
       if (reload) await page.reload();
-      await expect(unavailable).toBeVisible({ timeout: 30000 });
-      await expect(field).toHaveCount(0);
-      await expect(page.getByText(original, { exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Save private copy" })).toHaveCount(0);
-      expect(await drafts()).toMatchObject([{ id: saved.id, body: local, scope: saved.scope }]);
-      await expect(page.getByText(local, { exact: true })).toHaveCount(0);
-      await expect(page.getByText(latest, { exact: true })).toHaveCount(0);
-      if (storageFull && !reload) {
-        const current = page.getByRole("alert").filter({ hasText: "before closing" });
-        await expect(current).toBeVisible();
-        await expectSource(page, current.getByRole("button", { name: "Download source" }), latest);
-      } else {
-        await expect(download).toHaveCount(1);
-      }
+      await locked();
       if (storageFull ? !reload : reload) {
         await unavailable.locator("..").screenshot({ path: test.info().outputPath("local-draft.png") });
       }
-      const stored = page.getByRole("region", { name: "Recover local drafts" });
-      await expectSource(page, stored.getByRole("button", { name: "Download source" }), local);
     }
     expect(await drafts()).toMatchObject([{ id: saved.id, body: local, scope: saved.scope }]);
     expect(writes).toEqual([]);

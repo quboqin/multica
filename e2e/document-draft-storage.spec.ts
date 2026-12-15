@@ -56,6 +56,26 @@ test("an offline save cannot claim a newer edit is safe after a local storage fa
     await expect(unsafe).toBeVisible();
     // The network comes back before the document service is reachable.
     let unavailable = true;
+    const events: string[] = [];
+    const access = path.replace(/\/content$/, "/access");
+    page.on("response", response => {
+      if (response.request().method() !== "GET" || response.status() !== 200) return;
+      const url = new URL(response.url()).pathname;
+      if (url === "/api/me") events.push("identity");
+      if (url === access) events.push("access");
+      if (url === path) events.push("content");
+    });
+    page.on("request", request => {
+      if (request.method() === "GET" && request.url().endsWith(path)) events.push("read");
+      if (request.method() === "POST" && request.url().endsWith(path + "/commit")) events.push("write");
+    });
+    const expectVerifiedRead = () => {
+      const identity = events.indexOf("identity");
+      const allowed = events.indexOf("access", identity + 1);
+      expect(identity).toBeGreaterThanOrEqual(0);
+      expect(allowed).toBeGreaterThan(identity);
+      expect(events.indexOf("read")).toBeGreaterThan(allowed);
+    };
     await page.route("**" + path, (route) =>
       unavailable ? route.abort("internetdisconnected") : route.continue());
     let failedReads = 0;
@@ -65,6 +85,9 @@ test("an offline save cannot claim a newer edit is safe after a local storage fa
     await context.setOffline(false);
     // Include the query client's retry before checking the editor's settled state.
     await expect.poll(() => failedReads, { timeout: 15000 }).toBeGreaterThanOrEqual(2);
+    expectVerifiedRead();
+    expect(events).not.toContain("content");
+    expect(events).not.toContain("write");
     await expect(editor).toHaveText(latest);
     expect(await savedBodies()).toEqual([stored]);
     await expect(unsafe).toBeVisible();
@@ -74,11 +97,15 @@ test("an offline save cannot claim a newer edit is safe after a local storage fa
     expect((await api.cortexRequest(path)).body).toMatchObject({ body: "Initial", version: initial.version });
 
     await restoreWrites.evaluate((restore) => restore());
+    events.length = 0;
     const saving = page.waitForResponse((response) =>
       response.request().method() === "POST" && response.url().endsWith(path + "/commit"));
     unavailable = false;
     await page.getByRole("button", { name: "Save draft", exact: true }).click();
     expect((await saving).status()).toBe(200);
+    expectVerifiedRead();
+    expect(events.indexOf("content")).toBeGreaterThan(events.indexOf("read"));
+    expect(events.indexOf("write")).toBeGreaterThan(events.indexOf("content"));
     await expect.poll(savedBodies).toEqual([]);
     await page.reload();
     await expect(editor).toHaveText(latest, { timeout: 30000 });

@@ -14,7 +14,7 @@ async function readSource(page: Page, button: Locator) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-test("keeps unsaved edits from separate sessions across repeated read failures on one page", async ({ page, context }) => {
+test("keeps separate unsaved edits locked through repeated access failures on one page", async ({ page, context }) => {
   test.setTimeout(120000);
   const api = new TestApiClient();
   const name = "reconnect-" + randomUUID().slice(0, 8);
@@ -38,20 +38,41 @@ test("keeps unsaved edits from separate sessions across repeated read failures o
 
     let interrupted = false;
     const writes: string[] = [];
-    const failed = new Set<string>();
-    for (const endpoint of ["/content", "/access"]) {
-      await page.route("**" + path + endpoint, route => {
-        if (interrupted && route.request().method() === "GET") {
-          failed.add(endpoint);
-          return route.abort("internetdisconnected");
-        }
-        return route.continue();
-      });
-    }
+    const events: string[] = [];
+    await page.route("**" + path + "/access", route =>
+      interrupted && route.request().method() === "GET" ? route.abort("internetdisconnected") : route.continue());
     page.on("request", request => {
-      if (new URL(request.url()).pathname.startsWith(path + "/") &&
-          !["GET", "OPTIONS"].includes(request.method())) writes.push(request.method());
+      const url = new URL(request.url()).pathname;
+      if (request.method() === "GET") {
+        if (url === "/api/me") events.push("me");
+        if (url === path + "/access") events.push("access");
+        if (url === path + "/content") {
+          const headers = request.headers();
+          events.push(headers["x-workspace-id"] === ws.id && headers["x-document-editor-id"] === user.id
+            ? "content" : "unexpected-read");
+        }
+      } else if (url.startsWith(path + "/") && request.method() !== "OPTIONS") {
+        writes.push(request.method());
+      }
     });
+    page.on("response", response => {
+      if (response.request().method() !== "GET" || response.status() !== 200) return;
+      const url = new URL(response.url()).pathname;
+      if (url === "/api/me") events.push("me-ok");
+      if (url === path + "/access") events.push("access-ok");
+    });
+    const checkOrder = () => {
+      const me = events.indexOf("me");
+      const verified = events.indexOf("me-ok", me + 1);
+      const access = events.indexOf("access", verified + 1);
+      const allowed = events.indexOf("access-ok", access + 1);
+      expect(events).not.toContain("unexpected-read");
+      expect(me).toBeGreaterThanOrEqual(0);
+      expect(verified).toBeGreaterThan(me);
+      expect(access).toBeGreaterThan(verified);
+      expect(allowed).toBeGreaterThan(access);
+      expect(events.indexOf("content")).toBeGreaterThan(allowed);
+    };
     const drafts = () => page.evaluate(id => Object.keys(localStorage)
       .filter(key => key.startsWith("document-draft:1:") && key.includes(id))
       .map(key => {
@@ -97,29 +118,45 @@ test("keeps unsaved edits from separate sessions across repeated read failures o
       await field.fill(memory[index]);
       await expect(page.getByText("Draft is not safely saved on this device", { exact: true })).toBeVisible();
       interrupted = true;
-      failed.clear();
+      events.length = 0;
+      const blocked = page.waitForEvent("requestfailed", r =>
+        r.method() === "GET" && new URL(r.url()).pathname === path + "/access");
       await context.setOffline(false);
+      await blocked;
       const unavailable = page.getByText("This document is unavailable or you no longer have access.", { exact: true });
       await expect(unavailable).toBeVisible({ timeout: 30000 });
       await expect(field).toHaveCount(0);
-      expect([...failed].sort()).toEqual(["/access", "/content"]);
       await restore.evaluate(reset => reset());
       await restore.dispose();
       expect(await drafts()).toEqual(records);
-      await checkMemory();
+      await expect(page.getByRole("button", download)).toHaveCount(0);
+      await expect(stored).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Save private copy|Discard|Delete draft/ })).toHaveCount(0);
+      expect(writes).toEqual([]);
+      expect(await current()).toEqual(initial);
       if (index === 1) {
         await unavailable.locator("..").screenshot({ path: test.info().outputPath("two-unsaved.png") });
       }
-      for (const text of memory) await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+      for (const value of [...memory, ...saved]) await expect(page.locator("body")).not.toContainText(value);
+      expect(events).toContain("access");
+      expect(events).not.toContain("content");
+      expect(events).not.toContain("unexpected-read");
+      events.length = 0;
+      // A tree refresh can make the editor visible before its own content read completes.
+      const recovered = page.waitForResponse(r => r.request().method() === "GET" &&
+        new URL(r.url()).pathname === path + "/content" && r.status() === 200, { timeout: 30000 });
+      interrupted = false;
+      await recovered;
+      await expect(field).toHaveText(original, { timeout: 30000 });
+      checkOrder();
+      expect(await drafts()).toEqual(records);
+      await expect(stored.getByRole("button", { name: /^Recover local drafts / })).toHaveCount(index + 1);
       const storedButtons = stored.getByRole("button", download);
       await expect(storedButtons).toHaveCount(index + 1);
       const bodies = [];
       for (const button of await storedButtons.all()) bodies.push(await readSource(page, button));
       expect(bodies.sort()).toEqual(saved.slice(0, index + 1).sort());
 
-      interrupted = false;
-      await expect(field).toHaveText(original, { timeout: 30000 });
-      await expect(stored.getByRole("button", { name: /^Recover local drafts / })).toHaveCount(index + 1);
       await checkMemory();
       expect(await current()).toEqual(initial);
       expect(writes).toEqual([]);
