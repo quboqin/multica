@@ -145,6 +145,58 @@ function SharingWithAccess() {
   return access?.can_manage ? <DocumentSharing id="doc" wsId="ws" access={access} /> : null;
 }
 
+it("keeps document member lookup distinct from an empty search and retries in place", async () => {
+  const user = userEvent.setup();
+  api.getDocumentAccess.mockResolvedValue({
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true,
+    collaborators: [{ user_id: "known-id", role: "edit" }],
+  });
+  const first = Promise.withResolvers<never>();
+  const members = [
+    { user_id: "owner", name: "Owner", email: "owner@test.local" },
+    { user_id: "known-id", name: "Known", email: "known@test.local" },
+    { user_id: "reader", name: "Reader", email: "reader@test.local" },
+  ];
+  const recovery = Promise.withResolvers<typeof members>();
+  api.listMembers.mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockReturnValueOnce(recovery.promise);
+  const { client } = mount(<SharingWithAccess />, createQueryClient());
+  await user.click(await screen.findByRole("button", { name: "Share" }));
+  const search = screen.getByRole("textbox", { name: "Find a workspace member" });
+  await user.type(search, "read");
+  expect(api.listMembers).toHaveBeenCalledTimes(1);
+  expect.soft(screen.queryByText("No matching members")).toBeNull();
+  expect.soft(screen.queryByRole("status")).toHaveTextContent("Loading…");
+  first.reject(new Error("Offline"));
+  await waitFor(() => expect(client.isFetching()).toBe(0), { timeout: 3000 });
+  expect(api.listMembers).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("known-id")).toBeVisible();
+  const role = screen.getByRole("combobox", { name: "Permission" });
+  expect(role).toHaveTextContent("Can edit");
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText("No matching members")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load workspace members.");
+  await user.click(role);
+  await user.click(await screen.findByRole("option", { name: "Can read" }));
+  await user.click(screen.getByRole("button", { name: "Retry member lookup" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+  expect(screen.queryByRole("alert")).toBeNull();
+  recovery.resolve(members);
+  expect(await screen.findByText("Known")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Permission" })).toHaveTextContent("Can read");
+  expect(search).toHaveValue("read");
+  expect(screen.getByRole("button", { name: /reader@test.local/ })).toBeVisible();
+  await user.type(search, "zzz");
+  expect(screen.getByText("No matching members")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.listMembers).toHaveBeenCalledTimes(3);
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+});
+
 it.each(["success", "failure"])(
   "keeps document sharing choices aligned with the pending save until %s",
   async (outcome) => {

@@ -2246,6 +2246,8 @@
     "document_owner": "Owner",
     "remove_collaborator": "Remove",
     "find_collaborator": "Find a workspace member",
+    "members_failed": "No se pudieron cargar los miembros del espacio de trabajo.",
+    "retry_members": "Volver a buscar miembros",
     "no_members": "No matching members",
     "shared_scope": "Share with",
     "only_collaborators": "Collaborators only",

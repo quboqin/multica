@@ -139,7 +139,9 @@ function SharingForm({
   const [projectId, setProjectId] = useState(access.project_id ?? "");
   const [people, setPeople] = useState(access.collaborators);
   const [search, setSearch] = useState("");
-  const { data: members = [] } = useQuery(memberListOptions(wsId));
+  const memberQuery = useQuery(memberListOptions(wsId));
+  const members = memberQuery.data ?? [];
+  const needsMembers = kind === "document" && memberQuery.data === undefined;
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const isSharingConflict = (error: unknown) =>
     kind === "document" && errorCode(error) === "document_sharing_conflict";
@@ -243,7 +245,24 @@ function SharingForm({
           onChange={(e) => setSearch(e.target.value)}
         />
         <div className="max-h-40 overflow-y-auto rounded-md border">
-          {candidates.length === 0 ? (
+          {needsMembers && memberQuery.isError ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2">
+              <p role="alert" className="text-caption text-destructive">
+                {t(($) => $.cortex_docs.members_failed)}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void memberQuery.refetch()}
+              >
+                {t(($) => $.cortex_docs.retry_members)}
+              </Button>
+            </div>
+          ) : needsMembers ? (
+            <p role="status" className="p-2 text-caption text-muted-foreground">
+              {t(($) => $.cortex_docs.loading)}
+            </p>
+          ) : candidates.length === 0 ? (
             <p className="p-2 text-caption text-muted-foreground">
               {t(($) => $.cortex_docs.no_members)}
             </p>

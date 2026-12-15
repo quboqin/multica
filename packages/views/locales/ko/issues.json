@@ -1295,6 +1295,8 @@
     "document_owner": "소유자",
     "remove_collaborator": "제거",
     "find_collaborator": "워크스페이스 구성원 검색",
+    "members_failed": "워크스페이스 구성원을 불러오지 못했습니다.",
+    "retry_members": "구성원 다시 불러오기",
     "no_members": "일치하는 구성원 없음",
     "shared_scope": "공유 범위",
     "only_collaborators": "공동 작업자만",

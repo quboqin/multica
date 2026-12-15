@@ -1295,6 +1295,8 @@
     "document_owner": "所有者",
     "remove_collaborator": "移除",
     "find_collaborator": "搜索 Workspace 成员",
+    "members_failed": "无法加载工作区成员。",
+    "retry_members": "重新加载成员",
     "no_members": "没有匹配的成员",
     "shared_scope": "共享范围",
     "only_collaborators": "仅协作者",

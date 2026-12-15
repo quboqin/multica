@@ -1295,6 +1295,8 @@
     "document_owner": "所有者",
     "remove_collaborator": "削除",
     "find_collaborator": "ワークスペースのメンバーを検索",
+    "members_failed": "ワークスペースのメンバーを読み込めませんでした。",
+    "retry_members": "メンバーを再読み込み",
     "no_members": "該当するメンバーがいません",
     "shared_scope": "共有範囲",
     "only_collaborators": "共同作業者のみ",

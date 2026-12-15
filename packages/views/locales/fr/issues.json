@@ -1350,6 +1350,8 @@
     "document_owner": "Propriétaire",
     "remove_collaborator": "Retirer",
     "find_collaborator": "Rechercher un membre",
+    "members_failed": "Impossible de charger les membres de l’espace de travail.",
+    "retry_members": "Réessayer la recherche",
     "no_members": "Aucun membre correspondant",
     "shared_scope": "Partager avec",
     "only_collaborators": "Collaborateurs uniquement",

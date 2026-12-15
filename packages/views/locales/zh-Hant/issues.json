@@ -2159,6 +2159,8 @@
     "document_owner": "所有者",
     "remove_collaborator": "移除",
     "find_collaborator": "搜索 Workspace 成員",
+    "members_failed": "無法載入工作區成員。",
+    "retry_members": "重新載入成員",
     "no_members": "沒有匹配的成員",
     "shared_scope": "共享範圍",
     "only_collaborators": "僅協作者",
