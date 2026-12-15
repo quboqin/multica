@@ -3,6 +3,7 @@ import { closeSync, openSync, readSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+import { crashSummary, deviceTime, matchExit } from './android-crash.mjs';
 
 const app = 'ai.multica.mobile.documenttest';
 const tags = ['am_proc_start', 'am_proc_died', 'am_crash', 'am_anr', 'wm_create_activity',
@@ -33,10 +34,10 @@ export function loginMarkers(xml) {
 // event fields leave this module. Never expose an ADB error (it can contain stdout).
 export function launchTimeline(now = Date.now) {
   const start = now();
-  const report = { startedAt: new Date(start).toISOString(), launch: 'unknown', lookup: 'unknown',
+  const report = { startedAt: new Date(start).toISOString(), msBasis: 'host-receipt', launch: 'unknown', lookup: 'unknown',
     activity: null, events: [], window: 'unknown' };
   const elapsed = () => now() - start;
-  let pid, crash, armed = false, resumed = false;
+  let pid, uid, crash, ambiguous = false, armed = false, resumed = false;
   function event(kind, fields = {}) {
     if (report.events.length < 128) report.events.push({ ms: elapsed(), kind, ...fields });
     else report.truncated = true;
@@ -48,21 +49,27 @@ export function launchTimeline(now = Date.now) {
     const [, tag, data] = match;
     const fields = data.split(',');
     if (tag.startsWith('am_')) {
-      if (fields[tag === 'am_proc_start' ? 3 : 2] !== app || !/^\d+$/.test(fields[1])) return;
+      if (!/^[1-9]\d{0,6}$/.test(fields[1])) return;
       const id = Number(fields[1]);
+      if (id === pid && tag === 'am_proc_start') ambiguous = true;
+      if (fields[tag === 'am_proc_start' ? 3 : 2] !== app) return;
+      const time = deviceTime(line.slice(0, 23)) ?? 'unknown';
       if (tag === 'am_proc_start') {
+        if (pid) ambiguous = true;
         pid = id;
+        uid = fields[2];
         crash = undefined;
-        event('process-start', { pid });
-      } else if (id === pid && tag === 'am_proc_died') {
-        event('process-exit', { pid, reason: crash ?? 'unknown' });
-      } else if (id === pid) crash = tag === 'am_crash' ? 'crash' : 'anr';
+        event('process-start', { pid, deviceTime: time });
+      } else if (id === pid && !ambiguous) {
+        if (tag === 'am_proc_died') event('process-exit', { pid, reason: crash ?? 'unknown', deviceTime: time });
+        else crash = tag === 'am_crash' ? 'crash' : 'anr';
+      }
       return;
     }
     const target = data.match(component);
     if (!target) return;
     const who = owner(target[1]);
-    const activity = who === 'target' && /^(\.|ai\.multica\.mobile\.documenttest\.)[\w.$]+Activity$/.test(target[2])
+    const activity = who === 'target' && ['.MainActivity', app + '.MainActivity'].includes(target[2])
       ? target[2] : undefined;
     if (activity) report.activity ??= activity;
     if (tag === 'wm_create_activity' || tag === 'wm_new_intent') {
@@ -95,15 +102,24 @@ export function launchTimeline(now = Date.now) {
     if (report.window === 'target') {
       report.markers = loginMarkers(await query('uiautomator', 'dump', '/dev/tty'));
     }
-    const exited = report.events.find(e => e.kind === 'process-exit' && e.pid === pid);
-    if (exited?.reason === 'unknown' && report.window !== 'target') {
-      const history = await query('dumpsys', 'activity', 'exit-info', app);
-      for (const entry of history?.split('ApplicationExitInfo #').slice(1) ?? []) {
-        if (entry.match(/\bpid=(\d+)\b/)?.[1] !== String(pid) ||
-          entry.match(/\bprocess=(\S+)/)?.[1] !== app) continue;
-        const code = entry.match(/\breason=(\d+)\b/)?.[1];
-        if (code) exited.exitReasonCode = Number(code);
-        break;
+    report.crash = 'unknown';
+    const born = report.events.find(e => e.kind === 'process-start');
+    const exits = report.events.filter(e => e.kind === 'process-exit');
+    const exited = !ambiguous && exits.length === 1 ? exits[0] : undefined;
+    if (exited && !report.truncated && !report.streamIncomplete && report.window !== 'target' &&
+        deviceTime(born?.deviceTime) && deviceTime(exited.deviceTime) && born.deviceTime < exited.deviceTime) {
+      const instance = { app, pid, uid, start: born.deviceTime, end: exited.deviceTime };
+      // Keep both reads inside the original post-failure query budget.
+      const [history, log] = await Promise.all([
+        query('dumpsys', 'activity', 'exit-info', app),
+        query('logcat', '-b', 'crash', '-d', '--pid=' + pid, '-v', 'long', '-v', 'year', 'AndroidRuntime:E', '*:S'),
+      ]);
+      const match = matchExit(history, instance);
+      if (match && (exited.reason === 'unknown' || match.exitReasonCode === (exited.reason === 'crash' ? 4 : 6))) {
+        Object.assign(exited, match);
+        if (match.exitReasonCode === 4) {
+          report.crash = crashSummary(log, { ...instance, end: match.historyDeviceTime });
+        }
       }
     }
     report.state = report.window === 'target' ? 'foreground' :
@@ -118,10 +134,11 @@ export function observeAndroidLaunch(adb, serial, directory, execute = promisify
   const timeline = launchTimeline();
   const { report } = timeline;
   const args = ['-s', serial];
-  const child = spawn(adb, [...args, 'logcat', '-T', '1', '-b', 'events', '-v', 'brief',
+  const child = spawn(adb, [...args, 'logcat', '-T', '1', '-b', 'events', '-v', 'threadtime', '-v', 'year',
     ...tags.map(tag => tag + ':I'), '*:S'], { stdio: ['ignore', 'pipe', 'ignore'] });
   const closed = new Promise(resolve => {
     child.on('error', () => { report.streamIncomplete = true; });
+    child.once('exit', (code, signal) => { report.streamExit = { code, signal }; });
     child.once('close', (code, signal) => {
       if (!report.stopRequested) report.streamIncomplete = true;
       report.stream = { pid: child.pid, code, signal, closed: true };

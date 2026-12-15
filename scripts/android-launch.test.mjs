@@ -13,7 +13,7 @@ const end = start.replace('RUNNING', 'COMPLETED');
 const tap = 'Tap on id: auth-email ';
 const focus = name => 'mCurrentFocus=Window{123 u0 ' + name + '/.MainActivity}';
 const resumed = 'I/wm_resume_activity(  412): [0,123,500,' + app + '/.MainActivity]';
-const created = 'I/am_proc_start(  412): [0,216,10047,' + app + ',activity,private]';
+const created = '2026-11-07 08:09:10.100   412   412 I am_proc_start: [0,216,10047,' + app + ',activity,private]';
 function launched() {
   const t = launchTimeline();
   t.device(resumed);
@@ -45,12 +45,18 @@ for (const [id, reason] of [[216, 'crash'], [217, 'unknown']]) {
     const t = launched();
     t.device(resumed);
     t.device('I/am_crash(321): [0,' + id + ',' + app + ',private]');
-    t.device('I/am_proc_died(321): [0,216,' + app + ',12,7]');
+    t.device('2026-11-07 08:09:10.700   321   321 I am_proc_died: [0,216,' + app + ',12,7]');
     t.device('I/wm_set_resumed_activity(321): [0,org.private/.MainActivity,top]');
     t.command(tap + 'FAILED');
-    await t.snapshot(async (_, kind) => kind === 'window' ? focus('org.private') :
-      'ApplicationExitInfo #0: pid=999 process=' + app + ' reason=1\n' +
-      'ApplicationExitInfo #1: pid=216 process=' + app + ' reason=6 (private)');
+    const history = 'ApplicationExitInfo #1:\n' +
+      '  timestamp=2026-11-07 08:09:10.690 pid=216 realUid=10047 packageUid=10047 definingUid=10047 user=0\n' +
+      '  process=' + app + ' reason=6 (private) subreason=0 (UNKNOWN) status=0\n' +
+      '  importance=100 pss=0 rss=0 description=private state=empty trace=null\n';
+    await t.snapshot(async (command, kind) => {
+      if (kind === 'window') return focus('org.private');
+      if (command === 'logcat') return '';
+      return history.replace('#1', '#0').replace('pid=216', 'pid=999').replace('reason=6', 'reason=1') + history;
+    });
     assert.equal(t.report.state, 'resumed-then-exited');
     assert.equal(t.report.events.find(e => e.kind === 'process-exit').reason, reason);
     assert.equal(t.report.events.find(e => e.kind === 'process-exit').exitReasonCode, id === 217 ? 6 : undefined);
@@ -102,6 +108,7 @@ test('watcher and owned logcat close even when the first lookup never arrives', 
   assert.equal(result.stopRequested, true);
   assert.equal(result.stream.closed, true);
   assert.equal(result.stream.signal, 'SIGKILL');
+  assert.deepEqual(result.streamExit, { code: null, signal: 'SIGKILL' });
 });
 
 test('missing event collector cannot turn a failed command into success', async t => {
