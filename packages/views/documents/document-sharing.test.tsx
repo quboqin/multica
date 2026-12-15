@@ -299,6 +299,50 @@ function HistoryWithDetail() {
   return data ? <HistoryPage issue={data} /> : null;
 }
 
+it.each(["confirm", "repeat", "cancel and reopen"])(
+  "uses the revision from the open restore confirmation after a collaborator saves (%s)",
+  async (action) => {
+    const issue = { id: "doc", workspace_id: "ws", description: "Stored 2", revision: 8, document_revision: 2 };
+    const updated = { ...issue, description: "Stored 3", revision: 9, document_revision: 3 };
+    const versions = [storedVersion(2), storedVersion(1)];
+    api.getIssue.mockResolvedValueOnce(issue).mockResolvedValue(updated);
+    api.listDocumentVersions
+      .mockResolvedValueOnce({ versions, next_cursor: null })
+      .mockResolvedValue({ versions: [{ ...storedVersion(3), actor_id: "peer" }, ...versions], next_cursor: null });
+    api.getDocumentVersion.mockImplementation(async (_id, version) => storedVersion(version));
+    api.restoreDocumentVersion.mockResolvedValue({ ...updated, revision: 10 });
+
+    const { client } = mount(<HistoryWithDetail />);
+    fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+    await screen.findByText("Stored 1");
+    const start = screen.getByRole("button", { name: "Restore this version" });
+    fireEvent.click(start);
+    const confirm = screen.getByRole("button", { name: "Confirm restore" });
+    await act(async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: issueDetailOptions("ws", "doc").queryKey }),
+        client.invalidateQueries({ queryKey: ["documents", "ws", "versions", "doc"] }),
+      ]);
+    });
+    await screen.findByRole("button", { name: /v3/ });
+    expect(client.getQueryData(issueDetailOptions("ws", "doc").queryKey)).toEqual(updated);
+    expect(confirm).toBeEnabled();
+    expect(start).toBeDisabled();
+    if (action === "cancel and reopen") {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(confirm).not.toBeInTheDocument();
+      expect(start).toBeEnabled();
+      fireEvent.click(start);
+    } else if (action === "repeat") {
+      fireEvent.click(start);
+    }
+    expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+    await waitFor(() => expect(api.restoreDocumentVersion).toHaveBeenCalledTimes(1));
+    expect(api.restoreDocumentVersion).toHaveBeenCalledWith("doc", 1, action === "cancel and reopen" ? 9 : 8, 1);
+  },
+);
+
 it("checks the document and history without repeating a restore when its response is lost", async () => {
   const issue = { id: "doc", workspace_id: "ws", revision: 8, document_revision: 2 };
   const restored = { ...storedVersion(1), version: 3, action: "restore", restored_from: 1 };

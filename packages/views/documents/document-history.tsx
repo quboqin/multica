@@ -303,7 +303,7 @@ export function DocumentVersionPreview({
         </Button>
         <Button
           size="sm"
-          disabled={history.denied || history.versions.isRefetchError || !snapshot.data || latest || hasDraft || restore.isPending || !history.formatSupported}
+          disabled={confirming || history.denied || history.versions.isRefetchError || !snapshot.data || latest || hasDraft || restore.isPending || !history.formatSupported}
           onClick={history.beginRestore}
         >
           {t(($) => $.cortex_docs.restore_version)}
