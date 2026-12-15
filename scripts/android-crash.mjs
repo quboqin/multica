@@ -40,6 +40,17 @@ const exceptions = new Set([
   'com.facebook.soloader.SoLoaderDSONotFoundError',
 ]);
 
+const elidedFrames = /^\s+\.\.\. [1-9]\d* more$/;
+
+// Classify only a rejected row. Its text and any partially parsed stack stay private.
+function rejectedFrameKind(row) {
+  if (elidedFrames.test(row)) return 'elision-position';
+  const line = row.trimStart();
+  if (line.startsWith('...')) return 'elision-shape';
+  if (/^(?:at(?:\s|$)|[\w.$<>]+\()/.test(line)) return 'frame-shape';
+  return 'other-continuation';
+}
+
 export function crashSummary(log, { app, pid, start, end }, diagnostic = {}) {
   const reject = result => { diagnostic.result = result; return 'unknown'; };
   const banner = '--------- beginning of crash\n';
@@ -100,12 +111,16 @@ export function crashSummary(log, { app, pid, start, end }, diagnostic = {}) {
       hasFrame = false;
       continue;
     }
-    if (causeClass && /^\s+\.\.\. [1-9]\d* more$/.test(row)) {
+    if (causeClass && elidedFrames.test(row)) {
       hasFrame = true;
       continue;
     }
     const frame = row.match(/^\s+at ([\w.$<>]+)\([^()\n]*\)$/)?.[1];
-    if (!frame) return reject('invalid-frame');
+    if (!frame) {
+      diagnostic.frameKind = rejectedFrameKind(row);
+      diagnostic.inCauseChain = causeClass !== undefined;
+      return reject('invalid-frame');
+    }
     hasFrame = true;
     if (!applicationFrame && frame.startsWith(app + '.')) {
       const symbol = frame.slice(app.length + 1);

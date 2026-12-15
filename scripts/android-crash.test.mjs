@@ -115,10 +115,10 @@ test('a successful lookup never consults crash history or publishes an exception
   assert.doesNotMatch(JSON.stringify(t.report), /PRIVATE|process-exit/);
 });
 
-async function rejected(options, result, candidateBlocks = 'unknown') {
+async function rejected(options, result, candidateBlocks = 'unknown', detail = {}) {
   const r = await capture(options);
   assert.equal(r.crash, 'unknown');
-  assert.deepEqual(r.crashDiagnostic, { result, candidateBlocks });
+  assert.deepEqual(r.crashDiagnostic, { result, candidateBlocks, ...detail });
 }
 
 test('no count without a single launch and matching exit, even with a valid fatal', async () => {
@@ -172,6 +172,41 @@ test('keep the first failed check, count later candidates, and never echo untrus
   await rejected({ buffer: fatal.replace('RuntimeException', 'PRIVATE') }, 'type-not-allowed', 1);
   await rejected({ buffer: fatal.replace('UnsatisfiedLinkError', 'PRIVATE') }, 'type-not-allowed', 1);
   await rejected({ buffer: fatal.split('\tat java.lang.System')[0] + '\n' }, 'incomplete-block', 1);
-  await rejected({ buffer: fatal.replace('at java.lang.System', 'PRIVATE') }, 'invalid-frame', 1);
+  await rejected({ buffer: fatal.replace('at java.lang.System', 'PRIVATE') }, 'invalid-frame', 1,
+    { frameKind: 'frame-shape', inCauseChain: true });
   await rejected({ buffer: fatal.trimEnd() + '\n' + 'PRIVATE\n'.repeat(1024) + '\n' }, 'row-limit', 1);
+});
+
+const outer = fatal.slice(0, fatal.indexOf('Caused by: '));
+const nested = fatal.slice(0, fatal.lastIndexOf('\tat '));
+
+test('valid frames and cause elisions publish no frame rejection details', async () => {
+  for (const buffer of [outer + '\n', fatal, nested + '\t... 2 more\n\n']) {
+    const r = await capture({ buffer });
+    assert.deepEqual(r.crashDiagnostic, { result: 'parsed', candidateBlocks: 1 });
+    assert.equal(r.crash.exceptionClass, 'java.lang.RuntimeException');
+    assert.equal(r.crash.causeClass, buffer.startsWith(nested) ? 'java.lang.UnsatisfiedLinkError' : 'unknown');
+    assert.equal(r.crash.applicationFrame, 'MainApplication.onCreate');
+  }
+});
+
+test('invalid frames disclose only a fixed shape and the cause context at the first rejection', async () => {
+  for (const [row, frameKind] of [
+    ['at PRIVATE.method(PRIVATE.java:1)', 'frame-shape'],
+    ['\tat PRIVATE-name.method(Native Method)', 'frame-shape'],
+    ['\tat PRIVATE.method((PRIVATE)', 'frame-shape'],
+    ['\t... 0 more', 'elision-shape'],
+    ['... 2 more', 'elision-shape'],
+    ['\t... 2 more PRIVATE', 'elision-shape'],
+    ['\tattempted Bearer PRIVATE user@example.test', 'other-continuation'],
+  ]) {
+    for (const prefix of [outer, nested]) {
+      await rejected({ buffer: prefix + row + '\n\n' }, 'invalid-frame', 1,
+        { frameKind, inCauseChain: prefix === nested });
+    }
+  }
+  await rejected({ buffer: outer + '\t... 2 more\n' + fatal.slice(outer.length) }, 'invalid-frame', 1,
+    { frameKind: 'elision-position', inCauseChain: false });
+  await rejected({ buffer: nested + '\n' + header(545) + 'PRIVATE\n\tat PRIVATE\n\n' }, 'invalid-frame', 2,
+    { frameKind: 'other-continuation', inCauseChain: true });
 });
