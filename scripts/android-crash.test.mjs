@@ -210,23 +210,38 @@ test('invalid frames disclose only a fixed shape and the cause context at the fi
     { frameKind: 'other-continuation', inCauseChain: true });
 });
 
+const chain = fatal.slice(outer.length);
+const ordinary = '\tattempted Bearer PRIVATE user@example.test\n';
+const noFrame = outer.slice(0, outer.indexOf('\tat '));
+
+test('a rejected outer continuation reports only the first unmet indented cause check', async () => {
+  const unlisted = '\t' + chain.replace('IllegalStateException', 'PRIVATE');
+  for (const [buffer, indentedCauseMismatch, blocks = 1] of [
+    [noFrame + '\t' + chain, 'no-outer-frame'],
+    [noFrame + ordinary + '\n', 'no-outer-frame'],
+    [noFrame + unlisted, 'no-outer-frame'],
+    [outer + ordinary + '\n', 'prefix-mismatch'],
+    [outer + ordinary + '\t' + chain, 'prefix-mismatch'],
+    [outer + '\tSuppressed: PRIVATE\n' + chain, 'prefix-mismatch'],
+    [outer + '\t' + chain.replace('by: ', 'by:'), 'prefix-mismatch'],
+    [outer + unlisted, 'type-mismatch'],
+    [outer + '  Caused by:  java.lang.RuntimeException\n\n', 'type-mismatch'],
+    [outer + '\n' + header(545) + unlisted, 'type-mismatch', 2],
+  ]) {
+    await rejected({ buffer }, 'invalid-frame', blocks,
+      { frameKind: 'other-continuation', inCauseChain: false, looksLikeIndentedCause: false, indentedCauseMismatch });
+  }
+});
+
 test('only the first rejected outer continuation can resemble an indented cause header', async () => {
-  const chain = fatal.slice(outer.length);
-  const ordinary = '\tattempted Bearer PRIVATE user@example.test\n';
-  const noFrame = outer.slice(0, outer.indexOf('\tat '));
-  for (const [buffer, looksLikeIndentedCause] of [
-    [outer + ordinary + '\n', false],
-    [outer + '\t' + chain, true],
-    [outer + '  Caused by: java.lang.IllegalStateException\n\n', true],
-    [noFrame + '\t' + chain, false],
-    [outer + '\t' + chain.replace('IllegalStateException', 'PRIVATE'), false],
-    [outer + '  Caused by:  java.lang.RuntimeException\n\n', false],
-    [outer + ordinary + '\t' + chain, false],
+  for (const buffer of [
+    outer + '\t' + chain,
+    outer + '  Caused by: java.lang.IllegalStateException\n\n',
     // Message text can imitate a header even without a following stack.
-    [outer + '  Caused by: java.io.IOException: PRIVATE\n\n', true],
+    outer + '  Caused by: java.io.IOException: PRIVATE\n\n',
   ]) {
     await rejected({ buffer }, 'invalid-frame', 1,
-      { frameKind: 'other-continuation', inCauseChain: false, looksLikeIndentedCause });
+      { frameKind: 'other-continuation', inCauseChain: false, looksLikeIndentedCause: true });
   }
   for (const suffix of [ordinary + '\n', '\t' + chain]) {
     await rejected({ buffer: nested + suffix }, 'invalid-frame', 1,

@@ -53,6 +53,14 @@ function rejectedFrameKind(row) {
   return 'other-continuation';
 }
 
+// Describe the first unmet check without treating message text as a cause.
+function indentedCauseMismatch(row, hasFrame) {
+  if (!hasFrame) return 'no-outer-frame';
+  const line = row.trimStart();
+  if (line === row || !line.startsWith(causePrefix)) return 'prefix-mismatch';
+  if (!exceptions.has(exceptionType(line.slice(causePrefix.length)))) return 'type-mismatch';
+}
+
 export function crashSummary(log, { app, pid, start, end }, diagnostic = {}) {
   const reject = result => { diagnostic.result = result; return 'unknown'; };
   const banner = '--------- beginning of crash\n';
@@ -122,9 +130,9 @@ export function crashSummary(log, { app, pid, start, end }, diagnostic = {}) {
       diagnostic.frameKind = rejectedFrameKind(row);
       diagnostic.inCauseChain = causeClass !== undefined;
       if (diagnostic.frameKind === 'other-continuation' && !diagnostic.inCauseChain) {
-        const line = row.trimStart();
-        diagnostic.looksLikeIndentedCause = hasFrame && line !== row && line.startsWith(causePrefix)
-          && exceptions.has(exceptionType(line.slice(causePrefix.length)));
+        const mismatch = indentedCauseMismatch(row, hasFrame);
+        diagnostic.looksLikeIndentedCause = mismatch === undefined;
+        if (mismatch !== undefined) diagnostic.indentedCauseMismatch = mismatch;
       }
       return reject('invalid-frame');
     }
