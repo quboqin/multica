@@ -114,7 +114,7 @@ export function launchTimeline(now = Date.now) {
   return { report, device, command, snapshot };
 }
 
-export function observeAndroidLaunch(adb, serial, directory) {
+export function observeAndroidLaunch(adb, serial, directory, execute = promisify(execFile)) {
   const timeline = launchTimeline();
   const { report } = timeline;
   const args = ['-s', serial];
@@ -143,7 +143,7 @@ export function observeAndroidLaunch(adb, serial, directory) {
     try {
       // A forced PTY lets uiautomator write to /dev/tty without a dump on the device.
       const transport = command[0] === 'uiautomator' ? ['shell', '-tt'] : ['exec-out'];
-      const { stdout } = await promisify(execFile)(adb, [...args, ...transport, ...command],
+      const { stdout } = await execute(adb, [...args, ...transport, ...command],
         { timeout: 3500, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 });
       return stdout;
     } catch { report.queryIncomplete = true; }

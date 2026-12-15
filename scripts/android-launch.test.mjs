@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { watch } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { launchTimeline, loginMarkers, observeAndroidLaunch } from './android-launch.mjs';
 
@@ -126,19 +127,24 @@ test('collect window on first error before controller exit and end the stream on
     '  *logcat*) exec sleep 60 ;;',
     '  *dumpsys*) echo "' + focus(app) + '" ;;',
     '  *uiautomator*) echo \'<hierarchy><node package="' + app + '" resource-id="auth-send-code" text="private"/></hierarchy>\'',
-    '    touch "$(dirname "$0")/queried" ;;',
+    '    ;;',
     '  *) exit 1 ;;', 'esac',
   ].join('\n'), { mode: 0o700 });
-  const close = observeAndroidLaunch(adb, 'synthetic', dir);
-  const changes = watch(dir, { signal: AbortSignal.timeout(5000) });
+  const observed = Promise.withResolvers();
+  const close = observeAndroidLaunch(adb, 'synthetic', dir, async (file, args, opts) => {
+    const response = await promisify(execFile)(file, args, opts);
+    if (args.includes('uiautomator')) observed.resolve();
+    return response;
+  });
+  const timer = setTimeout(() => observed.reject(new Error('No first-error query')), 5000);
   let result;
   try {
-    const observed = (async () => {
-      for await (const change of changes) if (change.filename === 'queried') return;
-    })();
     writeFileSync(join(dir, 'maestro.log'), [start, end, tap + 'FAILED', tap + 'COMPLETED', ''].join('\n'));
-    await observed;
-  } finally { result = await close(); }
+    await observed.promise;
+  } finally {
+    clearTimeout(timer);
+    result = await close();
+  }
   assert.equal(result.stream.closed, true);
   assert.equal(result.lookup, 'FAILED');
   assert.equal(result.state, 'foreground');
