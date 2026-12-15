@@ -27,6 +27,24 @@ The full suite includes private PlantUML rendering and DOCX/PDF/ZIP exports. Sta
 
 The isolated main process reports English as its preferred system language so the English role selectors work on non-English hosts. This does not change OS settings or the authentication callback. The suite does not test OS locale detection.
 
+## Web and desktop collaboration
+
+Use the same isolated API and built Electron app as above. Start the local Web app
+against that API and set `PLAYWRIGHT_BASE_URL` to its loopback HTTP origin with
+an explicit port. The API needs its own idle, single-slot private Mermaid service
+for the renderer contention test. Keep unrelated parser workloads separate.
+
+```sh
+pnpm exec playwright test --config playwright.document-cross.config.ts
+```
+
+This opt-in configuration loads only the cross-client cases. Two accounts edit
+one document from the same version, then a separate case exercises offline
+conflict recovery. A third case synchronizes two real saves of different Mermaid
+documents and checks the rejected draft and its explicit retry. The tests gate
+outgoing requests without synthesizing server responses. Ordinary desktop checks
+still need only the services specified for their respective scenarios.
+
 ## Optional native runner diagnostic
 
 `CI` (`.github/workflows/ci.yml`) mode `diagnostic=native-desktop` accepts a full `target_sha` and one `native_platform` standard GitHub-hosted runner: `ubuntu-latest`, `windows-latest`, or `macos-latest`. The workflow implementation is checked out at `github.workflow_sha` separately from the candidate. `scripts/native-desktop-diagnostic.mjs` verifies both SHAs and refuses candidate environment files or tracked changes. Record both values when requesting execution; a successful old candidate is not a gate for a later commit.

@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { expect, type Page } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+
+// The Expo package is CommonJS while this Playwright suite is ESM.
+const { buildDocumentUpdate, isUnsupportedDocument }: typeof import("../apps/mobile/data/resource-edits") =
+  createRequire(import.meta.url)("../apps/mobile/data/resource-edits");
 
 export async function checkLegacyWrite(
   api: TestApiClient,
@@ -36,12 +41,19 @@ export async function checkLegacyWrite(
   }
   expect(await read()).toEqual(plain);
 
-  const mobile = (current: { title: string; body: string; document_revision: number }) => ({
-    expected_document_revision: current.document_revision,
-    title_base: current.title, description_base: current.body,
-    title: "Mobile", description: "Second edit",
-  });
-  expect((await put(mobile(plain))).status).toBe(200);
+  // The mobile editor reads the issue DTO, not the document content endpoint.
+  const mobileRead = async () => {
+    const response = await api.cortexRequest(issue);
+    expect(response.status).toBe(200);
+    const { title, description, document_revision, document_format } = response.body;
+    return {
+      protected: isUnsupportedDocument({ description, document_format }),
+      base: { title, body: description, revision: document_revision },
+    };
+  };
+  const phone = await mobileRead();
+  expect(phone.protected).toBe(false);
+  expect((await put(buildDocumentUpdate(phone.base, "Mobile", "Second edit"))).status).toBe(200);
   const second = await read();
   expect(second).toMatchObject({
     title: "Mobile", body: "Second edit", document_format: 0,
@@ -49,6 +61,7 @@ export async function checkLegacyWrite(
   });
 
   const paragraphId = randomUUID();
+  const pending = buildDocumentUpdate((await mobileRead()).base, "Mobile", "Delayed edit");
   const diagramId = randomUUID();
   const neighbors = [
     `<!-- multica:block ${diagramId} -->`,
@@ -90,7 +103,18 @@ export async function checkLegacyWrite(
   expect(await put({ description: "Missing revision" })).toMatchObject({
     status: 409, body: { code: "document_version_required" },
   });
-  for (const change of [{ ...rename, description: "Flattened" }, mobile(current)]) {
+  const upgraded = await mobileRead();
+  expect(upgraded.protected).toBe(true);
+  expect(upgraded.base.body).toBe(source);
+  expect(() => buildDocumentUpdate(upgraded.base, "Mobile", "Flattened")).toThrow();
+  // A previously prepared request can arrive after the final mobile read.
+  expect(await put(pending)).toMatchObject({ status: 412, body: { code: "document_format_required" } });
+  const legacy = {
+    expected_document_revision: current.document_revision,
+    title_base: current.title, description_base: current.body,
+    title: "Mobile", description: "Second edit",
+  };
+  for (const change of [{ ...rename, description: "Flattened" }, legacy]) {
     expect(await put(change)).toMatchObject({ status: 412, body: { code: "document_format_required" } });
   }
   expect(await read()).toEqual(current);
