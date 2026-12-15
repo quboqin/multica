@@ -11,6 +11,7 @@ import type { DocumentViewSource } from "./document-view-source";
 import { DocumentsPage } from "./documents-page";
 
 const api = vi.hoisted(() => ({
+  getMe: vi.fn().mockResolvedValue({ id: "owner" }),
   getIssue: vi.fn().mockResolvedValue({ id: "doc", kind: "doc", description: "Private body" }),
   listDocuments: vi.fn().mockResolvedValue([]),
   moveDocument: vi.fn(),
@@ -105,9 +106,21 @@ it.each([
       expected_revision: 3, collaborators: [{ user_id: "reader", role: "view" }],
     }), "ws");
 
+    // A fresh grant alone must not unlock the previous actor's document.
+    const identity = Promise.withResolvers<{ id: string }>();
+    api.getMe.mockClear().mockReturnValueOnce(identity.promise);
     await act(async () => {
       await client.refetchQueries({ queryKey, exact: true, type: "active" });
     });
+    await waitFor(() => expect(api.getMe).toHaveBeenCalled());
+    expect(client.getQueryData(queryKey)).toEqual(latest);
+    expect(screen.queryByRole("article", { hidden: true })).toBeNull();
+    expect(screen.queryByText("Private body")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share", hidden: true })).toBeNull();
+    expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+
+    await act(async () => { identity.resolve({ id: "owner" }); });
     const surface = await screen.findByRole("article", { name: role === "owner" ? "Editable" : "Read only" });
     expect(surface).toHaveTextContent("Private body");
     expect(screen.queryByRole("dialog")).toBeNull();

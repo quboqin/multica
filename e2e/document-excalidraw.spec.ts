@@ -189,8 +189,8 @@ test("copies a whiteboard through the editor clipboard with fresh element and gr
     await expect(boards.locator("canvas").first()).toBeVisible();
     const editor = page.locator('[data-document-body] [contenteditable="true"]').first();
     await editor.getByText("Start here", { exact: true }).click();
-    await page.keyboard.press("Control+a");
-    await page.keyboard.press("Control+c");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+c");
     const end = editor.getByText("End here", { exact: true });
     await end.click();
     // ProseMirror may still expose the select-all range when click bubbles.
@@ -199,7 +199,7 @@ test("copies a whiteboard through the editor clipboard with fresh element and gr
       return selection?.isCollapsed && paragraph.contains(selection.anchorNode);
     })).toBe(true);
     await page.keyboard.press("End");
-    await page.keyboard.press("Control+v");
+    await page.keyboard.press("ControlOrMeta+v");
     await expect(boards).toHaveCount(2);
     await expect.poll(async () => (await read()).version).toBe(base.version + 2);
     const saved = await read();
