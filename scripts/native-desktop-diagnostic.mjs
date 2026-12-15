@@ -182,6 +182,12 @@ function copyVisuals(from, to) {
   }
 }
 
+export async function prepareDesktopVideo(step, workload, env, platform = process.platform) {
+  if (!workload && platform === 'linux' && env.DIAGNOSTIC_NATIVE_PLATFORM === 'ubuntu-latest') {
+    await step('playwright-ffmpeg', process.execPath, [join(source, 'scripts/prepare-desktop-ffmpeg.mjs')]);
+  }
+}
+
 export async function diagnose(candidate, reportDir, env = process.env, workload) {
   candidate = resolve(candidate); reportDir = resolve(reportDir);
   if (existsSync(reportDir)) throw new Error('Report directory must be new');
@@ -256,6 +262,7 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
       DESKTOP_E2E_PROFILE_DIR: join(privateDir, 'profiles'),
       DESKTOP_E2E_OUTPUT_DIR: join(privateDir, 'results'),
       PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'results.json') };
+    await prepareDesktopVideo(step, workload, runtimeEnv);
     await step('initdb', pg('initdb'), ['-D', pgData, '--auth=trust', '--username=multica', '--encoding=UTF8', '--locale=C']);
     configurePrivatePostgres(pgData);
     report.postgresTransport = '127.0.0.1 TCP; Unix sockets disabled';

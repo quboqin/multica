@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { parse } from 'yaml';
-import { assertStageSuccess, configurePrivatePostgres, coreSpecs, desktopExperiment, redact, rendererCleanup, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
+import { prepareDesktopVideo, assertStageSuccess, configurePrivatePostgres, coreSpecs, desktopExperiment, redact, rendererCleanup, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
 import NativeProgressReporter from './native-progress-reporter.mjs';
 import { nativeHostResources } from './native-host-resources.mjs';
 const require = createRequire(import.meta.url);
@@ -278,6 +278,68 @@ test('optional workflow keeps source independent from fixed candidate and uses o
   assert.ok(coreSpecs.every((file) => !/export-print|translation/.test(file)));
 });
 
+
+test('only the native Ubuntu desktop driver prepares video before running the original scenarios', async () => {
+  const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
+  const job = workflow.jobs['native-desktop-diagnostic'];
+  const install = job.steps.findIndex(step => step.run === 'pnpm install --frozen-lockfile' && step['working-directory'] === 'candidate');
+  const system = job.steps.findIndex(step => step.run?.includes('pnpm exec playwright install-deps chromium'));
+  const execute = job.steps.findIndex(step => step.run?.includes('xvfb-run -a node diagnostic/scripts/native-desktop-diagnostic.mjs'));
+  assert.ok(install >= 0 && install < system && system < execute);
+  assert.equal(job.env.DIAGNOSTIC_NATIVE_PLATFORM, '${{ inputs.native_platform }}');
+  const source = readFileSync('scripts/native-desktop-diagnostic.mjs', 'utf8');
+  const prepare = source.indexOf('await prepareDesktopVideo(step, workload, runtimeEnv)');
+  assert.ok(prepare > source.indexOf('runtimeEnv = { ...env'));
+  assert.ok(prepare < source.indexOf("await step('electron'"));
+  const calls = [];
+  const step = async (...args) => calls.push(args);
+  const env = { DIAGNOSTIC_NATIVE_PLATFORM: 'ubuntu-latest' };
+  await prepareDesktopVideo(step, {}, env, 'linux');
+  await prepareDesktopVideo(step, undefined, env, 'darwin');
+  await prepareDesktopVideo(step, undefined, env, 'win32');
+  await prepareDesktopVideo(step, undefined, {}, 'linux');
+  assert.deepEqual(calls, []);
+  await prepareDesktopVideo(step, undefined, env, 'linux');
+  assert.deepEqual(calls, [['playwright-ffmpeg', process.execPath, [resolve('scripts/prepare-desktop-ffmpeg.mjs')]]]);
+  await assert.rejects(prepareDesktopVideo(async () => { throw new Error('encoder'); }, undefined, env, 'linux'), /encoder/);
+});
+
+test('video preparation uses candidate CLI, probes the registered executable and suppresses private output', t => {
+  const cwd = temp(t);
+  const modules = join(cwd, 'node_modules');
+  const cli = join(modules, '@playwright/test');
+  const core = join(modules, 'playwright-core/lib/server/registry');
+  mkdirSync(cli, { recursive: true });
+  mkdirSync(core, { recursive: true });
+  mkdirSync(join(modules, 'playwright'));
+  writeFileSync(join(modules, 'playwright/package.json'), '{}');
+  writeFileSync(join(core, 'index.js'), `
+    exports.registry = { findExecutable: name => name === 'ffmpeg' && ({
+      revision: '123', executablePath: () => process.env.PLAYWRIGHT_BROWSERS_PATH
+    }) };
+  `);
+  writeFileSync(join(cli, 'cli.js'), `
+    console.error('private installer log', process.cwd());
+    if (process.argv.slice(2).join(' ') !== 'install ffmpeg') process.exit(2);
+    if (process.env.FIXTURE === 'install') process.exit(1);
+    if (process.env.FIXTURE !== 'missing') require('node:fs').writeFileSync(
+      process.env.PLAYWRIGHT_BROWSERS_PATH, '#!/bin/sh\\n[ "$1" = "-version" ]\\n', { mode: 0o700 });
+  `);
+  const run = fixture => {
+    const proc = spawnSync(process.execPath, [resolve('scripts/prepare-desktop-ffmpeg.mjs')], {
+      cwd, encoding: 'utf8', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(cwd, 'registered'), FIXTURE: fixture },
+    });
+    assert.equal(proc.stderr, '');
+    assert.equal(proc.status, fixture === 'success' ? 0 : 1);
+    return JSON.parse(proc.stdout);
+  };
+  const failed = { revision: '123', readable: false, executable: false };
+  assert.deepEqual(run('install'), { ...failed, failure: 'install' });
+  assert.deepEqual(run('missing'), { ...failed, failure: 'ENOENT' });
+  if (process.platform !== 'win32') {
+    assert.deepEqual(run('success'), { revision: '123', readable: true, executable: true });
+  }
+});
 
 test('health identity must match both the candidate and the owned process', () => {
   const sha = 'a'.repeat(40);
