@@ -5,8 +5,9 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, read
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { diagnose, loopbackReachable, redact, runCommand, stopService, summarizeTests } from './native-desktop-diagnostic.mjs';
+import { diagnose, redact, runCommand, stopService, summarizeTests } from './native-desktop-diagnostic.mjs';
 import { observeAndroidLaunch } from './android-launch.mjs';
+import { adbListener, requireOwnedAdb } from './android-adb-ready.mjs';
 import { observeBuild } from './native-build-progress.mjs';
 
 export const maestroRelease = { version: '2.13.0', url: 'https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip', sha256: 'ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff' };
@@ -112,16 +113,22 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
       await run('android-acceleration', join(sdk, 'emulator/emulator'), ['-accel-check']);
       mkdirSync(nativeEnv.ANDROID_AVD_HOME);
       await run('android-avd', join(sdk, 'cmdline-tools/latest/bin/avdmanager'), ['create', 'avd', '--name', 'multica-document-test', '--package', plan.androidImage, '--device', 'pixel_6']);
-      // Keep a handle to our own server. Never kill a daemon inherited from the runner.
-      if (await loopbackReachable(5037)) result.adb = { ownership: 'external', terminationRequested: false };
-      else {
-        result.adb = { ownership: 'driver' };
-        adbServer = await runCommand(adb, ['nodaemon', 'server'], { cwd: candidate, env: nativeEnv,
-          log: join(privateDir, 'adb.log'), background: true });
-      }
+      // Share the original device connection budget across both readiness checks and wait-for-device.
+      const deviceDeadline = performance.now() + 180000;
+      const before = adbListener();
+      const receipt = result.adb = { before, ownership: 'unconfirmed', terminationRequested: false, checks: [], events: [] };
+      if (before !== 'absent') throw new Error(`ADB listener unavailable: ${before}`);
+      adbServer = await runCommand(adb, ['nodaemon', 'server'], { cwd: candidate, env: nativeEnv,
+        log: join(privateDir, 'adb.log'), background: true,
+        onEvent: ({ event, at, elapsedMs, code, signal }) => receipt.events.push({ event, at, elapsedMs, code, signal }) });
+      await requireOwnedAdb(adbServer.child, receipt, deviceDeadline);
+      receipt.ownership = 'driver';
       emulator = await runCommand(join(sdk, 'emulator/emulator'), ['-avd', 'multica-document-test', '-port', '5580', '-no-window', '-no-audio', '-no-snapshot', '-gpu', 'swiftshader', '-memory', '2048'], { cwd: candidate, env: nativeEnv, log: join(privateDir, 'emulator.log'), background: true });
       device = plan.serial;
-      await run('android-device', adb, ['-s', device, 'wait-for-device'], { timeoutMs: 180000 });
+      await requireOwnedAdb(adbServer.child, receipt, deviceDeadline);
+      const timeoutMs = Math.floor(deviceDeadline - performance.now());
+      if (timeoutMs <= 0) throw new Error('ADB device deadline exceeded');
+      await run('android-device', adb, ['-s', device, 'wait-for-device'], { timeoutMs });
       const deadline = Date.now() + 180000;
       while (capture(adb, ['-s', device, 'shell', 'getprop', 'sys.boot_completed']) !== '1') {
         if (Date.now() > deadline || emulator.child.exitCode !== null) throw new Error('Owned Android emulator did not boot');
@@ -192,9 +199,10 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
     }
     if (emulator) await clean('emulator-stop', () => stopService(emulator, result.emulator = {}));
     if (adbServer) await clean('adb-stop', async () => {
+      result.adb.stopStartedAt = new Date().toISOString();
       await stopService(adbServer, result.adb);
-      result.adb.reachable = await loopbackReachable(5037);
-      if (result.adb.reachable) throw new Error('ADB stop unconfirmed');
+      result.adb.afterStop = adbListener();
+      if (result.adb.afterStop !== 'absent') throw new Error('ADB port release unconfirmed');
     });
     await clean('evidence', () => {
       result.visuals ??= visuals(join(controls, 'maestro-results'), join(reportDir, 'public/mobile-visuals'));
