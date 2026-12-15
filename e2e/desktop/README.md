@@ -41,7 +41,10 @@ pnpm exec playwright test --config playwright.document-cross.config.ts
 This opt-in configuration loads only the cross-client cases. Two accounts edit
 one document from the same version, then a separate case exercises offline
 conflict recovery. A third case synchronizes two real saves of different Mermaid
-documents and checks the rejected draft and its explicit retry. The tests gate
+documents and checks the rejected draft and its explicit retry. The saved
+versions case compares the same two historical snapshots on both clients and
+steps through removed, modified and added blocks with a newer version present.
+The tests gate
 outgoing requests without synthesizing server responses. Ordinary desktop checks
 still need only the services specified for their respective scenarios.
 

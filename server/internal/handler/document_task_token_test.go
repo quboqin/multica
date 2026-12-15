@@ -138,16 +138,30 @@ func TestDocumentTaskTokenTerminalAndStanding(t *testing.T) {
 			path := "/api/issues/" + doc.ID
 			documentTokenRequest(t, token, "GET", path, nil).Want(200)
 			documentTokenRequest(t, token, "PUT", path, map[string]any{"description": "token edit", "expected_document_revision": 1}).Want(200)
+			edited := readContent(t, doc.ID)
+			if edited.Body != "token edit" {
+				t.Fatal("temporary edit grant failed to update the document")
+			}
 			dbfx.Exec(t, "UPDATE agent_task_queue SET status=$2 WHERE id=$1", taskID, terminal)
+			// A new run of the same agent must not inherit the prior comment's grant.
+			live := mentionWithGrants(t, doc, agentID, nil, 201)
+			if live == taskID {
+				t.Fatal("a new comment reused the terminal task")
+			}
+			liveToken := documentTaskToken(t, live, runner)
+			documentTokenRequest(t, liveToken, "GET", path, nil).Want(404)
+			documentTokenRequest(t, liveToken, "GET", "/api/documents/"+doc.ID+"/content", nil).Want(404)
+			documentTokenRequest(t, liveToken, "PUT", path, map[string]any{"description": "inherited", "expected_document_revision": 2}).Want(404)
 			shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": runner, "role": "view"}}, 1, 200)
 			// Leave the token row in place: authorization must not depend on
 			// asynchronous token cleanup completing before the next request.
 			documentTokenRequest(t, token, "GET", path, nil).Want(401)
 			documentTokenRequest(t, token, "PUT", path, map[string]any{"description": "late edit", "expected_document_revision": 2}).Want(401)
-			live := mentionWithGrants(t, doc, agentID, nil, 201)
-			liveToken := documentTaskToken(t, live, runner)
 			documentTokenRequest(t, liveToken, "GET", path, nil).Want(200)
 			documentTokenRequest(t, liveToken, "PUT", path, map[string]any{"description": "forbidden", "expected_document_revision": 2}).Want(403)
+			if got := readContent(t, doc.ID); got.Body != edited.Body || got.Version != edited.Version {
+				t.Fatal("denied writes changed the document")
+			}
 		})
 	}
 }
@@ -190,6 +204,7 @@ func TestDocumentTaskTokenRetryAndResourceBoundaries(t *testing.T) {
 	}
 	freshToken := documentTaskToken(t, fresh, runner)
 	documentTokenRequest(t, freshToken, "GET", "/api/issues/"+doc.ID, nil).Want(200)
+	documentTokenRequest(t, freshToken, "PUT", "/api/issues/"+doc.ID, map[string]any{"description": "forbidden", "expected_document_revision": 1}).Want(403)
 	documentTokenRequest(t, freshToken, "GET", "/api/issues/"+doc.ID, nil).Want(200)
 	documentTokenRequest(t, retryToken, "GET", "/api/issues/"+doc.ID, nil).Want(401)
 }
