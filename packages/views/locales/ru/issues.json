@@ -2425,6 +2425,7 @@
     "collaborators": "Collaborators",
     "document_owner": "Owner",
     "remove_collaborator": "Remove",
+    "collaborator_unlisted": "Нет в списке участников рабочего пространства",
     "find_collaborator": "Find a workspace member",
     "members_failed": "Не удалось загрузить список участников рабочего пространства.",
     "retry_members": "Повторить поиск участников",

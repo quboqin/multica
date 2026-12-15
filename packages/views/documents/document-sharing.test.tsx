@@ -3,6 +3,7 @@ import { ApiError } from "@multica/core/api";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryClient } from "@multica/core/query-client";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { renderWithI18n } from "../test/i18n";
@@ -331,6 +332,71 @@ it("reports an empty document project lookup without offering a network retry", 
   expect(screen.getByRole("button", { name: "Save sharing" })).toBeDisabled();
   expect(api.listProjects).toHaveBeenCalledTimes(1);
   expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+});
+
+it.each(["cancel", "remove"])("identifies an unlisted collaborator after a member refresh before %s", async (action) => {
+  const user = userEvent.setup();
+  const editor = { user_id: "01950000-0000-7000-8000-000000000022", role: "edit" };
+  const selected = { user_id: "01950000-0000-7000-8000-000000000023", role: "view" };
+  const members = [
+    { user_id: "owner", name: "Owner", email: "owner@example.test" },
+    { user_id: editor.user_id, name: "Editor", email: "editor@example.test" },
+  ];
+  api.listMembers.mockResolvedValueOnce([
+    ...members, { user_id: selected.user_id, name: "New reader", email: "new@example.test" },
+  ]).mockResolvedValue(members);
+  const access = {
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [editor],
+  };
+  const rejection = "collaborator must belong to this workspace";
+  api.getDocumentAccess.mockResolvedValueOnce(access).mockResolvedValue({ ...access, revision: 4 });
+  api.updateDocumentAccess.mockRejectedValueOnce(new ApiError(rejection, 400, "Bad Request"))
+    .mockResolvedValue({ ...access, revision: 4 });
+  const { client } = mount(<SharingWithAccess />, createQueryClient());
+  await user.click(await screen.findByRole("button", { name: "Share" }));
+  await user.click(await screen.findByRole("button", { name: /new@example\.test/ }));
+  expect(screen.getByText("New reader")).toBeVisible();
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: memberListOptions("ws").queryKey, exact: true });
+  });
+  expect(await screen.findByText(selected.user_id)).toBeVisible();
+  const notice = "Not in the workspace member list";
+  expect(screen.getByText(notice)).toBeVisible();
+  expect(screen.queryByText("New reader")).toBeNull();
+  expect(screen.queryByText("new@example.test")).toBeNull();
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  const save = () => user.click(screen.getByRole("button", { name: "Save sharing" }));
+  await save();
+  expect(await screen.findByRole("alert")).toHaveTextContent(rejection);
+  const settings = { scope: "private", scope_role: "view", project_id: null, expected_revision: 3 };
+  expect(api.updateDocumentAccess).toHaveBeenCalledWith(
+    "doc", { ...settings, collaborators: [editor, selected] }, "ws",
+  );
+  expect(screen.getByText(notice)).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Permission" })).toHaveTextContent("Can edit");
+  expect(screen.getByRole("combobox", { name: `Permission · ${notice} (${selected.user_id})` })).toHaveTextContent("Can read");
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+
+  if (action === "cancel") {
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+  } else {
+    await user.click(screen.getByRole("button", { name: `Remove · ${notice} (${selected.user_id})` }));
+    expect(screen.queryByText(selected.user_id)).toBeNull();
+    expect(screen.getByText("Editor")).toBeVisible();
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+    await save();
+    await waitFor(() => expect(api.updateDocumentAccess).toHaveBeenLastCalledWith(
+      "doc", { ...settings, collaborators: [editor] }, "ws",
+    ));
+  }
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(api.listMembers).toHaveBeenCalledTimes(2);
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(action === "cancel" ? 1 : 2);
+  expect(api.updateCollectionAccess).not.toHaveBeenCalled();
 });
 
 it("keeps document member lookup distinct from an empty search and retries in place", async () => {

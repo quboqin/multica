@@ -1294,6 +1294,7 @@
     "collaborators": "共同作業者",
     "document_owner": "所有者",
     "remove_collaborator": "削除",
+    "collaborator_unlisted": "ワークスペースのメンバー一覧に表示されていません",
     "find_collaborator": "ワークスペースのメンバーを検索",
     "members_failed": "ワークスペースのメンバーを読み込めませんでした。",
     "retry_members": "メンバーを再読み込み",

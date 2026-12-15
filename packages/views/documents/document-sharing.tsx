@@ -222,21 +222,27 @@ function SharingForm({
         </div>
         {people.map((person) => {
           const member = members.find((m) => m.user_id === person.user_id);
-          const name = member?.name ?? person.user_id;
+          const unlisted = kind === "document" && memberQuery.isSuccess && !member;
+          const name = unlisted
+            ? t(($) => $.cortex_docs.collaborator_unlisted)
+            : member?.name ?? person.user_id;
           const email =
             kind === "document" &&
             member &&
             members.some((m) => m.user_id !== person.user_id && m.name === name)
               ? member.email
               : undefined;
-          const suffix = email ? ` · ${name} (${email})` : "";
+          const detail = unlisted ? person.user_id : email;
+          const suffix = detail ? ` · ${name} (${detail})` : "";
           return (
             <div key={person.user_id} className="flex items-center gap-2">
               <div className="min-w-0 flex-1">
-                <div className="truncate text-body">{name}</div>
-                {email && (
+                <div className={unlisted ? "text-body" : "truncate text-body"}>
+                  {name}
+                </div>
+                {detail && (
                   <div className="break-all text-caption text-muted-foreground">
-                    {email}
+                    {detail}
                   </div>
                 )}
               </div>
@@ -254,7 +260,7 @@ function SharingForm({
               />
               <Button
                 disabled={savingDocument}
-                aria-label={email ? removeLabel + suffix : undefined}
+                aria-label={detail ? removeLabel + suffix : undefined}
                 variant="ghost"
                 size="sm"
                 onClick={() =>

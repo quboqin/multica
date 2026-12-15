@@ -1349,6 +1349,7 @@
     "collaborators": "Collaborateurs",
     "document_owner": "Propriétaire",
     "remove_collaborator": "Retirer",
+    "collaborator_unlisted": "Ne figure pas dans la liste des membres de l’espace de travail",
     "find_collaborator": "Rechercher un membre",
     "members_failed": "Impossible de charger les membres de l’espace de travail.",
     "retry_members": "Réessayer la recherche",

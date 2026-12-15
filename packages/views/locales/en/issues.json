@@ -1349,6 +1349,7 @@
     "collaborators": "Collaborators",
     "document_owner": "Owner",
     "remove_collaborator": "Remove",
+    "collaborator_unlisted": "Not in the workspace member list",
     "find_collaborator": "Find a workspace member",
     "members_failed": "Could not load workspace members.",
     "retry_members": "Retry member lookup",

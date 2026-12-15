@@ -2158,6 +2158,7 @@
     "collaborators": "協作者",
     "document_owner": "所有者",
     "remove_collaborator": "移除",
+    "collaborator_unlisted": "工作區成員清單中未列出",
     "find_collaborator": "搜索 Workspace 成員",
     "members_failed": "無法載入工作區成員。",
     "retry_members": "重新載入成員",

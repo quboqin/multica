@@ -1294,6 +1294,7 @@
     "collaborators": "공동 작업자",
     "document_owner": "소유자",
     "remove_collaborator": "제거",
+    "collaborator_unlisted": "워크스페이스 멤버 목록에 표시되지 않음",
     "find_collaborator": "워크스페이스 구성원 검색",
     "members_failed": "워크스페이스 구성원을 불러오지 못했습니다.",
     "retry_members": "구성원 다시 불러오기",

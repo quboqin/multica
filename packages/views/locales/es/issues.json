@@ -2245,6 +2245,7 @@
     "collaborators": "Collaborators",
     "document_owner": "Owner",
     "remove_collaborator": "Remove",
+    "collaborator_unlisted": "No aparece en la lista de miembros del espacio de trabajo",
     "find_collaborator": "Find a workspace member",
     "members_failed": "No se pudieron cargar los miembros del espacio de trabajo.",
     "retry_members": "Volver a buscar miembros",
