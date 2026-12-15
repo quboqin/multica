@@ -146,6 +146,67 @@ function SharingWithAccess() {
   return access?.can_manage ? <DocumentSharing id="doc" wsId="ws" access={access} /> : null;
 }
 
+it("explains the document collaborator limit and keeps selections through a rejected save", { timeout: 20_000 }, async () => {
+  const members = Array.from({ length: 200 }, (_, index) => ({
+    user_id: `01950000-0000-7000-8000-${String(index + 1).padStart(12, "0")}`,
+    name: `Member ${index + 1}`,
+    email: `member${index + 1}@example.test`,
+  }));
+  const extra = {
+    user_id: "01950000-0000-7000-8000-000000000201",
+    name: "Member 201",
+    email: "member201@example.test",
+  };
+  const collaborators = members.map(({ user_id }, index) => ({
+    user_id, role: index === 0 ? "edit" : "view",
+  }));
+  const access = {
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators,
+  };
+  api.listMembers.mockResolvedValue([
+    { user_id: "owner", name: "Owner", email: "owner@example.test" }, ...members, extra,
+  ]);
+  api.getDocumentAccess.mockResolvedValueOnce(access).mockResolvedValue({ ...access, revision: 4 });
+  const rejection = new ApiError("invalid sharing settings", 400, "Bad Request");
+  api.updateDocumentAccess.mockRejectedValueOnce(rejection).mockResolvedValueOnce({ ...access, revision: 4 });
+  mount(<SharingWithAccess />, createQueryClient());
+  fireEvent.click(await screen.findByText("Share"));
+  const candidate = await screen.findByText("member201@example.test", {}, { timeout: 5000 });
+  const save = screen.getByText("Save sharing");
+  const atLimit = "You’ve reached the limit of 200 collaborators.";
+  const overLimit = "201 collaborators selected. Reduce the list to 200 or fewer to save.";
+  expect(screen.getByText(atLimit)).toBeVisible();
+  expect(save).toBeEnabled();
+  fireEvent.click(candidate);
+  expect(screen.getByText(overLimit)).toBeVisible();
+  expect(screen.queryByText(atLimit)).toBeNull();
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+
+  fireEvent.click(save);
+  await screen.findByText("invalid sharing settings", {}, { timeout: 5000 });
+  const input = {
+    scope: "private", scope_role: "view", project_id: null, expected_revision: 3, collaborators,
+  };
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+  const overLimitInput = {
+    ...input, collaborators: [...collaborators, { user_id: extra.user_id, role: "view" }],
+  };
+  expect(new TextEncoder().encode(JSON.stringify(overLimitInput)).length).toBeLessThan(65_536);
+  expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", overLimitInput, "ws");
+  expect(screen.getByText(overLimit)).toBeVisible();
+  const lastRow = screen.getByText("Member 201").parentElement!.parentElement!;
+  fireEvent.click(within(lastRow).getByRole("button", { name: "Remove" }));
+  expect(screen.getByText(atLimit)).toBeVisible();
+  expect(screen.queryByText(overLimit)).toBeNull();
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 5000 });
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2);
+  expect(api.updateDocumentAccess).toHaveBeenLastCalledWith("doc", input, "ws");
+  expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+});
+
 it.each([
   { workspace: "edit", individual: "view", workspaceLabel: "Can edit", individualLabel: "Can read" },
   { workspace: "view", individual: "edit", workspaceLabel: "Can read", individualLabel: "Can edit" },

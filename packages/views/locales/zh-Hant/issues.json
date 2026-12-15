@@ -2159,6 +2159,8 @@
     "document_owner": "所有者",
     "remove_collaborator": "移除",
     "collaborator_unlisted": "工作區成員清單中未列出",
+    "collaborator_limit": "已達 {{limit}} 位協作者的上限。",
+    "too_many_collaborators": "已選取 {{selected}} 位協作者。請移除部分協作者，保留最多 {{limit}} 位後再儲存。",
     "find_collaborator": "搜索 Workspace 成員",
     "members_failed": "無法載入工作區成員。",
     "retry_members": "重新載入成員",

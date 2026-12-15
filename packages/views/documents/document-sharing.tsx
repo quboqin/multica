@@ -31,6 +31,8 @@ import {
 } from "@multica/ui/components/ui/select";
 import { useT } from "../i18n";
 
+const DOCUMENT_COLLABORATOR_LIMIT = 200;
+
 type Role = "view" | "edit";
 function RolePicker({
   value,
@@ -291,6 +293,25 @@ function SharingForm({
             </div>
           );
         })}
+        {kind === "document" && people.length >= DOCUMENT_COLLABORATOR_LIMIT && (
+          <p
+            role="status"
+            className={
+              people.length > DOCUMENT_COLLABORATOR_LIMIT
+                ? "text-caption text-destructive"
+                : "text-caption text-muted-foreground"
+            }
+          >
+            {people.length > DOCUMENT_COLLABORATOR_LIMIT
+              ? t(($) => $.cortex_docs.too_many_collaborators, {
+                  selected: people.length,
+                  limit: DOCUMENT_COLLABORATOR_LIMIT,
+                })
+              : t(($) => $.cortex_docs.collaborator_limit, {
+                  limit: DOCUMENT_COLLABORATOR_LIMIT,
+                })}
+          </p>
+        )}
         <Input
           aria-label={t(($) => $.cortex_docs.find_collaborator)}
           placeholder={t(($) => $.cortex_docs.find_collaborator)}

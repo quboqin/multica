@@ -2426,6 +2426,8 @@
     "document_owner": "Owner",
     "remove_collaborator": "Remove",
     "collaborator_unlisted": "Нет в списке участников рабочего пространства",
+    "collaborator_limit": "Достигнут лимит в {{limit}} соавторов.",
+    "too_many_collaborators": "Выбрано соавторов — {{selected}}. Чтобы сохранить изменения, оставьте не более {{limit}}.",
     "find_collaborator": "Find a workspace member",
     "members_failed": "Не удалось загрузить список участников рабочего пространства.",
     "retry_members": "Повторить поиск участников",

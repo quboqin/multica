@@ -1350,6 +1350,8 @@
     "document_owner": "Propriétaire",
     "remove_collaborator": "Retirer",
     "collaborator_unlisted": "Ne figure pas dans la liste des membres de l’espace de travail",
+    "collaborator_limit": "Vous avez atteint la limite de {{limit}} collaborateurs.",
+    "too_many_collaborators": "{{selected}} collaborateurs sélectionnés. Réduisez la liste à {{limit}} personnes ou moins pour enregistrer.",
     "find_collaborator": "Rechercher un membre",
     "members_failed": "Impossible de charger les membres de l’espace de travail.",
     "retry_members": "Réessayer la recherche",

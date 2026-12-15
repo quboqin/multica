@@ -1295,6 +1295,8 @@
     "document_owner": "所有者",
     "remove_collaborator": "削除",
     "collaborator_unlisted": "ワークスペースのメンバー一覧に表示されていません",
+    "collaborator_limit": "共同編集者が上限の {{limit}} 人に達しました。",
+    "too_many_collaborators": "共同編集者を {{selected}} 人選択しています。保存するには {{limit}} 人以下に減らしてください。",
     "find_collaborator": "ワークスペースのメンバーを検索",
     "members_failed": "ワークスペースのメンバーを読み込めませんでした。",
     "retry_members": "メンバーを再読み込み",

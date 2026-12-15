@@ -1295,6 +1295,8 @@
     "document_owner": "所有者",
     "remove_collaborator": "移除",
     "collaborator_unlisted": "工作区成员列表中未列出",
+    "collaborator_limit": "已达到 {{limit}} 位协作者的上限。",
+    "too_many_collaborators": "已选 {{selected}} 位协作者。请移除部分协作者，保留最多 {{limit}} 位后再保存。",
     "find_collaborator": "搜索 Workspace 成员",
     "members_failed": "无法加载工作区成员。",
     "retry_members": "重新加载成员",

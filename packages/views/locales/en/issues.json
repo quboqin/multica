@@ -1350,6 +1350,8 @@
     "document_owner": "Owner",
     "remove_collaborator": "Remove",
     "collaborator_unlisted": "Not in the workspace member list",
+    "collaborator_limit": "You’ve reached the limit of {{limit}} collaborators.",
+    "too_many_collaborators": "{{selected}} collaborators selected. Reduce the list to {{limit}} or fewer to save.",
     "find_collaborator": "Find a workspace member",
     "members_failed": "Could not load workspace members.",
     "retry_members": "Retry member lookup",
