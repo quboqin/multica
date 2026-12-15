@@ -25,6 +25,8 @@ Test output after authentication includes a trace and failure screenshot in `.ar
 
 The full suite includes private PlantUML rendering and DOCX/PDF/ZIP exports. Start checkout-owned converters with the pinned configuration in `docker-compose.selfhost.yml`, verify their internal health endpoints, and provide `PLANTUML_URL` and `OFFICE_PREVIEW_URL` to both the API and test command. The export test fails when either URL is missing; it does not silently skip conversion. Keep converters private and stop only the instances created for the test. Download verification listens to Electron’s native `will-download` completion, and printing uses the product window’s `printToPDF`. Preserve the resulting files for text, image and resource-hash checks.
 
+The isolated main process reports English as its preferred system language so the English role selectors work on non-English hosts. This does not change OS settings or the authentication callback. The suite does not test OS locale detection.
+
 ## Optional native runner diagnostic
 
 `CI` (`.github/workflows/ci.yml`) mode `diagnostic=native-desktop` accepts a full `target_sha` and one `native_platform` standard GitHub-hosted runner: `ubuntu-latest`, `windows-latest`, or `macos-latest`. The workflow implementation is checked out at `github.workflow_sha` separately from the candidate. `scripts/native-desktop-diagnostic.mjs` verifies both SHAs and refuses candidate environment files or tracked changes. Record both values when requesting execution; a successful old candidate is not a gate for a later commit.

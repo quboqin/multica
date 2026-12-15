@@ -394,9 +394,9 @@ test("forks a shared formula style and restores its original identity on undo", 
     await menu.click();
     const fork = await saved(seed.body.version + 1, true);
     await page.locator('[data-document-body] .tiptap').getByText("Formatting history", { exact: true }).click();
-    await commit(() => page.keyboard.press("Control+z"));
+    await commit(() => page.keyboard.press("ControlOrMeta+z"));
     await saved(seed.body.version + 2, false);
-    await commit(() => page.keyboard.press("Control+Shift+z"));
+    await commit(() => page.keyboard.press("ControlOrMeta+Shift+z"));
     expect(await saved(seed.body.version + 3, true)).toBe(fork);
     await page.reload();
     await expect(sheet).toBeVisible({ timeout: 15000 });

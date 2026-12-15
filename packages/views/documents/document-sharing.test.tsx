@@ -248,7 +248,7 @@ it.each([
   await user.click(scope());
   await user.click(await screen.findByRole("option", { name: "Workspace" }));
   await user.click(workspace === "edit" ? workspaceRole() : personalRole());
-  await user.click(screen.getByRole("option", { name: "Can edit" }));
+  await user.click(await screen.findByRole("option", { name: "Can edit" }));
   checkWorkspace();
   expect(api.updateDocumentAccess).not.toHaveBeenCalled();
   await save();
@@ -259,7 +259,7 @@ it.each([
   await open();
   checkWorkspace();
   await user.click(scope());
-  await user.click(screen.getByRole("option", { name: "Collaborators only" }));
+  await user.click(await screen.findByRole("option", { name: "Collaborators only" }));
   expect(screen.queryByText(guidance)).toBeNull();
   expect(personalRole()).toHaveTextContent(individualLabel);
   expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
@@ -320,6 +320,7 @@ it.each(["edit", "remove"])("distinguishes same-name collaborators after reopeni
   if (action === "edit") {
     await user.click(screen.getByRole("combobox", { name: /alex\.two@/ }));
     await user.click(await screen.findByRole("option", { name: "Can edit" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /alex\.two@/ })).toHaveTextContent("Can edit"));
   } else {
     await user.click(screen.getByRole("button", { name: /Remove.*alex\.two@/ }));
     expect(screen.getByRole("button", { name: /^Alex Lee.*alex\.two@example\.test$/ })).toBeVisible();
@@ -368,7 +369,7 @@ it.each(["keep", "switch"])("identifies same-title projects when choosing to %s 
   expect(options[1]).toHaveAccessibleName(new RegExp(`Design.*${original}`));
   expect(options[1]).toHaveAttribute("aria-selected", "true");
   const chosen = action === "switch" ? other : original;
-  await user.click(screen.getByRole("option", { name: new RegExp(chosen) }));
+  await user.click(await screen.findByRole("option", { name: new RegExp(chosen) }));
   expect(project).toHaveTextContent(chosen);
   expect(screen.getByRole("combobox", { name: "Permission" })).toHaveTextContent("Can edit");
   expect(api.updateDocumentAccess).not.toHaveBeenCalled();

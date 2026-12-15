@@ -71,9 +71,9 @@ for (const kind of ["flowchart", "uml"] as const) {
       expect(resized.node.position.x + resized.node.width).toBeCloseTo(moved.node.position.x + 160);
       expect(resized.node.position.y + resized.node.height).toBeCloseTo(moved.node.position.y + 90);
       await page.locator('[data-document-body] .tiptap').getByText("Diagram history", { exact: true }).click();
-      const undo = await saved(() => page.keyboard.press("Control+z"), 3);
+      const undo = await saved(() => page.keyboard.press("ControlOrMeta+z"), 3);
       expect(undo.raw).toBe(moved.raw);
-      const redo = await saved(() => page.keyboard.press("Control+Shift+z"), 4);
+      const redo = await saved(() => page.keyboard.press("ControlOrMeta+Shift+z"), 4);
       expect(redo.raw).toBe(resized.raw);
       await page.reload();
       await expect(first).toBeVisible();

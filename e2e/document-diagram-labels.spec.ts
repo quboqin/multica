@@ -56,7 +56,7 @@ for (const kind of ["flowchart", "uml"] as const) {
       expect(moved).toBe(source(5, nodeLabel, edgeLabel));
       const append = async () => {
         await label.click();
-        await page.keyboard.press("Control+End");
+        await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
         await page.keyboard.insertText("新");
         await expect(label).toBeFocused();
       };
@@ -70,8 +70,8 @@ for (const kind of ["flowchart", "uml"] as const) {
       const edited = await saved(append, 3);
       expect(edited).toBe(source(5, nodeLabel + "新", edgeLabel + "新"));
       await page.locator('[data-document-body] .tiptap').getByText("Label history", { exact: true }).click();
-      expect(await saved(() => page.keyboard.press("Control+z"), 4)).toBe(renamed);
-      expect(await saved(() => page.keyboard.press("Control+Shift+z"), 5)).toBe(edited);
+      expect(await saved(() => page.keyboard.press("ControlOrMeta+z"), 4)).toBe(renamed);
+      expect(await saved(() => page.keyboard.press("ControlOrMeta+Shift+z"), 5)).toBe(edited);
       const before = await read();
       await page.reload();
       await first.click();

@@ -49,6 +49,9 @@ for (const dir of [userData, path.join(appData, "Multica Canary")]) {
     JSON.stringify({ automaticUpdates: false }),
   );
 }
+// The locators use English accessible names. Pin only the fixture's system
+// preference, leaving the user's OS, renderer storage and login flow alone.
+electron.app.getPreferredSystemLanguages = () => ["en-US"];
 // Both os.homedir and Electron paths are used by the real main process.
 os.homedir = () => home;
 for (const [name, value] of Object.entries({

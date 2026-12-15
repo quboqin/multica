@@ -58,7 +58,7 @@ test("preserves UML field and method entries across edits, undo and history", as
     const append = async (input: Locator) => {
       await input.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
       await input.click();
-      await page.keyboard.press("Control+End");
+      await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
       await page.keyboard.insertText("新");
       await expect(input).toBeFocused();
     };
@@ -69,8 +69,8 @@ test("preserves UML field and method entries across edits, undo and history", as
     const edited = await saved(() => append(operations), 3);
     expect(edited).toBe(source(5, newFields, newMethods));
     await page.locator('[data-document-body] .tiptap').getByText("UML member history", { exact: true }).click();
-    expect(await saved(() => page.keyboard.press("Control+z"), 4)).toBe(renamed);
-    expect(await saved(() => page.keyboard.press("Control+Shift+z"), 5)).toBe(edited);
+    expect(await saved(() => page.keyboard.press("ControlOrMeta+z"), 4)).toBe(renamed);
+    expect(await saved(() => page.keyboard.press("ControlOrMeta+Shift+z"), 5)).toBe(edited);
     const confirmed = await read();
     await page.reload();
     await node.focus();
@@ -80,7 +80,7 @@ test("preserves UML field and method entries across edits, undo and history", as
     await operations.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await canvas.screenshot({ path: test.info().outputPath("uml-members.png") });
     await operations.click();
-    await page.keyboard.press("Control+End");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
     expect(await saved(() => page.keyboard.press("Enter"), 6)).toBe(source(5, newFields, [...newMethods, ""]));
     expect(await saved(() => page.keyboard.press("Backspace"), 7)).toBe(edited);
     const before = await read();
