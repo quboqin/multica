@@ -103,23 +103,32 @@ export function launchTimeline(now = Date.now) {
       report.markers = loginMarkers(await query('uiautomator', 'dump', '/dev/tty'));
     }
     report.crash = 'unknown';
+    const diagnostic = { candidateBlocks: 'unknown' };
+    report.crashDiagnostic = diagnostic;
     const born = report.events.find(e => e.kind === 'process-start');
     const exits = report.events.filter(e => e.kind === 'process-exit');
     const exited = !ambiguous && exits.length === 1 ? exits[0] : undefined;
-    if (exited && !report.truncated && !report.streamIncomplete && report.window !== 'target' &&
-        deviceTime(born?.deviceTime) && deviceTime(exited.deviceTime) && born.deviceTime < exited.deviceTime) {
+    if (report.truncated || report.streamIncomplete) diagnostic.result = 'launch-incomplete';
+    else if (ambiguous || exits.length > 1) diagnostic.result = 'launch-ambiguous';
+    else if (!exited) diagnostic.result = 'no-exit';
+    else if (report.window === 'target') diagnostic.result = 'target-foreground';
+    else if (!deviceTime(born?.deviceTime) || !deviceTime(exited.deviceTime) || born.deviceTime >= exited.deviceTime)
+      diagnostic.result = 'launch-time-invalid';
+    else {
       const instance = { app, pid, uid, start: born.deviceTime, end: exited.deviceTime };
       // Keep both reads inside the original post-failure query budget.
       const [history, log] = await Promise.all([
         query('dumpsys', 'activity', 'exit-info', app),
         query('logcat', '-b', 'crash', '-d', '--pid=' + pid, '-v', 'long', '-v', 'year', 'AndroidRuntime:E', '*:S'),
       ]);
-      const match = matchExit(history, instance);
-      if (match && (exited.reason === 'unknown' || match.exitReasonCode === (exited.reason === 'crash' ? 4 : 6))) {
+      const match = matchExit(history, instance, diagnostic);
+      if (match && exited.reason !== 'unknown' && match.exitReasonCode !== (exited.reason === 'crash' ? 4 : 6)) {
+        diagnostic.result = 'exit-reason-mismatch';
+      } else if (match) {
         Object.assign(exited, match);
         if (match.exitReasonCode === 4) {
-          report.crash = crashSummary(log, { ...instance, end: match.historyDeviceTime });
-        }
+          report.crash = crashSummary(log, { ...instance, end: match.historyDeviceTime }, diagnostic);
+        } else diagnostic.result = 'not-crash';
       }
     }
     report.state = report.window === 'target' ? 'foreground' :

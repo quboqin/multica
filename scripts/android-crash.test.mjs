@@ -18,7 +18,7 @@ const fatal = header() + 'FATAL EXCEPTION: PRIVATE\nProcess: ' + app + ', PID: 2
   '\tat ' + app + '.MainActivity.onCreate(MainActivity.kt:57)\n' +
   'Caused by: java.lang.UnsatisfiedLinkError: PRIVATE\n\tat java.lang.System.loadLibrary(System.java:55)\n\n';
 
-async function capture({ dump = history(), buffer = fatal, reuse, missingTime, truncate, lookup = 'FAILED' } = {}) {
+async function capture({ dump = history(), buffer = fatal, reuse, missingTime, truncate, lookup = 'FAILED', anr } = {}) {
   let host = 0;
   const t = launchTimeline(() => host++);
   const line = (ms, tag, fields) => t.device((missingTime ? '' : stamp(ms) + ' ') +
@@ -26,6 +26,7 @@ async function capture({ dump = history(), buffer = fatal, reuse, missingTime, t
   t.command('Launch app "' + app + '" RUNNING');
   line(200, 'am_proc_start', '10047,' + app + ',activity,PRIVATE');
   t.command('Tap on id: auth-email RUNNING');
+  if (anr) line(600, 'am_anr', app + ',PRIVATE');
   line(700, 'am_proc_died', app + ',12,7');
   if (reuse) line(800, 'am_proc_start', '10047,' + reuse + ',activity,PRIVATE');
   if (truncate) for (let n = 0; n < 130; n++) line(730, 'wm_pause_activity', app + '/.MainActivity');
@@ -34,12 +35,12 @@ async function capture({ dump = history(), buffer = fatal, reuse, missingTime, t
     if (args[1] === 'window') return 'mCurrentFocus=Window{123 u0 other/.PRIVATE}';
     if (args[0] === 'dumpsys') {
       assert.deepEqual(args, ['dumpsys', 'activity', 'exit-info', app]);
-      return dump;
+      return dump ?? undefined;
     }
     assert.ok(args.includes('--pid=216') && args.includes('crash') && args.includes('AndroidRuntime:E'));
-    return buffer;
+    return buffer ?? undefined;
   });
-  assert.doesNotMatch(JSON.stringify(t.report), /PRIVATE|Bearer|@|\.kt|\.java:|java.lang.System|ActivityThread/);
+  assert.doesNotMatch(JSON.stringify(t.report), /PRIVATE|Bearer|@|\.kt|\.java:|java.lang.System|ActivityThread|10047|10048|realUid/);
   return t.report;
 }
 
@@ -51,6 +52,7 @@ test('only the current device-time interval joins a unique history entry and nes
   assert.equal(exit.deviceTime, stamp(700));
   assert.equal(r.events.find(e => e.kind === 'process-start').deviceTime, stamp(200));
   assert.equal(r.events.find(e => e.kind === 'auth-email').deviceTime, undefined);
+  assert.deepEqual(r.crashDiagnostic, { result: 'parsed', candidateBlocks: 1 });
   assert.deepEqual(r.crash, {
     deviceTime: stamp(540), exceptionClass: 'java.lang.RuntimeException',
     causeClass: 'java.lang.UnsatisfiedLinkError', applicationFrame: 'MainApplication.onCreate',
@@ -93,6 +95,7 @@ test('the crash buffer can span records, but never threads or process lifetimes'
   const buffer = '--------- beginning of crash\n' +
     fatal.replace('Caused by:', '\n' + header(542) + 'Caused by:');
   assert.equal((await capture({ buffer })).crash.causeClass, 'java.lang.UnsatisfiedLinkError');
+  assert.deepEqual((await capture({ buffer })).crashDiagnostic, { result: 'parsed', candidateBlocks: 2 });
   for (const changed of [header(530), header(701), header(542, 218), header(542).replace('225', '226')]) {
     assert.equal((await capture({ buffer: buffer.replace(header(542), changed) })).crash, 'unknown');
   }
@@ -108,5 +111,67 @@ test('a successful lookup never consults crash history or publishes an exception
   await t.snapshot(() => assert.fail('unexpected device request'));
   assert.equal(t.report.lookup, 'COMPLETED');
   assert.equal(t.report.crash, undefined);
+  assert.equal(t.report.crashDiagnostic, undefined);
   assert.doesNotMatch(JSON.stringify(t.report), /PRIVATE|process-exit/);
+});
+
+async function rejected(options, result, candidateBlocks = 'unknown') {
+  const r = await capture(options);
+  assert.equal(r.crash, 'unknown');
+  assert.deepEqual(r.crashDiagnostic, { result, candidateBlocks });
+}
+
+test('no count without a single launch and matching exit, even with a valid fatal', async () => {
+  await rejected({ reuse: app }, 'launch-ambiguous');
+  await rejected({ reuse: 'other' }, 'launch-ambiguous');
+  await rejected({ truncate: true }, 'launch-incomplete');
+  await rejected({ missingTime: true }, 'launch-time-invalid');
+  await rejected({ dump: null }, 'history-unavailable');
+  await rejected({ dump: '' }, 'history-empty');
+  await rejected({ dump: history().slice(0, -3) }, 'history-incomplete');
+  await rejected({ dump: history().replace('2026-11', '2026-13') }, 'history-time-invalid');
+  await rejected({ dump: history() + history(688) }, 'history-ambiguous');
+  await rejected({ dump: history(699, 'other') }, 'history-unmatched');
+  await rejected({ dump: history().replace('realUid=10047', 'realUid=10048') }, 'history-unmatched');
+  await rejected({ dump: history(100) }, 'history-outside-window');
+  await rejected({ anr: true }, 'exit-reason-mismatch');
+  await rejected({ dump: history().replace('reason=4', 'reason=6') }, 'not-crash');
+});
+
+test('failed collection, empty buffer and uncountable boundaries remain distinct', async () => {
+  await rejected({ buffer: null }, 'log-unavailable');
+  for (const buffer of ['', '--------- beginning of crash\n']) await rejected({ buffer }, 'no-records', 0);
+  await rejected({ buffer: fatal.slice(0, -1) }, 'incomplete-block');
+  await rejected({ buffer: 'PRIVATE\n\n' }, 'invalid-header');
+  await rejected({ buffer: fatal.replace(stamp(540), '2026-13-07 08:09:10.540') }, 'invalid-time');
+  await rejected({ buffer: fatal.replace('E/AndroidRuntime', 'E/PRIVATE') }, 'source-mismatch', 0);
+  await rejected({ buffer: fatal.replace(header(), header(540, 217)) }, 'pid-mismatch', 0);
+  await rejected({ buffer: fatal.replace(app, 'PRIVATE') }, 'process-mismatch', 1);
+});
+
+test('only target PID blocks inside birth through matched history are candidates', async () => {
+  for (const ms of [200, 699]) {
+    const r = await capture({ buffer: fatal.replace(header(), header(ms)) });
+    assert.deepEqual(r.crashDiagnostic, { result: 'parsed', candidateBlocks: 1 });
+    assert.equal(r.crash.deviceTime, stamp(ms));
+  }
+  for (const ms of [199, 700]) await rejected({ buffer: fatal.replace(header(), header(ms)) }, 'outside-window', 0);
+  const continuation = h => fatal.replace('Caused by:', '\n' + h + 'Caused by:');
+  await rejected({ buffer: continuation(header(700)) }, 'outside-window', 1);
+  await rejected({ buffer: continuation(header(539)) }, 'out-of-order', 2);
+  await rejected({ buffer: continuation(header(542).replace('225', '226')) }, 'thread-mismatch', 2);
+  await rejected({ buffer: fatal + fatal }, 'multiple-fatals', 2);
+});
+
+test('keep the first failed check, count later candidates, and never echo untrusted data', async () => {
+  const foreign = fatal.replace(header(), header(540, 217));
+  await rejected({ buffer: foreign + fatal + fatal }, 'pid-mismatch', 2);
+  await rejected({ buffer: foreign + fatal.replace(stamp(540), '2026-13-07 08:09:10.540') }, 'pid-mismatch');
+  await rejected({ buffer: fatal + fatal.slice(0, -1) }, 'incomplete-block');
+  await rejected({ buffer: fatal.replace('FATAL EXCEPTION:', 'PRIVATE') }, 'missing-fatal', 1);
+  await rejected({ buffer: fatal.replace('RuntimeException', 'PRIVATE') }, 'type-not-allowed', 1);
+  await rejected({ buffer: fatal.replace('UnsatisfiedLinkError', 'PRIVATE') }, 'type-not-allowed', 1);
+  await rejected({ buffer: fatal.split('\tat java.lang.System')[0] + '\n' }, 'incomplete-block', 1);
+  await rejected({ buffer: fatal.replace('at java.lang.System', 'PRIVATE') }, 'invalid-frame', 1);
+  await rejected({ buffer: fatal.trimEnd() + '\n' + 'PRIVATE\n'.repeat(1024) + '\n' }, 'row-limit', 1);
 });

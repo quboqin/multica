@@ -7,21 +7,25 @@ export function deviceTime(value) {
   if (Number.isFinite(date.getTime()) && date.toISOString() === iso) return value;
 }
 
-export function matchExit(history, { app, pid, uid, start, end }) {
-  if (!history?.endsWith('\n')) return;
+export function matchExit(history, { app, pid, uid, start, end }, diagnostic = {}) {
+  const reject = result => { diagnostic.result = result; };
+  if (typeof history !== 'string') return reject('history-unavailable');
+  if (!history) return reject('history-empty');
+  if (!history.endsWith('\n')) return reject('history-incomplete');
   const entries = history.split(/^[ \t]*ApplicationExitInfo #\d+:[ \t]*$/m).slice(1);
-  let result;
+  let result, outside = false;
   for (const entry of entries) {
     const fields = entry.match(/^\s*timestamp=(.{23}) pid=(\d+) realUid=(\d+) [^\n]*\n\s*process=(\S+) reason=(\d+) /);
-    if (!fields) return;
+    if (!fields) return reject('history-incomplete');
     const [, time, id, realUid, name, reason] = fields;
     if (id !== String(pid) || realUid !== uid || name !== app) continue;
-    if (!deviceTime(time) || !/\bstate=(?:empty|\d+ bytes) trace=\S+\n/.test(entry)) return;
-    if (time < start || time > end) continue;
-    if (result) return;
+    if (!deviceTime(time)) return reject('history-time-invalid');
+    if (!/\bstate=(?:empty|\d+ bytes) trace=\S+\n/.test(entry)) return reject('history-incomplete');
+    if (time < start || time > end) { outside = true; continue; }
+    if (result) return reject('history-ambiguous');
     result = { historyDeviceTime: time, exitReasonCode: Number(reason) };
   }
-  return result;
+  return result ?? reject(outside ? 'history-outside-window' : 'history-unmatched');
 }
 
 // Only closed sets of class and method names can cross the report boundary.
@@ -36,41 +40,61 @@ const exceptions = new Set([
   'com.facebook.soloader.SoLoaderDSONotFoundError',
 ]);
 
-export function crashSummary(log, { app, pid, start, end }) {
+export function crashSummary(log, { app, pid, start, end }, diagnostic = {}) {
+  const reject = result => { diagnostic.result = result; return 'unknown'; };
+  const banner = '--------- beginning of crash\n';
+  if (typeof log !== 'string') return reject('log-unavailable');
+  if (!log || log === banner) {
+    diagnostic.candidateBlocks = 0;
+    return reject('no-records');
+  }
   // Long format preserves entry boundaries, including the terminating blank
   // line. RuntimeInit can split a single throwable over several records.
-  if (!log?.endsWith('\n\n')) return 'unknown';
-  let device, tid, last;
+  if (!log.endsWith('\n\n')) return reject('incomplete-block');
+  let device, tid, last, failure;
+  let count = 0;
   const rows = [];
   for (const block of log.split(/(?=^\[ )/m)) {
-    if (!block.startsWith('[ ')) {
-      if (!/^--------- beginning of crash\n$/.test(block)) return 'unknown';
-      continue;
-    }
-    const header = block.match(/^\[ (.{23}) +(\d+): *(\d+) E\/AndroidRuntime *\]\n/);
-    if (!header || !block.endsWith('\n\n')) return 'unknown';
-    const [, time, id, thread] = header;
-    if (id !== String(pid) || !deviceTime(time)) return 'unknown';
+    if (block === banner) continue;
+    const header = block.match(/^\[ (.{23}) +(\d+): *(\d+) ([A-Z]\/[^\s\]]+) *\]\n/);
+    if (!header) return reject(failure ?? 'invalid-header');
+    if (!block.endsWith('\n\n')) return reject(failure ?? 'incomplete-block');
+    const [, time, id, thread, source] = header;
+    if (!deviceTime(time)) return reject(failure ?? 'invalid-time');
+    // Count complete target headers across the entire buffer, even after a
+    // rejection. Never publish a partial count or parse further payloads.
+    if (source !== 'E/AndroidRuntime') { failure ??= 'source-mismatch'; continue; }
+    if (id !== String(pid)) { failure ??= 'pid-mismatch'; continue; }
+    if (time >= start && time <= end) count++;
+    if (failure) continue;
     // Older PID owners can precede this crash. Once a record is accepted,
     // never silently discard a continuation falling outside this lifetime.
     if (time < start && !last) continue;
-    if (time > end || (last && (time < last || tid !== thread))) return 'unknown';
+    if (time < start || time > end) { failure = 'outside-window'; continue; }
+    if (last && time < last) { failure = 'out-of-order'; continue; }
+    if (last && tid !== thread) { failure = 'thread-mismatch'; continue; }
     device ??= time;
     last = time;
     tid = thread;
     for (const row of block.slice(header[0].length).trimEnd().split('\n')) {
-      if (rows.length >= 1024) return 'unknown';
+      if (rows.length >= 1024) { failure = 'row-limit'; break; }
       rows.push(row);
     }
   }
-  if (!rows[0]?.startsWith('FATAL EXCEPTION: ') || rows[1] !== 'Process: ' + app + ', PID: ' + pid) return 'unknown';
+  diagnostic.candidateBlocks = count;
+  if (failure) return reject(failure);
+  if (!count) return reject('outside-window');
+  if (!rows[0]?.startsWith('FATAL EXCEPTION: ')) return reject('missing-fatal');
+  if (!rows[1]) return reject('incomplete-block');
+  if (rows[1] !== 'Process: ' + app + ', PID: ' + pid) return reject('process-mismatch');
 
   let exceptionClass, causeClass, applicationFrame, hasFrame = false;
   for (const row of rows.slice(2)) {
+    if (row.startsWith('FATAL EXCEPTION: ')) return reject('multiple-fatals');
     if (!exceptionClass || row.startsWith('Caused by: ')) {
-      if (exceptionClass && !hasFrame) return 'unknown';
+      if (exceptionClass && !hasFrame) return reject('incomplete-block');
       const type = (exceptionClass ? row.slice('Caused by: '.length) : row).split(':', 1)[0];
-      if (!exceptions.has(type)) return 'unknown';
+      if (!exceptions.has(type)) return reject('type-not-allowed');
       if (exceptionClass) causeClass = type;
       else exceptionClass = type;
       hasFrame = false;
@@ -81,7 +105,7 @@ export function crashSummary(log, { app, pid, start, end }) {
       continue;
     }
     const frame = row.match(/^\s+at ([\w.$<>]+)\([^()\n]*\)$/)?.[1];
-    if (!frame) return 'unknown';
+    if (!frame) return reject('invalid-frame');
     hasFrame = true;
     if (!applicationFrame && frame.startsWith(app + '.')) {
       const symbol = frame.slice(app.length + 1);
@@ -89,6 +113,7 @@ export function crashSummary(log, { app, pid, start, end }) {
         ? symbol : 'unknown';
     }
   }
-  if (!hasFrame) return 'unknown';
+  if (!hasFrame) return reject('incomplete-block');
+  diagnostic.result = 'parsed';
   return { deviceTime: device, exceptionClass, causeClass: causeClass ?? 'unknown', applicationFrame: applicationFrame ?? 'unknown' };
 }
