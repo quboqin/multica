@@ -4,6 +4,7 @@ import { createQueryClient } from "@multica/core/query-client";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
 import type { DocumentViewSource } from "./document-view-source";
@@ -206,6 +207,49 @@ it("disables copying until document details arrive and requires a fresh click", 
     expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
     expect(api.updateDocumentAccess).not.toHaveBeenCalled();
   } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("reports a document link copy failure and lets the owner retry explicitly", async () => {
+  api.getDocumentAccess.mockReset().mockResolvedValue({
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [],
+  });
+  api.updateDocumentAccess.mockReset();
+  vi.mocked(copyText).mockReset().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const client = createQueryClient();
+  const view = renderWithI18n(
+    <QueryClientProvider client={client}><DocumentsPage documentId="doc" /></QueryClientProvider>,
+  );
+  const failure = vi.spyOn(toast, "error").mockReturnValue("error");
+  const success = vi.spyOn(toast, "success").mockReturnValue("success");
+  try {
+    await screen.findByRole("article", { name: "Editable" });
+    const copy = screen.getByRole("button", { name: "Copy link" });
+    const url = "https://example.test/ws/documents/doc";
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => { fireEvent.click(copy); });
+    expect(failure).toHaveBeenCalledExactlyOnceWith("Failed to copy link");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(success).not.toHaveBeenCalled();
+    expect(copyText).toHaveBeenCalledExactlyOnceWith(url);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(copy).toBeEnabled();
+
+    await act(async () => { fireEvent.click(copy); });
+    expect(copyText).toHaveBeenCalledTimes(2);
+    expect(copyText).toHaveBeenNthCalledWith(2, url);
+    expect(success).toHaveBeenCalledExactlyOnceWith("Link copied");
+    expect(failure).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+    expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    failure.mockRestore();
+    success.mockRestore();
     view.unmount();
     client.clear();
   }
