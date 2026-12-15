@@ -13,6 +13,7 @@ import { DocumentsPage } from "./documents-page";
 const api = vi.hoisted(() => ({
   getIssue: vi.fn().mockResolvedValue({ id: "doc", kind: "doc", description: "Private body" }),
   listDocuments: vi.fn().mockResolvedValue([]),
+  moveDocument: vi.fn(),
   listPins: vi.fn().mockResolvedValue([]),
   listIssueStatuses: vi.fn().mockResolvedValue([]),
   listTimeline: vi.fn().mockResolvedValue([]),
@@ -52,7 +53,6 @@ vi.mock("../navigation", () => ({
   AppLink: () => null,
 }));
 vi.mock("../cortex", () => ({ DocumentNavigator: () => null }));
-vi.mock("../cortex/use-document-commands", () => ({ useCreateDocument: () => ({}), useDocumentCommand: () => ({}) }));
 vi.mock("./document-breadcrumb", () => ({ DocumentBreadcrumb: () => null }));
 vi.mock("./document-export", () => ({ DocumentExport: () => null }));
 vi.mock("./document-rail", () => ({ DocumentRail: () => null }));
@@ -250,6 +250,60 @@ it("reports a document link copy failure and lets the owner retry explicitly", a
     vi.useRealTimers();
     failure.mockRestore();
     success.mockRestore();
+    view.unmount();
+    client.clear();
+  }
+});
+
+it.each([
+  { role: "owner", preceding: 0, position: null },
+  { role: "owner", preceding: 1, position: 1023 },
+  { role: "owner", preceding: 2, position: 1536 },
+  { role: "editor", preceding: 1, position: null },
+])("document move up for $role with $preceding preceding siblings", async ({ role, preceding, position }) => {
+  const owner = role === "owner";
+  const parent = preceding === 2 ? "parent" : null;
+  const doc = {
+    id: "doc", kind: "doc", parent_issue_id: parent, project_id: "project",
+    position: 4096, description: "Document body",
+  };
+  const siblings = [
+    { ...doc, id: "first", position: 1024 },
+    { ...doc, id: "second", position: 2048 },
+  ];
+  api.getIssue.mockResolvedValueOnce(doc);
+  api.listDocuments.mockResolvedValueOnce([
+    ...siblings.slice(0, preceding),
+    { ...doc, id: "other-project", project_id: "other", position: 2500 },
+    { ...doc, id: "child", parent_issue_id: "other-parent", position: 3000 },
+    doc,
+  ]);
+  api.getDocumentAccess.mockReset().mockResolvedValue({
+    owner_id: owner ? "owner" : "other", scope: "workspace", scope_role: "edit",
+    project_id: null, revision: 3, can_edit: true, can_manage: owner, collaborators: [],
+  });
+  api.moveDocument.mockReset().mockResolvedValue(doc);
+  const client = createQueryClient();
+  const view = renderWithI18n(
+    <QueryClientProvider client={client}><DocumentsPage documentId="doc" /></QueryClientProvider>,
+  );
+  try {
+    await screen.findByRole("article", { name: "Editable" });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const move = await screen.findByRole("menuitem", { name: "Move up" });
+    expect(api.moveDocument).not.toHaveBeenCalled();
+    if (position === null) {
+      expect(move).toHaveAttribute("aria-disabled", "true");
+      await act(async () => { fireEvent.click(move); });
+      expect(api.moveDocument).not.toHaveBeenCalled();
+    } else {
+      expect(move).not.toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(move);
+      await waitFor(() => expect(api.moveDocument).toHaveBeenCalledExactlyOnceWith(
+        "doc", parent, position, preceding === 1 ? "first" : "second",
+      ));
+    }
+  } finally {
     view.unmount();
     client.clear();
   }

@@ -202,8 +202,8 @@ function DocumentView({ documentId }: { documentId: string }) {
   const headings = documentSource?.headings ?? [];
   const headingIds = headings.flatMap(({ id }) => id ? [id] : []);
 
-  const moveUp = () => {
-    if (!issue) return;
+  const moveTarget = useMemo(() => {
+    if (!issue || !canManage) return null;
     const siblings = documents.filter(
       (item) =>
         item.parent_issue_id === issue.parent_issue_id &&
@@ -211,16 +211,24 @@ function DocumentView({ documentId }: { documentId: string }) {
     );
     const index = siblings.findIndex((item) => item.id === issue.id);
     const previous = siblings[index - 1];
+    if (!previous) return null;
     const before = siblings[index - 2];
-    if (!previous) return;
+    return {
+      beforeId: previous.id,
+      position: before
+        ? (before.position + previous.position) / 2
+        : previous.position - 1,
+    };
+  }, [canManage, documents, issue]);
+
+  const moveUp = () => {
+    if (!issue || !moveTarget) return;
     command.mutate(() =>
       api.moveDocument(
         issue.id,
         issue.parent_issue_id,
-        before
-          ? (before.position + previous.position) / 2
-          : previous.position - 1,
-        previous.id,
+        moveTarget.position,
+        moveTarget.beforeId,
       ),
     );
   };
@@ -393,10 +401,7 @@ function DocumentView({ documentId }: { documentId: string }) {
                 <FilePlus />
                 {t(($) => $.cortex_docs.add_child)}
               </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!issue || !canManage}
-                onClick={moveUp}
-              >
+              <DropdownMenuItem disabled={!moveTarget} onClick={moveUp}>
                 <ArrowUp />
                 {t(($) => $.cortex_docs.move_up)}
               </DropdownMenuItem>
