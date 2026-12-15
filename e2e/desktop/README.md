@@ -32,7 +32,8 @@ The isolated main process reports English as its preferred system language so th
 Use the same isolated API and built Electron app as above. Start the local Web app
 against that API and set `PLAYWRIGHT_BASE_URL` to its loopback HTTP origin with
 an explicit port. The API needs its own idle, single-slot private Mermaid service
-for the renderer contention test. Keep unrelated parser workloads separate.
+for the renderer contention test and a private PlantUML service for the five
+diagram restore test. Keep unrelated parser workloads separate.
 
 ```sh
 pnpm exec playwright test --config playwright.document-cross.config.ts
@@ -44,8 +45,9 @@ conflict recovery. A third case synchronizes two real saves of different Mermaid
 documents and checks the rejected draft and its explicit retry. The saved
 versions case compares the same two historical snapshots on both clients and
 steps through removed, modified and added blocks with a newer version present.
-The tests gate
-outgoing requests without synthesizing server responses. Ordinary desktop checks
+The restore case compares versions on Web, restores the original snapshot and
+opens it in a separate desktop session to edit all five diagram types.
+The tests gate outgoing requests without synthesizing server responses. Ordinary desktop checks
 still need only the services specified for their respective scenarios.
 
 ## Optional native runner diagnostic
