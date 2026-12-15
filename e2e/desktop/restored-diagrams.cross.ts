@@ -99,14 +99,18 @@ test("restore a complete Web snapshot and edit its five diagrams in a fresh desk
     "flowchart LR\nA[Start] --> B[End]", "@startuml\nAlice -> Bob: Hello 中文\n@enduml",
   ]);
   let version = restored.version;
+  const history = [first, diagramsOnly, latest, restored];
   const edit = async (operation: () => Promise<void>) => {
     const save = native.waitForResponse("**" + path + "/content/commit", { timeout: 25000 });
     await operation();
     const response = await save;
     expect(response.status()).toBe(200);
     version += 1;
-    expect((await read()).version).toBe(version);
+    const snapshot = await read();
+    expect(snapshot.version).toBe(version);
+    history.push(snapshot);
     await expect(native.getByText("Saved", { exact: true })).toBeVisible();
+    return snapshot;
   };
   for (const kind of ["flowchart", "uml"]) {
     const diagram = editor.locator(`[data-native-diagram="${kind}"]`);
@@ -132,7 +136,10 @@ test("restore a complete Web snapshot and edit its five diagrams in a fresh desk
   ] as const) {
     const code = editor.locator(".code-block-wrapper > pre code").filter({ hasText: before });
     await selectCodeLine(code, before);
-    await edit(() => native.keyboard.insertText(after));
+    const previous = history.at(-1)!;
+    expect(previous.body).toContain(before);
+    const updated = await edit(() => native.keyboard.insertText(after));
+    expect(updated.body).toBe(previous.body.replace(before, after));
   }
   const saved = await read();
   const scene = documentBlocks(parseDocumentSource(saved.body)).find(b => b.data?.kind === "excalidraw")!;
@@ -146,7 +153,7 @@ test("restore a complete Web snapshot and edit its five diagrams in a fresh desk
   await expect(editor).toContainText("Alice -> Bob: Restored");
   await expect(canvas).toBeVisible();
   await board.screenshot({ path: info.outputPath("restored-board.png") });
-  for (const snapshot of [first, diagramsOnly, latest]) {
+  for (const snapshot of history) {
     expect(await read("/versions/" + snapshot.version)).toMatchObject({ title: snapshot.title, body: snapshot.body });
   }
 });

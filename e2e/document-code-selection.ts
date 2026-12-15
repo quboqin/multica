@@ -22,6 +22,9 @@ export async function selectCodeLine(code: Locator, line: string) {
         range.setEnd(node, end - offset);
         window.getSelection()!.removeAllRanges();
         window.getSelection()!.addRange(range);
+        // addRange queues selectionchange. Notify the editor in this same
+        // task before its pending focus check can restore the old caret.
+        root.ownerDocument.dispatchEvent(new Event("selectionchange"));
         return;
       }
       offset = next;
