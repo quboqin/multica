@@ -79,7 +79,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   }, [keepUnsaved, session]);
   const remote = query.data;
   const body = (readOnly ? undefined : draft?.body) ?? remote?.body ?? "";
-  const denied = useDocumentReadDenied(query.error) && readOnly;
+  const denied = useDocumentReadDenied(query.error);
   const hasRemote = !!remote && !denied;
   const source = useMemo(() => {
     if (!hasRemote) return undefined;
@@ -94,6 +94,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   const editable = format === 0 || format === 1;
   const needsHeadingIds = headings.some((heading) => !heading.id);
   if (editorChanged) return <p role="alert">{t(($) => $.document_editing.editor_changed)}</p>;
+  if (denied) return <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p>;
   if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
   const baseline = { body: remote.body, version: remote.version, documentRevision: remote.document_revision };
   const referencedAttachments = (body: string) => {
@@ -132,14 +133,12 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     />
   );
   if (readOnly) return <div>
-    {denied ? <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p> : (
-      <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}>
-        <DocumentReadingSurface title={issue.title} scope={readingScope} body={remote.body} headings={headings} readOnly>
-          <DocumentContent documentSource={source} readingScope={readingScope} content={remote.body}
-            documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} />
-        </DocumentReadingSurface>
-      </DocumentTranslation>
-    )}
+    <DocumentTranslation actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={remote.body} version={remote.version}>
+      <DocumentReadingSurface title={issue.title} scope={readingScope} body={remote.body} headings={headings} readOnly>
+        <DocumentContent documentSource={source} readingScope={readingScope} content={remote.body}
+          documentId={issue.id} workspaceId={issue.workspace_id} snapshot={remote} attachments={editorProps.attachments} />
+      </DocumentReadingSurface>
+    </DocumentTranslation>
     {recoveryPanel}
     {draft && <section className="mt-3 space-y-2 rounded-md border p-3" aria-label={t(($) => $.document_editing.recover_drafts)}>
       <p>{t(($) => $.document_editing.read_only_draft)}</p>

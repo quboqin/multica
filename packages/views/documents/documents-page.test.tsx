@@ -78,6 +78,10 @@ it("waits for the route body before mounting a detail that could seed itself fro
   expect(state.detail).not.toHaveBeenCalled();
   state.issue = { id: "doc", description: "<!-- multica-document:1 -->\n\n<!-- multica:block 019abcde-1111-7111-8111-111111111111 -->\n![image](https://example.test/image.png)\n" };
   view.rerender(<DocumentsPage documentId="doc" />);
+  expect(screen.getByText("Loading detail")).toBeVisible();
+  expect(state.detail).not.toHaveBeenCalled();
+  state.access = { can_edit: false, can_manage: false, collaborators: [] };
+  view.rerender(<DocumentsPage documentId="doc" />);
   expect(screen.getByText("Loaded detail")).toBeVisible();
   expect(state.detail.mock.lastCall?.[0].documentSource?.parsed.attachmentReferences?.body).toBe(state.issue.description);
 });

@@ -2,7 +2,7 @@
 
 import { markDocumentEvent } from "@multica/core/documents/performance";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   FilePlus,
@@ -19,7 +19,8 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
 import { parseDocumentView } from "./document-view-source";
-import { useActiveDocumentDraftBody, useDocumentDraftPresence, useDocumentEditorGuard } from "@multica/core/documents/session";
+import { documentContentKey, useActiveDocumentDraftBody, useDocumentDraftPresence, useDocumentEditorGuard } from "@multica/core/documents/session";
+import { useDocumentReadDenied } from "./document-read-denied";
 import {
   documentAccessOptions,
   documentKeys,
@@ -34,7 +35,7 @@ import {
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { DocumentBreadcrumb } from "./document-breadcrumb";
-import { DocumentDraftRecovery, downloadSource, UnsavedDocumentContext, type UnsavedDocument } from "./document-draft-recovery";
+import { downloadSource, UnsavedDocumentContext, type UnsavedDocument } from "./document-draft-recovery";
 import { DocumentSharing } from "./document-sharing";
 import { DocumentExport } from "./document-export";
 import { DocumentVersionPreview, useDocumentHistory } from "./document-history";
@@ -143,6 +144,12 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
   const { data: access, isError: accessError } = useQuery(
     documentAccessOptions(wsId, documentId),
   );
+  // Observe the editor's read without initiating a second content request.
+  const { error: contentError } = useQuery({
+    queryKey: documentContentKey(wsId, documentId),
+    queryFn: skipToken,
+  });
+  const contentDenied = useDocumentReadDenied(contentError);
   const { data: timeline = [] } = useQuery(issueTimelineOptions(documentId));
   const actions = useIssueActions(issue ?? null);
   const command = useDocumentCommand(wsId);
@@ -271,7 +278,9 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
   if (editorChanged) {
     return <main className="min-w-0 flex-1 p-8"><p role="alert">{t(($) => $.document_editing.editor_changed)}</p></main>;
   }
-  const unsavedDownload = actorId && wsId && pageDrafts.length > 0 && (
+  // Keep both kinds of draft in place while access is unresolved. A local
+  // account match alone does not authorize reading or discarding the source.
+  const unsavedDownload = issue && access && !contentDenied && actorId && wsId && pageDrafts.length > 0 && (
     <div role="alert" className="max-h-40 shrink-0 space-y-2 overflow-y-auto border-l-2 border-destructive bg-muted p-3 text-caption">
       <p id={warningId}>{t(($) => $.document_editing.unsaved_download)}</p>
       {pageDrafts.map((draft) => {
@@ -311,10 +320,6 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
     return (
       <main inert={concealed} className={cn("min-w-0 flex-1 space-y-4 overflow-y-auto p-8", concealed && "invisible")}>
         <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p>
-        {!web && unsavedDownload}
-        {!web && actorId && wsId && (
-          <DocumentDraftRecovery key={readingScope} scope={draftScope} />
-        )}
       </main>
     );
 
@@ -479,7 +484,7 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
           )}
         >
           <UnsavedDocumentContext.Provider value={keepUnsaved}>
-            {issue ? <IssueDetail
+            {issue && access ? <IssueDetail
               issueId={documentId}
               documentSource={documentSource}
               variant="document"

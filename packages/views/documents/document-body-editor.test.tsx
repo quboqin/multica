@@ -429,6 +429,36 @@ it.each([401, 403, 404])("stops showing a retained reader snapshot after a %i re
   expect(await screen.findByLabelText("Saved body")).toHaveTextContent("Reauthorized");
 });
 
+it.each([false, true])("isolates local drafts through denial and a temporary failure, then restores them (readOnly=%s)", async readOnly => {
+  const queryKey = ["documents", "ws", "content", "doc"];
+  repository.save({
+    scope, id: crypto.randomUUID(), generation: 1, body: "Separate draft",
+    base: { body: "Original", version: 4, documentRevision: 1 },
+    attachmentIds: [], operation: null, updatedAt: Date.now(),
+  });
+  const { client } = await mount(original, undefined, undefined, readOnly);
+  await screen.findByRole("region", { name: "Recover local drafts" });
+  if (!readOnly) fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Local edit" } });
+  const saved = repository.list(scope).drafts;
+  for (const status of [403, 503]) {
+    api.getDocumentContent.mockRejectedValueOnce(new ApiError("Unavailable", status, "Unavailable"));
+    await act(async () => { await client.refetchQueries({ queryKey }); });
+    await screen.findByText(/document is unavailable/i);
+    expect(screen.queryByLabelText("Body")).toBeNull();
+    expect(screen.queryByLabelText("Saved body")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Recover local drafts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Download source" })).toBeNull();
+    expect(repository.list(scope).drafts).toEqual(saved);
+    expect(api.commitDocumentContent).not.toHaveBeenCalled();
+  }
+  await act(async () => { await client.refetchQueries({ queryKey }); });
+  if (readOnly) {
+    expect(await screen.findByLabelText("Saved body")).toHaveTextContent("Original");
+    expect(screen.getByText("Separate draft")).toBeVisible();
+  } else expect(await screen.findByLabelText("Body")).toHaveValue("Local edit");
+  expect(repository.list(scope).drafts).toEqual(saved);
+});
+
 it("keeps a retained readable body on a temporary outage", async () => {
   const { client, rerender, ui } = await mount(original, undefined, undefined, true);
   const queryKey = ["documents", "ws", "content", "doc"];
