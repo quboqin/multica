@@ -32,6 +32,14 @@ export async function checkDocumentReplyGrants(
     }]);
     await openDocument(doc.id);
     await expect(page.getByText("Review this", { exact: false }).first()).toBeVisible({ timeout: 30000 });
+    // Recipient preview refreshes also use POST. Only the exact comments
+    // endpoint creates a reply, and each click must produce one such write.
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === comments) {
+        writes.push(request.postDataJSON().parent_id);
+      }
+    });
     const editor = page.locator('.ProseMirror[data-placeholder="Leave a reply..."], .ProseMirror:has([data-placeholder="Leave a reply..."])').first();
     const start = async (text: string) => {
       if (!(await editor.isVisible())) await page.getByTestId("reply-composer-shell").first().click();
@@ -41,12 +49,31 @@ export async function checkDocumentReplyGrants(
       await page.keyboard.press("End");
     };
     const mention = async (name: string) => {
+      // The mention menu briefly owns focus. Wait for the original reply
+      // editor and its caret before sending a document-level shortcut.
+      const focused = await page.locator(".ProseMirror:focus").elementHandle();
+      if (!focused) throw new Error("Missing focused reply editor");
+      const draft = await focused.textContent();
+      const sent = writes.length;
       await page.keyboard.press("Space");
       await page.keyboard.type("@" + name);
       await page.locator('[data-kind="mention"]').getByText(name, { exact: true }).click();
+      await expect.poll(() => focused.evaluate((node, expected) => {
+        const selection = document.getSelection();
+        const text = node.textContent ?? "";
+        return {
+          focused: document.activeElement === node,
+          caret: selection?.isCollapsed && node.contains(selection.anchorNode),
+          draft: !!expected.draft && text.includes(expected.draft),
+          mention: text.includes(expected.name),
+        };
+      }, { draft, name })).toEqual({ focused: true, caret: true, draft: true, mention: true });
+      await focused.dispose();
+      expect(writes).toHaveLength(sent);
     };
     const dialog = page.getByTestId("agent-access-grant-dialog");
     const post = async (confirm: boolean) => {
+      const sent = writes.length;
       const [response] = await Promise.all([
         page.waitForResponse((res) => res.url().endsWith(comments) && res.request().method() === "POST"),
         confirm ? dialog.getByRole("button", { name: "Allow and send" }).click() : page.keyboard.press("ControlOrMeta+Enter"),
@@ -55,6 +82,7 @@ export async function checkDocumentReplyGrants(
       const reply = await response.json();
       expect(reply.parent_id).toBe(root.body.id);
       await expect(page.locator("#comment-" + reply.id)).toBeVisible();
+      expect(writes).toHaveLength(sent + 1);
       return reply;
     };
     await start("Continue this thread");
@@ -123,9 +151,15 @@ export async function checkDocumentReplyGrants(
       [partial.id],
     )).rows).toEqual([{ agent_id: guest, binding_state: "bound", bound_task_id: guestTask.id }]);
     expect((await runner.cortexRequest(content)).status).toBe(404);
-    expect((await api.cortexRequest(content)).body).toMatchObject({ body: "Private text", version: original.version });
+    expect((await api.cortexRequest(content)).body).toMatchObject({
+      body: "Private text", version: original.version, document_revision: original.document_revision,
+    });
     const saved = (await api.cortexRequest(comments)).body;
-    for (const reply of [continued, note, redirected, partial]) {
+    const replies = [continued, note, redirected, partial];
+    expect(writes).toEqual(Array(4).fill(root.body.id));
+    expect(new Set(replies.map(reply => reply.id)).size).toBe(4);
+    expect(saved.filter((comment: { parent_id: string }) => comment.parent_id === root.body.id)).toHaveLength(4);
+    for (const reply of replies) {
       expect(saved).toContainEqual(expect.objectContaining({ id: reply.id, content: reply.content, parent_id: root.body.id }));
     }
   });

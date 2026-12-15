@@ -210,12 +210,21 @@ for (const mode of [
       expect(await drafts()).toEqual(saved);
       expect(writes).toEqual([]);
 
-      const me = page.waitForResponse(response => new URL(response.url()).pathname === "/api/me" && response.status() === 200);
+      // A focus refresh for the owner may finish after we switch back. Match
+      // the outgoing credential, then independently verify the server's reply.
+      const editorToken = editor.getToken();
+      if (!editorToken) throw new Error("Missing desktop editor session");
+      const me = page.waitForResponse(async response =>
+        new URL(response.url()).pathname === "/api/me" && response.request().method() === "GET" &&
+        await response.request().headerValue("authorization") === `Bearer ${editorToken}`,
+      );
       await page.evaluate(token => {
-        localStorage.setItem("multica_token", token!);
+        localStorage.setItem("multica_token", token);
         window.dispatchEvent(new Event("focus"));
-      }, editor.getToken());
-      expect((await (await me).json()).id).toBe(user.id);
+      }, editorToken);
+      const session = await me;
+      expect(session.status()).toBe(200);
+      expect((await session.json()).id).toBe(user.id);
       expect((await editor.getWorkspaces()).some(ws => ws.id === doc.workspace_id && ws.slug === slug)).toBe(true);
       expect((await editor.cortexRequest(path + "/access")).body.can_edit).toBe(true);
       await expect(field).toHaveText(original, { timeout: 30000 });
