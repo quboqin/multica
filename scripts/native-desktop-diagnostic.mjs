@@ -22,12 +22,37 @@ export function desktopExperiment(env) {
   const scope = env.DIAGNOSTIC_DESKTOP_SCOPE || 'core';
   if (!['page-first', 'no-page-probe'].includes(mode)) throw new Error('Invalid desktop probe mode');
   if (!['core', 'first'].includes(scope)) throw new Error('Invalid desktop diagnostic scope');
-  return { mode, scope, specs: scope === 'first' ? [coreSpecs[0]] : coreSpecs,
-    args: scope === 'first' ? ['--grep', 'desktop sheet keeps offline edits, recalculates and restores a saved version$'] : [] };
+  // The original Ubuntu run collected columns first, independent of coreSpecs array order.
+  if (scope === 'first') return { mode, scope, specs: ['e2e/desktop/columns.spec.ts'],
+    args: ['--grep', 'edits, reorders and reopens native columns in desktop editor and saved history$'] };
+  return { mode, scope, specs: coreSpecs, args: [] };
 }
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const capture = (file, args, cwd) => execFileSync(file, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const hash = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+function processState(pid) {
+  try { process.kill(pid, 0); return 'pid-present'; }
+  catch (error) { return error.code === 'ESRCH' ? 'pid-absent' : 'unknown'; }
+}
+
+// Inspect all recorded renderer processes, including those replaced on navigation.
+// This is independent of fixture teardown and still works after a worker timeout.
+export function rendererCleanup(profile, inspect = processState) {
+  const pids = new Set();
+  let incomplete = false;
+  try {
+    for (const line of readFileSync(join(profile, 'renderer-events.jsonl'), 'utf8').split('\n')) {
+      if (!line) continue;
+      try {
+        const { rendererPID } = JSON.parse(line);
+        if (Number.isSafeInteger(rendererPID) && rendererPID > 0 && rendererPID <= 2147483647) pids.add(rendererPID);
+      } catch { incomplete = true; }
+    }
+  } catch { incomplete = true; }
+  const processes = [...pids].map((pid) => ({ pid, state: inspect(pid) }));
+  return { processes, verified: !incomplete && processes.length > 0 && processes.every(p => p.state === 'pid-absent') };
+}
 
 export function configurePrivatePostgres(pgData) {
   // All diagnostic clients use loopback TCP; distro socket defaults may be root-owned.
@@ -199,7 +224,12 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     if (!workload) {
       report.experiment = desktopExperiment(env);
       report.specs = report.experiment.specs;
-      if (report.experiment.scope === 'first') report.scope = 'First existing native scenario only; not the seven-scenario acceptance matrix';
+      if (report.experiment.scope === 'first') report.scope = 'Single original columns scenario';
+      if (report.experiment.scope === 'first' && report.experiment.mode === 'page-first') {
+        report.scope = 'Single original columns scenario with passive driver observation';
+        if (report.candidate !== env.DIAGNOSTIC_WORKFLOW_SHA || !existsSync(join(candidate, 'e2e/desktop/driver-observer.cjs')))
+          throw new Error('Columns observation needs matching instrumented source and candidate');
+      }
       if (report.experiment.mode === 'no-page-probe' && !readFileSync(join(candidate, 'e2e/desktop/renderer-context.ts'), 'utf8').includes('no-page-probe'))
         throw new Error('Candidate does not implement the requested probe experiment');
       report.buildIdentity = desktopBuildIdentity(join(candidate, 'apps/desktop/out'));
@@ -285,9 +315,11 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     copyVisuals(join(privateDir, 'results'), join(reportDir, 'public', 'visuals'));
     if (!workload && report.buildIdentity) {
       report.runtimeIdentities = [];
+      if (report.experiment.scope === 'first') report.rendererCleanup = [];
       const profiles = join(privateDir, 'profiles');
       if (existsSync(profiles)) for (const entry of readdirSync(profiles, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
+        report.rendererCleanup?.push(rendererCleanup(join(profiles, entry.name)));
         const file = join(profiles, entry.name, 'product-identity.json');
         try {
           const identity = JSON.parse(readFileSync(file, 'utf8'));
@@ -301,12 +333,9 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     report.resourcesAfter = nativeHostResources(candidate);
     if (api) report.ownedAPI = { pid: api.child.pid, exitCode: api.child.exitCode, signal: api.child.signalCode,
       exited: api.child.exitCode !== null || api.child.signalCode !== null };
-    if (report.runtimeIdentities) report.ownedElectron = report.runtimeIdentities.map(({ pid }) => {
-      let state;
-      try { process.kill(pid, 0); state = 'pid-present'; }
-      catch (error) { state = error.code === 'ESRCH' ? 'pid-absent' : 'unknown'; }
-      return { pid, state };
-    });
+    if (report.runtimeIdentities) report.ownedElectron = report.runtimeIdentities.map(({ pid }) => ({ pid, state: processState(pid) }));
+    if (report.experiment?.scope === 'first' &&
+        (report.rendererCleanup?.length !== 1 || !report.rendererCleanup[0].verified)) report.exitCode = 1;
     writeFileSync(join(reportDir, 'public', 'report.json'), JSON.stringify(report, null, 2));
     // Traces contain authentication, profiles contain tokens, and the cluster is synthetic.
     // All are confined to this newly created directory; none are artifact inputs.

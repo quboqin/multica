@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { parse } from 'yaml';
-import { assertStageSuccess, configurePrivatePostgres, coreSpecs, desktopExperiment, redact, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
+import { assertStageSuccess, configurePrivatePostgres, coreSpecs, desktopExperiment, redact, rendererCleanup, runCommand, summarizeTests, verifyAPI, verifyCandidate } from './native-desktop-diagnostic.mjs';
 import NativeProgressReporter from './native-progress-reporter.mjs';
 import { nativeHostResources } from './native-host-resources.mjs';
 const require = createRequire(import.meta.url);
@@ -51,13 +51,14 @@ test('A/B selection retains the existing first scenario and defaults to the full
   assert.equal(job.env.DIAGNOSTIC_DESKTOP_SCOPE, '${{ inputs.desktop_scope }}');
   assert.deepEqual(desktopExperiment({}).specs, coreSpecs);
   assert.deepEqual(desktopExperiment({}).args, []);
+  assert.deepEqual(inputs.desktop_scope.options, ['core', 'first']);
   for (const mode of inputs.desktop_probe.options) for (const scope of inputs.desktop_scope.options) {
     const plan = desktopExperiment({ DESKTOP_E2E_PROBE_MODE: mode, DIAGNOSTIC_DESKTOP_SCOPE: scope });
     assert.equal(plan.mode, mode);
     assert.equal(plan.scope, scope);
     if (scope === 'first') {
-      assert.deepEqual(plan.specs, [coreSpecs[0]]);
-      const titles = [...readFileSync(coreSpecs[0], 'utf8').matchAll(/test\("([^"]+)"/g)].map(m => m[1]);
+      assert.deepEqual(plan.specs, ['e2e/desktop/columns.spec.ts']);
+      const titles = [...readFileSync(plan.specs[0], 'utf8').matchAll(/test\("([^"]+)"/g)].map(m => m[1]);
       assert.deepEqual(titles.filter(title => new RegExp(plan.args[1]).test(title)), [titles[0]]);
     }
   }
@@ -65,15 +66,30 @@ test('A/B selection retains the existing first scenario and defaults to the full
   assert.throws(() => desktopExperiment({ DIAGNOSTIC_DESKTOP_SCOPE: 'invalid' }));
 });
 
-test('Playwright actually collects exactly the existing first scenario for the diagnostic plan', (t) => {
+for (const mode of ['page-first', 'no-page-probe']) test(`Playwright collects only original columns for first (${mode})`, (t) => {
+  const title = 'edits, reorders and reopens native columns in desktop editor and saved history';
   const resultFile = join(temp(t), 'collection.json');
-  const plan = desktopExperiment({ DIAGNOSTIC_DESKTOP_SCOPE: 'first' });
+  const plan = desktopExperiment({ DIAGNOSTIC_DESKTOP_SCOPE: 'first', DESKTOP_E2E_PROBE_MODE: mode });
   execFileSync(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.desktop.config.ts', ...plan.specs, ...plan.args, '--list', '--reporter=json'], {
     env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: resultFile }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const collected = summarizeTests(JSON.parse(readFileSync(resultFile, 'utf8')));
   assert.equal(collected.tests.length, 1);
-  assert.equal(collected.tests[0].title, 'desktop sheet keeps offline edits, recalculates and restores a saved version');
+  assert.equal(collected.tests[0].title, title);
+});
+
+test('renderer exit evidence survives interrupted teardown and never treats missing records as success', t => {
+  const profile = temp(t);
+  assert.equal(rendererCleanup(profile).verified, false);
+  const file = join(profile, 'renderer-events.jsonl');
+  const rows = [0, 110, 110, -7, 'secret', 120].map(rendererPID => JSON.stringify({ rendererPID })).join('\n');
+  writeFileSync(file, rows);
+  const evidence = rendererCleanup(profile, pid => pid === 110 ? 'pid-absent' : 'pid-present');
+  assert.deepEqual(evidence.processes, [{ pid: 110, state: 'pid-absent' }, { pid: 120, state: 'pid-present' }]);
+  assert.equal(evidence.verified, false);
+  assert.equal(rendererCleanup(profile, () => 'pid-absent').verified, true);
+  writeFileSync(file, rows + '\n{"rendererPID"');
+  assert.equal(rendererCleanup(profile, () => 'pid-absent').verified, false);
 });
 
 test('renderer observations distinguish loading, crashes and destruction without exporting URLs or messages', (t) => {

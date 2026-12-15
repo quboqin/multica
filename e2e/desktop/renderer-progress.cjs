@@ -2,6 +2,9 @@ const { appendFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const events = new Set([
+  "driver-ready", "driver-connection", "driver-attached", "driver-sent", "driver-received",
+  "driver-tree", "driver-frame", "driver-navigation", "driver-default", "driver-destroyed",
+  "driver-cleared", "driver-reset", "driver-bound", "driver-wait", "driver-awake", "driver-rejected", "driver-stop",
   "observer-ready", "observer-unavailable", "frame-entered", "world-wait", "world-ready", "world-failed",
   "helper-wait", "helper-ready", "helper-failed", "protocol-sent", "protocol-received", "page-request", "before-close",
   "marker-ready", "marker-entered", "marker-written", "marker-returning",
@@ -18,7 +21,9 @@ const events = new Set([
 const numbers = ["authId", "pageOrdinal", "probeId", "frameOrdinal", "webContentsId", "rendererPID", "frameProcessId", "frameRoutingId", "contextId", "exitCode", "errorCode", "cpuPercent", "workingSetKiB"];
 const booleans = ["exception", "probeMatched", "destroyed", "loading", "mainFrame", "defaultWorld", "mainWorldReady"];
 const enums = {
-  method: ["Runtime.evaluate", "Runtime.callFunctionOn"],
+  method: ["Runtime.evaluate", "Runtime.callFunctionOn", "Target.setAutoAttach", "Page.enable",
+    "Page.getFrameTree", "Runtime.enable", "Runtime.runIfWaitingForDebugger"],
+  origin: ["setup", "page-probe", "cdp-probe", "auth"],
   category: ["response", "exception", "protocol-error"],
   last: Array.from(events),
   mode: ["page-first", "no-page-probe"],
@@ -30,7 +35,8 @@ const enums = {
 function safeRendererEvent(event, fields = {}) {
   if (!events.has(event)) return null;
   const result = { event };
-  for (const key of ["requestId", "monotonicMs", "outstanding"]) if (Number.isFinite(fields[key])) result[key] = fields[key];
+  for (const key of ["requestId", "monotonicMs", "outstanding", "connectionOrdinal", "channelOrdinal", "waitOrdinal"])
+    if (Number.isFinite(fields[key])) result[key] = fields[key];
   if (typeof fields.at === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(fields.at) && Number.isFinite(Date.parse(fields.at))) result.at = fields.at;
   for (const key of numbers) if (Number.isFinite(fields[key])) result[key] = fields[key];
   for (const key of booleans) if (typeof fields[key] === "boolean") result[key] = fields[key];
@@ -45,7 +51,7 @@ function observeRenderers(app, profile) {
   const windows = new Set();
   const record = (contents, event, fields = {}) => {
     const destroyed = contents.isDestroyed();
-    const state = { webContentsId: contents.id, destroyed, ...fields };
+    const state = { webContentsId: contents.id, destroyed, monotonicMs: Number(process.hrtime.bigint()) / 1e6, ...fields };
     if (!destroyed) {
       state.rendererPID = contents.getOSProcessId();
       state.loading = contents.isLoadingMainFrame();

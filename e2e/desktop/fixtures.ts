@@ -11,7 +11,7 @@ import { resolve, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { createTestApi } from "../helpers";
 import type { TestApiClient } from "../fixtures";
-import { observeRendererContext, rendererProbeMode } from "./renderer-context";
+import { observeRendererContext, rendererProbeMode, type DriverCall } from "./renderer-context";
 
 interface DesktopSession {
   app: ElectronApplication;
@@ -53,6 +53,7 @@ export const test = base.extend<{ desktop: DesktopSession; recordDesktop: boolea
       };
     };
     let auth: ReturnType<typeof observeAuthCall> | undefined;
+    let driver: { run: DriverCall; stop(): void } | undefined;
     let tracing = false;
     const phase = <T,>(name: string, operation: () => Promise<T>) =>
       progress.phase(name, () => base.step(`desktop-fixture:${name}`, operation));
@@ -64,6 +65,11 @@ export const test = base.extend<{ desktop: DesktopSession; recordDesktop: boolea
     try {
       api = await phase("api-fixture", () => createTestApi());
       const executablePath = await phase("binary", async () => require("electron") as string);
+      if (process.env.DIAGNOSTIC_DESKTOP_SCOPE === "first" && probeMode === "page-first") {
+        if (info.file !== resolve("e2e/desktop/columns.spec.ts"))
+          throw new Error("Driver observation is limited to the page-first columns diagnostic");
+        driver = require(resolve("e2e/desktop/driver-observer.cjs")).observeDriver(progress.renderer);
+      }
       app = await phase("launch", () => _electron.launch({
         executablePath,
         args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), resolve("e2e/desktop/runtime.cjs")],
@@ -85,7 +91,7 @@ export const test = base.extend<{ desktop: DesktopSession; recordDesktop: boolea
       const currentApp = app;
       const page = await phase("first-window", () => currentApp.firstWindow());
       progress.firstWindow();
-      const rendererObservation = observeRendererContext(page, (event, fields) => progress.renderer(event, fields), probeMode);
+      const rendererObservation = observeRendererContext(page, (event, fields) => progress.renderer(event, fields), probeMode, driver?.run);
       stopRendererObservation = rendererObservation.stop;
       await phase("window-size", () => currentApp.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0].setSize(1600, 1100),
@@ -113,6 +119,7 @@ export const test = base.extend<{ desktop: DesktopSession; recordDesktop: boolea
       await phase("first-assertion", () => expect(
         page.getByRole("button", { name: "New Issue", exact: true }).first(),
       ).toBeVisible({ timeout: 45000 }));
+      driver?.stop();
       if (recordDesktop) {
         await phase("tracing", () => currentApp.context().tracing.start({ screenshots: true, snapshots: true }));
         tracing = true;
@@ -173,6 +180,7 @@ export const test = base.extend<{ desktop: DesktopSession; recordDesktop: boolea
             await phase("api-cleanup", () => closingApi.cleanup());
           }
         } finally {
+          driver?.stop();
           log.end();
           progress.close();
           await info.attach("desktop-profile", {

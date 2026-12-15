@@ -1,6 +1,7 @@
 import type { CDPSession, Page } from "@playwright/test";
 
 type RecordEvent = (event: string, fields?: Record<string, unknown>) => void;
+export type DriverCall = <T>(origin: "page-probe" | "cdp-probe" | "auth", operation: () => T) => T;
 
 export function rendererProbeMode(value: string | undefined) {
   if (value === undefined || value === "" || value === "page-first") return "page-first";
@@ -9,7 +10,8 @@ export function rendererProbeMode(value: string | undefined) {
 }
 
 // Side probes never gate or replace the original authenticated session injection.
-export function observeRendererContext(page: Page, emit: RecordEvent, mode = rendererProbeMode(undefined)) {
+export function observeRendererContext(page: Page, emit: RecordEvent, mode = rendererProbeMode(undefined),
+  run: DriverCall = (_, operation) => operation()) {
   const record: RecordEvent = (event, fields) => emit(event, { mode, pageOrdinal: 1, authId: 1, ...fields });
   record("probe-mode");
   let closed = false;
@@ -39,9 +41,10 @@ export function observeRendererContext(page: Page, emit: RecordEvent, mode = ren
       const fields = { probeId: ++probeId, contextId, frameOrdinal: frameNumber(context.frameId), mainFrame: true };
       record("cdp-probe-dispatched", fields);
       // A constant read-only expression distinguishes execution from Playwright's injected utility.
-      pending.push(session.send("Runtime.evaluate", {
+      const probe = session;
+      pending.push(run("cdp-probe", () => probe.send("Runtime.evaluate", {
         expression: "1", contextId, returnByValue: true,
-      }).then((response) => record("cdp-probe-response", {
+      })).then((response) => record("cdp-probe-response", {
         ...fields, exception: !!response.exceptionDetails,
         probeMatched: !response.exceptionDetails && response.result.type === "number" && response.result.value === 1,
       }), (error) => record("cdp-probe-rejected", { ...fields, rejection: rejection(error) })));
@@ -104,7 +107,7 @@ export function observeRendererContext(page: Page, emit: RecordEvent, mode = ren
     if (mode === "page-first") {
       const fields = { probeId: ++probeId };
       record("page-probe-dispatched", fields);
-      pending.push(page.evaluate(() => 1).then((value) => record("page-probe-response", {
+      pending.push(run("page-probe", () => page.evaluate(() => 1)).then((value) => record("page-probe-response", {
         ...fields, probeMatched: value === 1,
       }), (error) => record("page-probe-rejected", { ...fields, rejection: rejection(error) })));
     }
@@ -117,7 +120,7 @@ export function observeRendererContext(page: Page, emit: RecordEvent, mode = ren
       // This marks the original Page call, not the earlier constant probe or callback entry.
       record("evaluate-called");
       try {
-        const result = await operation();
+        const result = await run("auth", operation);
         record("evaluate-completed", { readyState: result.readyState, mainWorldReady: result.mainWorldReady });
         return result;
       } catch (error) {

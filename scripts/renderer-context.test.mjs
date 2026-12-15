@@ -172,3 +172,67 @@ test('Electron marker listener is ready before any async binding and only saves 
   assert.ok(markers.every(x => x.authId === 1 && x.webContentsId === 3 && Number.isFinite(x.monotonicMs)));
   assert.doesNotMatch(JSON.stringify(markers), /secret|private-id/);
 });
+
+test('passive driver pairs main-world generations, isolates probes and never exports payloads', async () => {
+  const { observeDriver } = createRequire(import.meta.url)('../e2e/desktop/driver-observer.cjs');
+  const events = [];
+  class CRConnection {
+    next = 0;
+    constructor() { this.receive = this._onMessage.bind(this); }
+    _rawSend() { return ++this.next; }
+    _onMessage() { return 42; }
+  }
+  class FrameManager { frameAttached(frame) { return frame; } }
+  class Frame {
+    _id = 'private-frame';
+    _contextData = new Map();
+    _setContext(world, context) {
+      if (!context) {
+        let resolve;
+        const contextPromise = new Promise(done => { resolve = done; });
+        this._contextData.set(world, { contextPromise, resolve });
+      } else {
+        const data = this._contextData.get(world);
+        data.context = context;
+        data.resolve(context);
+      }
+    }
+    _context(world) { return this._contextData.get(world).contextPromise; }
+  }
+  const original = CRConnection.prototype._onMessage;
+  const observer = observeDriver((name, fields) => events.push(safeRendererEvent(name, fields)), { CRConnection, Frame, FrameManager });
+  const channel = 'private-session', driver = new CRConnection(), other = new CRConnection();
+  const frame = new Frame();
+  frame._page = { delegate: { _mainFrameSession: { _client: { _connection: driver, _sessionId: channel } } } };
+  const receive = (method, params) => driver.receive({ sessionId: channel, method, params });
+  receive('Target.attachedToTarget', { sessionId: channel, targetInfo: { type: 'page' } });
+  receive('Page.frameNavigated', { frame: { id: frame._id, url: 'private-url' } });
+  frame._setContext('main', null);
+  new FrameManager().frameAttached(frame);
+  receive('Runtime.executionContextCreated', { context: { id: 7, auxData: { frameId: frame._id, isDefault: true } } });
+  frame._setContext('main', { delegate: { _contextId: 7 } });
+  receive('Runtime.executionContextsCleared', {});
+  frame._setContext('main', null);
+  const run = origin => observer.run(origin, async () => {
+    await frame._context('main');
+    return driver._rawSend(channel, 'Runtime.callFunctionOn', { arguments: ['private-token'] });
+  });
+  const probe = run('page-probe'), auth = run('auth');
+  assert.deepEqual(events.filter(e => e.event === 'driver-wait').map(e => e.waitOrdinal), [2, 2]);
+  assert.equal(events.some(e => e.event === 'driver-sent'), false);
+  frame._setContext('main', { delegate: { _contextId: 8 } });
+  const [probeId, authId] = await Promise.all([probe, auth]);
+  other.receive({ id: authId, error: { message: 'private-error' } });
+  assert.equal(driver.receive({ id: authId, result: { result: 'private-value' } }), 42);
+  driver.receive({ id: probeId, result: { exceptionDetails: 'private-details' } });
+  assert.deepEqual(events.filter(e => e.event === 'driver-received').map(e =>
+    [e.origin, e.connectionOrdinal, e.frameOrdinal, e.waitOrdinal, e.contextId, e.requestId, e.category]),
+  [['auth', 1, 1, 2, 8, authId, 'response'], ['page-probe', 1, 1, 2, 8, probeId, 'exception']]);
+  assert.equal(events.filter(e => e.event === 'driver-awake').length, 2);
+  assert.doesNotMatch(JSON.stringify(events), /private-/);
+  observer.stop();
+  assert.equal(CRConnection.prototype._onMessage, original);
+  const count = events.length;
+  receive('Runtime.executionContextsCleared', {});
+  assert.equal(events.length, count);
+});
