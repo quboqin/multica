@@ -198,7 +198,6 @@ test('invalid frames disclose only a fixed shape and the cause context at the fi
     ['\t... 0 more', 'elision-shape'],
     ['... 2 more', 'elision-shape'],
     ['\t... 2 more PRIVATE', 'elision-shape'],
-    ['\tattempted Bearer PRIVATE user@example.test', 'other-continuation'],
   ]) {
     for (const prefix of [outer, nested]) {
       await rejected({ buffer: prefix + row + '\n\n' }, 'invalid-frame', 1,
@@ -209,4 +208,31 @@ test('invalid frames disclose only a fixed shape and the cause context at the fi
     { frameKind: 'elision-position', inCauseChain: false });
   await rejected({ buffer: nested + '\n' + header(545) + 'PRIVATE\n\tat PRIVATE\n\n' }, 'invalid-frame', 2,
     { frameKind: 'other-continuation', inCauseChain: true });
+});
+
+test('only the first rejected outer continuation can resemble an indented cause header', async () => {
+  const chain = fatal.slice(outer.length);
+  const ordinary = '\tattempted Bearer PRIVATE user@example.test\n';
+  const noFrame = outer.slice(0, outer.indexOf('\tat '));
+  for (const [buffer, looksLikeIndentedCause] of [
+    [outer + ordinary + '\n', false],
+    [outer + '\t' + chain, true],
+    [outer + '  Caused by: java.lang.IllegalStateException\n\n', true],
+    [noFrame + '\t' + chain, false],
+    [outer + '\t' + chain.replace('IllegalStateException', 'PRIVATE'), false],
+    [outer + '  Caused by:  java.lang.RuntimeException\n\n', false],
+    [outer + ordinary + '\t' + chain, false],
+    // Message text can imitate a header even without a following stack.
+    [outer + '  Caused by: java.io.IOException: PRIVATE\n\n', true],
+  ]) {
+    await rejected({ buffer }, 'invalid-frame', 1,
+      { frameKind: 'other-continuation', inCauseChain: false, looksLikeIndentedCause });
+  }
+  for (const suffix of [ordinary + '\n', '\t' + chain]) {
+    await rejected({ buffer: nested + suffix }, 'invalid-frame', 1,
+      { frameKind: 'other-continuation', inCauseChain: true });
+  }
+  await rejected({ buffer: fatal.trimEnd() + '\n\t' + chain }, 'invalid-frame', 1,
+    { frameKind: 'other-continuation', inCauseChain: true });
+  await rejected({ buffer: noFrame + chain }, 'incomplete-block', 1);
 });

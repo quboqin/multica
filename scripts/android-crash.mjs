@@ -40,6 +40,8 @@ const exceptions = new Set([
   'com.facebook.soloader.SoLoaderDSONotFoundError',
 ]);
 
+const causePrefix = 'Caused by: ';
+const exceptionType = text => text.split(':', 1)[0];
 const elidedFrames = /^\s+\.\.\. [1-9]\d* more$/;
 
 // Classify only a rejected row. Its text and any partially parsed stack stay private.
@@ -102,9 +104,9 @@ export function crashSummary(log, { app, pid, start, end }, diagnostic = {}) {
   let exceptionClass, causeClass, applicationFrame, hasFrame = false;
   for (const row of rows.slice(2)) {
     if (row.startsWith('FATAL EXCEPTION: ')) return reject('multiple-fatals');
-    if (!exceptionClass || row.startsWith('Caused by: ')) {
+    if (!exceptionClass || row.startsWith(causePrefix)) {
       if (exceptionClass && !hasFrame) return reject('incomplete-block');
-      const type = (exceptionClass ? row.slice('Caused by: '.length) : row).split(':', 1)[0];
+      const type = exceptionType(exceptionClass ? row.slice(causePrefix.length) : row);
       if (!exceptions.has(type)) return reject('type-not-allowed');
       if (exceptionClass) causeClass = type;
       else exceptionClass = type;
@@ -119,6 +121,11 @@ export function crashSummary(log, { app, pid, start, end }, diagnostic = {}) {
     if (!frame) {
       diagnostic.frameKind = rejectedFrameKind(row);
       diagnostic.inCauseChain = causeClass !== undefined;
+      if (diagnostic.frameKind === 'other-continuation' && !diagnostic.inCauseChain) {
+        const line = row.trimStart();
+        diagnostic.looksLikeIndentedCause = hasFrame && line !== row && line.startsWith(causePrefix)
+          && exceptions.has(exceptionType(line.slice(causePrefix.length)));
+      }
       return reject('invalid-frame');
     }
     hasFrame = true;
