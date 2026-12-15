@@ -2,6 +2,8 @@ const { appendFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const events = new Set([
+  "driver-init", "driver-video-enter", "driver-video-return", "driver-video-error",
+  "driver-enable-call", "driver-enable-return", "driver-init-success", "driver-init-error", "driver-placeholder",
   "driver-ready", "driver-connection", "driver-attached", "driver-sent", "driver-received",
   "driver-tree", "driver-frame", "driver-navigation", "driver-default", "driver-destroyed",
   "driver-cleared", "driver-reset", "driver-bound", "driver-wait", "driver-awake", "driver-rejected", "driver-stop",
@@ -19,8 +21,10 @@ const events = new Set([
   "probe-mode", "evaluate-rejected", "observation-stop-start", "observation-stop-end",
 ]);
 const numbers = ["authId", "pageOrdinal", "probeId", "frameOrdinal", "webContentsId", "rendererPID", "frameProcessId", "frameRoutingId", "contextId", "exitCode", "errorCode", "cpuPercent", "workingSetKiB"];
-const booleans = ["exception", "probeMatched", "destroyed", "loading", "mainFrame", "defaultWorld", "mainWorldReady"];
+const booleans = ["exception", "probeMatched", "destroyed", "loading", "mainFrame", "defaultWorld", "mainWorldReady",
+  "videoApplicable", "videoPrepared", "placeholderCreated"];
 const enums = {
+  errorClass: ["missing-executable", "permission", "missing-file", "protocol", "timeout", "other"],
   method: ["Runtime.evaluate", "Runtime.callFunctionOn", "Target.setAutoAttach", "Page.enable",
     "Page.getFrameTree", "Runtime.enable", "Runtime.runIfWaitingForDebugger"],
   origin: ["setup", "page-probe", "cdp-probe", "auth"],

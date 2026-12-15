@@ -11,11 +11,22 @@ function lockedDriver() {
     throw new Error("Review passive observation against the new Playwright version");
   const server = join(dirname(playwright.resolve("playwright-core/package.json")), "lib/server");
   const { CRConnection } = require(join(server, "chromium/crConnection.js"));
+  const { CRPage } = require(join(server, "chromium/crPage.js"));
   const { Frame, FrameManager } = require(join(server, "frames.js"));
-  return { CRConnection, Frame, FrameManager };
+  return { CRConnection, CRPage, Frame, FrameManager };
 }
 
-function observeDriver(emit, { CRConnection, Frame, FrameManager } = lockedDriver()) {
+function errorClass(error) {
+  if (typeof error?.message === "string" && error.message.startsWith("Executable doesn't exist at "))
+    return "missing-executable";
+  if (error?.code === "EACCES" || error?.code === "EPERM") return "permission";
+  if (error?.code === "ENOENT") return "missing-file";
+  if (error?.name === "ProtocolError") return "protocol";
+  if (error?.name === "TimeoutError") return "timeout";
+  return "other";
+}
+
+function observeDriver(emit, { CRConnection, CRPage, Frame, FrameManager } = lockedDriver()) {
   const scope = new AsyncLocalStorage();
   const restore = [];
   const connections = new Map(), frames = new Map(), waits = new Map();
@@ -103,6 +114,82 @@ function observeDriver(emit, { CRConnection, Frame, FrameManager } = lockedDrive
     prototype[name] = observed;
     restore.push(() => { if (prototype[name] === observed) prototype[name] = original; });
   }
+  // FrameSession is private in 1.58.2. CRPage assigns its main session just
+  // before _initialize. Keep the assignment's ordinary own-property shape.
+  function observeMainSession(session) {
+    const { _client: client, _page: page } = session;
+    const fields = address(connection(client._connection), client._sessionId);
+    const mark = (event, extra) => record(event, { ...fields, ...extra });
+    function wrap(target, name, observe) {
+      const own = Object.getOwnPropertyDescriptor(target, name);
+      const original = target[name];
+      if (typeof original !== "function") throw new Error("Unsupported Playwright driver");
+      function observed(...args) {
+        const call = () => original.apply(this, args);
+        return stopped ? call() : observe(call, args);
+      }
+      Object.defineProperty(target, name, { configurable: true, writable: true, value: observed });
+      restore.push(() => {
+        if (target[name] !== observed) return;
+        if (own) Object.defineProperty(target, name, own);
+        else delete target[name];
+      });
+    }
+    wrap(session, "_initialize", (call, [hasUIWindow]) => {
+      mark("driver-init", { videoApplicable: !!(hasUIWindow && !page.isStorageStatePage &&
+        page.browserContext._options.recordVideo) });
+      return call();
+    });
+    wrap(page.screencast, "launchVideoRecorder", call => {
+      mark("driver-video-enter");
+      let result;
+      try { result = call(); }
+      catch (error) {
+        mark("driver-video-error", { errorClass: errorClass(error) });
+        throw error;
+      }
+      mark("driver-video-return", { videoPrepared: !!result });
+      return result;
+    });
+    let first = true;
+    wrap(client, "send", (call, [method]) => {
+      if (!first || method !== "Page.enable") return call();
+      first = false;
+      mark("driver-enable-call");
+      const result = call();
+      // This is send's synchronous return. The response is paired by _onMessage.
+      mark("driver-enable-return");
+      return result;
+    });
+    // CRPage forwards both branches of the original promise here. No new
+    // promise reactions, waits, protocol commands or changes to the result.
+    wrap(page, "reportAsNew", (call, [, error]) => {
+      if (error) mark("driver-init-error", { errorClass: errorClass(error) });
+      else mark("driver-init-success");
+      return call();
+    });
+    wrap(page, "_markInitialized", call => {
+      const before = page.frameManager._mainFrame;
+      const result = call();
+      const frame = page.frameManager._mainFrame;
+      mark("driver-placeholder", { placeholderCreated: !before && frame?._id === "<dummy>",
+        frameOrdinal: ordinal(frames, frame?._id) });
+      return result;
+    });
+  }
+  function attachMainObserver(prototype) {
+    const key = "_mainFrameSession";
+    if (key in prototype) throw new Error("Unexpected Playwright main session descriptor");
+    function assign(session) {
+      Object.defineProperty(this, key, { value: session, configurable: true, enumerable: true, writable: true });
+      try { observeMainSession(session); }
+      catch { record("observer-unavailable"); }
+    }
+    Object.defineProperty(prototype, key, { configurable: true, set: assign });
+    restore.push(() => {
+      if (Object.getOwnPropertyDescriptor(prototype, key)?.set === assign) delete prototype[key];
+    });
+  }
   function stop() {
     if (stopped) return;
     for (const { connectionOrdinal, requests } of connections.values())
@@ -115,6 +202,7 @@ function observeDriver(emit, { CRConnection, Frame, FrameManager } = lockedDrive
     waits.clear();
   }
   try {
+    if (CRPage) attachMainObserver(CRPage.prototype);
     hook(CRConnection.prototype, "_rawSend", sent);
     hook(CRConnection.prototype, "_onMessage", received, true);
     hook(FrameManager.prototype, "frameAttached", (_, args, frame) => {

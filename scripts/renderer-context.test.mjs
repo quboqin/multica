@@ -236,3 +236,75 @@ test('passive driver pairs main-world generations, isolates probes and never exp
   receive('Runtime.executionContextsCleared', {});
   assert.equal(events.length, count);
 });
+
+test('main initialization preserves return values, redacts failures and proves dummy creation', async () => {
+  const { observeDriver } = createRequire(import.meta.url)('../e2e/desktop/driver-observer.cjs');
+  class CRPage {}
+  class CRConnection { _rawSend() { return 1; } _onMessage() {} }
+  class Frame { _setContext() {} _context() {} }
+  class FrameManager { frameAttached() {} }
+  const events = [];
+  const observer = observeDriver((name, fields) => events.push(safeRendererEvent(name, fields)),
+    { CRPage, CRConnection, Frame, FrameManager });
+  const connection = new CRConnection();
+  const launch = (failure, existing, enabled = true) => {
+    events.length = 0;
+    const response = Promise.resolve('private-result');
+    const client = { _sessionId: 'private-session', _connection: connection, send: () => response };
+    const page = {
+      browserContext: { _options: { recordVideo: enabled && { dir: 'private-dir' } } },
+      screencast: { launchVideoRecorder() {
+        if (failure) throw failure;
+        return enabled ? { outputFile: 'private-file' } : undefined;
+      } },
+      frameManager: { _mainFrame: existing },
+      reportAsNew(_, error) { this._markInitialized(error); return error; },
+      _markInitialized(error) {
+        if (error) this.frameManager._mainFrame ??= { _id: '<dummy>' };
+      },
+    };
+    const session = { _page: page, _client: client, _initialize() {
+      page.screencast.launchVideoRecorder();
+      return client.send('Page.enable');
+    } };
+    const target = new CRPage();
+    target._mainFrameSession = session;
+    assert.equal(target._mainFrameSession, session);
+    assert.ok(Object.keys(target).includes('_mainFrameSession'));
+    if (failure) assert.throws(() => session._initialize(true), error => error === failure);
+    else {
+      assert.equal(session._initialize(true), response);
+      assert.equal(client.send('Page.enable'), response);
+    }
+    assert.equal(page.reportAsNew(undefined, failure), failure);
+    assert.ok(events.every(e => e.connectionOrdinal === 1 && (e.event === "driver-connection" || e.channelOrdinal === 1)));
+    assert.doesNotMatch(JSON.stringify(events), /private-|<dummy>|Executable/);
+    return session;
+  };
+  let session;
+  try {
+    launch(new Error("Executable doesn't exist at private-path"));
+    assert.deepEqual(events.map(e => e.event), ['driver-connection', 'driver-init', 'driver-video-enter',
+      'driver-video-error', 'driver-init-error', 'driver-placeholder']);
+    assert.equal(events[1].videoApplicable, true);
+    assert.deepEqual(events.slice(3, 5).map(e => e.errorClass), ['missing-executable', 'missing-executable']);
+    assert.equal(events.at(-1).placeholderCreated, true);
+    launch(Object.assign(new Error('private-error'), { name: 'private-name' }), { _id: 'private-frame' });
+    assert.equal(events.at(-2).errorClass, 'other');
+    assert.equal(events.at(-1).placeholderCreated, false);
+    launch(undefined, undefined, false);
+    assert.equal(events[0].videoApplicable, false);
+    assert.equal(events[2].videoPrepared, false);
+    session = launch();
+    assert.deepEqual(events.map(e => e.event), ['driver-init', 'driver-video-enter', 'driver-video-return',
+      'driver-enable-call', 'driver-enable-return', 'driver-init-success', 'driver-placeholder']);
+    assert.equal(events[2].videoPrepared, true);
+    assert.equal(events.at(-1).placeholderCreated, false);
+    assert.deepEqual(safeRendererEvent('driver-init-error', { errorClass: 'private-type', message: 'secret' }),
+      { event: 'driver-init-error' });
+  } finally { observer.stop(); }
+  assert.ok(!('_mainFrameSession' in CRPage.prototype));
+  const count = events.length;
+  await session._initialize(true);
+  assert.equal(events.length, count);
+});
