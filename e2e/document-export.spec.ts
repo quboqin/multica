@@ -249,9 +249,13 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
       }
     };
     await checkNested(editor, true);
-    await page.getByRole("tab", { name: "Versions", exact: true }).click();
-    await page.getByRole("button", { name: new RegExp("^v" + saved.body.version + " ·") }).click();
     const history = page.getByRole("region", { name: "Version preview", exact: true }).locator("article");
+    const openSavedVersion = async () => {
+      await page.getByRole("tab", { name: "Versions", exact: true }).click();
+      await page.getByRole("button", { name: new RegExp("^v" + saved.body.version + " ·") }).click();
+      await expect(history).toContainText("Nested examples");
+    };
+    await openSavedVersion();
     const item = history.locator("li").filter({ hasText: "IV) QUOTED_ITEM" });
     await expect(item.locator(":scope > ol > li")).toContainText("Subitem");
     await expect(item.locator(":scope > blockquote")).toHaveText("QUOTED_TAIL");
@@ -287,6 +291,9 @@ test("downloads fixed DOCX and Markdown ZIP with actual images and private PDF",
     await expect(article).toContainText("Nested examples");
     await checkNested(article);
     await expect(article.locator('[contenteditable="true"]')).toHaveCount(0);
+    // Sharing invalidates the owner's document session and closes the preview.
+    // Reopen the same saved version after access has been verified again.
+    await openSavedVersion();
     await checkNested(history);
     await history.locator("li").filter({ hasText: "Deep parent" }).screenshot({
       path: info.outputPath("typed-depth.png"), animations: "disabled",

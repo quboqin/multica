@@ -323,9 +323,7 @@ interface ContentEditorRef {
    * long documents.
    */
   focusAtAnchor: (anchor: TextAnchor) => void;
-  /** Drop focus from the editor. Used by `useComposerSubmit`'s
-   *  `afterAccepted: "blur"` on surfaces where a send ends the turn, so the
-   *  composer stops reading as "still writing". */
+  /** Drop focus after an accepted send only while the composer is still empty. */
   blur: () => void;
   uploadFile: (file: File) => void;
   /** True when file uploads are still in progress. */
@@ -1067,7 +1065,18 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         editor.commands.focus(posFromAnchor(editor.state.doc, anchor));
       },
       blur: () => {
-        editor?.commands.blur();
+        // useComposerSubmit already deferred to the next frame. Tiptap's blur
+        // queues another frame and clears the window selection even if the
+        // user has since started the next reply or moved to another editor.
+        if (!editor || editor.isDestroyed || !editor.isEmpty) return;
+        const view = editor.view;
+        if (view.composing || !view.hasFocus()) return;
+        view.dom.blur();
+        // Safari may leave a caret behind. Only clear our own selection.
+        const selection = view.dom.ownerDocument.getSelection();
+        if (selection && view.dom.contains(selection.anchorNode) && view.dom.contains(selection.focusNode)) {
+          selection.removeAllRanges();
+        }
       },
       uploadFile: (file: File) => {
         if (!editor || !onUploadFileRef.current) return;

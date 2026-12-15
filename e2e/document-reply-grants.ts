@@ -36,6 +36,8 @@ export async function checkDocumentReplyGrants(
     const start = async (text: string) => {
       if (!(await editor.isVisible())) await page.getByTestId("reply-composer-shell").first().click();
       await editor.fill(text);
+      // The placeholder locator stops matching as soon as the reply has text.
+      await expect(page.locator(".ProseMirror:focus")).toHaveText(text);
       await page.keyboard.press("End");
     };
     const mention = async (name: string) => {
@@ -52,6 +54,7 @@ export async function checkDocumentReplyGrants(
       expect(response.status()).toBe(201);
       const reply = await response.json();
       expect(reply.parent_id).toBe(root.body.id);
+      await expect(page.locator("#comment-" + reply.id)).toBeVisible();
       return reply;
     };
     await start("Continue this thread");
