@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import { ApiError } from "@multica/core/api";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryClient } from "@multica/core/query-client";
 import { memberListOptions } from "@multica/core/workspace/queries";
@@ -145,6 +145,77 @@ function SharingWithAccess() {
   const { data: access } = useQuery(documentAccessOptions("ws", "doc"));
   return access?.can_manage ? <DocumentSharing id="doc" wsId="ws" access={access} /> : null;
 }
+
+it.each([
+  { workspace: "edit", individual: "view", workspaceLabel: "Can edit", individualLabel: "Can read" },
+  { workspace: "view", individual: "edit", workspaceLabel: "Can read", individualLabel: "Can edit" },
+])("keeps workspace and individual permissions separate across saves ($workspace / $individual)", async ({
+  workspace, individual, workspaceLabel, individualLabel,
+}) => {
+  const user = userEvent.setup();
+  const initial = {
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [],
+  };
+  const collaborators = [{ user_id: "reader", role: individual }];
+  const shared = { ...initial, scope: "workspace", scope_role: workspace, collaborators, revision: 4 };
+  const restricted = { ...shared, scope: "private", revision: 5 };
+  api.getDocumentAccess.mockResolvedValueOnce(initial).mockResolvedValueOnce(shared).mockResolvedValue(restricted);
+  api.updateDocumentAccess.mockResolvedValueOnce(shared).mockResolvedValueOnce(restricted);
+  mount(<SharingWithAccess />, createQueryClient());
+
+  const open = async () => user.click(await screen.findByRole("button", { name: "Share" }));
+  const scope = () => screen.getByRole("combobox", { name: "Share with" });
+  const permissionIn = (element: HTMLElement) =>
+    within(element.closest("section")!).getByRole("combobox", { name: "Permission" });
+  const personalRole = () => permissionIn(screen.getByText("Reader"));
+  const workspaceRole = () => permissionIn(scope());
+  const guidance = /Permissions add up: a collaborator with edit access keeps it/;
+  const checkWorkspace = () => {
+    expect(scope()).toHaveTextContent("Workspace");
+    expect(workspaceRole()).toHaveTextContent(workspaceLabel);
+    expect(personalRole()).toHaveTextContent(individualLabel);
+    expect(screen.getByText(guidance)).toBeVisible();
+  };
+  const save = async () => {
+    await user.click(screen.getByRole("button", { name: "Save sharing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+
+  await open();
+  await user.click(await screen.findByRole("button", { name: /reader@test.local/ }));
+  await user.click(scope());
+  await user.click(screen.getByRole("option", { name: "Workspace" }));
+  await user.click(workspace === "edit" ? workspaceRole() : personalRole());
+  await user.click(screen.getByRole("option", { name: "Can edit" }));
+  checkWorkspace();
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  await save();
+  expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", {
+    scope: "workspace", scope_role: workspace, project_id: null, collaborators, expected_revision: 3,
+  }, "ws");
+
+  await open();
+  checkWorkspace();
+  await user.click(scope());
+  await user.click(screen.getByRole("option", { name: "Collaborators only" }));
+  expect(screen.queryByText(guidance)).toBeNull();
+  expect(personalRole()).toHaveTextContent(individualLabel);
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+  await save();
+  expect(api.updateDocumentAccess).toHaveBeenLastCalledWith("doc", {
+    scope: "private", scope_role: workspace, project_id: null, collaborators, expected_revision: 4,
+  }, "ws");
+
+  await open();
+  expect(scope()).toHaveTextContent("Collaborators only");
+  expect(screen.getAllByRole("combobox", { name: "Permission" })).toHaveLength(1);
+  expect(personalRole()).toHaveTextContent(individualLabel);
+  expect(screen.queryByText(guidance)).toBeNull();
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(3);
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2);
+  expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+});
 
 it.each(["edit", "remove"])("distinguishes same-name collaborators after reopening to %s one", async (action) => {
   const user = userEvent.setup();
