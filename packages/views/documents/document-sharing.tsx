@@ -142,7 +142,9 @@ function SharingForm({
   const memberQuery = useQuery(memberListOptions(wsId));
   const members = memberQuery.data ?? [];
   const needsMembers = kind === "document" && memberQuery.data === undefined;
-  const { data: projects = [] } = useQuery(projectListOptions(wsId));
+  const projectQuery = useQuery(projectListOptions(wsId));
+  const projects = projectQuery.data ?? [];
+  const noProjectOptions = kind === "document" && projects.length === 0;
   const isSharingConflict = (error: unknown) =>
     kind === "document" && errorCode(error) === "document_sharing_conflict";
   const save = useMutation({
@@ -340,7 +342,7 @@ function SharingForm({
           <>
             <Select
               items={projects.map((p) => ({ value: p.id, label: p.title }))}
-              disabled={savingDocument}
+              disabled={savingDocument || noProjectOptions}
               value={projectId}
               onValueChange={(value) => setProjectId(value ?? "")}
             >
@@ -360,6 +362,28 @@ function SharingForm({
                 ))}
               </SelectContent>
             </Select>
+            {noProjectOptions && (
+              projectQuery.isError ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p role="alert" className="text-caption text-destructive">
+                    {t(($) => $.cortex_docs.projects_failed)}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void projectQuery.refetch()}
+                  >
+                    {t(($) => $.cortex_docs.retry_projects)}
+                  </Button>
+                </div>
+              ) : (
+                <p role="status" className="text-caption text-muted-foreground">
+                  {projectQuery.isPending
+                    ? t(($) => $.cortex_docs.loading)
+                    : t(($) => $.cortex_docs.projects_empty)}
+                </p>
+              )
+            )}
             <p className="text-caption text-muted-foreground">
               {t(($) => $.cortex_docs.project_audience)}
             </p>

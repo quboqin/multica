@@ -50,7 +50,7 @@ beforeEach(() => {
     { user_id: "owner", name: "Owner", email: "owner@test.local" },
     { user_id: "reader", name: "Reader", email: "reader@test.local" },
   ]);
-  api.listProjects.mockResolvedValue([]);
+  api.listProjects.mockResolvedValue({ projects: [], total: 0 });
 });
 function mount(
   child: React.ReactNode,
@@ -144,6 +144,85 @@ function SharingWithAccess() {
   const { data: access } = useQuery(documentAccessOptions("ws", "doc"));
   return access?.can_manage ? <DocumentSharing id="doc" wsId="ws" access={access} /> : null;
 }
+
+it.each(["existing", "new"])("recovers a failed document project lookup with %s project scope", async (mode) => {
+  const user = userEvent.setup();
+  const existing = mode === "existing";
+  const projectId = "01950000-0000-7000-8000-000000000012";
+  const access = {
+    owner_id: "owner", scope: existing ? "project" : "private", scope_role: "view",
+    project_id: existing ? projectId : null, revision: 3, can_edit: true, can_manage: true,
+    collaborators: [],
+  };
+  const result = { projects: [{ id: projectId, title: "Design" }], total: 1 };
+  const first = Promise.withResolvers<never>();
+  api.getDocumentAccess.mockResolvedValue(access);
+  api.listProjects.mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValue(result);
+  const { client } = mount(<SharingWithAccess />, createQueryClient());
+  await user.click(await screen.findByRole("button", { name: "Share" }));
+  const scope = screen.getByRole("combobox", { name: "Share with" });
+  if (!existing) {
+    await user.click(scope);
+    await user.click(await screen.findByRole("option", { name: "Project" }));
+  }
+  const save = screen.getByRole("button", { name: "Save sharing" });
+  const project = () => screen.getByRole("combobox", { name: "Select project" });
+  expect(api.listProjects).toHaveBeenCalledTimes(1);
+  expect.soft(screen.queryByRole("status")).toHaveTextContent("Loading…");
+  first.reject(new Error("Offline"));
+  await waitFor(() => expect(client.isFetching()).toBe(0), { timeout: 3000 });
+  expect(api.listProjects).toHaveBeenCalledTimes(2);
+  expect(api.listProjects).toHaveBeenCalledWith({ include_archived: true });
+  expect(screen.queryByRole("status")).toBeNull();
+  expect.soft(project()).toBeDisabled();
+  if (existing) expect(save).toBeEnabled();
+  else expect(save).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load projects.");
+  await user.click(screen.getByRole("combobox", { name: "Permission" }));
+  await user.click(await screen.findByRole("option", { name: "Can edit" }));
+  await user.click(screen.getByRole("button", { name: "Retry loading projects" }));
+  await waitFor(() => expect(project()).toBeEnabled());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(scope).toHaveTextContent("Project");
+  expect(screen.getByRole("combobox", { name: "Permission" })).toHaveTextContent("Can edit");
+  if (!existing) {
+    expect(save).toBeDisabled();
+    await user.click(project());
+    await user.click(await screen.findByRole("option", { name: "Design" }));
+  }
+  expect(project()).toHaveTextContent("Design");
+  expect(api.listProjects).toHaveBeenCalledTimes(3);
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  api.updateDocumentAccess.mockRejectedValueOnce(new Error("Test rejection"));
+  await user.click(save);
+  await screen.findByText("Test rejection");
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", {
+    scope: "project", project_id: projectId, scope_role: "edit", expected_revision: 3, collaborators: [],
+  }, "ws");
+  expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+});
+
+it("reports an empty document project lookup without offering a network retry", async () => {
+  const user = userEvent.setup();
+  api.listProjects.mockResolvedValue({ projects: [], total: 0 });
+  api.getDocumentAccess.mockResolvedValue({
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [],
+  });
+  mount(<SharingWithAccess />, createQueryClient());
+  await user.click(await screen.findByRole("button", { name: "Share" }));
+  await user.click(screen.getByRole("combobox", { name: "Share with" }));
+  await user.click(await screen.findByRole("option", { name: "Project" }));
+  expect(screen.getByRole("status")).toHaveTextContent("No projects available.");
+  expect(screen.queryByRole("button", { name: "Retry loading projects" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Save sharing" })).toBeDisabled();
+  expect(api.listProjects).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+});
 
 it("keeps document member lookup distinct from an empty search and retries in place", async () => {
   const user = userEvent.setup();
