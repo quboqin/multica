@@ -2717,6 +2717,8 @@
     "stale_versions": "La liste des versions est peut-être obsolète. Actualisez-la avant de restaurer une version.",
     "refresh_versions": "Actualiser les versions",
     "left_version": "Version de gauche",
+    "preview_failed": "Impossible de charger cette version.",
+    "retry_preview": "Recharger l’aperçu",
     "right_version_failed": "Impossible de charger la version de droite.",
     "retry_right_version": "Recharger la version de droite",
     "right_version": "Version de droite",

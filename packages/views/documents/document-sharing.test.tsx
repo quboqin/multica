@@ -437,6 +437,36 @@ it("uses the collection endpoint for named collaborators and a shared edit audie
  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+it("retries the default version in place after its first preview request fails", async () => {
+  const versions = [3, 2, 1].map(storedVersion);
+  api.listDocumentVersions.mockResolvedValue({ versions, next_cursor: null });
+  api.getDocumentVersion
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockImplementation(async (_id, version) => storedVersion(version));
+  mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws", revision: 4 } as Issue} />);
+
+  const alert = await screen.findByRole("alert");
+  const current = screen.getByRole("button", { name: /v3/ });
+  const compare = screen.getByRole("switch", { name: "Compare saved versions" });
+  const restore = screen.getByRole("button", { name: "Restore this version" });
+  expect(current).toHaveAttribute("aria-pressed", "true");
+  expect(compare).toHaveAttribute("aria-disabled", "true");
+  expect(restore).toBeDisabled();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(api.getDocumentVersion).toHaveBeenCalledTimes(1);
+  expect(alert).toHaveTextContent("Could not load this version.");
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry preview" }));
+  expect(await screen.findByText("Stored 3")).toBeVisible();
+  expect(current).toHaveAttribute("aria-pressed", "true");
+  expect(compare).not.toHaveAttribute("aria-disabled", "true");
+  expect(restore).toBeDisabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.getDocumentVersion.mock.calls).toEqual([["doc", 3, "ws"], ["doc", 3, "ws"]]);
+  expect(api.listDocumentVersions).toHaveBeenCalledTimes(1);
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+});
+
 it("retries only the missing right snapshot and keeps both version selections", async () => {
   const versions = [3, 2, 1].map(storedVersion);
   api.listDocumentVersions.mockResolvedValue({ versions, next_cursor: null });

@@ -252,8 +252,12 @@ export function DocumentVersionPreview({
   }) > 0;
   const { data: attachments } = useQuery(issueAttachmentsOptions(issue.id));
   const { snapshot, rightSnapshot, restore, compare, latest, hasDraft, confirming } = history;
+  const previewLoadFailed = !history.denied && snapshot.isLoadingError;
   const rightLoadFailed = compare && !history.denied && rightSnapshot.isLoadingError;
-  const previewError = snapshot.error ?? restore.error ?? (compare && !rightLoadFailed ? rightSnapshot.error : null);
+  const retrySnapshot = previewLoadFailed ? snapshot : rightLoadFailed ? rightSnapshot : null;
+  const previewError = (previewLoadFailed ? null : snapshot.error)
+    ?? restore.error
+    ?? (compare && !rightLoadFailed ? rightSnapshot.error : null);
   let errorMessage = previewError?.message;
   if (restore.error && previewError === restore.error) {
     if (!(restore.error instanceof ApiError)) {
@@ -317,18 +321,22 @@ export function DocumentVersionPreview({
           </div>
         </div>
       )}
-      {rightLoadFailed && (
+      {retrySnapshot && (
         <div role="alert" className="flex flex-wrap items-center gap-2 px-4 py-2">
           <p className="text-caption text-destructive">
-            {t(($) => $.document_history.right_version_failed)}
+            {t(($) => previewLoadFailed
+              ? $.document_history.preview_failed
+              : $.document_history.right_version_failed)}
           </p>
           <Button
             variant="outline"
             size="sm"
-            disabled={rightSnapshot.isFetching}
-            onClick={() => void rightSnapshot.refetch()}
+            disabled={retrySnapshot.isFetching}
+            onClick={() => void retrySnapshot.refetch()}
           >
-            {t(($) => $.document_history.retry_right_version)}
+            {t(($) => previewLoadFailed
+              ? $.document_history.retry_preview
+              : $.document_history.retry_right_version)}
           </Button>
         </div>
       )}

@@ -2717,6 +2717,8 @@
     "stale_versions": "The version list may be out of date. Refresh it before restoring.",
     "refresh_versions": "Refresh versions",
     "left_version": "Left version",
+    "preview_failed": "Could not load this version.",
+    "retry_preview": "Retry preview",
     "right_version_failed": "Could not load the right version.",
     "retry_right_version": "Retry right version",
     "right_version": "Right version",

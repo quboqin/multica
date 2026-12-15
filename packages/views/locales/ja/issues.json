@@ -2620,6 +2620,8 @@
     "stale_versions": "バージョン一覧が最新ではない可能性があります。復元する前に一覧を更新してください。",
     "refresh_versions": "バージョン一覧を更新",
     "left_version": "左のバージョン",
+    "preview_failed": "このバージョンを読み込めませんでした。",
+    "retry_preview": "プレビューを再読み込み",
     "right_version_failed": "右のバージョンを読み込めませんでした。",
     "retry_right_version": "右のバージョンを再読み込み",
     "right_version": "右のバージョン",
