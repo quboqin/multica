@@ -9,10 +9,11 @@ const exec = promisify(execFile);
 // These are observed output milestones, not inferred task completion or CPU attribution.
 export function buildMilestone(line) {
   const text = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
+  const native = /^(> Task )?(:[\w:.-]+)\[(arm64-v8a|armeabi-v7a|x86_64|x86)\](?: (UP-TO-DATE|FROM-CACHE|SKIPPED|NO-SOURCE|FAILED)| .*started\.)?$/.exec(text);
   let category;
   if (/^> Task :/.test(text)) category = 'gradle-task-output';
   else if (/^Resolve mutations for .* started\./.test(text)) category = 'gradle-mutations-started';
-  else if (/^:[\w:.-]+ .*started\./.test(text)) category = 'gradle-task-started';
+  else if (/^:[\w:.-]+ .*started\./.test(text) || (native && text.endsWith(' started.'))) category = 'gradle-task-started';
   else if (/\b(?:CompileC|CompileSwift|SwiftCompile|Compiling)\b/.test(text)) category = 'compile-output';
   else if (/\b(?:Ld |Linking )/.test(text)) category = 'link-output';
   else if (/\b(?:Downloading|Download|Fetching)\b/.test(text)) category = 'download-output';
@@ -21,6 +22,11 @@ export function buildMilestone(line) {
   else if (/\b(?:Finished|Booted)\b/.test(text)) category = 'readiness-output';
   if (!category) return null;
   const result = { category, bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') };
+  if (native) {
+    result.abi = native[3];
+    result.task = native[2] + '[' + native[3] + ']';
+    if (native[4]) result.outcome = native[4];
+  }
   const task = /^> Task (:[A-Za-z0-9_:.-]+)(?: (UP-TO-DATE|FROM-CACHE|SKIPPED|NO-SOURCE|FAILED))?$/.exec(text);
   if (task) { result.task = task[1]; if (task[2]) result.outcome = task[2]; }
   return result;

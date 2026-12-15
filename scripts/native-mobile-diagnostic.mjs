@@ -74,6 +74,41 @@ export function readMobileReceipt(directory) {
   };
 }
 
+const androidAvd = 'multica-document-test';
+const knownAbi = value => ['x86_64', 'x86', 'armeabi-v7a', 'arm64-v8a'].includes(value) ? value : 'unknown';
+
+export async function buildAndroidRelease({ plan, android, adb, env, receipt, checkOwner, capture, run }) {
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+      env.DIAGNOSTIC_MOBILE_PLATFORM !== 'android' || env.NATIVE_DOCUMENT_TEST !== '1' ||
+      env.APP_ENV !== 'development' || env.EXPO_PUBLIC_API_URL !== 'http://127.0.0.1:18124' ||
+      plan.platform !== 'android' || plan.serial !== 'emulator-5580' || !plan.androidImage.endsWith(';x86_64'))
+    throw new Error('Expected the isolated Android document emulator');
+  const verify = phase => {
+    const check = receipt[phase] = { owned: false, avdMatched: false, abi: 'unknown' };
+    checkOwner();
+    check.owned = true;
+    const query = (...args) => {
+      try { return capture(adb, ['-s', plan.serial, ...args]); }
+      catch { throw new Error('Android emulator identity unavailable'); }
+    };
+    check.avdMatched = query('emu', 'avd', 'name').split(/\r?\n/)[0] === androidAvd;
+    if (!check.avdMatched) throw new Error('Unexpected Android virtual device');
+    check.abi = knownAbi(query('shell', 'getprop', 'ro.product.cpu.abi'));
+    if (check.abi !== 'x86_64') throw new Error('Unknown or mismatched Android emulator ABI');
+  };
+  verify('beforeBuild');
+  // Limit this invocation only. Do not edit generated projects or Gradle defaults.
+  const args = ['assembleRelease', '--no-daemon', '--max-workers=2', '--console=plain', '--info', '-PreactNativeArchitectures=x86_64'];
+  receipt.args = args;
+  await run('android-release', './gradlew', args, { cwd: android, timeoutMs: 1800000 });
+  const apk = join(android, 'app/build/outputs/apk/release/app-release.apk');
+  const listing = capture('unzip', ['-Z1', apk, 'lib/*/*.so']);
+  receipt.apkAbis = [...new Set(Array.from(listing.matchAll(/^lib\/([^/\r\n]+)\/[^/\r\n]+\.so\r?$/gm), m => knownAbi(m[1])))];
+  if (receipt.apkAbis.length !== 1 || receipt.apkAbis[0] !== 'x86_64') throw new Error('Unexpected Android APK native libraries');
+  verify('beforeInstall');
+  return apk;
+}
+
 async function runMobile({ candidate, privateDir, reportDir, report, env, step }) {
   const plan = mobilePlan(env.DIAGNOSTIC_MOBILE_PLATFORM, process.platform);
   const capture = (file, args) => execFileSync(file, args, { cwd: candidate, env: nativeEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 }).trim();
@@ -112,7 +147,7 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
       await run('android-emulator-version', join(sdk, 'emulator/emulator'), ['-version']);
       await run('android-acceleration', join(sdk, 'emulator/emulator'), ['-accel-check']);
       mkdirSync(nativeEnv.ANDROID_AVD_HOME);
-      await run('android-avd', join(sdk, 'cmdline-tools/latest/bin/avdmanager'), ['create', 'avd', '--name', 'multica-document-test', '--package', plan.androidImage, '--device', 'pixel_6']);
+      await run('android-avd', join(sdk, 'cmdline-tools/latest/bin/avdmanager'), ['create', 'avd', '--name', androidAvd, '--package', plan.androidImage, '--device', 'pixel_6']);
       // Share the original device connection budget across both readiness checks and wait-for-device.
       const deviceDeadline = performance.now() + 180000;
       const before = adbListener();
@@ -123,7 +158,7 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
         onEvent: ({ event, at, elapsedMs, code, signal }) => receipt.events.push({ event, at, elapsedMs, code, signal }) });
       await requireOwnedAdb(adbServer.child, receipt, deviceDeadline);
       receipt.ownership = 'driver';
-      emulator = await runCommand(join(sdk, 'emulator/emulator'), ['-avd', 'multica-document-test', '-port', '5580', '-no-window', '-no-audio', '-no-snapshot', '-gpu', 'swiftshader', '-memory', '2048'], { cwd: candidate, env: nativeEnv, log: join(privateDir, 'emulator.log'), background: true });
+      emulator = await runCommand(join(sdk, 'emulator/emulator'), ['-avd', androidAvd, '-port', '5580', '-no-window', '-no-audio', '-no-snapshot', '-gpu', 'swiftshader', '-memory', '2048'], { cwd: candidate, env: nativeEnv, log: join(privateDir, 'emulator.log'), background: true });
       device = plan.serial;
       await requireOwnedAdb(adbServer.child, receipt, deviceDeadline);
       const timeoutMs = Math.floor(deviceDeadline - performance.now());
@@ -137,8 +172,14 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
       result.device = { serial: device, fingerprint: capture(adb, ['-s', device, 'shell', 'getprop', 'ro.build.fingerprint']) };
       await run('android-loopback', adb, ['-s', device, 'reverse', 'tcp:18124', 'tcp:18124']);
       await run('android-prebuild', 'pnpm', ['exec', 'expo', 'prebuild', '-p', 'android', '--no-install'], { cwd: mobile });
-      await run('android-release', './gradlew', ['assembleRelease', '--no-daemon', '--max-workers=2', '--console=plain', '--info'], { cwd: join(mobile, 'android'), timeoutMs: 1800000 });
-      const apk = join(mobile, 'android/app/build/outputs/apk/release/app-release.apk');
+      result.release = { descendants: 'unconfirmed' };
+      const apk = await buildAndroidRelease({
+        plan, android: join(mobile, 'android'), adb, env: nativeEnv, receipt: result.release, capture, run,
+        checkOwner() {
+          if ([adbServer.child, emulator.child].some(child => !child.pid || child.exitCode !== null || child.signalCode !== null) ||
+              adbListener(adbServer.child.pid) !== 'owned') throw new Error('Android emulator or ADB ownership lost');
+        },
+      });
       result.binarySHA256 = createHash('sha256').update(readFileSync(apk)).digest('hex');
       await run('android-install', adb, ['-s', device, 'install', apk]);
     } else {
