@@ -154,6 +154,8 @@ function SharingForm({
     !projects.some((project) => project.id === projectId);
   const isSharingConflict = (error: unknown) =>
     kind === "document" && errorCode(error) === "document_sharing_conflict";
+  const isUnconfirmedSave = (error: unknown) =>
+    kind === "document" && error instanceof TypeError;
   const save = useMutation({
     mutationFn: () =>
       (kind === "document"
@@ -170,9 +172,10 @@ function SharingForm({
         wsId,
       ),
     onError: async (error) => {
-      if (!isSharingConflict(error)) return;
+      const unconfirmed = isUnconfirmedSave(error);
+      if (!unconfirmed && !isSharingConflict(error)) return;
       const { queryKey } = documentAccessOptions(wsId, id);
-      if (qc.getQueryData(queryKey)?.revision === sharingRevision) {
+      if (unconfirmed || qc.getQueryData(queryKey)?.revision === sharingRevision) {
         await qc.invalidateQueries({ queryKey, exact: true });
       }
     },
@@ -414,7 +417,9 @@ function SharingForm({
         <p role="alert" className="text-caption text-destructive">
           {conflict
             ? t(($) => $.cortex_docs.sharing_conflict)
-            : save.error.message}
+            : isUnconfirmedSave(save.error)
+              ? t(($) => $.cortex_docs.sharing_unconfirmed)
+              : save.error.message}
         </p>
       )}
       <DialogFooter>

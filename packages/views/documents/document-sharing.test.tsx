@@ -474,6 +474,64 @@ it.each([
   }
 });
 
+it.each(["applied", "not delivered"])(
+  "rechecks document access after an uncertain sharing response (%s)",
+  async (outcome) => {
+    const user = userEvent.setup();
+    const initial = {
+      owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+      revision: 3, can_edit: true, can_manage: true, collaborators: [],
+    };
+    const applied = outcome === "applied";
+    const current = applied
+      ? { ...initial, scope: "workspace", scope_role: "edit", revision: 4 }
+      : initial;
+    api.getDocumentAccess.mockResolvedValueOnce(initial).mockResolvedValue(current);
+    api.updateDocumentAccess.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { client } = mount(<SharingWithAccess />, createQueryClient());
+    const open = async () => user.click(await screen.findByRole("button", { name: "Share" }));
+    const scope = () => screen.getByRole("combobox", { name: "Share with" });
+    const permission = () => screen.getByRole("combobox", { name: "Permission" });
+    const save = () => screen.getByRole("button", { name: "Save sharing" });
+
+    await open();
+    await user.click(scope());
+    await user.click(await screen.findByRole("option", { name: "Workspace" }));
+    await user.click(permission());
+    await user.click(await screen.findByRole("option", { name: "Can edit" }));
+    await user.click(save());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not confirm the save. Cancel and reopen Share");
+    expect(scope()).toHaveTextContent("Workspace");
+    expect(permission()).toHaveTextContent("Can edit");
+    expect(save()).toBeEnabled();
+    expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", {
+      scope: "workspace", scope_role: "edit", project_id: null, collaborators: [], expected_revision: 3,
+    }, "ws");
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(documentAccessOptions("ws", "doc").queryKey)).toEqual(current);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await open();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(scope()).toHaveTextContent(applied ? "Workspace" : "Collaborators only");
+    if (applied) expect(permission()).toHaveTextContent("Can edit");
+    else expect(screen.queryByRole("combobox", { name: "Permission" })).toBeNull();
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+    api.updateDocumentAccess.mockRejectedValueOnce(new ApiError("Access denied", 403, "Forbidden"));
+    await user.click(save());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Access denied");
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.updateDocumentAccess).toHaveBeenLastCalledWith("doc", {
+      scope: current.scope, scope_role: current.scope_role, project_id: null,
+      collaborators: [], expected_revision: current.revision,
+    }, "ws");
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["background update", "missed update"])(
   "keeps a stale sharing form from resubmitting and reopens with current permissions (%s)",
   async (mode) => {

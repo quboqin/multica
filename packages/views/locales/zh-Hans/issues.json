@@ -1311,6 +1311,7 @@
     "owner_only": "仅所有者可见",
     "highest_permission": "权限取较高值：即使共享范围设为可阅读，已获可编辑权限的协作者仍可编辑。",
     "cancel_sharing": "取消",
+    "sharing_unconfirmed": "无法确认是否已保存。请点击“取消”，重新打开分享窗口，核对当前权限后再试。",
     "sharing_conflict": "共享设置已更新。请取消并重新打开分享窗口，核对最新设置后再修改。",
     "save_sharing": "保存共享设置",
     "restore_version": "还原此版本",

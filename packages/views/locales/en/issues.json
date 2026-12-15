@@ -1366,6 +1366,7 @@
     "owner_only": "Only the owner",
     "highest_permission": "Permissions add up: a collaborator with edit access keeps it when the wider scope is read-only.",
     "cancel_sharing": "Cancel",
+    "sharing_unconfirmed": "Could not confirm the save. Cancel and reopen Share to check the current permissions before trying again.",
     "sharing_conflict": "Sharing settings changed. Cancel and reopen Share to review the latest settings before editing.",
     "save_sharing": "Save sharing",
     "restore_version": "Restore this version",

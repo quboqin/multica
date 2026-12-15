@@ -2442,6 +2442,7 @@
     "owner_only": "Only the owner",
     "highest_permission": "Permissions add up: a collaborator with edit access keeps it when the wider scope is read-only.",
     "cancel_sharing": "Cancel",
+    "sharing_unconfirmed": "Не удалось подтвердить сохранение. Перед повторной попыткой нажмите «Отмена» и снова откройте настройки доступа, чтобы проверить текущие права.",
     "sharing_conflict": "Настройки доступа изменились. Отмените изменения и снова откройте настройки доступа. Проверьте их перед повторным изменением.",
     "save_sharing": "Save sharing",
     "restore_version": "Restore this version",
