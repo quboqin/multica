@@ -2617,6 +2617,7 @@
   },
   "document_history": {
     "compare_versions": "比較已存版本",
+    "list_failed": "版本清單載入失敗。",
     "stale_versions": "版本清單可能已過期，請重新整理後再還原。",
     "refresh_versions": "重新整理版本清單",
     "left_version": "左側版本",

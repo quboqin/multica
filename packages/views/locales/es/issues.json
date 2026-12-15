@@ -2714,6 +2714,7 @@
   },
   "document_history": {
     "compare_versions": "Comparar versiones guardadas",
+    "list_failed": "No se pudo cargar la lista de versiones.",
     "stale_versions": "La lista de versiones puede estar desactualizada. Actualízala antes de restaurar.",
     "refresh_versions": "Actualizar versiones",
     "left_version": "Versión izquierda",

@@ -437,6 +437,35 @@ it("uses the collection endpoint for named collaborators and a shared edit audie
  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+it("stops loading and lets readers refresh an initially unavailable version list", async () => {
+  api.listDocumentVersions
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValue({ versions: [storedVersion(3), storedVersion(2)], next_cursor: null });
+  api.getDocumentVersion.mockResolvedValue(storedVersion(3));
+  mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws", revision: 4 } as Issue} />);
+
+  const alert = await screen.findByRole("alert");
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText("No saved versions")).toBeNull();
+  expect(alert).toHaveTextContent("Could not load the version list.");
+  const compare = screen.getByRole("switch", { name: "Compare saved versions" });
+  const restore = screen.getByRole("button", { name: "Restore this version" });
+  expect(compare).toHaveAttribute("aria-disabled", "true");
+  expect(restore).toBeDisabled();
+  expect(api.listDocumentVersions).toHaveBeenCalledTimes(1);
+  expect(api.getDocumentVersion).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh versions" }));
+  expect(await screen.findByText("Stored 3")).toBeVisible();
+  expect(screen.getByRole("button", { name: /v3/ })).toHaveAttribute("aria-pressed", "true");
+  expect(compare).not.toHaveAttribute("aria-disabled", "true");
+  expect(restore).toBeDisabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.listDocumentVersions).toHaveBeenCalledTimes(2);
+  expect(api.getDocumentVersion.mock.calls).toEqual([["doc", 3, "ws"]]);
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+});
+
 it("retries the default version in place after its first preview request fails", async () => {
   const versions = [3, 2, 1].map(storedVersion);
   api.listDocumentVersions.mockResolvedValue({ versions, next_cursor: null });

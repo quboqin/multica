@@ -126,6 +126,7 @@ export function DocumentVersionList({
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   const { versions, rows, current, compare, setCompare } = history;
+  const listLoadFailed = versions.isLoadingError || versions.isRefetchError;
   if (history.listDenied) return <p role="alert">{versions.error?.message}</p>;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -150,10 +151,12 @@ export function DocumentVersionList({
           </select>
         </label>
       </div>}
-      {versions.isRefetchError && (
+      {listLoadFailed && (
         <div className="shrink-0 space-y-2 border-b p-3">
           <p role="alert" className="text-caption text-destructive">
-            {t(($) => $.document_history.stale_versions)}
+            {t(($) => versions.isLoadingError
+              ? $.document_history.list_failed
+              : $.document_history.stale_versions)}
           </p>
           <Button
             variant="outline"
@@ -171,7 +174,7 @@ export function DocumentVersionList({
             {t(($) => $.cortex_docs.loading)}
           </p>
         )}
-        {versions.error && !versions.isRefetchError && (
+        {versions.isFetchNextPageError && (
           <p role="alert" className="text-caption text-destructive">
             {versions.error.message}
           </p>
@@ -366,7 +369,7 @@ export function DocumentVersionPreview({
               <DocumentContent content={snapshot.data.body} documentId={issue.id} workspaceId={issue.workspace_id} historyVersion={snapshot.data.version} snapshot={snapshot.data} attachments={attachments} />
             </article>
           ) : (
-            !snapshot.error && (
+            !snapshot.error && !history.versions.isLoadingError && (
               <p role="status">
                 {t(($) =>
                   history.versions.isSuccess && history.rows.length === 0
