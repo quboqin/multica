@@ -511,6 +511,38 @@ it.each(["latest", "explicit"])("refreshes paged history with the %s right versi
   expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
 });
 
+it.each(["left", "right"])("keeps the %s selection when a new version pushes it off the first page", async (side) => {
+  api.listDocumentVersions.mockReset()
+    .mockResolvedValueOnce({ versions: [storedVersion(2), storedVersion(1)], next_cursor: 1 })
+    .mockResolvedValueOnce({ versions: [storedVersion(3), storedVersion(2)], next_cursor: 2 })
+    .mockResolvedValueOnce({ versions: [storedVersion(1)], next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, version) => storedVersion(version));
+  const { client } = mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws" } as Issue} />);
+  await screen.findByText("Stored 2");
+  fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
+  const left = screen.getByLabelText("Left version");
+  const right = screen.getByLabelText("Right version");
+  const selected = side === "left" ? left : right;
+  fireEvent.change(selected, { target: { value: "1" } });
+  await screen.findByText("Stored 1");
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["documents", "ws"] });
+  });
+  await screen.findByText("Stored 3");
+  expect(screen.getByText("Stored 1")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^v1/ })).toBeNull();
+  expect(selected).toHaveValue("1");
+  expect(side === "left" ? right : left).toHaveValue("3");
+  expect(api.listDocumentVersions).toHaveBeenCalledTimes(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Older versions" }));
+  await screen.findByRole("button", { name: /^v1/ });
+  expect(selected).toHaveValue("1");
+  expect(selected.querySelectorAll('option[value="1"]')).toHaveLength(1);
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+});
+
 it("keeps the selected preview and retries the same cursor after older versions fail to load", async () => {
   api.listDocumentVersions
     .mockResolvedValueOnce({ versions: [storedVersion(3), storedVersion(2)], next_cursor: 2 })

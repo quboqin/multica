@@ -129,6 +129,19 @@ export function DocumentVersionList({
   const olderVersionsErrorId = useId();
   const listLoadFailed = versions.isLoadingError || versions.isRefetchError;
   if (history.listDenied) return <p role="alert">{versions.error?.message}</p>;
+
+  function versionOptions(selected: number | undefined) {
+    const numbers = rows.map((row) => row.version);
+    // A new save can push the selected snapshot past the last loaded page.
+    // Without a matching option, the browser displays the newest version.
+    if (selected !== undefined && !numbers.includes(selected)) numbers.push(selected);
+    return numbers.map((version) => (
+      <option key={version} value={version}>
+        {t(($) => $.deliverables.version_short, { version })}
+      </option>
+    ));
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <label className="flex shrink-0 cursor-pointer items-center justify-between gap-3 border-b px-3 py-3 text-caption">
@@ -143,12 +156,12 @@ export function DocumentVersionList({
       {compare && <div className="space-y-2 p-3">
         <label className="block text-caption">{t(($) => $.document_history.left_version)}
           <select aria-label={t(($) => $.document_history.left_version)} disabled={history.restore.isPending} className="w-full rounded-md border bg-background p-2" value={current ?? ""} onChange={(event) => history.select(Number(event.target.value))}>
-            {rows.map((row) => <option key={row.version} value={row.version}>{t(($) => $.deliverables.version_short, { version: row.version })}</option>)}
+            {versionOptions(current)}
           </select>
         </label>
         <label className="block text-caption">{t(($) => $.document_history.right_version)}
           <select aria-label={t(($) => $.document_history.right_version)} disabled={history.restore.isPending} className="w-full rounded-md border bg-background p-2" value={history.rightVersion ?? ""} onChange={(event) => history.setRightSelected(Number(event.target.value))}>
-            {rows.map((row) => <option key={row.version} value={row.version}>{t(($) => $.deliverables.version_short, { version: row.version })}</option>)}
+            {versionOptions(history.rightVersion)}
           </select>
         </label>
       </div>}
