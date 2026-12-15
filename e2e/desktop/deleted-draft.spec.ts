@@ -9,10 +9,12 @@ for (const mode of [
   "offline without notifications",
   "online with a deletion notification",
   "online with draft storage full",
+  "online with edit permission revoked and restored",
 ]) {
   const offline = mode === "offline without notifications";
-  const storageFull = mode === "online with draft storage full";
-  test(`downloads the desktop draft after deletion (${mode})`, async ({ desktop }, info) => {
+  const revoke = mode === "online with edit permission revoked and restored";
+  const storageFull = revoke || mode === "online with draft storage full";
+  test(`isolates desktop drafts when read access is lost (${mode})`, async ({ desktop }, info) => {
     const { api: owner, app, page, slug } = desktop;
     const editor = new TestApiClient();
     const original = "Original desktop paragraph";
@@ -78,7 +80,7 @@ for (const mode of [
       if (offline) {
         await app.context().setOffline(true);
       } else {
-        // Delete while the editor is checking the current version. Let the
+        // Remove access while the editor is checking the current version. Let the
         // real notification unmount the editor before releasing that read.
         await page.route(url => url.pathname === path + "/content", async route => {
           verifying = true;
@@ -139,15 +141,37 @@ for (const mode of [
       }
       expect((await owner.cortexRequest(path + "/content")).body.body).toBe(original);
       if (!offline) await expect.poll(() => verifying).toBe(true);
-      expect((await owner.cortexRequest("/api/issues/" + doc.id, "DELETE")).status).toBe(204);
-      if (!offline) await expect.poll(() => deletions).toBe(1);
-      for (const api of [owner, editor]) {
+      const permission = async (allow: boolean) => {
+        const current = await owner.cortexRequest(path + "/access");
+        expect(current.status).toBe(200);
+        expect((await owner.cortexRequest(path + "/access", "PUT", {
+          scope: "private", scope_role: "view", expected_revision: current.body.revision,
+          collaborators: allow ? [{ user_id: user.id, role: "edit" }] : [],
+        })).status).toBe(200);
+      };
+      const stale = storageFull ? await page.getByRole("button", source).elementHandle() : null;
+      if (revoke) await permission(false);
+      else {
+        expect((await owner.cortexRequest("/api/issues/" + doc.id, "DELETE")).status).toBe(204);
+        if (!offline) await expect.poll(() => deletions).toBe(1);
+      }
+      for (const api of revoke ? [editor] : [owner, editor]) {
         expect((await api.cortexRequest(path + "/content")).status).toBe(404);
         expect((await api.cortexRequest(path + "/access")).status).toBe(404);
       }
 
+      const blocked = await app.evaluateHandle(({ BrowserWindow }) => {
+        const session = BrowserWindow.getAllWindows()[0].webContents.session;
+        let attempts = 0;
+        const block = (event: Electron.Event) => {
+          attempts++;
+          event.preventDefault();
+        };
+        session.on("will-download", block);
+        return { count: () => attempts, stop: () => session.off("will-download", block) };
+      });
       if (offline) await app.context().setOffline(false);
-      for (const reload of [false, true]) {
+      for (const reload of revoke ? [false] : [false, true]) {
         if (reload) await page.reload();
         await expect(page.getByText("This document is unavailable or you no longer have access.", {
           exact: true,
@@ -160,21 +184,48 @@ for (const mode of [
         await expect(page.getByText(original, { exact: true })).toHaveCount(0);
         await expect(page.getByText(local, { exact: true })).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Save private copy" })).toHaveCount(0);
-        const warning = page.getByRole("alert").filter({ hasText: "before closing or reloading" });
-        if (storageFull && !reload) {
-          await expect(warning).toBeVisible();
-          await expectSource(warning.getByRole("button", source), "memory.md", latest);
-        } else {
-          await expect(warning).toHaveCount(0);
-          await expect(page.getByRole("button", source)).toHaveCount(1);
-        }
+        await expect(page.getByRole("button", { name: /Download source|Discard|Recover local drafts/ })).toHaveCount(0);
+        await expect(page.getByRole("region", { name: "Recover local drafts" })).toHaveCount(0);
         await expect(page.getByText(latest, { exact: true })).toHaveCount(0);
-        const recovery = page.getByRole("region", { name: "Recover local drafts" });
-        await expectSource(recovery.getByRole("button", source), reload ? "after.md" : "before.md", local);
+        if (!reload && stale) await stale.evaluate(node => (node as HTMLElement).click());
         expect(await drafts()).toEqual(saved);
         expect(writes).toEqual([]);
+        expect(await blocked.evaluate(observer => observer.count())).toBe(0);
       }
-      expect(deletions).toBe(offline ? 0 : 1);
+      await blocked.evaluate(observer => { observer.stop(); });
+      await blocked.dispose();
+      if (!revoke) {
+        expect(deletions).toBe(offline ? 0 : 1);
+        return;
+      }
+
+      // A different signed-in user with access cannot unlock the editor's drafts.
+      await page.evaluate(token => {
+        localStorage.setItem("multica_token", token!);
+        window.dispatchEvent(new Event("focus"));
+      }, owner.getToken());
+      await permission(true);
+      await expect(page.getByText(/signed-in account changed/i)).toBeVisible({ timeout: 30000 });
+      await expect(page.getByRole("button", { name: /Download source|Discard|Recover local drafts|Save private copy/ })).toHaveCount(0);
+      expect(await drafts()).toEqual(saved);
+      expect(writes).toEqual([]);
+
+      const me = page.waitForResponse(response => new URL(response.url()).pathname === "/api/me" && response.status() === 200);
+      await page.evaluate(token => {
+        localStorage.setItem("multica_token", token!);
+        window.dispatchEvent(new Event("focus"));
+      }, editor.getToken());
+      expect((await (await me).json()).id).toBe(user.id);
+      expect((await editor.getWorkspaces()).some(ws => ws.id === doc.workspace_id && ws.slug === slug)).toBe(true);
+      expect((await editor.cortexRequest(path + "/access")).body.can_edit).toBe(true);
+      await expect(field).toHaveText(original, { timeout: 30000 });
+      const warning = page.getByRole("alert").filter({ hasText: "before closing or reloading" });
+      const recovery = page.getByRole("region", { name: "Recover local drafts" });
+      await expectSource(warning.getByRole("button", source), "memory.md", latest);
+      await expectSource(recovery.getByRole("button", source), "stored.md", local);
+      expect(await drafts()).toEqual(saved);
+      expect(writes).toEqual([]);
+      expect((await owner.cortexRequest(path + "/content")).body.body).toBe(original);
     } finally {
       releaseRead();
       if (offline) await app.context().setOffline(false);

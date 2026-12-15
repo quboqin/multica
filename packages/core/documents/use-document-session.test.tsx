@@ -218,6 +218,29 @@ it("conceals drafts while returning to a tab and unlocks only after the original
   }
 });
 
+it("requires a fresh identity after a denied read even when an older identity check finishes late", async () => {
+  type Identity = Awaited<ReturnType<typeof api.getMe>>;
+  let resolve!: (value: Identity) => void;
+  const me = vi.mocked(api.getMe);
+  me.mockReturnValueOnce(new Promise<Identity>(done => { resolve = done; }))
+    .mockRejectedValueOnce(new Error("identity unavailable"))
+    .mockResolvedValueOnce({ id: "other" } as Identity)
+    .mockResolvedValueOnce({ id: "actor" } as Identity);
+  const guard = renderHook(failed => useDocumentEditorGuard("actor", failed), { initialProps: false });
+  try {
+    guard.rerender(true);
+    guard.rerender(false);
+    await act(async () => { resolve({ id: "actor" } as Identity); });
+    expect(guard.result.current.locked).toBe(true);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(guard.result.current.locked).toBe(true);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(guard.result.current.locked).toBe(false);
+  } finally {
+    guard.unmount();
+  }
+});
+
 it("stops focus retries without clearing the original draft if the cookie changes after verification", async () => {
   const { session, scope, base, client, unmount } = await mountEditor();
   const commit = vi.mocked(api.commitDocumentContent);

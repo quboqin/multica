@@ -43,7 +43,10 @@ vi.mock("@multica/core/documents", () => ({
 }));
 vi.mock("@multica/core/documents/session", () => ({ useDocumentEditorGuard: () => ({ locked: state.changed, concealed: false }), useDocumentDraftPresence: () => false, useActiveDocumentDraftBody: () => undefined,
   documentContentKey: (ws: string, doc: string) => ["content", ws, doc],
-  useDocumentSession: () => ({ session: state.session, query: { data: { body: state.remote, version: 1 } } }), }));
+  useDocumentSession: (scope: unknown) => ({
+    session: { ...state.session, scope, repository: new DocumentDraftRepository(defaultStorage), recover: vi.fn() },
+    query: { data: { body: state.remote, version: 1 } },
+  }), }));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ id: "ws" }), useWorkspacePaths: () => ({ documents: () => "/ws/documents" }) }));
 vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Author" }) }));
 vi.mock("../navigation", () => ({ useNavigation: () => ({ push: vi.fn() }), AppLink: () => null }));
@@ -210,7 +213,7 @@ it("hides open history and cached content when the detail refresh fails despite 
   }
 });
 
-it("offers only this account's local downloads when the document is unavailable", () => {
+it("locks all local drafts while unavailable, then restores only the authorized account and workspace", () => {
   const repository = new DocumentDraftRepository(defaultStorage);
   const scope = { actorId: "alice", workspaceId: "ws", documentId: "doc" };
   const drafts = [scope, scope, { ...scope, workspaceId: "other" }, { ...scope, documentId: "other" }]
@@ -220,19 +223,31 @@ it("offers only this account's local downloads when the document is unavailable"
       operation: null, attachmentIds: [], updatedAt: Date.now() + index * 1000,
     }));
   for (const draft of drafts) repository.save(draft);
+  state.issue = { id: "doc", description: "Server text" };
+  state.remote = state.issue.description;
+  state.access = { can_edit: false, can_manage: false, collaborators: [] };
   state.denied = true;
   const view = renderWithI18n(<DocumentsPage documentId="doc" />);
   try {
-    expect(screen.getAllByRole("button", { name: "Download source" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Download source" })).toBeNull();
     expect(screen.queryByText(/Local text|Server text/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Save private copy|Discard|Recover/ })).toBeNull();
     state.actorId = "bob";
+    state.denied = false;
     view.rerender(<DocumentsPage documentId="doc" />);
     expect(screen.queryByRole("button", { name: "Download source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Discard|Recover/ })).toBeNull();
     expect(repository.list(scope).drafts).toHaveLength(2);
+    state.actorId = "alice";
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(screen.getAllByRole("button", { name: "Download source" })).toHaveLength(2);
+    expect(screen.getByText("Local text 0")).toBeVisible();
+    expect(screen.getByText("Local text 1")).toBeVisible();
+    expect(screen.queryByText(/Local text [23]/)).toBeNull();
   } finally {
     view.unmount();
     state.denied = false;
+    state.remote = undefined;
     state.actorId = "alice";
     for (const draft of drafts) repository.remove(draft.scope, draft.id);
   }
@@ -252,10 +267,12 @@ it("keeps separate unsaved drafts across access failures only for the current us
     });
     state.denied = true;
     view.rerender(<DocumentsPage documentId="doc" />);
-    expect(screen.getByText(/before closing or reloading/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Download source" })).toHaveAccessibleDescription(/before closing or reloading/);
+    expect(screen.queryByRole("button", { name: /Download|Discard|Recover|Save private copy/ })).toBeNull();
+    expect(download).not.toHaveBeenCalled();
     state.denied = false;
     view.rerender(<DocumentsPage documentId="doc" />);
+    expect(screen.getByText(/before closing or reloading/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Download source" })).toHaveAccessibleDescription(/before closing or reloading/);
     expect(screen.getByTestId("editor")).toBeVisible();
     state.session.store.getState.mockReturnValueOnce({
       storageError: "quota",
@@ -263,15 +280,16 @@ it("keeps separate unsaved drafts across access failures only for the current us
     });
     state.denied = true;
     view.rerender(<DocumentsPage documentId="doc" />);
+    expect(screen.queryByText(/Memory only|Another edit|Server text/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Download|Discard|Recover|Save private copy/ })).toBeNull();
+    expect(download).not.toHaveBeenCalled();
+    state.denied = false;
+    view.rerender(<DocumentsPage documentId="doc" />);
     const buttons = screen.getAllByRole("button", { name: "Download source" });
     expect(buttons).toHaveLength(2);
     for (const [index, time] of [3000, 1000].entries()) {
       expect(buttons[index]).toHaveAccessibleDescription(expect.stringContaining(new Date(time).toLocaleString()));
     }
-    expect(screen.queryByText(/Memory only|Another edit|Server text/)).toBeNull();
-
-    state.denied = false;
-    view.rerender(<DocumentsPage documentId="doc" />);
     fireEvent.click(screen.getByRole("button", { name: "Versions" }));
     expect(screen.getByRole("region", { name: "Version preview" })).toBeVisible();
     expect(screen.getByText(/before closing or reloading/)).toBeVisible();

@@ -28,12 +28,19 @@ async function guardEditor<T>(actorId: string, request: Promise<T>): Promise<T> 
   }
 }
 
-export function useDocumentEditorGuard(actorId: string) {
+export function useDocumentEditorGuard(actorId: string, accessFailed = false) {
   const web = useContext(WebDocumentContext);
   const [concealed, setConcealed] = useState(false);
+  const [pendingActor, setPendingActor] = useState<string | null>(null);
   const locked = useEditorLock((state) => state.actorId === actorId);
   useEffect(() => {
     if (!actorId || web) return;
+    // A grant can arrive over the socket before the desktop session is
+    // checked again. Don't expose the previous user's drafts on that event.
+    if (accessFailed) {
+      setPendingActor(actorId);
+      return;
+    }
     let generation = 0;
     const check = async () => {
       const current = ++generation;
@@ -48,7 +55,10 @@ export function useDocumentEditorGuard(actorId: string) {
         if (current !== generation || useAuthStore.getState().user?.id !== actorId || !user.id) return;
         // A late /me response must not clear a newer server rejection.
         if (user.id !== actorId) useEditorLock.setState({ actorId });
-        else if (before.actorId === actorId && before === useEditorLock.getState()) useEditorLock.setState({ actorId: null });
+        else {
+          if (before.actorId === actorId && before === useEditorLock.getState()) useEditorLock.setState({ actorId: null });
+          setPendingActor(null);
+        }
       } catch {
         // Network loss alone must not disable offline editing or clear a lock.
       } finally {
@@ -65,8 +75,8 @@ export function useDocumentEditorGuard(actorId: string) {
       window.removeEventListener("online", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [actorId, web]);
-  return { locked: !web && locked, concealed };
+  }, [actorId, web, accessFailed]);
+  return { locked: !web && (locked || (!accessFailed && pendingActor === actorId)), concealed };
 }
 
 
