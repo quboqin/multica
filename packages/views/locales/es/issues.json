@@ -2256,6 +2256,7 @@
     "owner_only": "Only the owner",
     "highest_permission": "Permissions add up: a collaborator with edit access keeps it when the wider scope is read-only.",
     "cancel_sharing": "Cancel",
+    "sharing_conflict": "La configuración de uso compartido cambió. Cancela y vuelve a abrir el diálogo para revisar la configuración actual antes de editarla de nuevo.",
     "save_sharing": "Save sharing",
     "restore_version": "Restore this version",
     "hide_comparison": "Hide comparison",

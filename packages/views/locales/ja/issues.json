@@ -1305,6 +1305,7 @@
     "owner_only": "所有者のみ",
     "highest_permission": "権限は加算されます。編集権限のある共同作業者は、共有範囲が閲覧のみでも編集できます。",
     "cancel_sharing": "キャンセル",
+    "sharing_conflict": "共有設定が変更されました。キャンセルして共有画面を開き直し、最新の設定を確認してから変更してください。",
     "save_sharing": "共有設定を保存",
     "restore_version": "この版を復元",
     "hide_comparison": "比較を非表示",

@@ -1305,6 +1305,7 @@
     "owner_only": "소유자만",
     "highest_permission": "권한은 합산됩니다. 편집 권한이 있는 공동 작업자는 공유 범위가 읽기 전용이어도 편집할 수 있습니다.",
     "cancel_sharing": "취소",
+    "sharing_conflict": "공유 설정이 변경되었습니다. 취소한 뒤 공유 창을 다시 열어 최신 설정을 확인하고 다시 수정하세요.",
     "save_sharing": "공유 설정 저장",
     "restore_version": "이 버전 복원",
     "hide_comparison": "비교 숨기기",

@@ -1360,6 +1360,7 @@
     "owner_only": "Propriétaire uniquement",
     "highest_permission": "Les autorisations se cumulent : les collaborateurs autorisés à modifier conservent ce droit.",
     "cancel_sharing": "Annuler",
+    "sharing_conflict": "Les paramètres de partage ont changé. Annulez et rouvrez le partage pour vérifier les paramètres actuels avant de les modifier à nouveau.",
     "save_sharing": "Enregistrer le partage",
     "restore_version": "Restaurer cette version",
     "hide_comparison": "Masquer la comparaison",

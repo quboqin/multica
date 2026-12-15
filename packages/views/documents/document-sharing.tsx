@@ -2,9 +2,13 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
+import { api, errorCode } from "@multica/core/api";
 import { collectionKeys } from "@multica/core/collections";
-import { documentKeys, type DocumentAccess } from "@multica/core/documents";
+import {
+  documentAccessOptions,
+  documentKeys,
+  type DocumentAccess,
+} from "@multica/core/documents";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import { issueKeys } from "@multica/core/issues/queries";
@@ -125,6 +129,8 @@ function SharingForm({
   const [search, setSearch] = useState("");
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
+  const isSharingConflict = (error: unknown) =>
+    kind === "document" && errorCode(error) === "document_sharing_conflict";
   const save = useMutation({
     mutationFn: () =>
       (kind === "document"
@@ -140,6 +146,13 @@ function SharingForm({
         },
         wsId,
       ),
+    onError: async (error) => {
+      if (!isSharingConflict(error)) return;
+      const { queryKey } = documentAccessOptions(wsId, id);
+      if (qc.getQueryData(queryKey)?.revision === sharingRevision) {
+        await qc.invalidateQueries({ queryKey, exact: true });
+      }
+    },
     onSuccess: async () => {
       await Promise.all([
         qc.invalidateQueries({
@@ -155,6 +168,7 @@ function SharingForm({
       onSaved();
     },
   });
+  const conflict = isSharingConflict(save.error);
   const candidates = members.filter(
     (m) =>
       m.user_id !== access.owner_id &&
@@ -325,7 +339,9 @@ function SharingForm({
       </section>
       {save.error && (
         <p role="alert" className="text-caption text-destructive">
-          {save.error.message}
+          {conflict
+            ? t(($) => $.cortex_docs.sharing_conflict)
+            : save.error.message}
         </p>
       )}
       <DialogFooter>
@@ -333,7 +349,7 @@ function SharingForm({
           {t(($) => $.cortex_docs.cancel_sharing)}
         </Button>
         <Button
-          disabled={save.isPending || (scope === "project" && !projectId)}
+          disabled={save.isPending || conflict || (scope === "project" && !projectId)}
           onClick={() => save.mutate()}
         >
           {t(($) =>

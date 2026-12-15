@@ -2169,6 +2169,7 @@
     "owner_only": "僅所有者可見",
     "highest_permission": "權限取較高值：即使共享範圍設爲可閱讀，已獲可編輯權限的協作者仍可編輯。",
     "cancel_sharing": "取消",
+    "sharing_conflict": "共享設定已更新。請取消並重新開啟分享視窗，核對最新設定後再修改。",
     "save_sharing": "保存共享設置",
     "restore_version": "還原此版本",
     "hide_comparison": "隱藏對比",

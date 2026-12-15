@@ -12,10 +12,12 @@ import {
   useDocumentHistory,
 } from "./document-history";
 import type { Issue } from "@multica/core/types";
+import { documentAccessOptions } from "@multica/core/documents";
 import { DocumentDraftRepository } from "@multica/core/documents/drafts";
 import { defaultStorage } from "@multica/core/platform";
 
 const api = vi.hoisted(() => ({
+  getDocumentAccess: vi.fn(),
   updateDocumentAccess: vi.fn(),
   updateCollectionAccess: vi.fn(),
   listMembers: vi.fn(),
@@ -98,6 +100,7 @@ it("adds a reader and keeps the sharing dialog and choices on failure", async ()
   );
   expect(screen.getByRole("dialog")).toBeTruthy();
   expect(screen.getByText("Reader")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Save sharing" })).toBeEnabled();
 });
 it("does not adopt a background sharing revision while editing the form", async () => {
   api.updateDocumentAccess.mockRejectedValue(
@@ -136,6 +139,63 @@ it("does not adopt a background sharing revision while editing the form", async 
     "ws",
   );
 });
+function SharingWithAccess() {
+  const { data: access } = useQuery(documentAccessOptions("ws", "doc"));
+  return access?.can_manage ? <DocumentSharing id="doc" wsId="ws" access={access} /> : null;
+}
+
+it.each(["background update", "missed update"])(
+  "keeps a stale sharing form from resubmitting and reopens with current permissions (%s)",
+  async (mode) => {
+    const initial = {
+      owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+      revision: 3, can_edit: true, can_manage: true, collaborators: [],
+    };
+    const latest = { ...initial, revision: 4, collaborators: [{ user_id: "reader", role: "edit" }] };
+    api.getDocumentAccess.mockResolvedValueOnce(initial).mockResolvedValue(latest);
+    api.updateDocumentAccess.mockRejectedValue(
+      new ApiError("sharing settings changed; reload before saving", 409, "Conflict", { code: "document_sharing_conflict" }),
+    );
+    const { client } = mount(<SharingWithAccess />, createQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+    fireEvent.click(await screen.findByRole("button", { name: /reader@test.local/ }));
+    const permission = () => screen.getByRole("combobox", { name: "Permission" });
+    expect(permission()).toHaveTextContent("Can read");
+    if (mode === "background update") {
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: documentAccessOptions("ws", "doc").queryKey });
+      });
+    }
+    const save = screen.getByRole("button", { name: "Save sharing" });
+    fireEvent.click(save);
+    await screen.findByRole("alert");
+    expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", expect.objectContaining({
+      expected_revision: 3, collaborators: [{ user_id: "reader", role: "view" }],
+    }), "ws");
+    expect(permission()).toHaveTextContent("Can read");
+    expect(screen.getByRole("alert")).toHaveTextContent("Sharing settings changed. Cancel and reopen");
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    await screen.findByRole("dialog");
+    expect(permission()).toHaveTextContent("Can edit");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+
+    api.updateDocumentAccess.mockResolvedValueOnce({ ...latest, revision: 5 });
+    fireEvent.click(screen.getByRole("button", { name: "Save sharing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.updateDocumentAccess).toHaveBeenLastCalledWith("doc", expect.objectContaining({
+      expected_revision: 4, collaborators: latest.collaborators,
+    }), "ws");
+  },
+);
+
 function storedVersion(version: number) {
   return {
     version,
