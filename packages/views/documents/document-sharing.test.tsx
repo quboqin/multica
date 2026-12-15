@@ -208,6 +208,50 @@ it.each(["edit", "remove"])("distinguishes same-name collaborators after reopeni
   expect(api.updateCollectionAccess).not.toHaveBeenCalled();
 });
 
+it.each(["keep", "switch"])("identifies same-title projects when choosing to %s the document audience", async (action) => {
+  const user = userEvent.setup();
+  const original = "01950000-0000-7000-8000-000000000031";
+  const other = "01950000-0000-7000-8000-000000000032";
+  const projects = [other, original].map((id) => ({
+    id, workspace_id: "ws", title: "Design", visibility: "workspace",
+    description: null, icon: null, status: "planned", priority: "none",
+    lead_type: null, lead_id: null,
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+  }));
+  api.listProjects.mockResolvedValue({ projects, total: projects.length });
+  api.getDocumentAccess.mockResolvedValue({
+    owner_id: "owner", scope: "project", scope_role: "edit", project_id: original,
+    revision: 3, can_manage: true, can_edit: true, collaborators: [],
+  });
+  api.updateDocumentAccess.mockRejectedValueOnce(new Error("Test rejection"));
+  mount(<SharingWithAccess />, createQueryClient());
+  await user.click(await screen.findByRole("button", { name: "Share" }));
+  const project = screen.getByRole("combobox", { name: "Select project" });
+  await waitFor(() => expect(project).toHaveTextContent("Design"));
+  expect.soft(project).toHaveTextContent(original);
+  await user.click(project);
+  const options = await screen.findAllByRole("option");
+  expect(options).toHaveLength(2);
+  expect(options[0]).toHaveAccessibleName(new RegExp(`Design.*${other}`));
+  expect(options[1]).toHaveAccessibleName(new RegExp(`Design.*${original}`));
+  expect(options[1]).toHaveAttribute("aria-selected", "true");
+  const chosen = action === "switch" ? other : original;
+  await user.click(screen.getByRole("option", { name: new RegExp(chosen) }));
+  expect(project).toHaveTextContent(chosen);
+  expect(screen.getByRole("combobox", { name: "Permission" })).toHaveTextContent("Can edit");
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Save sharing" }));
+  await screen.findByText("Test rejection");
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", {
+    scope: "project", project_id: chosen, scope_role: "edit", expected_revision: 3, collaborators: [],
+  }, "ws");
+  expect(project).toHaveTextContent(chosen);
+  expect(api.listProjects).toHaveBeenCalledTimes(1);
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+});
+
 it.each(["unchanged", "replacement", "private"])("handles an unlisted sharing project with %s selection", async (mode) => {
   const user = userEvent.setup();
   const original = "01950000-0000-7000-8000-000000000011";

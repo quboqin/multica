@@ -143,7 +143,26 @@ function SharingForm({
   const members = memberQuery.data ?? [];
   const needsMembers = kind === "document" && memberQuery.data === undefined;
   const projectQuery = useQuery(projectListOptions(wsId));
-  const projects = projectQuery.data ?? [];
+  const projects = scope === "project" ? projectQuery.data ?? [] : [];
+  const projectTitleCounts = new Map<string, number>();
+  if (kind === "document") {
+    for (const { title } of projects) {
+      projectTitleCounts.set(title, (projectTitleCounts.get(title) ?? 0) + 1);
+    }
+  }
+  const projectItems = projects.map(({ id, title }) => {
+    const showId = (projectTitleCounts.get(title) ?? 0) > 1;
+    const label = showId ? (
+      <span className="min-w-0">
+        <span className="block truncate">{title}</span>
+        <span className="block text-caption break-all whitespace-normal text-muted-foreground">
+          {id}
+        </span>
+      </span>
+    ) : title;
+    return { value: id, label, showId };
+  });
+  const selectedProject = projectItems.find((item) => item.value === projectId);
   const noProjectOptions = kind === "document" && projects.length === 0;
   const unlistedProject =
     kind === "document" &&
@@ -151,7 +170,7 @@ function SharingForm({
     projectId !== "" &&
     projectQuery.isSuccess &&
     projects.length > 0 &&
-    !projects.some((project) => project.id === projectId);
+    !selectedProject;
   const isSharingConflict = (error: unknown) =>
     kind === "document" && errorCode(error) === "document_sharing_conflict";
   const isUnconfirmedSave = (error: unknown) =>
@@ -374,26 +393,31 @@ function SharingForm({
         {scope === "project" && (
           <>
             <Select
-              items={projects.map((p) => ({ value: p.id, label: p.title }))}
+              items={projectItems}
               disabled={savingDocument || noProjectOptions}
               value={projectId}
               onValueChange={(value) => setProjectId(value ?? "")}
             >
               <SelectTrigger
                 aria-label={t(($) => $.cortex_docs.select_project)}
-                className="w-full"
+                className={
+                  selectedProject?.showId
+                    ? "w-full data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none"
+                    : "w-full"
+                }
               >
                 <SelectValue
                   placeholder={t(($) => $.cortex_docs.select_project)}
+                  className={selectedProject?.showId ? "min-w-0" : undefined}
                   title={unlistedProject ? projectId : undefined}
                 >
                   {unlistedProject ? t(($) => $.cortex_docs.project_unlisted) : undefined}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.title}
+                {projectItems.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
                   </SelectItem>
                 ))}
               </SelectContent>
