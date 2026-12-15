@@ -141,9 +141,17 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
   const { data: issue, isError: issueError } = useQuery(
     issueDetailOptions(wsId, documentId),
   );
-  const { data: access, isError: accessError } = useQuery(
+  const { data: access, isError: accessError, error: accessFailure } = useQuery(
     documentAccessOptions(wsId, documentId),
   );
+  const accessDenied = useDocumentReadDenied(accessFailure);
+  useEffect(() => {
+    // Offline deletion can miss the socket event and leave a stale title
+    // in the navigator until its next periodic refresh.
+    if (accessDenied && !web && wsId) {
+      void queryClient.invalidateQueries({ queryKey: documentKeys.tree(wsId), exact: true });
+    }
+  }, [accessDenied, web, wsId, documentId, queryClient]);
   // Observe the editor's read without initiating a second content request.
   const { error: contentError } = useQuery({
     queryKey: documentContentKey(wsId, documentId),
@@ -169,7 +177,7 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
     [actorId, wsId, documentId],
   );
   const warningId = useId();
-  const { locked: editorChanged, concealed } = useDocumentEditorGuard(actorId);
+  const { locked: editorChanged, concealed } = useDocumentEditorGuard(actorId, issueError || accessError);
   const [discarding, setDiscarding] = useState<UnsavedDocument | null>(null);
   const [unsaved, dispatchUnsaved] = useReducer(
     (drafts: UnsavedDocument[], draft: UnsavedDocument | { discard: UnsavedDocument }) =>

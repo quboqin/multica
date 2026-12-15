@@ -160,7 +160,7 @@ for (const mode of [
         expect((await api.cortexRequest(path + "/access")).status).toBe(404);
       }
 
-      const blocked = await app.evaluateHandle(({ BrowserWindow }) => {
+      const downloadGuard = await app.evaluateHandle(({ BrowserWindow }) => {
         const session = BrowserWindow.getAllWindows()[0].webContents.session;
         let attempts = 0;
         const block = (event: Electron.Event) => {
@@ -190,10 +190,10 @@ for (const mode of [
         if (!reload && stale) await stale.evaluate(node => (node as HTMLElement).click());
         expect(await drafts()).toEqual(saved);
         expect(writes).toEqual([]);
-        expect(await blocked.evaluate(observer => observer.count())).toBe(0);
+        expect(await downloadGuard.evaluate(observer => observer.count())).toBe(0);
       }
-      await blocked.evaluate(observer => { observer.stop(); });
-      await blocked.dispose();
+      await downloadGuard.evaluate(observer => { observer.stop(); });
+      await downloadGuard.dispose();
       if (!revoke) {
         expect(deletions).toBe(offline ? 0 : 1);
         return;
