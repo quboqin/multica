@@ -1,0 +1,125 @@
+import { ApiError } from "@multica/core/api";
+import { documentAccessOptions } from "@multica/core/documents";
+import { createQueryClient } from "@multica/core/query-client";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { renderWithI18n } from "../test/i18n";
+import type { DocumentViewSource } from "./document-view-source";
+import { DocumentsPage } from "./documents-page";
+
+const api = vi.hoisted(() => ({
+  getIssue: vi.fn().mockResolvedValue({ id: "doc", description: "Private body" }),
+  listDocuments: vi.fn().mockResolvedValue([]),
+  listTimeline: vi.fn().mockResolvedValue([]),
+  listMembers: vi.fn().mockResolvedValue([
+    { user_id: "reader", name: "Reader", email: "reader@test.local" },
+  ]),
+  listProjects: vi.fn().mockResolvedValue([]),
+  getDocumentAccess: vi.fn(),
+  updateDocumentAccess: vi.fn(),
+}));
+vi.mock("@multica/core/api", async original => {
+  const { ApiError, errorCode } = await original<typeof import("@multica/core/api")>();
+  return { api, ApiError, errorCode };
+});
+vi.mock("@multica/core/auth", () => {
+  const state = { user: { id: "owner" } };
+  return { useAuthStore: Object.assign(
+    (select: (value: typeof state) => unknown) => select(state),
+    { getState: () => state },
+  ) };
+});
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "ws" }),
+  useWorkspacePaths: () => ({ documents: () => "/ws/documents" }),
+}));
+vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Owner" }) }));
+vi.mock("../navigation", () => ({ useNavigation: () => ({ push: vi.fn() }), AppLink: () => null }));
+vi.mock("../cortex", () => ({ DocumentNavigator: () => null }));
+vi.mock("../cortex/use-document-commands", () => ({ useCreateDocument: () => ({}), useDocumentCommand: () => ({}) }));
+vi.mock("../issues/actions/use-issue-actions", () => ({ useIssueActions: () => ({}) }));
+vi.mock("./document-breadcrumb", () => ({ DocumentBreadcrumb: () => null }));
+vi.mock("./document-export", () => ({ DocumentExport: () => null }));
+vi.mock("./document-rail", () => ({ DocumentRail: () => null }));
+vi.mock("../issues/components/issue-detail", () => ({
+  IssueDetailSkeleton: () => null,
+  IssueDetail: ({ documentSource }: { documentSource?: DocumentViewSource }) => (
+    <article aria-label={documentSource?.readOnly ? "Read only" : "Editable"}>{documentSource?.body}</article>
+  ),
+}));
+
+it.each([
+  { failure: new TypeError("Network unavailable"), role: "owner" },
+  { failure: new ApiError("document not found", 404, "Not Found"), role: "reader" },
+])("hides stale sharing after a conflict and a failed access refresh, then recovers as $role", async ({ failure, role }) => {
+  const initial = {
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [],
+  };
+  const latest = role === "owner"
+    ? { ...initial, revision: 4, collaborators: [{ user_id: "reader", role: "edit" }] }
+    : { ...initial, revision: 4, owner_id: "other", can_edit: false, can_manage: false };
+  api.getDocumentAccess.mockReset()
+    .mockResolvedValueOnce(initial)
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValue(latest);
+  api.updateDocumentAccess.mockReset().mockRejectedValueOnce(
+    new ApiError("sharing settings changed; reload before saving", 409, "Conflict", { code: "document_sharing_conflict" }),
+  );
+  const client = createQueryClient();
+  const { queryKey } = documentAccessOptions("ws", "doc");
+  const view = renderWithI18n(
+    <QueryClientProvider client={client}><DocumentsPage documentId="doc" /></QueryClientProvider>,
+  );
+  try {
+    // The copy-link button has the same label but does not open a dialog.
+    const share = { name: "Share", expanded: false };
+    const save = { name: "Save sharing" };
+    fireEvent.click(await screen.findByRole("button", share));
+    fireEvent.click(await screen.findByRole("button", { name: /reader@test.local/ }));
+    expect(screen.getByRole("combobox", { name: "Permission" })).toHaveTextContent("Can read");
+    fireEvent.click(screen.getByRole("button", save));
+
+    await waitFor(() => expect(client.getQueryState(queryKey)?.error).toBe(failure));
+    expect(client.getQueryData(queryKey)).toEqual(initial);
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    expect(screen.getByRole("alert")).toHaveTextContent(/document is unavailable/i);
+    expect(screen.queryByRole("button", share)).toBeNull();
+    expect(screen.queryByText("Private body")).toBeNull();
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", expect.objectContaining({
+      expected_revision: 3, collaborators: [{ user_id: "reader", role: "view" }],
+    }), "ws");
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey, exact: true, type: "active" });
+    });
+    const surface = await screen.findByRole("article", { name: role === "owner" ? "Editable" : "Read only" });
+    expect(surface).toHaveTextContent("Private body");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(3);
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+    if (role === "reader") {
+      expect(screen.queryByRole("button", share)).toBeNull();
+      return;
+    }
+    fireEvent.click(screen.getByRole("button", share));
+    expect(await screen.findByRole("combobox", { name: "Permission" })).toHaveTextContent("Can edit");
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+    const saved = { ...latest, revision: 5 };
+    api.getDocumentAccess.mockResolvedValue(saved);
+    api.updateDocumentAccess.mockResolvedValueOnce(saved);
+    fireEvent.click(screen.getByRole("button", save));
+    await waitFor(() => expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2));
+    expect(api.updateDocumentAccess).toHaveBeenLastCalledWith("doc", expect.objectContaining({
+      expected_revision: 4, collaborators: latest.collaborators,
+    }), "ws");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(client.getQueryData(queryKey)).toEqual(saved);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
