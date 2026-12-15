@@ -7,11 +7,11 @@ import {
   ArrowUp,
   FilePlus,
   FileText,
+  Link2,
   MoreHorizontal,
   Pin,
   PinOff,
   Plus,
-  Users as Share2,
   Star,
   Trash2,
 } from "@multica/ui/icons";
@@ -331,17 +331,26 @@ function DocumentView({ documentId }: { documentId: string }) {
               )}
             </TooltipContent>
           </Tooltip>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground"
-            onClick={() => void actions.copyLink()}
-          >
-            <Share2 />
-            <span className="max-2xl:sr-only">
-              {t(($) => $.cortex_docs.share)}
-            </span>
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground"
+                  onClick={() => void actions.copyLink()}
+                >
+                  <Link2 />
+                  <span className="max-2xl:sr-only">
+                    {t(($) => $.actions.copy_link)}
+                  </span>
+                </Button>
+              }
+            />
+            <TooltipContent side="bottom" className="2xl:hidden">
+              {t(($) => $.actions.copy_link)}
+            </TooltipContent>
+          </Tooltip>
           <DocumentExport documentId={documentId} workspaceId={wsId} />
           <DropdownMenu>
             <DropdownMenuTrigger

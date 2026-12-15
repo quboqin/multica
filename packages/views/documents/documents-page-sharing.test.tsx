@@ -1,6 +1,7 @@
 import { ApiError } from "@multica/core/api";
 import { documentAccessOptions } from "@multica/core/documents";
 import { createQueryClient } from "@multica/core/query-client";
+import { copyText } from "@multica/ui/lib/clipboard";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -9,8 +10,10 @@ import type { DocumentViewSource } from "./document-view-source";
 import { DocumentsPage } from "./documents-page";
 
 const api = vi.hoisted(() => ({
-  getIssue: vi.fn().mockResolvedValue({ id: "doc", description: "Private body" }),
+  getIssue: vi.fn().mockResolvedValue({ id: "doc", kind: "doc", description: "Private body" }),
   listDocuments: vi.fn().mockResolvedValue([]),
+  listPins: vi.fn().mockResolvedValue([]),
+  listIssueStatuses: vi.fn().mockResolvedValue([]),
   listTimeline: vi.fn().mockResolvedValue([]),
   listMembers: vi.fn().mockResolvedValue([
     { user_id: "reader", name: "Reader", email: "reader@test.local" },
@@ -30,15 +33,25 @@ vi.mock("@multica/core/auth", () => {
     { getState: () => state },
   ) };
 });
-vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws" }),
-  useWorkspacePaths: () => ({ documents: () => "/ws/documents" }),
-}));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: vi.fn() }));
+vi.mock("@multica/core/paths", async original => {
+  const { paths } = await original<typeof import("@multica/core/paths")>();
+  return {
+    useCurrentWorkspace: () => ({ id: "ws" }),
+    useWorkspacePaths: () => paths.workspace("ws"),
+  };
+});
 vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Owner" }) }));
-vi.mock("../navigation", () => ({ useNavigation: () => ({ push: vi.fn() }), AppLink: () => null }));
+vi.mock("../navigation", () => ({
+  useNavigation: () => ({
+    push: vi.fn(),
+    getShareableUrl: (path: string) => `https://example.test${path}`,
+  }),
+  AppLink: () => null,
+}));
 vi.mock("../cortex", () => ({ DocumentNavigator: () => null }));
 vi.mock("../cortex/use-document-commands", () => ({ useCreateDocument: () => ({}), useDocumentCommand: () => ({}) }));
-vi.mock("../issues/actions/use-issue-actions", () => ({ useIssueActions: () => ({}) }));
 vi.mock("./document-breadcrumb", () => ({ DocumentBreadcrumb: () => null }));
 vi.mock("./document-export", () => ({ DocumentExport: () => null }));
 vi.mock("./document-rail", () => ({ DocumentRail: () => null }));
@@ -73,7 +86,6 @@ it.each([
     <QueryClientProvider client={client}><DocumentsPage documentId="doc" /></QueryClientProvider>,
   );
   try {
-    // The copy-link button has the same label but does not open a dialog.
     const share = { name: "Share", expanded: false };
     const save = { name: "Save sharing" };
     fireEvent.click(await screen.findByRole("button", share));
@@ -118,6 +130,42 @@ it.each([
     }), "ws");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(client.getQueryData(queryKey)).toEqual(saved);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it.each(["owner", "reader"])("distinguishes the document link action from sharing for the %s", async (role) => {
+  const owner = role === "owner";
+  api.getDocumentAccess.mockReset().mockResolvedValue({
+    owner_id: owner ? "owner" : "other", scope: "workspace", scope_role: "view", project_id: null,
+    revision: 3, can_edit: owner, can_manage: owner, collaborators: [],
+  });
+  api.updateDocumentAccess.mockReset();
+  vi.mocked(copyText).mockReset().mockResolvedValue(true);
+  const client = createQueryClient();
+  const view = renderWithI18n(
+    <QueryClientProvider client={client}><DocumentsPage documentId="doc" /></QueryClientProvider>,
+  );
+  try {
+    await screen.findByRole("article", { name: owner ? "Editable" : "Read only" });
+    const copy = screen.getByRole("button", { name: "Copy link" });
+    expect(copy).toHaveTextContent("Copy link");
+    fireEvent.click(copy);
+    expect(copyText).toHaveBeenCalledWith("https://example.test/ws/documents/doc");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    if (owner) {
+      const share = screen.getByRole("button", { name: "Share" });
+      expect(share).toHaveTextContent("Share");
+      fireEvent.click(share);
+      expect(await screen.findByRole("dialog", { name: "Share document" })).toBeVisible();
+    } else {
+      expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    }
+    expect(copyText).toHaveBeenCalledTimes(1);
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+    expect(api.updateDocumentAccess).not.toHaveBeenCalled();
   } finally {
     view.unmount();
     client.clear();
