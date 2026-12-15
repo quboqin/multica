@@ -194,7 +194,8 @@ func TestPrivateBatchCancellation(t *testing.T) {
 		}
 		return response.StatusCode
 	}
-	body := strings.Repeat("~~~plantuml\n@startuml\nA -> B\n@enduml\n~~~\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n", 40)
+	const plant = "~~~plantuml\n@startuml\nA -> B\n@enduml\n~~~\n"
+	body := strings.Repeat(plant+"~~~mermaid\nflowchart LR\nA-->B\n~~~\n", 40)
 	source, err := documentcontent.Parse(body)
 	if err != nil {
 		t.Fatal(err)
@@ -227,14 +228,26 @@ func TestPrivateBatchCancellation(t *testing.T) {
 		}
 	}
 	t.Logf("both slots recovered after cancellation in %v", time.Since(started))
-	plan, err := prepareBatch([]byte(body), ds)
+
+	// The short cancellation batch can finish well within the worker budget.
+	// Keep each diagram valid and the entire candidate below the byte limit,
+	// but give the single PlantUML worker enough separate diagrams to time out.
+	deadlineBody := strings.Repeat(plant, 1024)
+	deadlineSource, err := documentcontent.Parse(deadlineBody)
 	if err != nil {
 		t.Fatal(err)
+	}
+	plan, err := prepareBatch([]byte(deadlineBody), documentcontent.SourceDiagrams(deadlineSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.parts) != 1 || plan.parts[0].language != "plantuml" || plan.total != 1024 {
+		t.Fatal("expected one complete PlantUML input batch")
 	}
 	started = time.Now()
 	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
-	_, err = requestBatch(ctx, p, plan, plan.parts[1])
+	_, err = requestBatch(ctx, p, plan, plan.parts[0])
 	if err != ErrTimeout || time.Since(started) < 8*time.Second || probe(p) != 400 {
 		t.Fatalf("worker deadline %v after %v", err, time.Since(started))
 	}
