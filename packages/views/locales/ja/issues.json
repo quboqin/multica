@@ -2617,6 +2617,7 @@
   },
   "document_history": {
     "compare_versions": "保存済みバージョンを比較",
+    "older_versions_failed": "以前の版を読み込めませんでした。",
     "list_failed": "バージョン一覧を読み込めませんでした。",
     "stale_versions": "バージョン一覧が最新ではない可能性があります。復元する前に一覧を更新してください。",
     "refresh_versions": "バージョン一覧を更新",

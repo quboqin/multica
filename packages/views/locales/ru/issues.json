@@ -2449,7 +2449,7 @@
     "restored_from": "Restored from v{{version}}",
     "version_created": "Created",
     "version_edited": "Last edited",
-    "more_versions": "Older versions",
+    "more_versions": "Предыдущие версии",
     "document_unavailable": "This document is unavailable or you no longer have access.",
     "documents": "Documents",
     "tables": "Tables",
@@ -2914,6 +2914,7 @@
   },
   "document_history": {
     "compare_versions": "Сравнить сохранённые версии",
+    "older_versions_failed": "Не удалось загрузить предыдущие версии.",
     "list_failed": "Не удалось загрузить список версий.",
     "stale_versions": "Список версий мог устареть. Обновите его перед восстановлением.",
     "refresh_versions": "Обновить список версий",

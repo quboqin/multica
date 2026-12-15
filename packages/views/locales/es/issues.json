@@ -2269,7 +2269,7 @@
     "restored_from": "Restored from v{{version}}",
     "version_created": "Created",
     "version_edited": "Last edited",
-    "more_versions": "Older versions",
+    "more_versions": "Versiones anteriores",
     "document_unavailable": "This document is unavailable or you no longer have access.",
     "documents": "Documents",
     "tables": "Tables",
@@ -2714,6 +2714,7 @@
   },
   "document_history": {
     "compare_versions": "Comparar versiones guardadas",
+    "older_versions_failed": "No se pudieron cargar las versiones anteriores.",
     "list_failed": "No se pudo cargar la lista de versiones.",
     "stale_versions": "La lista de versiones puede estar desactualizada. Actualízala antes de restaurar.",
     "refresh_versions": "Actualizar versiones",

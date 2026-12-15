@@ -466,6 +466,42 @@ it("stops loading and lets readers refresh an initially unavailable version list
   expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
 });
 
+it("keeps the selected preview and retries the same cursor after older versions fail to load", async () => {
+  api.listDocumentVersions
+    .mockResolvedValueOnce({ versions: [storedVersion(3), storedVersion(2)], next_cursor: 2 })
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValue({ versions: [storedVersion(1)], next_cursor: null });
+  api.getDocumentVersion.mockImplementation(async (_id, version) => storedVersion(version));
+  mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws", revision: 4 } as Issue} />);
+  await screen.findByText("Stored 3");
+  const selected = screen.getByRole("button", { name: /v2/ });
+  fireEvent.click(selected);
+  await screen.findByText("Stored 2");
+  const older = screen.getByRole("button", { name: "Older versions" });
+  fireEvent.click(older);
+
+  const alert = await screen.findByRole("alert");
+  expect(screen.getByText("Stored 2")).toBeVisible();
+  expect(selected).toHaveAttribute("aria-pressed", "true");
+  expect(older).toBeEnabled();
+  expect(api.listDocumentVersions).toHaveBeenCalledTimes(2);
+  expect(alert).toHaveTextContent("Could not load older versions.");
+  expect(older).toHaveAccessibleDescription("Could not load older versions.");
+
+  fireEvent.click(older);
+  await screen.findByRole("button", { name: /v1/ });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Older versions" })).toBeNull();
+  expect(selected).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Stored 2")).toBeVisible();
+  expect(api.listDocumentVersions.mock.calls).toEqual([
+    ["doc", "ws", undefined],
+    ["doc", "ws", 2],
+    ["doc", "ws", 2],
+  ]);
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+});
+
 it("retries the default version in place after its first preview request fails", async () => {
   const versions = [3, 2, 1].map(storedVersion);
   api.listDocumentVersions.mockResolvedValue({ versions, next_cursor: null });

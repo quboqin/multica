@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   useInfiniteQuery,
   useIsFetching,
@@ -126,6 +126,7 @@ export function DocumentVersionList({
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   const { versions, rows, current, compare, setCompare } = history;
+  const olderVersionsErrorId = useId();
   const listLoadFailed = versions.isLoadingError || versions.isRefetchError;
   if (history.listDenied) return <p role="alert">{versions.error?.message}</p>;
   return (
@@ -174,11 +175,6 @@ export function DocumentVersionList({
             {t(($) => $.cortex_docs.loading)}
           </p>
         )}
-        {versions.isFetchNextPageError && (
-          <p role="alert" className="text-caption text-destructive">
-            {versions.error.message}
-          </p>
-        )}
         {versions.isSuccess && rows.length === 0 && (
           <p className="text-caption text-muted-foreground">
             {t(($) => $.cortex_docs.no_versions)}
@@ -219,17 +215,25 @@ export function DocumentVersionList({
             </span>
           </button>
         ))}
-        {versions.hasNextPage && (
+      </div>
+      {versions.hasNextPage && (
+        <div className="shrink-0 space-y-1 border-t px-3 py-2">
+          {versions.isFetchNextPageError && (
+            <p id={olderVersionsErrorId} role="alert" className="text-caption text-destructive">
+              {t(($) => $.document_history.older_versions_failed)}
+            </p>
+          )}
           <Button
             variant="ghost"
             size="sm"
+            aria-describedby={versions.isFetchNextPageError ? olderVersionsErrorId : undefined}
             disabled={versions.isFetchingNextPage || versions.isRefetchError}
             onClick={() => void versions.fetchNextPage()}
           >
             {t(($) => $.cortex_docs.more_versions)}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

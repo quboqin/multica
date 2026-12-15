@@ -2714,6 +2714,7 @@
   },
   "document_history": {
     "compare_versions": "Compare saved versions",
+    "older_versions_failed": "Could not load older versions.",
     "list_failed": "Could not load the version list.",
     "stale_versions": "The version list may be out of date. Refresh it before restoring.",
     "refresh_versions": "Refresh versions",
