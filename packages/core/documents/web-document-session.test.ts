@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { api } from "../api";
+import { issueKeys } from "../issues/queries";
+import { defaultStorage } from "../platform/storage";
+import { DocumentDraftRepository, type ContentDraft } from "./draft-repository";
+import { WebDocumentSession, documentContentKey } from "./web-document-session";
+
+vi.mock("../api", () => ({
+  api: { getMe: vi.fn(), getDocumentAccess: vi.fn(), getDocumentContent: vi.fn() },
+}));
+vi.mock("../auth", () => ({
+  useAuthStore: { getState: () => ({ user: { id: "actor" }, status: "authenticated" }) },
+}));
+
+const scope = { actorId: "actor", workspaceId: "ws", documentId: "doc" };
+const client = new QueryClient();
+function setup() {
+  const session = new WebDocumentSession(client, "actor", "ws");
+  vi.mocked(api.getMe).mockResolvedValue({ id: "actor" } as Awaited<ReturnType<typeof api.getMe>>);
+  vi.mocked(api.getDocumentAccess).mockResolvedValue({
+    owner_id: "actor", revision: 1, scope: "private", scope_role: "edit",
+    can_edit: true, can_manage: true, collaborators: [], project_id: null,
+  });
+  vi.mocked(api.getDocumentContent).mockResolvedValue({
+    title: "Doc", body: "A", version: 2, document_revision: 2, source_hash: "a".repeat(64),
+    document_format: 0, supported_format_versions: [0, 1], merged: false, sheets: {},
+  });
+  client.setQueryData(issueKeys.detail("ws", "doc"), { id: "doc", workspace_id: "ws" });
+  return session;
+}
+afterEach(() => {
+  client.clear();
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
+
+it("shares a verification in flight, rechecks later and requires an actual mounted editor", async () => {
+  const session = setup();
+  const first = session.verify("doc");
+  expect(session.verify("doc")).toBe(first);
+  await first;
+  expect(api.getMe).toHaveBeenCalledBefore(vi.mocked(api.getDocumentAccess));
+  expect(api.getDocumentAccess).toHaveBeenCalledBefore(vi.mocked(api.getDocumentContent));
+  expect(session.canOpen("doc")).toBe(false);
+  const unregister = session.register("doc", () => false);
+  expect(session.canLeave("doc")).toBe(false);
+  unregister();
+  expect(session.canOpen("doc")).toBe(true);
+  await session.verify("doc");
+  expect(api.getMe).toHaveBeenCalledTimes(2);
+  session.invalidate();
+  expect(session.canOpen("doc")).toBe(false);
+});
+
+it("rejects an identity switch before any document read", async () => {
+  const session = setup();
+  vi.mocked(api.getMe).mockResolvedValue({id:"other"} as Awaited<ReturnType<typeof api.getMe>>);
+  await expect(session.verify("doc")).rejects.toMatchObject({status:412});
+  expect(api.getDocumentAccess).not.toHaveBeenCalled();
+  expect(api.getDocumentContent).not.toHaveBeenCalled();
+});
+
+it("drops a successful read that resolves after the session is invalidated", async () => {
+  const session = setup();
+  const response = await api.getDocumentContent("doc", {workspaceId:"ws", editorId:"actor"});
+  vi.mocked(api.getDocumentContent).mockImplementationOnce(async () => {
+    session.invalidate();
+    return response;
+  });
+  await expect(session.verify("doc")).rejects.toMatchObject({name:"AbortError"});
+  expect(client.getQueryData(documentContentKey("ws","doc"))).toBeUndefined();
+});
+
+it("checks each live draft against its original generation and bytes before offline recovery", async () => {
+  const session = setup();
+  const repo = new DocumentDraftRepository(defaultStorage);
+  await session.verify("doc");
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const draft:ContentDraft = {
+    id:crypto.randomUUID(),scope,body:"A+B",generation:1,updatedAt:1,operation:null,
+    base:{body:"A",version:2,documentRevision:2},attachmentIds:[],
+  };
+  repo.save(draft);
+  expect(session.intact("doc")).toBe(false);
+  session.track(scope,draft);
+  expect(session.intact("doc")).toBe(true);
+  repo.save({...draft,generation:2});
+  expect(session.intact("doc")).toBe(false);
+  repo.save({...draft,body:"edited"});
+  expect(session.intact("doc")).toBe(false);
+  repo.remove(scope,draft.id);
+  expect(session.intact("doc")).toBe(false);
+});

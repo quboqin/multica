@@ -1,0 +1,151 @@
+import { createContext } from "react";
+import type { QueryClient } from "@tanstack/react-query";
+import { api } from "../api";
+import { useAuthStore } from "../auth";
+import { issueKeys } from "../issues/queries";
+import type { Issue } from "../types";
+import { defaultStorage } from "../platform/storage";
+import { documentDraftSchema, DocumentDraftRepository, type ContentDraft, type DraftScope } from "./draft-repository";
+import type { DocumentAccess, DocumentContent } from "./schema";
+
+export const documentContentKey = (ws: string, id: string) => ["documents", ws, "content", id] as const;
+export const WebDocumentContext = createContext<WebDocumentSession | null>(null);
+
+type Visit = { version: number; revision: number; hash: string; access: number };
+type Check = { epoch: number; access: DocumentAccess; content: DocumentContent };
+const sessions = new WeakMap<QueryClient, WebDocumentSession>();
+
+export function webDocumentSession(client: QueryClient, actorId: string, workspaceId: string) {
+  const current = sessions.get(client);
+  if (current && current.actorId === actorId && current.workspaceId === workspaceId) return current;
+  current?.invalidate();
+  const next = new WebDocumentSession(client, actorId, workspaceId);
+  sessions.set(client, next);
+  return next;
+}
+
+// This is a live page capability. It cannot be reconstructed from storage or a URL.
+export class WebDocumentSession {
+  private epoch = 0;
+  private opened = new Set<string>();
+  private visits = new Map<string, Visit>();
+  private local = new Map<string, Map<string, string>>();
+  private checks = new Map<string, Promise<Check>>();
+  private listeners = new Set<(reason?: number) => void>();
+  private editors = new Map<string, () => boolean>();
+  private repository = new DocumentDraftRepository(defaultStorage);
+
+  constructor(private client: QueryClient, readonly actorId: string, readonly workspaceId: string) {}
+  subscribe = (fn: (reason?:number) => void) => {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  };
+  invalidate = (reason?: number) => {
+    this.epoch++;
+    this.opened.clear();
+    this.visits.clear();
+    this.local.clear();
+    this.checks.clear();
+    this.listeners.forEach(fn => fn(reason));
+  };
+  register(id: string, prepare: () => boolean) {
+    this.opened.add(id);
+    this.editors.set(id, prepare);
+    return () => { if (this.editors.get(id) === prepare) this.editors.delete(id); };
+  }
+  private current(epoch: number) {
+    return epoch === this.epoch && !document.hidden && !!this.actorId && !!this.workspaceId
+      && useAuthStore.getState().user?.id === this.actorId && useAuthStore.getState().status === "authenticated";
+  }
+  require(epoch: number) {
+    if (!this.current(epoch)) throw new DOMException("Document session expired", "AbortError");
+  }
+  canOpen(id: string) {
+    const visit = this.visits.get(id);
+    if (!visit || !this.opened.has(id) || !this.current(this.epoch)) return false;
+    const ws = this.workspaceId;
+    const access = this.client.getQueryData<DocumentAccess>(["documents", ws, "access", id]);
+    const baseline = this.client.getQueryData<DocumentContent>(documentContentKey(ws, id));
+    const issue = this.client.getQueryData<Issue>(issueKeys.detail(ws, id));
+    return issue?.id === id && issue.workspace_id === ws && access?.can_edit === true &&
+      access.revision === visit.access && baseline?.version === visit.version &&
+      baseline.document_revision === visit.revision && baseline.source_hash === visit.hash &&
+      (baseline.document_format === 0 || baseline.document_format === 1);
+  }
+  forget(id: string) {
+    this.opened.delete(id);
+    this.visits.delete(id);
+    this.local.delete(id);
+  }
+  discard(id: string, key: string) {
+    this.local.get(id)?.delete(key);
+  }
+  canLeave(id: string) {
+    return this.editors.get(id)?.() ?? true;
+  }
+  track(scope: DraftScope, draft: ContentDraft | null) {
+    if (!draft || !this.current(this.epoch) || !this.visits.has(scope.documentId)) return;
+    const records = this.local.get(scope.documentId) ?? new Map<string, string>();
+    records.set(draft.id, JSON.stringify(documentDraftSchema.parse(draft)));
+    this.local.set(scope.documentId, records);
+  }
+  matches(scope: DraftScope, draft: ContentDraft) {
+    if (scope.actorId !== this.actorId || scope.workspaceId !== this.workspaceId || !this.current(this.epoch)) return false;
+    try {
+      const current = this.repository.read(scope, draft.id);
+      const expected = this.local.get(scope.documentId)?.get(draft.id);
+      return !!current && JSON.stringify(current) === JSON.stringify(documentDraftSchema.parse(draft)) &&
+        (expected === undefined ? navigator.onLine : expected === JSON.stringify(current));
+    } catch { return false; }
+  }
+  intact(id: string) {
+    const scope = { actorId: this.actorId, workspaceId: this.workspaceId, documentId: id };
+    try {
+      const { drafts, unreadable } = this.repository.list(scope);
+      return !unreadable && drafts.every(d => this.matches(scope, d)) &&
+        [...(this.local.get(id)?.keys() ?? [])].every(key => drafts.some(d => d.id === key));
+    } catch { return false; }
+  }
+  acknowledge(id: string, draftId: string | undefined, content: DocumentContent) {
+    const visit = this.visits.get(id);
+    if (visit && visit.version <= content.version) {
+      this.visits.set(id, { ...visit, version: content.version, revision: content.document_revision, hash: content.source_hash });
+    }
+    if (draftId) this.local.get(id)?.delete(draftId);
+  }
+  verify(id: string): Promise<Check> {
+    const existing = this.checks.get(id);
+    if (existing) return existing;
+    const epoch = this.epoch;
+    const task = this.read(id, epoch).finally(() => {
+      if (this.checks.get(id) === task) this.checks.delete(id);
+    });
+    this.checks.set(id, task);
+    return task;
+  }
+  private async read(id: string, epoch: number): Promise<Check> {
+    this.require(epoch);
+    if (!navigator.onLine) throw new DOMException("Offline", "AbortError");
+    const workspaceId = this.workspaceId;
+    try {
+      const me = await api.getMe();
+      this.require(epoch);
+      if (me.id !== this.actorId) throw Object.assign(new Error("Account changed"), { status: 412 });
+      const access = await api.getDocumentAccess(id, { workspaceId });
+      this.require(epoch);
+      const content = await api.getDocumentContent(id, { workspaceId, editorId: this.actorId });
+      this.require(epoch);
+      const key = documentContentKey(workspaceId, id);
+      const previous = this.client.getQueryData<DocumentContent>(key);
+      if (previous && previous.version > content.version) throw new DOMException("Stale document read", "AbortError");
+      this.client.setQueryData(["documents", workspaceId, "access", id], access);
+      this.client.setQueryData(key, content);
+      this.visits.set(id, { version: content.version, hash: content.source_hash, revision: content.document_revision, access: access.revision });
+      return { epoch, access, content };
+    } catch (error) {
+      const status = (error as {status?:number})?.status;
+      if (epoch === this.epoch && status && [401, 403, 404, 412].includes(status)) this.invalidate(status);
+      throw error;
+    }
+  }
+}

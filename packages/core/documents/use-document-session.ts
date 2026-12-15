@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { WebDocumentContext, documentContentKey } from "./web-document-session";
+export { WebDocumentContext, documentContentKey, webDocumentSession } from "./web-document-session";
 import { create, useStore } from "zustand";
 import { CancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -27,10 +29,11 @@ async function guardEditor<T>(actorId: string, request: Promise<T>): Promise<T> 
 }
 
 export function useDocumentEditorGuard(actorId: string) {
+  const web = useContext(WebDocumentContext);
   const [concealed, setConcealed] = useState(false);
   const locked = useEditorLock((state) => state.actorId === actorId);
   useEffect(() => {
-    if (!actorId) return;
+    if (!actorId || web) return;
     let generation = 0;
     const check = async () => {
       const current = ++generation;
@@ -62,11 +65,11 @@ export function useDocumentEditorGuard(actorId: string) {
       window.removeEventListener("online", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [actorId]);
-  return { locked, concealed };
+  }, [actorId, web]);
+  return { locked: !web && locked, concealed };
 }
 
-export const documentContentKey = (wsId: string, id: string) => ["documents", wsId, "content", id] as const;
+
 
 export function useDocumentDraftPresence(scope: DraftScope) {
   const key = draftScopeKey(scope);
@@ -96,7 +99,10 @@ export function useActiveDocumentDraftBody(scope: DraftScope) {
   return useDocumentDraftIndex((state) => Object.values(state.active).reverse().find((draft) => draft.scope === key)?.body);
 }
 
-export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: (content: DocumentContent) => void, canEdit = true, preflight?: DocumentDraftPreflight) {
+export function useDocumentSession(scope: DraftScope, documentRevision: number, onAcknowledge?: (content: DocumentContent) => void, canEdit = true, preflight?: DocumentDraftPreflight, prepare?: () => void) {
+  const web = useContext(WebDocumentContext);
+  const prepareRef = useRef(prepare);
+  prepareRef.current = prepare;
   const queryClient = useQueryClient();
   const canEditRef = useRef(canEdit);
   canEditRef.current = canEdit;
@@ -105,26 +111,37 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
   const preflightRef = useRef(preflight);
   preflightRef.current = preflight;
   const { actorId, workspaceId, documentId } = scope;
-  const editorChanged = useEditorLock((state) => state.actorId === actorId);
+  const locked = useEditorLock((state) => state.actorId === actorId);
+  const editorChanged = !web && locked;
   const query = useQuery({
     queryKey: documentContentKey(workspaceId, documentId),
-    queryFn: ({ signal }) => guardEditor(actorId, api.getDocumentContent(documentId, { workspaceId, editorId: actorId, signal })),
+    queryFn: ({ signal }) => web ? web.verify(documentId).then(result => result.content) : guardEditor(actorId, api.getDocumentContent(documentId, { workspaceId, editorId: actorId, signal })),
     enabled: !editorChanged && !!actorId && !!workspaceId && !!documentId,
     refetchInterval: 15000,
   });
   const session = useMemo(() => {
     const scope = { actorId, workspaceId, documentId };
     const repository = new DocumentDraftRepository(defaultStorage);
+    let epoch = -1;
     const requireActor = () => {
+      if (web) return web.require(epoch);
       if (!actorId || useEditorLock.getState().actorId === actorId || useAuthStore.getState().user?.id !== actorId) throw new Error("Document editing session ended");
     };
     const controller = createDocumentDraftController(scope, repository, {
       preflight: async (body, signal, parsed) => {
+        if (web && controller.store.getState().copying) epoch = (await web.verify(documentId)).epoch;
         requireActor();
         await preflightRef.current?.(body, signal, parsed);
         requireActor();
       },
       read: async () => {
+        if (web) {
+          const verified = await web.verify(documentId);
+          epoch = verified.epoch;
+          requireActor();
+          if (!verified.access.can_edit) throw new Error("Document is read-only");
+          return verified.content;
+        }
         requireActor();
         const queryKey = documentContentKey(workspaceId, documentId);
         const before = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
@@ -161,11 +178,21 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
       commit: (input) => {
         requireActor();
         if (!canEditRef.current) throw new Error("Document is read-only. Your draft is preserved.");
-        return guardEditor(actorId, api.commitDocumentContent(documentId, input, workspaceId, actorId));
+        const request = api.commitDocumentContent(documentId, input, workspaceId, actorId);
+        if (!web) return guardEditor(actorId, request);
+        return request.catch(error => {
+          if (errorCode(error) === "document_editor_changed") web.invalidate();
+          throw error;
+        });
       },
       copy: async (input) => {
+        if (web) epoch = (await web.verify(documentId)).epoch;
         requireActor();
-        const issue = await guardEditor(actorId, api.copyDocument(documentId, input, workspaceId, actorId));
+        const copying = api.copyDocument(documentId, input, workspaceId, actorId);
+        const issue = await (web ? copying.catch(error => {
+          if (errorCode(error) === "document_editor_changed") web.invalidate();
+          throw error;
+        }) : guardEditor(actorId, copying));
         requireActor();
         void queryClient.invalidateQueries({ queryKey: ["issues", workspaceId] });
         void queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
@@ -173,6 +200,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
       },
       accept: (content) => {
         requireActor();
+        web?.acknowledge(documentId, controller.store.getState().draft?.id, content);
         onAcknowledgeRef.current?.(content);
         queryClient.setQueryData<DocumentContent>(documentContentKey(workspaceId, documentId), (previous) =>
           previous && previous.version > content.version ? previous : content);
@@ -180,23 +208,38 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         void queryClient.invalidateQueries({ queryKey: ["documents", workspaceId], refetchType: "none" });
       },
     });
-    return { ...controller, repository, scope, id: crypto.randomUUID() };
-  }, [actorId, workspaceId, documentId, queryClient]);
+    return {
+      ...controller, repository, scope, id: crypto.randomUUID(),
+      allowed: web?.matches.bind(web, scope),
+      discarded: web?.discard.bind(web, documentId),
+    };
+  }, [actorId, workspaceId, documentId, queryClient, web]);
   const state = useStore(session.store);
   useEffect(() => {
-    const refresh = () => setActiveDocumentDraft(session.id, session.store.getState().draft);
+    const refresh = () => {
+      const {draft, storageError} = session.store.getState();
+      if (!storageError) web?.track(session.scope, draft);
+      setActiveDocumentDraft(session.id, draft);
+    };
+    const detach = web?.register(session.scope.documentId, () => {
+      prepareRef.current?.();
+      const {draft,storageError} = session.store.getState();
+      return !draft || (!storageError && web.matches(session.scope,draft));
+    });
     const unsubscribe = session.store.subscribe(refresh);
     refresh();
-    return () => { unsubscribe(); setActiveDocumentDraft(session.id, null); };
-  }, [session]);
+    return () => { detach?.(); unsubscribe(); setActiveDocumentDraft(session.id, null); };
+  }, [session, web]);
   useEffect(() => {
     void queryClient.invalidateQueries({ queryKey: documentContentKey(workspaceId, documentId) });
   }, [workspaceId, documentId, documentRevision, queryClient]);
   useEffect(() => {
-    const reconnect = () => { if (canEditRef.current && useEditorLock.getState().actorId !== session.scope.actorId) void session.flush(); };
+    const reconnect = () => {
+      if (canEditRef.current && (web ? !document.hidden && navigator.onLine : useEditorLock.getState().actorId !== session.scope.actorId)) void session.flush();
+    };
     window.addEventListener("online", reconnect);
     window.addEventListener("focus", reconnect);
     return () => { window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };
-  }, [session]);
+  }, [session, web]);
   return { ...state, session, query, editorChanged };
 }

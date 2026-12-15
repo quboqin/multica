@@ -59,7 +59,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       if (error instanceof MermaidPreflightError) throw Object.assign(new Error(editorT(($) => $.mermaid[error.reason])), { status: 422 });
       throw error;
     }
-  });
+  }, flushPendingUpdate);
   const keepUnsaved = useContext(UnsavedDocumentContext);
   useEffect(() => {
     if (!keepUnsaved) return;
@@ -125,6 +125,8 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       key={readingScope}
       scope={session.scope}
       repository={session.repository}
+      allowed={session.allowed}
+      discarded={session.discarded}
       hasDraft={!!draft}
       onRecover={session.recover}
     />

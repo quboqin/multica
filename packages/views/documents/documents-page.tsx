@@ -1,7 +1,7 @@
 "use client";
 
 import { markDocumentEvent } from "@multica/core/documents/performance";
-import { useEffect, useId, useLayoutEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -73,12 +73,14 @@ import {
 
 const emptyIds: string[] = [];
 
-export function DocumentsPage({ documentId }: { documentId?: string }) {
+// Storage failures must survive route and editor unmounts, but never a page reload.
+const memoryDrafts = new Map<string, UnsavedDocument>();
+export function DocumentsPage({ documentId, web = false }: { documentId?: string; web?: boolean }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <DocumentNavigator activeDocumentId={documentId} />
       {documentId ? (
-        <DocumentView key={documentId} documentId={documentId} />
+        <DocumentView key={documentId} documentId={documentId} web={web} />
       ) : (
         <DocumentsEmptyState />
       )}
@@ -124,7 +126,7 @@ const LIFECYCLE_CHIP: Record<DocumentLifecycle, string> = {
   published: "bg-success/10 text-success",
 };
 
-function DocumentView({ documentId }: { documentId: string }) {
+function DocumentView({ documentId, web }: { documentId: string; web: boolean }) {
   useLayoutEffect(() => { markDocumentEvent("route-commit"); }, []);
   const { t } = useT("issues");
   const ws = useCurrentWorkspace();
@@ -162,13 +164,22 @@ function DocumentView({ documentId }: { documentId: string }) {
   const warningId = useId();
   const { locked: editorChanged, concealed } = useDocumentEditorGuard(actorId);
   const [discarding, setDiscarding] = useState<UnsavedDocument | null>(null);
-  const [unsaved, keepUnsaved] = useReducer(
+  const [unsaved, dispatchUnsaved] = useReducer(
     (drafts: UnsavedDocument[], draft: UnsavedDocument | { discard: UnsavedDocument }) =>
       "discard" in draft
         ? drafts.filter((item) => item !== draft.discard)
         : [draft, ...drafts.filter((item) => item.scope !== draft.scope || item.id !== draft.id)],
-    [],
+    web ? Array.from(memoryDrafts.values()) : [],
   );
+  const keepUnsaved = useCallback((item: UnsavedDocument | { discard: UnsavedDocument }) => {
+    if (web) {
+      const draft = "discard" in item ? item.discard : item;
+      const key = draft.scope + ":" + draft.id;
+      if ("discard" in item) memoryDrafts.delete(key);
+      else memoryDrafts.set(key,draft);
+    }
+    dispatchUnsaved(item);
+  }, [web]);
   const readingScope = documentReadingKey(draftScope);
   const pageDrafts = unsaved.filter((draft) => draft.scope === readingScope);
   const history = useDocumentHistory(issue, historyOpen && !editorChanged, pageDrafts.length > 0);
@@ -300,8 +311,8 @@ function DocumentView({ documentId }: { documentId: string }) {
     return (
       <main inert={concealed} className={cn("min-w-0 flex-1 space-y-4 overflow-y-auto p-8", concealed && "invisible")}>
         <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p>
-        {unsavedDownload}
-        {actorId && wsId && (
+        {!web && unsavedDownload}
+        {!web && actorId && wsId && (
           <DocumentDraftRecovery key={readingScope} scope={draftScope} />
         )}
       </main>

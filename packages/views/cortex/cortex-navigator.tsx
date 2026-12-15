@@ -489,6 +489,7 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
           <FileText className="size-3.5 shrink-0 text-muted-foreground" />
           <AppLink
             href={paths.documentDetail(doc.id)}
+            data-document-link={doc.id}
             className="min-w-0 flex-1 truncate py-1"
             aria-current={active ? "page" : undefined}
           >

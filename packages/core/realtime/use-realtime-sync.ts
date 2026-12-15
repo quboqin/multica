@@ -1285,6 +1285,7 @@ export function useRealtimeSync(
         const { document_id } = payload;
         const wsId = getCurrentWsId();
         if (!wsId) return;
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("multica:document-access", { detail: document_id }));
         // Remove cached bodies before refetch: former readers receive this event too.
         void qc.resetQueries({ queryKey: issueKeys.detail(wsId, document_id) });
         void qc.resetQueries({ queryKey: issueKeys.timeline(document_id) });

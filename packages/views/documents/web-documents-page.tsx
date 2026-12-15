@@ -1,0 +1,119 @@
+"use client";
+import { useEffect, useState, type MouseEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useAuthStore } from "@multica/core/auth";
+import { WebDocumentContext, webDocumentSession } from "@multica/core/documents/session";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useT } from "../i18n";
+import { DocumentsPage } from "./documents-page";
+
+export function WebDocumentsPage({ documentId }: { documentId: string }) {
+  const actorId = useAuthStore(state => state.user?.id ?? "");
+  const ws = useCurrentWorkspace();
+  if (!actorId || !ws) return null;
+  return <ActivePage key={JSON.stringify([ws.id,actorId,documentId])} actorId={actorId} workspaceId={ws.id} route={documentId} />;
+}
+
+function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:string;route:string}) {
+  const { t } = useT("issues");
+  const paths = useWorkspacePaths();
+  const prefix = paths.documents() + "/";
+  const client = useQueryClient();
+  const [session] = useState(() => webDocumentSession(client,actorId,workspaceId));
+  const [id, setId] = useState(route);
+  const [status,setStatus] = useState<"pending"|"ready"|"locked">("pending");
+  const [notice,setNotice] = useState("");
+  useEffect(() => {
+    let sequence = 0;
+    const lock = () => { sequence++; setStatus("locked"); };
+    let rechecking = false;
+    const verify = async () => {
+      if (document.hidden) { session.invalidate(); return; }
+      const current = ++sequence;
+      if (!navigator.onLine) {
+        if (session.canOpen(id) && session.intact(id)) setStatus("ready");
+        else lock();
+        return;
+      }
+      try {
+        const result = await session.verify(id);
+        session.require(result.epoch);
+        if (sequence === current) setStatus("ready");
+      } catch {
+        // A transport failure alone cannot reopen a hidden editor. A live
+        // page without a denial keeps its local input and the query retry.
+        if (sequence === current) setStatus(previous => previous === "ready" ? previous : "locked");
+      }
+    };
+    const unsubscribe = session.subscribe(reason => {
+      lock();
+      if (!rechecking && (reason === 403 || reason === 404)) {
+        rechecking = true;
+        // Reverify after the failed query settles, never using the cached response.
+        queueMicrotask(() => { void verify().finally(() => { rechecking = false; }); });
+      }
+    });
+    const accessChanged = (event: Event) => {
+      const target = (event as CustomEvent<string>).detail;
+      if (target !== id) { session.forget(target); return; }
+      session.invalidate();
+      void verify();
+    };
+    const auth = typeof BroadcastChannel === "function" ? new BroadcastChannel("multica-document-invalidation") : null;
+    if (auth) auth.onmessage = () => session.invalidate();
+    const unwatch = useAuthStore.subscribe((state) => {
+      if (state.user?.id !== actorId || state.status !== "authenticated") session.invalidate();
+    });
+    const back = () => {
+      const target = location.pathname.split("/").at(-1);
+      if (target && prefix + encodeURIComponent(target) === location.pathname && session.canOpen(target) && session.intact(target)) {
+        setId(target);
+        setNotice("");
+      }
+    };
+    window.addEventListener("popstate",back);
+    window.addEventListener("multica:document-access",accessChanged);
+    window.addEventListener("focus",verify);
+    window.addEventListener("online",verify);
+    document.addEventListener("visibilitychange",verify);
+    void verify();
+    return () => {
+      sequence++;
+      auth?.close(); unwatch(); unsubscribe();
+      window.removeEventListener("popstate",back);
+      window.removeEventListener("multica:document-access",accessChanged);
+      window.removeEventListener("focus",verify);
+      window.removeEventListener("online",verify);
+      document.removeEventListener("visibilitychange",verify);
+    };
+  },[actorId,id,prefix,session]);
+
+  function select(event: MouseEvent) {
+    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[data-document-link]");
+    if (!link || link.target === "_blank") return;
+    const target = link.dataset.documentLink;
+    const safe = session.canLeave(id);
+    if (safe && navigator.onLine) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!safe || !session.intact(id)) { setNotice(t($ => $.document_editing.unsafe_local)); return; }
+    if (!target || link.origin !== location.origin || link.pathname !== paths.documentDetail(target) ||
+        !session.canOpen(id) || !session.canOpen(target) || !session.intact(target)) {
+      setNotice(t($ => $.cortex_docs.document_unavailable)); return;
+    }
+    setNotice("");
+    if (target !== id) {
+      window.history.pushState(null,"",link.pathname);
+      setId(target);
+    }
+  }
+  if (status === "locked") return <main role="alert">{t($ => $.document_editing.editor_changed)}</main>;
+  if (status === "pending") return <main role="status">{t($ => $.cortex_docs.loading)}</main>;
+  return <WebDocumentContext.Provider value={session}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
+      {notice && <p role="alert" className="p-2 text-destructive">{notice}</p>}
+      <DocumentsPage documentId={id} web />
+    </div>
+  </WebDocumentContext.Provider>;
+}

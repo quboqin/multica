@@ -27,20 +27,26 @@ export function DocumentDraftRecovery({
   repository = localDrafts,
   hasDraft = false,
   onRecover,
+  allowed,
+  discarded,
 }: {
   scope: DraftScope;
   repository?: DocumentDraftRepository;
   hasDraft?: boolean;
+  discarded?: (id: string) => void;
+  allowed?: (draft: ContentDraft) => boolean;
   onRecover?: (draft: ContentDraft) => void;
 }) {
   const { t } = useT("issues");
   const read = useCallback(() => {
     try {
-      return repository.list(scope);
+      const list = repository.list(scope);
+      const drafts = allowed ? list.drafts.filter(allowed) : list.drafts;
+      return { drafts, unreadable: list.unreadable + list.drafts.length - drafts.length };
     } catch {
       return { drafts: [], unreadable: 1 };
     }
-  }, [repository, scope]);
+  }, [repository, scope, allowed]);
   const [{ drafts, unreadable }, setRecoveries] = useState(read);
   useEffect(() => {
     // Same-tab removals emit no storage event. Read again when the active draft clears.
@@ -68,7 +74,7 @@ export function DocumentDraftRecovery({
                 {onRecover ? (
                   <>
                     <Button variant="outline" size="sm" aria-label={label + " " + time}
-                      onClick={() => onRecover(item)}>
+                      onClick={() => { if (!allowed || allowed(item)) onRecover(item); }}>
                       {time}
                     </Button>
                     <span className="min-w-0 flex-1 truncate text-caption">{item.body.slice(0, 120)}</span>
@@ -76,12 +82,14 @@ export function DocumentDraftRecovery({
                 ) : (
                   <span className="text-caption text-muted-foreground">{time}</span>
                 )}
-                <Button variant="ghost" size="sm" onClick={() => downloadSource(item.body)}>
+                <Button variant="ghost" size="sm" onClick={() => { if (!allowed || allowed(item)) downloadSource(item.body); }}>
                   {t(($) => $.document_editing.download_source)}
                 </Button>
                 {onRecover && (
                   <Button variant="ghost" size="sm" onClick={() => {
+                    if (allowed && !allowed(item)) return;
                     repository.remove(scope, item.id);
+                    discarded?.(item.id);
                     setRecoveries(read());
                   }}>
                     {t(($) => $.document_editing.discard_local)}
