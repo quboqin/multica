@@ -32,6 +32,9 @@ type documentCopyInput struct {
 }
 
 func (h *Handler) CopyDocument(w http.ResponseWriter, r *http.Request) {
+	if !checkDocumentEditor(w, r) {
+		return
+	}
 	doc, ok := h.loadIssueForUserAccess(w, r, chi.URLParam(r, "id"), false)
 	if !ok {
 		return

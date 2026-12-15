@@ -45,7 +45,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     setAwaitingAutosave(false);
   };
   const adopted = useRef<{ body: string; version: number; documentRevision: number } | null>(null);
-  const { query, session, draft, status, storageError, error: requestError, copying } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
+  const { query, session, editorChanged, draft, status, storageError, error: requestError, copying } = useDocumentSession({ actorId, workspaceId: issue.workspace_id, documentId: issue.id }, issue.document_revision ?? 1, (saved) => {
     // onDraftChange already captured every edit. The controller rebases newer
     // generations; release the debounce guard so its merged value can land.
     flushPendingUpdate();
@@ -93,6 +93,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   const format = source?.parsed.format;
   const editable = format === 0 || format === 1;
   const needsHeadingIds = headings.some((heading) => !heading.id);
+  if (editorChanged) return <p role="alert">{t(($) => $.document_editing.editor_changed)}</p>;
   if (!remote) return <p role="status">{query.error ? query.error.message : t(($) => $.cortex_docs.loading)}</p>;
   const baseline = { body: remote.body, version: remote.version, documentRevision: remote.document_revision };
   const referencedAttachments = (body: string) => {

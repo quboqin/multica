@@ -19,7 +19,7 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
 import { parseDocumentView } from "./document-view-source";
-import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
+import { useActiveDocumentDraftBody, useDocumentDraftPresence, useDocumentEditorGuard } from "@multica/core/documents/session";
 import {
   documentAccessOptions,
   documentKeys,
@@ -147,7 +147,6 @@ function DocumentView({ documentId }: { documentId: string }) {
   const creator = useCreateDocument(wsId);
   const [tab, setTab] = useState<DocumentRailTab>("outline");
   const historyOpen = tab === "versions" && access?.can_edit === true;
-  const history = useDocumentHistory(issue, historyOpen);
   const visit = useDocumentPreferences((state) => state.visit);
   const favorites = useDocumentPreferences(
     (state) => state.favorites[wsId] ?? emptyIds,
@@ -161,14 +160,19 @@ function DocumentView({ documentId }: { documentId: string }) {
     [actorId, wsId, documentId],
   );
   const warningId = useId();
+  const { locked: editorChanged, concealed } = useDocumentEditorGuard(actorId);
+  const [discarding, setDiscarding] = useState<UnsavedDocument | null>(null);
   const [unsaved, keepUnsaved] = useReducer(
-    (drafts: UnsavedDocument[], draft: UnsavedDocument) => [
-      draft,
-      ...drafts.filter((item) => item.scope !== draft.scope || item.id !== draft.id),
-    ],
+    (drafts: UnsavedDocument[], draft: UnsavedDocument | { discard: UnsavedDocument }) =>
+      "discard" in draft
+        ? drafts.filter((item) => item !== draft.discard)
+        : [draft, ...drafts.filter((item) => item.scope !== draft.scope || item.id !== draft.id)],
     [],
   );
-  const hasDraft = useDocumentDraftPresence(draftScope);
+  const readingScope = documentReadingKey(draftScope);
+  const pageDrafts = unsaved.filter((draft) => draft.scope === readingScope);
+  const history = useDocumentHistory(issue, historyOpen && !editorChanged, pageDrafts.length > 0);
+  const hasDraft = useDocumentDraftPresence(draftScope) || pageDrafts.length > 0;
   const draftBody = useActiveDocumentDraftBody(draftScope);
   useEffect(() => {
     if (wsId) visit(wsId, documentId);
@@ -190,7 +194,6 @@ function DocumentView({ documentId }: { documentId: string }) {
   const lifecycle = issue ? documentLifecycle(issue) : "draft";
   const canManage = access?.can_manage === true;
   const body = (access?.can_edit ? draftBody : undefined) ?? issue?.description ?? "";
-  const readingScope = documentReadingKey(draftScope);
   const reading = useDocumentReading((state) => state.views[readingScope] ?? emptyDocumentReading);
   const readOnly = access?.can_edit !== true;
   const unavailable = !issue || issueError || accessError;
@@ -254,7 +257,9 @@ function DocumentView({ documentId }: { documentId: string }) {
         disabled={hasDraft}
       />
     ) : null;
-  const pageDrafts = unsaved.filter((draft) => draft.scope === readingScope);
+  if (editorChanged) {
+    return <main className="min-w-0 flex-1 p-8"><p role="alert">{t(($) => $.document_editing.editor_changed)}</p></main>;
+  }
   const unsavedDownload = actorId && wsId && pageDrafts.length > 0 && (
     <div role="alert" className="max-h-40 shrink-0 space-y-2 overflow-y-auto border-l-2 border-destructive bg-muted p-3 text-caption">
       <p id={warningId}>{t(($) => $.document_editing.unsaved_download)}</p>
@@ -271,6 +276,21 @@ function DocumentView({ documentId }: { documentId: string }) {
             >
               {t(($) => $.document_editing.download_source)}
             </Button>
+            {discarding === draft ? (
+              <>
+                <Button size="sm" variant="destructive" aria-describedby={warningId + " " + timeId}
+                  onClick={() => { keepUnsaved({ discard: draft }); setDiscarding(null); }}>
+                  {t(($) => $.document_editing.confirm_discard)}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setDiscarding(null)}>
+                  {t(($) => $.cortex_docs.cancel_sharing)}
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" variant="ghost" aria-describedby={warningId + " " + timeId} onClick={() => setDiscarding(draft)}>
+                {t(($) => $.document_editing.discard_unsaved)}
+              </Button>
+            )}
           </div>
         );
       })}
@@ -278,7 +298,7 @@ function DocumentView({ documentId }: { documentId: string }) {
   );
   if (issueError || accessError)
     return (
-      <main className="min-w-0 flex-1 space-y-4 overflow-y-auto p-8">
+      <main inert={concealed} className={cn("min-w-0 flex-1 space-y-4 overflow-y-auto p-8", concealed && "invisible")}>
         <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p>
         {unsavedDownload}
         {actorId && wsId && (
@@ -288,7 +308,7 @@ function DocumentView({ documentId }: { documentId: string }) {
     );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row" onKeyDown={(event) => {
+    <div inert={concealed} className={cn("flex min-h-0 min-w-0 flex-1 flex-col md:flex-row", concealed && "invisible")} onKeyDown={(event) => {
       if (!historyOpen && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         const find = event.currentTarget.querySelector<HTMLInputElement>("[data-document-find]");
         if (find) { event.preventDefault(); find.focus(); find.select(); }

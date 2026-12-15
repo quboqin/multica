@@ -78,6 +78,7 @@ var corsAllowedHeaders = []string{
 	"If-Match",
 	"X-Workspace-ID",
 	"X-Workspace-Slug",
+	"X-Document-Editor-ID",
 	"X-Request-ID",
 	"X-Agent-ID",
 	"X-Task-ID",

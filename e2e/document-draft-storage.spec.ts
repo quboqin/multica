@@ -264,3 +264,48 @@ for (const refused of [true, false]) {
     }
   });
 }
+
+test("download-only edits block a restore across focus and refresh until explicitly discarded", async ({ page }) => {
+  test.setTimeout(100000);
+  const api = await createTestApi();
+  try {
+    const slug = await loginAsDefault(page);
+    const doc = await api.createIssue("Memory draft", { kind: "doc", description: "Original" });
+    const path = "/api/documents/" + doc.id;
+    const base = (await api.cortexRequest(path + "/content")).body;
+    expect((await api.cortexRequest(path + "/content/commit", "POST", {
+      mutation_id: crypto.randomUUID(), body: "Saved", document_format: 0,
+      base_version: base.version, expected_document_revision: base.document_revision,
+    })).status).toBe(200);
+    await page.goto(`/${slug}/documents/${doc.id}`, { waitUntil: "domcontentloaded" });
+    const editor = page.locator('[data-document-body] .tiptap[contenteditable="true"]').first();
+    await expect(editor).toHaveText("Saved", { timeout: 30000 });
+    const restoreWrites = await failWrites(page, doc.id);
+    const input = "Unsaved text only";
+    await editor.fill(input);
+    await expect(page.getByText("Draft is not safely saved on this device", { exact: true })).toBeVisible();
+    await page.route("**" + path + "/access", route => route.fulfill({ status: 404, json: { error: "Not available" } }), { times: 1 });
+    const discard = page.getByRole("button", { name: "Discard unsaved edits" });
+    await expect(discard).toBeVisible({ timeout: 20000 });
+    await restoreWrites.evaluate(restore => restore());
+    await expect(editor).toHaveText("Saved", { timeout: 20000 });
+    await page.getByRole("tab", { name: "Versions", exact: true }).click();
+    await page.getByRole("button", { name: /^v1 ·/ }).click();
+    await page.getByRole("switch", { name: "Compare saved versions" }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const restore = page.getByRole("button", { name: "Restore this version" });
+    await expect(restore).toBeDisabled();
+    await expectSource(page, input);
+    await expect(restore).toBeDisabled();
+    await discard.click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(restore).toBeDisabled();
+    await page.locator("main").filter({ has: discard }).first().screenshot({ path: test.info().outputPath("memory-draft.png") });
+    await discard.click();
+    await page.getByRole("button", { name: "Discard permanently" }).click();
+    await expect(restore).toBeEnabled();
+    expect((await api.cortexRequest(path + "/content")).body).toMatchObject({ version: 2, body: "Saved" });
+  } finally {
+    await api.cleanup();
+  }
+});

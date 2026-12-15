@@ -4,12 +4,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api";
+import { ApiError } from "../api/client";
 import { refreshDataSource } from "../data-source/query";
 import type { DocumentContent } from "./schema";
-import { documentContentKey, useDocumentSession } from "./use-document-session";
+import { documentContentKey, useDocumentEditorGuard, useDocumentSession } from "./use-document-session";
 
 vi.mock("../api", () => ({
-  api: { getDocumentContent: vi.fn(), commitDocumentContent: vi.fn() },
+  api: { getMe: vi.fn(), getDocumentContent: vi.fn(), commitDocumentContent: vi.fn() },
 }));
 vi.mock("../auth", () => ({ useAuthStore: { getState: () => ({ user: { id: "actor" } }) } }));
 
@@ -191,5 +192,57 @@ it("waits for the last reconnect read before submitting one queued offline draft
     onlineManager.setOnline(true);
     unmount();
     client.clear();
+  }
+});
+
+it("conceals drafts while returning to a tab and unlocks only after the original account returns", async () => {
+  const me = vi.mocked(api.getMe);
+  type Identity = Awaited<ReturnType<typeof api.getMe>>;
+  me.mockResolvedValue({ id: "actor" } as Identity);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const guard = renderHook(() => useDocumentEditorGuard("actor"));
+  try {
+    expect(guard.result.current.concealed).toBe(true);
+    hidden.mockReturnValue(false);
+    me.mockResolvedValueOnce({ id: "other" } as Identity);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(guard.result.current.locked).toBe(true);
+    me.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(guard.result.current.locked).toBe(true);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(guard.result.current).toEqual({ locked: false, concealed: false });
+  } finally {
+    hidden.mockRestore();
+    guard.unmount();
+  }
+});
+
+it("stops focus retries without clearing the original draft if the cookie changes after verification", async () => {
+  const { session, scope, base, client, unmount } = await mountEditor();
+  const commit = vi.mocked(api.commitDocumentContent);
+  commit.mockRejectedValueOnce(new Error("not delivered"))
+    .mockRejectedValueOnce(new ApiError("changed", 412, "Precondition Failed", { code: "document_editor_changed" }));
+  try {
+    await act(async () => {
+      session.edit("private input", base, []);
+      await session.flush();
+    });
+    const original = session.repository.list(scope).drafts[0]!;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("online"));
+      await session.flush();
+    });
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(commit).toHaveBeenLastCalledWith("doc", original.operation!.input, "workspace", "actor");
+    expect(session.repository.list(scope).drafts).toEqual([original]);
+    expect(session.repository.list({ ...scope, actorId: "other" }).drafts).toEqual([]);
+  } finally {
+    unmount();
+    client.clear();
+    for (const draft of session.repository.list(scope).drafts) session.repository.remove(scope, draft.id);
   }
 });

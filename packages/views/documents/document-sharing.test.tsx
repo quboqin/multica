@@ -246,7 +246,7 @@ it.each([
   await open();
   await user.click(await screen.findByRole("button", { name: /reader@test.local/ }));
   await user.click(scope());
-  await user.click(screen.getByRole("option", { name: "Workspace" }));
+  await user.click(await screen.findByRole("option", { name: "Workspace" }));
   await user.click(workspace === "edit" ? workspaceRole() : personalRole());
   await user.click(screen.getByRole("option", { name: "Can edit" }));
   checkWorkspace();
@@ -974,13 +974,15 @@ function storedVersion(version: number) {
 }
 
 function HistoryPage({
+  memoryDraft = false,
   issue,
   enabled = true,
 }: {
   issue: Issue;
   enabled?: boolean;
+  memoryDraft?: boolean;
 }) {
-  const history = useDocumentHistory(issue, enabled);
+  const history = useDocumentHistory(issue, enabled, memoryDraft);
   return (
     <>
       <DocumentVersionPreview
@@ -992,6 +994,19 @@ function HistoryPage({
     </>
   );
 }
+it("protects download-only edits when focus reconciles an empty draft repository", async () => {
+  const snapshot = { version: 1, title: "Old title", body: "Old body", actor_type: "member", actor_id: "owner", action: "create", restored_from: null, created_at: "2026-09-22T10:00:00Z" };
+  api.listDocumentVersions.mockResolvedValue({ versions: [{ ...snapshot, version: 2 }, snapshot], next_cursor: null });
+  api.getDocumentVersion.mockResolvedValue(snapshot);
+  mount(<HistoryPage memoryDraft issue={{ id: "memory", workspace_id: "ws", title: "Current", description: "Current body", revision: 4 } as Issue} />);
+  fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+  fireEvent.focus(window);
+  await waitFor(() => expect(api.getDocumentVersion).toHaveBeenCalledWith("memory", 1, "ws"));
+  const restore = await screen.findByRole("button", { name: "Restore this version" });
+  expect(restore).toBeDisabled();
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+});
+
 it("protects an unmounted editor's local draft from history restore", async () => {
   const scope = { actorId: "owner", workspaceId: "draft-workspace", documentId: "draft-document" };
   const repository = new DocumentDraftRepository(defaultStorage);

@@ -93,7 +93,7 @@ it("checks the retained PlantUML draft through the scoped API before committing 
   expect(repository.list(scope).drafts[0]?.body).toBe(body);
   const repaired = body.replace("unknown syntax", "A -> B");
   fireEvent.change(editor, { target: { value: repaired } }); fireEvent.blur(editor);
-  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalledExactlyOnceWith("doc", expect.objectContaining({ body: repaired }), "ws"));
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalledExactlyOnceWith("doc", expect.objectContaining({ body: repaired }), "ws", "alice"));
 });
 it("does not let a route's older parse make a newer unknown source editable", async () => {
   const future = "<!-- multica-document:2 -->\n\nFuture source";
@@ -115,7 +115,7 @@ it("advances the adopted baseline after ACK even when the editor does not replac
   await waitFor(() => expect(repository.list(scope).drafts).toEqual([]));
   fireEvent.change(editor, { target: { value: "Next edit" } });
   fireEvent.blur(editor);
-  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Next edit", base_version: 5, expected_document_revision: 2 }), "ws"));
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Next edit", base_version: 5, expected_document_revision: 2 }), "ws", "alice"));
 });
 function DraftObserver() {
   const present = useDocumentDraftPresence(scope);
@@ -144,7 +144,7 @@ it("keeps refused source editable without offering an unchanged retry, then save
   fireEvent.change(editor, { target: { value: "repaired source" } });
   fireEvent.blur(editor);
   await screen.findByText("Saved", { exact: true });
-  expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "repaired source" }), "ws");
+  expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "repaired source" }), "ws", "alice");
 });
 
 it.each(["navigate", "typing", "unmount", "account"])("settles a private copy without discarding newer work: %s", async (scenario) => {
@@ -183,7 +183,7 @@ it("preserves the active draft through a permission downgrade and copies without
   expect(api.commitDocumentContent).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save private copy" }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith("copy"));
-  expect(api.copyDocument).toHaveBeenCalledWith("doc", expect.objectContaining({ body: "local before downgrade" }), "ws");
+  expect(api.copyDocument).toHaveBeenCalledWith("doc", expect.objectContaining({ body: "local before downgrade" }), "ws", "alice");
   expect(repository.list(scope).drafts).toHaveLength(0);
 });
 
@@ -205,7 +205,7 @@ it("disables an unchanged refused copy and re-enables a new copy after source re
   expect(api.commitDocumentContent).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "Save private copy" }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith("copy"));
-  expect(api.copyDocument).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "repaired source" }), "ws");
+  expect(api.copyDocument).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "repaired source" }), "ws", "alice");
 });
 it("warns before closing when a recovered read-only draft cannot persist a copy request", async () => {
   repository.save({ scope, id: crypto.randomUUID(), generation: 1, body: "offline draft", base: { body: "Original", version: 4, documentRevision: 1 }, attachmentIds: [], operation: null, updatedAt: Date.now() });
@@ -323,7 +323,7 @@ it("captures the read history version before debounce even if the server advance
   api.getDocumentContent.mockResolvedValue(snapshot("Remote", 6, 2));
   view.rerender(view.ui({ ...original, document_revision: 2, revision: 2 }));
   fireEvent.blur(screen.getByLabelText("Body"));
-  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalledWith("doc", expect.objectContaining({ body: "Local", base_version: 4, expected_document_revision: 1 }), "ws"));
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalledWith("doc", expect.objectContaining({ body: "Local", base_version: 4, expected_document_revision: 1 }), "ws", "alice"));
   await screen.findByRole("alert");
   expect(repository.list(scope).drafts[0]?.body).toBe("Local");
 });
@@ -337,7 +337,7 @@ it("acknowledges a save after the caller unmounts without clearing newer input",
   fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Newest" } });
   view.unmount();
   await act(async () => { resolve(snapshot("First", 5, 2)); });
-  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Newest", base_version: 5, expected_document_revision: 2 }), "ws"));
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Newest", base_version: 5, expected_document_revision: 2 }), "ws", "alice"));
   await waitFor(() => expect(repository.list(scope).drafts).toEqual([]));
 });
 it("allows explicit comparison and merged retry against a fetched saved version", async () => {
@@ -349,7 +349,7 @@ it("allows explicit comparison and merged retry against a fetched saved version"
   await screen.findByText("Remote");
   fireEvent.change(screen.getByRole("textbox", { name: "Your draft — edit to merge" }), { target: { value: "Merged" } });
   fireEvent.click(screen.getByRole("button", { name: "Save merged draft" }));
-  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Merged", base_version: 6, expected_document_revision: 2 }), "ws"));
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Merged", base_version: 6, expected_document_revision: 2 }), "ws", "alice"));
 });
 it("keeps a failed draft durable and retries on a browser online event", async () => {
   api.commitDocumentContent.mockRejectedValueOnce(new Error("offline"));
@@ -380,7 +380,7 @@ it("cancels replacement without clearing a draft and submits the confirmed versi
   await screen.findByRole("alertdialog");
   await act(async () => view.client.setQueryData(["documents", "ws", "content", "doc"], snapshot("Remote newer", 7, 3)));
   fireEvent.click(screen.getByRole("button", { name: "Confirm replacement" }));
-  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Local", base_version: 6, expected_document_revision: 2, require_current_version: true }), "ws"));
+  await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Local", base_version: 6, expected_document_revision: 2, require_current_version: true }), "ws", "alice"));
   await screen.findByText("The version or draft changed, or saving failed. Cancel, compare again, then retry.");
   expect(repository.list(scope).drafts[0]?.body).toBe("Local");
 });

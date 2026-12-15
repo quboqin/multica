@@ -17,10 +17,11 @@ it("accepts only a document copy in the requested workspace", async () => {
   vi.stubGlobal("fetch", fetch);
   const client = new ApiClient("https://example.test");
   const input = { mutation_id: crypto.randomUUID(), source_version: 1, title: "Copy", body: "draft", document_format: 0 };
-  await expect(client.copyDocument("doc", input, "ws")).resolves.toMatchObject(issue);
-  await expect(client.copyDocument("doc", input, "ws")).rejects.toThrow("Invalid document copy response");
-  await expect(client.copyDocument("doc", input, "ws")).rejects.toThrow("Invalid document copy response");
+  await expect(client.copyDocument("doc", input, "ws", "alice")).resolves.toMatchObject(issue);
+  await expect(client.copyDocument("doc", input, "ws", "alice")).rejects.toThrow("Invalid document copy response");
+  await expect(client.copyDocument("doc", input, "ws", "alice")).rejects.toThrow("Invalid document copy response");
   expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body)).toEqual(input);
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Document-Editor-ID")).toBe("alice");
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Workspace-ID")).toBe("ws");
 });
 const response = (value: unknown) =>
@@ -50,7 +51,7 @@ it("fails closed on malformed sharing and history responses", async () => {
   await expect(client.getDocumentVersion("doc", 1, "ws")).rejects.toThrow(
     "Invalid document version",
   );
-  await expect(client.copyDocument("doc", { mutation_id: crypto.randomUUID(), source_version: 1, title: "Copy", body: "draft", document_format: 0 }, "ws")).rejects.toThrow("Invalid document copy response");
+  await expect(client.copyDocument("doc", { mutation_id: crypto.randomUUID(), source_version: 1, title: "Copy", body: "draft", document_format: 0 }, "ws", "alice")).rejects.toThrow("Invalid document copy response");
 });
 
 it("validates document snapshots and preserves unknown format versions", async () => {
@@ -82,7 +83,7 @@ it.each([
   await expect(client.getDocumentContent("doc", { workspaceId: "ws" })).rejects.toThrow("Invalid document content");
   await expect(client.commitDocumentContent("doc", {
     mutation_id: "mutation", base_version: 1, expected_document_revision: 1, body: "draft", document_format: 0,
-  }, "ws")).rejects.toThrow("Invalid document content");
+  }, "ws", "alice")).rejects.toThrow("Invalid document content");
 });
 
 it("sends the same mutation identity and source without silently retrying a conflict", async () => {
@@ -91,9 +92,10 @@ it("sends the same mutation identity and source without silently retrying a conf
     code: "document_conflict", current_version: 2, conflicts: [{ block_id: "block", path: "/cells/a/value" }],
   }), { status: 409, headers: { "Content-Type": "application/json" } }));
   vi.stubGlobal("fetch", fetch);
-  await expect(new ApiClient("https://example.test").commitDocumentContent("doc", input, "ws")).rejects.toMatchObject({ status: 409 });
+  await expect(new ApiClient("https://example.test").commitDocumentContent("doc", input, "ws", "alice")).rejects.toMatchObject({ status: 409 });
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual(input);
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Document-Editor-ID")).toBe("alice");
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Workspace-ID")).toBe("ws");
 });
 it("defaults omitted permissions to false and sends the sharing revision", async () => {

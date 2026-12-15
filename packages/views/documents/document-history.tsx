@@ -31,7 +31,7 @@ import { useT } from "../i18n";
 
 // One controller connects the rail selection to the page preview. Server data
 // stays in Query; browsing history never replaces the live editor's draft.
-export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
+export function useDocumentHistory(issue: Issue | undefined, enabled: boolean, memoryDraft = false) {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<number | null>(null);
   const [compare, setCompare] = useState(false);
@@ -40,7 +40,7 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
   const wsId = issue?.workspace_id ?? "";
   const id = issue?.id ?? "";
   const actorId = useAuthStore((state) => state.user?.id ?? "");
-  const hasDraft = useDocumentDraftPresence({ actorId, workspaceId: wsId, documentId: id });
+  const hasDraft = useDocumentDraftPresence({ actorId, workspaceId: wsId, documentId: id }) || memoryDraft;
   const versionsKey = ["documents", wsId, "versions", id] as const;
   const versions = useInfiniteQuery({
     queryKey: versionsKey,
@@ -70,7 +70,7 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
   const comparisonDenied = useDocumentReadDenied(rightSnapshot.error);
   const denied = listDenied || previewDenied || (compare && comparisonDenied);
   // A later successful refresh must not reactivate an old confirmation.
-  if ((denied || versions.isRefetchError) && restoreRevision !== null) setRestoreRevision(null);
+  if ((denied || versions.isRefetchError || memoryDraft) && restoreRevision !== null) setRestoreRevision(null);
   const restore = useMutation({
     mutationFn: () =>
       api.restoreDocumentVersion(id, current!, restoreRevision!, 1),
@@ -100,7 +100,7 @@ export function useDocumentHistory(issue: Issue | undefined, enabled: boolean) {
     restore,
     compare,
     setCompare,
-    hasDraft,
+    hasDraft, memoryDraft,
     formatSupported: [0, 1].includes(documentFormat(snapshot.data?.body ?? "")) && [0, 1].includes(documentFormat(issue?.description ?? "")),
     latest: rows[0]?.version === current,
     confirming: restoreRevision !== null,
@@ -310,7 +310,9 @@ export function DocumentVersionPreview({
         </Button>
         {hasDraft && (
           <p className="w-full text-caption text-muted-foreground">
-            {activeDraft !== undefined
+            {history.memoryDraft
+              ? t(($) => $.document_editing.unsaved_blocks_restore)
+              : activeDraft !== undefined
               ? t(($) => $.cortex_docs.unsaved_blocks_transition)
               : t(($) => $.cortex_docs.local_drafts_block_restore)}
           </p>

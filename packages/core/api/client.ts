@@ -2217,11 +2217,13 @@ export class ApiClient {
     if (!result) throw new Error("Invalid PlantUML preview response");
     return result;
   }
-  async getDocumentContent(id: string, options: { workspaceId: string; signal?: AbortSignal }): Promise<DocumentContent> {
+  async getDocumentContent(id: string, options: { workspaceId: string; editorId?: string; signal?: AbortSignal }): Promise<DocumentContent> {
     const finish = startDocumentMeasure("content-fetch-decode");
     try {
       const response = await this.fetchRaw(`/api/documents/${id}/content`, {
-        signal: options.signal, headers: { "X-Workspace-ID": options.workspaceId }, extraHeaders: { "Content-Type": "application/json" },
+        signal: options.signal,
+        headers: { "X-Workspace-ID": options.workspaceId, ...(options.editorId && { "X-Document-Editor-ID": options.editorId }) },
+        extraHeaders: { "Content-Type": "application/json" },
       });
       const finishRead = startDocumentMeasure("body-read-json");
       let raw: unknown;
@@ -2276,9 +2278,9 @@ export class ApiClient {
     if (!result || result.task_id !== taskId) throw new Error("Invalid translation cancellation response");
     return result;
   }
-  async commitDocumentContent(id: string, input: DocumentCommitInput, workspaceId: string): Promise<DocumentContent> {
+  async commitDocumentContent(id: string, input: DocumentCommitInput, workspaceId: string, editorId: string): Promise<DocumentContent> {
     const raw = await this.fetch<unknown>(`/api/documents/${id}/content/commit`, {
-      method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input),
+      method: "POST", headers: { "X-Workspace-ID": workspaceId, "X-Document-Editor-ID": editorId }, body: JSON.stringify(input),
     });
     const result = parseWithFallback<DocumentContent | null>(raw, DocumentContentSchema, null, {
       endpoint: "POST /api/documents/:id/content/commit",
@@ -2286,9 +2288,9 @@ export class ApiClient {
     if (!result) throw new Error("Invalid document content response");
     return result;
   }
-  async copyDocument(id: string, input: DocumentCopyInput, workspaceId: string): Promise<Issue> {
+  async copyDocument(id: string, input: DocumentCopyInput, workspaceId: string, editorId: string): Promise<Issue> {
     const raw = await this.fetch<unknown>(`/api/documents/${id}/copies`, {
-      method: "POST", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify(input),
+      method: "POST", headers: { "X-Workspace-ID": workspaceId, "X-Document-Editor-ID": editorId }, body: JSON.stringify(input),
     });
     const result = parseWithFallback<Issue | null>(raw, CreateIssueResponseSchema, null, { endpoint: "POST /api/documents/:id/copies" });
     if (!result || result.kind !== "doc" || result.workspace_id !== workspaceId) throw new Error("Invalid document copy response");

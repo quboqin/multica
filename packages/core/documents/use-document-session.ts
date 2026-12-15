@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from "react";
-import { useStore } from "zustand";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { create, useStore } from "zustand";
 import { CancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { errorCode } from "../api/client";
 import { useAuthStore } from "../auth";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
@@ -9,6 +10,61 @@ import { createDocumentDraftController, type DocumentDraftPreflight } from "./dr
 import { DocumentDraftRepository, type DraftScope } from "./draft-repository";
 import type { DocumentContent } from "./schema";
 import { draftScopeKey, reconcileDocumentDrafts, setActiveDocumentDraft, useDocumentDraftIndex } from "./draft-presence";
+
+// Cookie auth is shared by browser tabs, while each tab has its own auth
+// store. Keep this lock local to the stale tab and independent of query data.
+const useEditorLock = create<{ actorId: string | null }>(() => ({ actorId: null }));
+
+async function guardEditor<T>(actorId: string, request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (errorCode(error) === "document_editor_changed" && useAuthStore.getState().user?.id === actorId) {
+      useEditorLock.setState({ actorId });
+    }
+    throw error;
+  }
+}
+
+export function useDocumentEditorGuard(actorId: string) {
+  const [concealed, setConcealed] = useState(false);
+  const locked = useEditorLock((state) => state.actorId === actorId);
+  useEffect(() => {
+    if (!actorId) return;
+    let generation = 0;
+    const check = async () => {
+      const current = ++generation;
+      if (document.hidden) {
+        // Hide the mounted editor before the tab can be shown under another cookie.
+        setConcealed(true);
+        return;
+      }
+      const before = useEditorLock.getState();
+      try {
+        const user = await api.getMe();
+        if (current !== generation || useAuthStore.getState().user?.id !== actorId || !user.id) return;
+        // A late /me response must not clear a newer server rejection.
+        if (user.id !== actorId) useEditorLock.setState({ actorId });
+        else if (before.actorId === actorId && before === useEditorLock.getState()) useEditorLock.setState({ actorId: null });
+      } catch {
+        // Network loss alone must not disable offline editing or clear a lock.
+      } finally {
+        if (current === generation) setConcealed(false);
+      }
+    };
+    window.addEventListener("focus", check);
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", check);
+    void check();
+    return () => {
+      generation++;
+      window.removeEventListener("focus", check);
+      window.removeEventListener("online", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [actorId]);
+  return { locked, concealed };
+}
 
 export const documentContentKey = (wsId: string, id: string) => ["documents", wsId, "content", id] as const;
 
@@ -49,17 +105,18 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
   const preflightRef = useRef(preflight);
   preflightRef.current = preflight;
   const { actorId, workspaceId, documentId } = scope;
+  const editorChanged = useEditorLock((state) => state.actorId === actorId);
   const query = useQuery({
     queryKey: documentContentKey(workspaceId, documentId),
-    queryFn: ({ signal }) => api.getDocumentContent(documentId, { workspaceId, signal }),
-    enabled: !!actorId && !!workspaceId && !!documentId,
+    queryFn: ({ signal }) => guardEditor(actorId, api.getDocumentContent(documentId, { workspaceId, editorId: actorId, signal })),
+    enabled: !editorChanged && !!actorId && !!workspaceId && !!documentId,
     refetchInterval: 15000,
   });
   const session = useMemo(() => {
     const scope = { actorId, workspaceId, documentId };
     const repository = new DocumentDraftRepository(defaultStorage);
     const requireActor = () => {
-      if (!actorId || useAuthStore.getState().user?.id !== actorId) throw new Error("Document editing session ended");
+      if (!actorId || useEditorLock.getState().actorId === actorId || useAuthStore.getState().user?.id !== actorId) throw new Error("Document editing session ended");
     };
     const controller = createDocumentDraftController(scope, repository, {
       preflight: async (body, signal, parsed) => {
@@ -74,7 +131,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         let read = queryClient.fetchQuery({
           queryKey,
           queryFn: async ({ signal }) => {
-            const content = await api.getDocumentContent(documentId, { workspaceId, signal });
+            const content = await guardEditor(actorId, api.getDocumentContent(documentId, { workspaceId, editorId: actorId, signal }));
             requireActor();
             return content;
           },
@@ -104,11 +161,11 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
       commit: (input) => {
         requireActor();
         if (!canEditRef.current) throw new Error("Document is read-only. Your draft is preserved.");
-        return api.commitDocumentContent(documentId, input, workspaceId);
+        return guardEditor(actorId, api.commitDocumentContent(documentId, input, workspaceId, actorId));
       },
       copy: async (input) => {
         requireActor();
-        const issue = await api.copyDocument(documentId, input, workspaceId);
+        const issue = await guardEditor(actorId, api.copyDocument(documentId, input, workspaceId, actorId));
         requireActor();
         void queryClient.invalidateQueries({ queryKey: ["issues", workspaceId] });
         void queryClient.invalidateQueries({ queryKey: ["documents", workspaceId] });
@@ -136,10 +193,10 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
     void queryClient.invalidateQueries({ queryKey: documentContentKey(workspaceId, documentId) });
   }, [workspaceId, documentId, documentRevision, queryClient]);
   useEffect(() => {
-    const reconnect = () => { if (canEditRef.current) void session.flush(); };
+    const reconnect = () => { if (canEditRef.current && useEditorLock.getState().actorId !== session.scope.actorId) void session.flush(); };
     window.addEventListener("online", reconnect);
     window.addEventListener("focus", reconnect);
     return () => { window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };
   }, [session]);
-  return { ...state, session, query };
+  return { ...state, session, query, editorChanged };
 }

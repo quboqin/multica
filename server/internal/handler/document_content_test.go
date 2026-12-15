@@ -348,3 +348,59 @@ func TestDocumentTitleOnlySaveChecksSuppliedBodyRevision(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentExpectedEditor(t *testing.T) {
+	doc := createTestDocument(t, "")
+	other := newWorkspaceMember(t, "other-editor")
+	viewer := newWorkspaceMember(t, "reader")
+	outsider := newWorkspaceMember(t, "outsider")
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{
+		{"user_id": other, "role": "edit"}, {"user_id": viewer, "role": "view"},
+	}, 1, 200)
+	base := readContent(t, doc.ID)
+	input := contentInput(base, "original account draft")
+	commit := func(actual, expected string, status int) {
+		t.Helper()
+		req := withURLParam(newRequestAs(actual, "POST", "/api/documents/"+doc.ID+"/content/commit", input), "id", doc.ID)
+		req.Header.Set("X-Document-Editor-ID", expected)
+		res := testutil.Call(t, testHandler.CommitDocumentContent, req).Want(status)
+		if status == 412 {
+			var rejection struct{ Code string }
+			res.JSON(&rejection)
+			if rejection.Code != "document_editor_changed" {
+				t.Fatalf("unexpected rejection: %q", rejection.Code)
+			}
+		}
+	}
+	commit(testUserID, other, 412)
+	commit(viewer, other, 412)
+	commit(viewer, viewer, 403)
+	commit(outsider, outsider, 404)
+	commit(other, "", 412)
+	copyReq := withURLParam(newRequestAs(testUserID, "POST", "/copies", documentCopyInput{
+		MutationID: input.MutationID, SourceVersion: base.Version, Title: "Private", Body: input.Body,
+	}), "id", doc.ID)
+	copyReq.Header.Set("X-Document-Editor-ID", other)
+	testutil.Call(t, testHandler.CopyDocument, copyReq).Want(412)
+	check := func(want int) {
+		t.Helper()
+		var receipts int
+		dbfx.QueryRow(t, "SELECT count(*) FROM document_operation WHERE issue_id=$1", doc.ID).Scan(&receipts)
+		if current := readContent(t, doc.ID); receipts != want || current.Version != base.Version+int64(want) || (want == 0 && current.Body != base.Body) || (want == 1 && current.Body != input.Body) {
+			t.Fatalf("got %d receipts and version %d after %d valid writes", receipts, current.Version, want)
+		}
+	}
+	check(0)
+	commit(other, other, 200)
+	commit(other, testUserID, 412) // A receipt cannot bypass the account check.
+	commit(testUserID, other, 412)
+	commit(other, other, 200)
+	legacy := withURLParam(newRequestAs(other, "POST", "/commit", input), "id", doc.ID)
+	testutil.Call(t, testHandler.CommitDocumentContent, legacy).Want(200)
+	check(1)
+	var author string
+	dbfx.QueryRow(t, "SELECT actor_id FROM document_version WHERE issue_id=$1 ORDER BY version DESC LIMIT 1", doc.ID).Scan(&author)
+	if author != other {
+		t.Fatal("version attributed to another editor")
+	}
+}

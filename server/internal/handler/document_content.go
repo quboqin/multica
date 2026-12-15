@@ -36,7 +36,25 @@ func contentResponse(title, body string, revision, version int64, merged bool) d
 		SourceHash: documentcontent.Hash(body), DocumentFormat: documentcontent.Format(body), SupportedFormatVersions: []int{0, 1}, Merged: merged, Sheets: documentcontent.SheetCalculations(body)}
 }
 
+// A tab can retain the original member's draft after another tab changes
+// the session cookie. This precondition never supplies an identity or grants
+// access. Older clients omit it, including when replaying an existing receipt.
+func checkDocumentEditor(w http.ResponseWriter, r *http.Request) bool {
+	expected := r.Header.Values("X-Document-Editor-ID")
+	if len(expected) == 0 {
+		return true
+	}
+	if len(expected) != 1 || expected[0] == "" || expected[0] != requestUserID(r) || r.Header.Get("X-Actor-Source") == "task_token" {
+		writeErrorCode(w, http.StatusPreconditionFailed, "document_editor_changed", "document editor changed")
+		return false
+	}
+	return true
+}
+
 func (h *Handler) GetDocumentContent(w http.ResponseWriter, r *http.Request) {
+	if !checkDocumentEditor(w, r) {
+		return
+	}
 	doc, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
@@ -64,6 +82,9 @@ type documentCommitInput struct {
 }
 
 func (h *Handler) CommitDocumentContent(w http.ResponseWriter, r *http.Request) {
+	if !checkDocumentEditor(w, r) {
+		return
+	}
 	started := time.Now()
 	doc, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {

@@ -16,7 +16,7 @@ vi.mock("../editor", () => ({ ContentEditor: ({ value }: { value: string }) => <
 vi.mock("../editor/readonly-content", () => ({ ReadonlyContent: ({ content }: { content: string }) => <div data-testid="reader">{content}</div> }));
 vi.mock("./document-translation", () => ({ DocumentTranslation: ({ children }: { children: React.ReactNode }) => children }));
 const state = vi.hoisted(() => ({ issue: undefined as undefined | { id: string; description: string },
-  actorId: "alice", denied: false, detailError: false, remote: undefined as string | undefined,
+  actorId: "alice", changed: false, denied: false, detailError: false, remote: undefined as string | undefined,
   session: { store: { getState: vi.fn((): {
     storageError: string | null; draft: { id: string; updatedAt: number; body: string; scope: { actorId: string; workspaceId: string; documentId: string } } | null;
   } => ({ storageError: null, draft: null })) }, repository: { list: () => ({ drafts: [], unreadable: 0 }), subscribe: () => () => {} } },
@@ -41,7 +41,7 @@ vi.mock("@multica/core/documents", () => ({
   documentKeys: { all: () => [] }, documentPath: () => [],
   useDocumentPreferences: Object.assign((select: (value: typeof state.preferences) => unknown) => select(state.preferences), { getState: () => state.preferences }),
 }));
-vi.mock("@multica/core/documents/session", () => ({ useDocumentDraftPresence: () => false, useActiveDocumentDraftBody: () => undefined,
+vi.mock("@multica/core/documents/session", () => ({ useDocumentEditorGuard: () => ({ locked: state.changed, concealed: false }), useDocumentDraftPresence: () => false, useActiveDocumentDraftBody: () => undefined,
   documentContentKey: (ws: string, doc: string) => ["content", ws, doc],
   useDocumentSession: () => ({ session: state.session, query: { data: { body: state.remote, version: 1 } } }), }));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ id: "ws" }), useWorkspacePaths: () => ({ documents: () => "/ws/documents" }) }));
@@ -54,8 +54,8 @@ vi.mock("./document-breadcrumb", () => ({ DocumentBreadcrumb: () => null }));
 vi.mock("./document-sharing", () => ({ DocumentSharing: () => null }));
 vi.mock("./document-export", () => ({ DocumentExport: () => null }));
 vi.mock("./document-history", () => ({
-  useDocumentHistory: () => ({ cancelRestore: vi.fn() }),
-  DocumentVersionPreview: () => <section aria-label="Version preview" />,
+  useDocumentHistory: (_issue: Issue, _enabled: boolean, memoryDraft: boolean) => ({ cancelRestore: vi.fn(), memoryDraft }),
+  DocumentVersionPreview: ({ history }: { history: { memoryDraft: boolean } }) => <section aria-label="Version preview" data-protected={history.memoryDraft} />,
 }));
 vi.mock("./document-rail", () => ({
   DocumentRail: (props: { onTabChange: (tab: "versions") => void }) => {
@@ -275,6 +275,31 @@ it("keeps separate unsaved drafts across access failures only for the current us
       fireEvent.click(button);
     }
     expect(download.mock.calls).toEqual([["Another edit"], ["Memory only"]]);
+    state.changed = true;
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("The signed-in account changed");
+    expect(screen.queryByRole("button", { name: "Download source" })).toBeNull();
+    expect(screen.queryByTestId("editor")).toBeNull();
+    state.changed = false;
+    view.rerender(<DocumentsPage documentId="doc" />);
+    const preview = screen.getByRole("region", { name: "Version preview" });
+    expect(preview).toHaveAttribute("data-protected", "true");
+    const discard = () => fireEvent.click(screen.getAllByRole("button", { name: "Discard unsaved edits" })[0]!);
+    discard();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getAllByRole("button", { name: "Download source" })).toHaveLength(2);
+    discard();
+    fireEvent.click(screen.getByRole("button", { name: "Discard permanently" }));
+    expect(preview).toHaveAttribute("data-protected", "true");
+    expect(screen.getByRole("button", { name: "Download source" })).toHaveAccessibleDescription(expect.stringContaining(new Date(1000).toLocaleString()));
+    state.actorId = "bob";
+    view.rerender(<DocumentsPage documentId="doc" />);
+    expect(screen.getByRole("region", { name: "Version preview" })).toHaveAttribute("data-protected", "false");
+    state.actorId = "alice";
+    view.rerender(<DocumentsPage documentId="doc" />);
+    discard();
+    fireEvent.click(screen.getByRole("button", { name: "Discard permanently" }));
+    expect(screen.getByRole("region", { name: "Version preview" })).toHaveAttribute("data-protected", "false");
 
     state.denied = true;
     state.actorId = "bob";
