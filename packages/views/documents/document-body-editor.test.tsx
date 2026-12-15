@@ -9,7 +9,7 @@ import { DocumentDraftRepository } from "@multica/core/documents/drafts";
 import { useActiveDocumentDraftBody, useDocumentDraftPresence } from "@multica/core/documents/session";
 import { renderWithI18n } from "../test/i18n";
 import { DocumentBodyEditor } from "./document-body-editor";
-import { useContext } from "react";
+import { useContext, useImperativeHandle, type Ref } from "react";
 import { DocumentImageContext } from "./document-image-context";
 import { createExcalidrawSource, updateExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
@@ -19,6 +19,7 @@ import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
 const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), analyzeDocumentPlantUML: vi.fn(), listAgents: vi.fn() }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
+const flushPendingUpdate = vi.hoisted(() => vi.fn<() => string | null>());
 vi.mock("@multica/core/api", async original => ({
   api, ApiError: (await original<typeof import("@multica/core/api")>()).ApiError,
 }));
@@ -28,10 +29,12 @@ vi.mock("@multica/core/auth", () => {
   return { useAuthStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) };
 });
 vi.mock("../editor", () => ({
-  ContentEditor: ({ value, onDraftChange, onUpdate, onContentAdopt }: {
+  ContentEditor: ({ value, onDraftChange, onUpdate, onContentAdopt, ref }: {
+    ref?: Ref<{ flushPendingUpdate: typeof flushPendingUpdate }>;
     value: string; onDraftChange: (body: string, base: string) => void; onUpdate: (body: string, base: string) => void; onContentAdopt?: (source: string) => void;
   }) => {
     const upload = useContext(DocumentImageContext);
+    useImperativeHandle(ref, () => ({ flushPendingUpdate }), []);
     return <><textarea aria-label="Body" value={value} onFocus={() => onContentAdopt?.(value)} onChange={(event) => onDraftChange(event.target.value, "Original")} onBlur={(event) => onUpdate(event.target.value, "Original")} />
       <button onClick={() => { void upload?.("00000000-0000-4000-8000-000000000001", new File(["image"], "image.png"), { id: "image", type: "image", fileId: "file", x: 0, y: 0, width: 10, height: 10 }); }}>Upload image</button></>;
   },
@@ -351,6 +354,29 @@ it("allows explicit comparison and merged retry against a fetched saved version"
   fireEvent.click(screen.getByRole("button", { name: "Save merged draft" }));
   await waitFor(() => expect(api.commitDocumentContent).toHaveBeenLastCalledWith("doc", expect.objectContaining({ body: "Merged", base_version: 6, expected_document_revision: 2 }), "ws", "alice"));
 });
+it("retires the editor's pending update before the merge form takes over the draft", async () => {
+  api.commitDocumentContent.mockReset()
+    .mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }))
+    .mockRejectedValueOnce(new Error("offline"));
+  await mount();
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Local" } });
+  api.getDocumentContent.mockResolvedValue(snapshot("Remote", 6, 2));
+  // Reconnect can surface a conflict before the editor debounce has fired.
+  fireEvent(window, new Event("online"));
+  const merge = await screen.findByRole("textbox", { name: "Your draft — edit to merge" });
+  flushPendingUpdate.mockImplementationOnce(() => {
+    expect(repository.list(scope).drafts[0]?.body).toBe("Local");
+    return "Local";
+  });
+  fireEvent.change(merge, { target: { value: "Local\n\nRemote" } });
+  expect(flushPendingUpdate).toHaveBeenCalledTimes(1);
+  expect(api.commitDocumentContent).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Save merged draft" }));
+  await screen.findByRole("button", { name: "Save draft" });
+  expect(screen.getByLabelText("Body")).toHaveValue("Local\n\nRemote");
+  expect(repository.list(scope).drafts[0]?.body).toBe("Local\n\nRemote");
+});
+
 it("keeps a failed draft durable and retries on a browser online event", async () => {
   api.commitDocumentContent.mockRejectedValueOnce(new Error("offline"));
   await mount();

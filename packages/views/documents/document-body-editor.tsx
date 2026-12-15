@@ -208,7 +208,13 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
         body={draft.body}
         baseline={baseline}
         disabled={copying || !!draft.copyOperation}
-        edit={edit}
+        edit={(merged) => {
+          // Reconnect can surface a conflict before the rich editor's debounce
+          // fires. Its input is already in the draft. Retire the pending update
+          // so the editor accepts the merge and cannot retry it on its old timer.
+          flushPendingUpdate();
+          edit(merged);
+        }}
         compare={async () => {
           const result = await query.refetch();
           if (!result.isSuccess) return;
