@@ -171,3 +171,42 @@ it.each(["owner", "reader"])("distinguishes the document link action from sharin
     client.clear();
   }
 });
+
+it("disables copying until document details arrive and requires a fresh click", async () => {
+  const doc = { id: "doc", kind: "doc", description: "Private body" };
+  const details = Promise.withResolvers<typeof doc>();
+  api.getIssue.mockClear().mockReturnValueOnce(details.promise);
+  api.getDocumentAccess.mockReset().mockResolvedValue({
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [],
+  });
+  api.updateDocumentAccess.mockReset();
+  vi.mocked(copyText).mockReset().mockResolvedValue(true);
+  const client = createQueryClient();
+  const view = renderWithI18n(
+    <QueryClientProvider client={client}><DocumentsPage documentId="doc" /></QueryClientProvider>,
+  );
+  try {
+    await screen.findByRole("button", { name: "Share" });
+    expect(api.getIssue).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("article")).toBeNull();
+    const copy = screen.getByRole("button", { name: "Copy link" });
+    expect(copy).toBeDisabled();
+    fireEvent.click(copy);
+    expect(copyText).not.toHaveBeenCalled();
+
+    details.resolve(doc);
+    expect(await screen.findByRole("article")).toHaveTextContent(doc.description);
+    const ready = screen.getByRole("button", { name: "Copy link" });
+    expect(ready).toBeEnabled();
+    expect(copyText).not.toHaveBeenCalled();
+    fireEvent.click(ready);
+    expect(copyText).toHaveBeenCalledTimes(1);
+    expect(copyText).toHaveBeenCalledWith("https://example.test/ws/documents/doc");
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+    expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});

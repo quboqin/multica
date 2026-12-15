@@ -337,6 +337,7 @@ function DocumentView({ documentId }: { documentId: string }) {
                 <Button
                   variant="ghost"
                   size="sm"
+                  disabled={!issue}
                   className="text-muted-foreground"
                   onClick={() => void actions.copyLink()}
                 >
