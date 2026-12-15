@@ -36,14 +36,17 @@ function RolePicker({
   value,
   onChange,
   label,
+  disabled,
 }: {
   value: Role;
   onChange: (value: Role) => void;
   label: string;
+  disabled: boolean;
 }) {
   const { t } = useT("issues");
   return (
     <Select
+      disabled={disabled}
       items={{
         view: t(($) => $.cortex_docs.can_read),
         edit: t(($) => $.cortex_docs.can_edit),
@@ -169,6 +172,7 @@ function SharingForm({
     },
   });
   const conflict = isSharingConflict(save.error);
+  const savingDocument = kind === "document" && save.isPending;
   const candidates = members.filter(
     (m) =>
       m.user_id !== access.owner_id &&
@@ -199,6 +203,7 @@ function SharingForm({
                 person.user_id}
             </span>
             <RolePicker
+              disabled={savingDocument}
               value={person.role}
               label={t(($) => $.cortex_docs.permission)}
               onChange={(role) =>
@@ -210,6 +215,7 @@ function SharingForm({
               }
             />
             <Button
+              disabled={savingDocument}
               variant="ghost"
               size="sm"
               onClick={() =>
@@ -223,6 +229,7 @@ function SharingForm({
         <Input
           aria-label={t(($) => $.cortex_docs.find_collaborator)}
           placeholder={t(($) => $.cortex_docs.find_collaborator)}
+          disabled={savingDocument}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -236,11 +243,12 @@ function SharingForm({
               <button
                 type="button"
                 key={m.user_id}
+                disabled={savingDocument}
                 onClick={() => {
                   setPeople([...people, { user_id: m.user_id, role: "view" }]);
                   setSearch("");
                 }}
-                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-body hover:bg-accent focus-visible:bg-accent"
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-body enabled:hover:bg-accent focus-visible:bg-accent disabled:opacity-50"
               >
                 <span className="truncate">{m.name}</span>
                 <span className="truncate text-caption text-muted-foreground">
@@ -262,6 +270,7 @@ function SharingForm({
               project: t(($) => $.cortex_docs.project_share),
               workspace: t(($) => $.cortex_docs.workspace_share),
             }}
+            disabled={savingDocument}
             value={scope}
             onValueChange={(value) => {
               if (
@@ -292,6 +301,7 @@ function SharingForm({
           </Select>
           {scope !== "private" && (
             <RolePicker
+              disabled={savingDocument}
               value={role}
               onChange={setRole}
               label={t(($) => $.cortex_docs.permission)}
@@ -302,6 +312,7 @@ function SharingForm({
           <>
             <Select
               items={projects.map((p) => ({ value: p.id, label: p.title }))}
+              disabled={savingDocument}
               value={projectId}
               onValueChange={(value) => setProjectId(value ?? "")}
             >

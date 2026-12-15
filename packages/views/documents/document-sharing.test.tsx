@@ -144,6 +144,86 @@ function SharingWithAccess() {
   return access?.can_manage ? <DocumentSharing id="doc" wsId="ws" access={access} /> : null;
 }
 
+it.each(["success", "failure"])(
+  "keeps document sharing choices aligned with the pending save until %s",
+  async (outcome) => {
+    const initial = {
+      owner_id: "owner", scope: "project", scope_role: "view", project_id: "project",
+      revision: 3, can_edit: true, can_manage: true, collaborators: [],
+    };
+    const collaborators = [{ user_id: "reader", role: "view" }];
+    const saved = { ...initial, revision: 4, collaborators };
+    const pending = Promise.withResolvers<typeof saved>();
+    api.listProjects.mockResolvedValue({ projects: [{ id: "project", title: "Design" }] });
+    api.listMembers.mockResolvedValue([
+      { user_id: "owner", name: "Owner", email: "owner@test.local" },
+      { user_id: "reader", name: "Reader", email: "reader@test.local" },
+      { user_id: "writer", name: "Writer", email: "writer@test.local" },
+    ]);
+    api.getDocumentAccess.mockResolvedValueOnce(initial).mockResolvedValue(saved);
+    api.updateDocumentAccess.mockReturnValueOnce(pending.promise);
+    mount(<SharingWithAccess />, createQueryClient());
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+    };
+    await open();
+    fireEvent.click(await screen.findByRole("button", { name: /reader@test.local/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save sharing" }));
+    await waitFor(() => expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", {
+      expected_revision: 3, scope: "project", scope_role: "view", project_id: "project", collaborators,
+    }, "ws"));
+
+    const remove = screen.getByRole("button", { name: "Remove" });
+    const add = screen.getByRole("button", { name: /writer@test.local/ });
+    const selectors = screen.getAllByRole("combobox");
+    expect(selectors).toHaveLength(4);
+    expect(screen.getByRole("combobox", { name: "Share with" })).toHaveTextContent("Project");
+    expect(screen.getByRole("combobox", { name: "Select project" })).toHaveTextContent("Design");
+    for (const role of screen.getAllByRole("combobox", { name: "Permission" })) {
+      expect(role).toHaveTextContent("Can read");
+    }
+    for (const select of selectors) expect(select).toBeDisabled();
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(remove).toBeDisabled();
+    expect(add).toBeDisabled();
+    fireEvent.click(remove);
+    fireEvent.click(add);
+    expect(screen.queryByRole("button", { name: /reader@test.local/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /writer@test.local/ })).toBeVisible();
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+
+    if (outcome === "success") {
+      pending.resolve(saved);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await open();
+      expect(await screen.findByText("Reader")).toBeVisible();
+      expect(screen.getByRole("combobox", { name: "Share with" })).toHaveTextContent("Project");
+      expect(screen.getAllByRole("combobox", { name: "Permission" })[0]).toHaveTextContent("Can read");
+      expect(screen.getByRole("button", { name: /writer@test.local/ })).toBeEnabled();
+      expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+    } else {
+      pending.reject(new Error("Could not save"));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not save");
+      expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Reader")).toBeVisible();
+      expect(screen.getByRole("textbox")).toBeEnabled();
+      for (const select of selectors) expect(select).toBeEnabled();
+      fireEvent.click(remove);
+      fireEvent.click(add);
+      const revised = { ...saved, collaborators: [{ user_id: "writer", role: "view" }] };
+      api.getDocumentAccess.mockResolvedValue(revised);
+      api.updateDocumentAccess.mockResolvedValueOnce(revised);
+      fireEvent.click(screen.getByRole("button", { name: "Save sharing" }));
+      await waitFor(() => expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2));
+      expect(api.updateDocumentAccess).toHaveBeenLastCalledWith("doc", expect.objectContaining({
+        expected_revision: 3, collaborators: revised.collaborators,
+      }), "ws");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["background update", "missed update"])(
   "keeps a stale sharing form from resubmitting and reopens with current permissions (%s)",
   async (mode) => {
