@@ -80,9 +80,18 @@ export function ResourceSharing({
   kind: "document" | "collection";
 }) {
   const { t } = useT("issues");
-  const [open, setOpen] = useState(false);
+  const [openForm, setOpenForm] = useState<symbol | null>(null);
+  function closeForm() {
+    // A document save can finish after the user dismisses and reopens the dialog.
+    setOpenForm((current) =>
+      kind === "document" && current !== openForm ? current : null,
+    );
+  }
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={openForm !== null}
+      onOpenChange={(open) => setOpenForm(open ? Symbol() : null)}
+    >
       <DialogTrigger render={<Button size="sm" disabled={disabled} />}>
         {t(($) => $.cortex_docs.share)}
       </DialogTrigger>
@@ -96,13 +105,13 @@ export function ResourceSharing({
             )}
           </DialogTitle>
         </DialogHeader>
-        {open && (
+        {openForm !== null && (
           <SharingForm
             kind={kind}
             id={id}
             wsId={wsId}
             access={access}
-            onSaved={() => setOpen(false)}
+            onSaved={closeForm}
           />
         )}
       </DialogContent>

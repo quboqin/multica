@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { ApiError } from "@multica/core/api";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -223,6 +224,77 @@ it.each(["success", "failure"])(
     expect(api.updateCollectionAccess).not.toHaveBeenCalled();
   },
 );
+
+it.each([
+  ["Escape", "success"],
+  ["Close", "success"],
+  ["Escape", "failure"],
+  ["Close", "failure"],
+])("keeps a reopened sharing form after %s and a late %s", async (dismiss, result) => {
+  const user = userEvent.setup();
+  const initial = {
+    owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [],
+  };
+  const collaborators = [{ user_id: "reader", role: "view" }];
+  const saved = { ...initial, revision: 4, collaborators };
+  const pending = Promise.withResolvers<typeof saved>();
+  api.listMembers.mockResolvedValue([
+    { user_id: "reader", name: "Reader", email: "reader@test.local" },
+    { user_id: "writer", name: "Writer", email: "writer@test.local" },
+  ]);
+  api.getDocumentAccess.mockResolvedValueOnce(initial).mockResolvedValue(saved);
+  api.updateDocumentAccess.mockReturnValueOnce(pending.promise);
+  const { client } = mount(<SharingWithAccess />, createQueryClient());
+  const open = async () => user.click(await screen.findByRole("button", { name: "Share" }));
+  await open();
+  await user.click(await screen.findByRole("button", { name: /reader@test.local/ }));
+  await user.click(screen.getByRole("button", { name: "Save sharing" }));
+  await waitFor(() => expect(api.updateDocumentAccess).toHaveBeenCalledWith(
+    "doc", expect.objectContaining({ expected_revision: 3, collaborators }), "ws",
+  ));
+
+  if (dismiss === "Escape") await user.keyboard("{Escape}");
+  else await user.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await open();
+  await user.click(await screen.findByRole("button", { name: /writer@test.local/ }));
+  expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /writer@test.local/ })).toBeNull();
+
+  await act(async () => {
+    if (result === "success") pending.resolve(saved);
+    else pending.reject(new Error("Previous request failed"));
+  });
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(client.getQueryData(documentAccessOptions("ws", "doc").queryKey))
+    .toEqual(result === "success" ? saved : initial);
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(screen.getByRole("button", { name: /reader@test.local/ })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /writer@test.local/ })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+
+  if (result === "success") {
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await open();
+    expect(await screen.findByRole("button", { name: /writer@test.local/ })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /reader@test.local/ })).toBeNull();
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+  } else {
+    const revised = { ...saved, collaborators: [{ user_id: "writer", role: "view" }] };
+    api.getDocumentAccess.mockResolvedValue(revised);
+    api.updateDocumentAccess.mockResolvedValueOnce(revised);
+    await user.click(screen.getByRole("button", { name: "Save sharing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.updateDocumentAccess).toHaveBeenLastCalledWith("doc", expect.objectContaining({
+      expected_revision: 3, collaborators: revised.collaborators,
+    }), "ws");
+  }
+});
 
 it.each(["background update", "missed update"])(
   "keeps a stale sharing form from resubmitting and reopens with current permissions (%s)",
