@@ -81,23 +81,32 @@ export function verifyCandidate(candidate, env) {
   return target;
 }
 
+function signalGroup(child, signal) {
+  try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+}
+
 // Only process groups created by this driver can be passed to this function.
-export async function stopOwned(child) {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+export async function stopOwned(child, descendants = false) {
+  if (!child?.pid || (!descendants && (child.exitCode !== null || child.signalCode !== null))) return;
   if (process.platform === 'win32') {
     execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
   } else {
-    try { process.kill(-child.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    signalGroup(child, 'SIGTERM');
     await Promise.race([new Promise((done) => child.once('close', done)), new Promise((done) => setTimeout(done, 3000))]);
     // The process leader may exit before its descendants.
-    try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    signalGroup(child, 'SIGKILL');
   }
 }
 
-export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000, background = false, fileOutput = false, onEvent = () => {}, onOutput = () => {} }) {
+export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000, background = false, fileOutput = false, cleanupGroup = false, onEvent = () => {}, onOutput = () => {} }) {
   const started = Date.now();
-  let child;
-  const emit = (event, fields = {}) => onEvent({ event, at: new Date().toISOString(), elapsedMs: Date.now() - started, pid: child?.pid, ...fields });
+  let child, writeError, exit, spawnError;
+  // Drain both pipes even after a failed write. The worker can still finish its
+  // fixture teardown within the original deadline. Never throw from an event.
+  const emit = (event, fields = {}) => {
+    try { onEvent({ event, at: new Date().toISOString(), elapsedMs: Date.now() - started, pid: child?.pid, ...fields }); }
+    catch (error) { writeError ??= { stream: 'lifecycle', code: error.code ?? 'UNKNOWN' }; }
+  };
   emit('start');
   // A daemon spawned by pg_ctl can inherit stdout handles beyond the launcher's exit.
   // Regular files preserve its output without holding Node's pipe-close completion open.
@@ -107,18 +116,28 @@ export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000
       stdio: descriptor === undefined ? ['ignore', 'pipe', 'pipe'] : ['ignore', descriptor, descriptor] });
   } finally { if (descriptor !== undefined) closeSync(descriptor); }
   child.once('spawn', () => emit('spawn'));
-  child.on('exit', (code, signal) => emit('exit', { code, signal }));
-  child.stdout?.on('data', (data) => { appendFileSync(log, data); onOutput(data, 'stdout'); });
-  child.stderr?.on('data', (data) => { appendFileSync(log, data); onOutput(data, 'stderr'); });
+  child.once('exit', (code, signal) => { exit = { code, signal }; emit('exit', exit); });
+  for (const stream of ['stdout', 'stderr']) child[stream]?.on('data', (data) => {
+    if (writeError) return;
+    try { appendFileSync(log, data); onOutput(data, stream); }
+    catch (error) {
+      writeError = { stream, code: error.code ?? 'UNKNOWN' };
+      emit('write-error', writeError);
+    }
+  });
   const completion = new Promise((done) => {
-    child.once('error', (error) => { emit('error', { code: error.code }); done({ code: 1, error: error.message, elapsedMs: Date.now() - started }); });
-    child.once('close', (code, signal) => { emit('close', { code, signal }); done({ code: code ?? 1, signal, elapsedMs: Date.now() - started }); });
+    child.once('error', (error) => { spawnError = error.code; emit('error', { code: spawnError }); });
+    child.once('close', (code, signal) => {
+      emit('close', { code, signal });
+      done({ code: spawnError ? 1 : code ?? 1, signal, elapsedMs: Date.now() - started,
+        pid: child.pid, exit, closed: true, spawnError, writeError });
+    });
   });
   if (background) return { child, completion };
   let timedOut = false, termination;
   const timer = setTimeout(() => {
     timedOut = true; emit('timeout'); emit('terminate-start');
-    termination = stopOwned(child).then(() => emit('terminate-end'), (error) => {
+    termination = stopOwned(child, cleanupGroup).then(() => emit('terminate-end'), (error) => {
       emit('terminate-error', { code: error.code });
       return { error: redact(error.message) };
     });
@@ -127,12 +146,26 @@ export async function runCommand(file, args, { cwd, env, log, timeoutMs = 600000
     const result = await completion;
     const stopped = await termination;
     return { ...result, timedOut, ...(stopped?.error ? { terminationError: stopped.error } : {}) };
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+    if (cleanupGroup && child.pid && !timedOut && process.platform !== 'win32') signalGroup(child, 'SIGKILL');
+  }
 }
 
 export function assertStageSuccess(name, result) {
+  if (result.writeError) throw new Error(`${name} ${result.writeError.stream} write failed: ${result.writeError.code}`);
   if (result.timedOut) throw new Error(`${name} exceeded its deadline (exit ${result.code})`);
   if (result.code !== 0) throw new Error(`${name} failed with exit ${result.code}`);
+}
+
+export async function stopService(service, receipt) {
+  const { child, completion } = service;
+  receipt.pid = child.pid;
+  receipt.terminationRequested = !!child.pid && child.exitCode === null && child.signalCode === null;
+  if (receipt.terminationRequested) await stopOwned(child);
+  const result = await completion;
+  Object.assign(receipt, { exit: result.exit, closed: result.closed, writeError: result.writeError });
+  if (!result.exit || !result.closed || result.writeError) throw new Error('Service exit, close or log incomplete');
 }
 
 function loopbackReachable(port) {
@@ -199,7 +232,7 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     memoryBytes: totalmem(), runnerImage: env.ImageOS, runnerImageVersion: env.ImageVersion,
     node: process.version, scope: workload?.scope ?? 'Native Electron core documents; no mobile, converter, Stage, or S3 coverage',
     specs: workload?.specs ?? coreSpecs, resourcesBefore: nativeHostResources(candidate), stages: [], exitCode: 1 };
-  let api, pgStarted = false, pgCtl, pgData, runtimeEnv;
+  let api, pgStarted = false, pgCtl, pgData, runtimeEnv, postmasterPID;
   const checkpoint = () => writeFileSync(join(reportDir, 'public', 'report.json'), JSON.stringify(report, null, 2));
   const step = async (name, file, args, options = {}) => {
     const log = join(privateDir, `${name}.log`);
@@ -208,18 +241,22 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
       appendFileSync(events, JSON.stringify({ stage: name, ...event }) + '\n');
       options.onEvent?.(event);
     };
-    const publishLog = () => { if (existsSync(log)) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(log, 'utf8'))); };
+    let publishError;
     const observe = async () => {
-      publishLog();
+      if (existsSync(log)) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(log, 'utf8')));
       if (name.startsWith('postgres-') && pgData) emit({ event: 'postgres-observation', at: new Date().toISOString(), ...await postgresObservation(pgData, privateDir) });
     };
     report.activeStage = { name, startedAt: new Date().toISOString() }; checkpoint();
     let pending = Promise.resolve();
-    const timer = setInterval(() => { pending = pending.then(observe).catch((error) => emit({ event: 'observation-error', at: new Date().toISOString(), code: error.code })); }, 5000);
+    const publish = () => { pending = pending.then(observe).catch((error) => {
+      publishError ??= { stream: 'publication', code: error.code ?? 'UNKNOWN' };
+    }); };
+    const timer = setInterval(publish, 5000);
     let result;
     try { result = await runCommand(file, args, { cwd: candidate, env: runtimeEnv, log, ...options, onEvent: emit }); }
-    finally { clearInterval(timer); await pending; await observe(); }
-    report.stages.push({ name, ...result });
+    finally { clearInterval(timer); publish(); await pending; }
+    result.writeError ??= publishError;
+    report.stages.push({ name, ...result, ok: !result.writeError && !result.timedOut && result.code === 0 });
     report.activeStage = null; checkpoint();
     console.log(`${name}: exit=${result.code} duration=${result.elapsedMs}ms timedOut=${result.timedOut}`);
     assertStageSuccess(name, result);
@@ -269,6 +306,7 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     // Attempt cleanup even if startup times out after PostgreSQL has launched.
     pgStarted = true;
     await step('postgres-start', pgCtl, ['-D', pgData, '-l', join(privateDir, 'postgres.log'), '-o', '-h 127.0.0.1 -p 15439', '-w', 'start'], { fileOutput: true });
+    postmasterPID = (await postgresObservation(pgData, privateDir)).postmasterPID;
     await step('database', pg('createdb'), ['-h', '127.0.0.1', '-p', '15439', '-U', 'multica', 'native_documents']);
     await step('migrate', 'go', ['run', './cmd/migrate', 'up'], { cwd: join(candidate, 'server') });
     report.migration = capture(pg('psql'), [database, '-Atc', 'SELECT max(version) FROM schema_migrations'], candidate);
@@ -297,10 +335,16 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
   } catch (error) {
     report.error = redact(error.message);
   } finally {
+    if (report.cleanupError) report.exitCode = 1;
     report.driverCleanup = { startedMs: performance.now() };
-    try { await stopOwned(api?.child); if (api) await api.completion; }
+    try { if (api) await stopService(api, report.driverCleanup.api = {}); }
     catch (error) { report.cleanupError = redact(error.message); report.exitCode = 1; }
-    if (pgStarted) try { await step('postgres-stop', pgCtl, ['-D', pgData, '-m', 'fast', '-w', 'stop']); }
+    if (pgStarted) try {
+      const pg = report.driverCleanup.postgres = { pid: postmasterPID, stopRequested: true, stopped: false };
+      await step('postgres-stop', pgCtl, ['-D', pgData, '-m', 'fast', '-w', 'stop']);
+      pg.stopped = !existsSync(join(pgData, 'postmaster.pid')) && (!postmasterPID || processState(postmasterPID) === 'pid-absent');
+      if (!pg.stopped) throw new Error('Postgres shutdown not confirmed');
+    }
     catch (error) { report.cleanupError = redact(error.message); report.exitCode = 1; }
     report.driverCleanup.apiReachable = await loopbackReachable(18124);
     report.driverCleanup.postgresReachable = await loopbackReachable(15439);
@@ -346,7 +390,8 @@ export async function diagnose(candidate, reportDir, env = process.env, workload
     writeFileSync(join(reportDir, 'public', 'report.json'), JSON.stringify(report, null, 2));
     // Traces contain authentication, profiles contain tokens, and the cluster is synthetic.
     // All are confined to this newly created directory; none are artifact inputs.
-    if (!report.cleanupError) rmSync(privateDir, { recursive: true });
+    if (!report.cleanupError) try { rmSync(privateDir, { recursive: true }); }
+    catch (error) { report.driverCleanup.directoryError = error.code; report.exitCode = 1; }
     report.privateDirectoryRemoved = !existsSync(privateDir);
     checkpoint();
   }

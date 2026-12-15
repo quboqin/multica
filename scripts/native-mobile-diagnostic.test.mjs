@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { parse, parseAllDocuments } from 'yaml';
-import { maestroRelease, mobilePlan, prepareExpoState, selectSimulator, verifyDownload } from './native-mobile-diagnostic.mjs';
+import { assertStageSuccess, runCommand, stopService } from './native-desktop-diagnostic.mjs';
+import { maestroRelease, mobileOutput, readMobileReceipt, mobilePlan, prepareExpoState, selectSimulator, verifyDownload } from './native-mobile-diagnostic.mjs';
 const require = createRequire(import.meta.url);
 const { validateNativeTestEnvironment } = require('../apps/mobile/plugins/withNativeDocumentTest.js');
 
@@ -87,4 +88,74 @@ test('mobile diagnostic is independent, read-only, standard-runner and source/ca
   assert.equal(job['continue-on-error'],undefined);
   assert.ok(job.steps.every((step)=>step['continue-on-error']===undefined));
   assert.equal(job.steps.find((step)=>step.uses?.startsWith('actions/upload-artifact@')).with.path,'mobile-report/public/');
+});
+
+function privateRun(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'mobile-driver-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('real Playwright startup clears only mobile test output and leaves driver records intact', async t => {
+  const dir = privateRun(t);
+  const env = mobileOutput(dir);
+  const out = env.NATIVE_MOBILE_OUTPUT;
+  const log = join(dir, 'native-controls.log');
+  const receipt = join(out, 'cleanup.json');
+  const events = join(dir, 'lifecycle.jsonl');
+  const stale = join(out, 'playwright', 'stale');
+  mkdirSync(dirname(stale));
+  writeFileSync(stale, 'old run');
+  writeFileSync(log, 'before launch\n');
+  writeFileSync(receipt, JSON.stringify({ cleaned: true, controls: { closed: true, exit: { code: 0 } }, secret: 'private' }));
+  writeFileSync(events, 'start\n');
+  // Use the actual config but run a synthetic case without any app, browser or device.
+  const config = join(dir, 'probe.config.mts');
+  writeFileSync(config, `import base from ${JSON.stringify(resolve('playwright.mobile.config.ts'))};
+    export default { ...base, testDir: ".", testMatch: "probe.spec.cjs" };`);
+  writeFileSync(join(dir, 'probe.spec.cjs'), `const { test } = require(${JSON.stringify(require.resolve('@playwright/test'))});
+    test('output isolation', async () => console.log('after launch'));`);
+  const result = await runCommand(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', config, '--reporter=line,json'], {
+    cwd: process.cwd(), env: { ...process.env, ...env }, log,
+  });
+  assert.equal(result.code, 0, readFileSync(log, 'utf8'));
+  assertStageSuccess('native-controls', result);
+  assert.equal(existsSync(stale), false);
+  assert.match(readFileSync(log, 'utf8'), /^before launch[\s\S]+after launch/);
+  assert.equal(readFileSync(events, 'utf8'), 'start\n');
+  assert.equal(JSON.parse(readFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME)).stats.expected, 1);
+  const collected = readMobileReceipt(out);
+  assert.equal(collected.fixture, 'removed');
+  assert.equal(collected.maestro.closed, true);
+  assert.equal(JSON.stringify(collected).includes('private'), false);
+});
+
+for (const stream of ['stdout', 'stderr']) test(`missing ${stream} log fails the stage after fixture cleanup, exit and pipe close`, async t => {
+  const dir = privateRun(t);
+  const events = [];
+  const result = await runCommand(process.execPath, ['-e', `
+    try { process.${stream}.write("private"); }
+    finally { require("node:fs").writeFileSync("cleaned", "yes"); }
+  `], { cwd: dir, env: process.env, log: join(dir, 'missing', 'native-controls.log'), onEvent: e => events.push(e) });
+  assert.equal(readFileSync(join(dir, 'cleaned'), 'utf8'), 'yes');
+  assert.deepEqual(result.writeError, { stream, code: 'ENOENT' });
+  assert.deepEqual(result.exit, { code: 0, signal: null });
+  assert.equal(result.closed, true);
+  assert.equal(result.timedOut, false);
+  assert.throws(() => assertStageSuccess('native-controls', result), /native-controls .* write failed: ENOENT/);
+  assert.equal(events.at(-1).event, 'close');
+  for (const key of ['start', 'spawn', 'write-error', 'exit']) assert.ok(events.some(e => e.event === key));
+  assert.equal(JSON.stringify({ result, events }).includes('private'), false);
+  assert.equal(readMobileReceipt(dir).fixture, 'unconfirmed');
+});
+
+test('a service stop request, observed exit and pipe closure are separate receipts', async t => {
+  const dir = privateRun(t);
+  const receipt = {};
+  const service = await runCommand(process.execPath, ['-e', 'setInterval(() => {}, 1000)'],
+    { cwd: dir, env: process.env, background: true, log: join(dir, 'service.log') });
+  await stopService(service, receipt);
+  assert.equal(receipt.terminationRequested, true);
+  assert.equal(receipt.closed, true);
+  assert.ok(receipt.exit.code !== null || receipt.exit.signal);
 });

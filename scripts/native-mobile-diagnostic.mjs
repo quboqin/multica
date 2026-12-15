@@ -5,7 +5,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, read
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { diagnose, redact, runCommand, stopOwned, summarizeTests } from './native-desktop-diagnostic.mjs';
+import { diagnose, redact, runCommand, stopService, summarizeTests } from './native-desktop-diagnostic.mjs';
 import { observeBuild } from './native-build-progress.mjs';
 
 export const maestroRelease = { version: '2.13.0', url: 'https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip', sha256: 'ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff' };
@@ -45,6 +45,31 @@ export function prepareExpoState(privateDir) {
   return { __UNSAFE_EXPO_HOME_DIRECTORY: directory };
 }
 
+export function mobileOutput(privateDir) {
+  const output = join(privateDir, 'mobile');
+  mkdirSync(output);
+  return { NATIVE_MOBILE_OUTPUT: output, PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'native-tests.json') };
+}
+
+export function readMobileReceipt(directory) {
+  const file = join(directory, 'cleanup.json');
+  if (!existsSync(file)) return { fixture: 'unconfirmed' };
+  let receipt;
+  try { receipt = JSON.parse(readFileSync(file, 'utf8')); }
+  catch { return { fixture: 'unconfirmed', invalid: true }; }
+  const { cleaned, controls } = receipt ?? {};
+  const { exit, closed, timedOut, writeError } = controls ?? {};
+  return {
+    fixture: cleaned === true ? 'removed' : 'unconfirmed',
+    maestro: {
+      terminationRequested: timedOut === true, closed: closed === true,
+      exitCode: Number.isInteger(exit?.code) ? exit.code : null,
+      signal: /^SIG[A-Z]+$/.test(exit?.signal) ? exit.signal : null,
+      writeError: writeError && /^[A-Z0-9_]{1,32}$/.test(writeError.code) ? writeError.code : undefined,
+    },
+  };
+}
+
 async function runMobile({ candidate, privateDir, reportDir, report, env, step }) {
   const plan = mobilePlan(env.DIAGNOSTIC_MOBILE_PLATFORM, process.platform);
   const capture = (file, args) => execFileSync(file, args, { cwd: candidate, env: nativeEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 }).trim();
@@ -59,6 +84,8 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
     finally { await observation.close(); }
   };
   const mobile = join(candidate, 'apps/mobile');
+  const outputs = mobileOutput(privateDir);
+  const controls = outputs.NATIVE_MOBILE_OUTPUT;
   let emulator, simulator;
   const result = report.mobile = { ...plan, cases: [], cleanup: [] };
   try {
@@ -113,27 +140,42 @@ async function runMobile({ candidate, privateDir, reportDir, report, env, step }
       result.binarySHA256 = createHash('sha256').update(readFileSync(join(app, executable))).digest('hex');
     }
     const require = createRequire(join(candidate, 'package.json'));
-    const testEnv = { ...nativeEnv, NATIVE_MAESTRO_BIN: maestro, NATIVE_MOBILE_DEVICE: device,
-      NATIVE_MOBILE_OUTPUT: privateDir, PLAYWRIGHT_JSON_OUTPUT_NAME: join(privateDir, 'native-tests.json') };
-    await run('native-controls', process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.mobile.config.ts', '--reporter=line,json'], { env: testEnv, timeoutMs: 720000 });
-    result.tests = summarizeTests(JSON.parse(readFileSync(join(privateDir, 'native-tests.json'), 'utf8')));
+    const testEnv = { ...nativeEnv, ...outputs, NATIVE_MAESTRO_BIN: maestro, NATIVE_MOBILE_DEVICE: device };
+    try {
+      await run('native-controls', process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', 'playwright.mobile.config.ts', '--reporter=line,json'], { env: testEnv, timeoutMs: 720000 });
+    } finally {
+      result.receipt = readMobileReceipt(controls);
+      if (existsSync(outputs.PLAYWRIGHT_JSON_OUTPUT_NAME)) try {
+        result.tests = summarizeTests(JSON.parse(readFileSync(outputs.PLAYWRIGHT_JSON_OUTPUT_NAME, 'utf8')));
+      } catch { result.resultError = 'Invalid or interrupted Playwright JSON'; }
+    }
+    if (result.receipt.fixture !== 'removed' || !result.receipt.maestro?.closed || result.receipt.maestro.exitCode !== 0)
+      throw new Error('Mobile fixture or Maestro completion unconfirmed');
+    if (!result.tests) throw new Error('Missing native test results');
     if (result.tests.tests.length !== 1 || result.tests.stats.expected !== 1 || result.tests.stats.unexpected || result.tests.stats.flaky || result.tests.stats.skipped) throw new Error('Native test execution was incomplete');
     result.cases = ['ordinary-native-edit', 'structured-readonly', 'structured-edit-deeplink', 'future-readonly', 'future-edit-deeplink', 'generic-issue-edit-guard'];
-    const evidence = visuals(join(privateDir, 'maestro-results'), join(reportDir, 'public/mobile-visuals'));
+    const evidence = visuals(join(controls, 'maestro-results'), join(reportDir, 'public/mobile-visuals'));
     if (evidence.filter((item) => item.name.endsWith('.png') && item.bytes > 0).length < 5 || !evidence.some((item) => item.name.endsWith('.mp4') && item.bytes > 0)) throw new Error('Native screenshots or completed recording missing');
     result.visuals = evidence;
   } finally {
-    // Failure evidence is retained before removing only this run's device/profile.
-    result.visuals = visuals(join(privateDir, 'maestro-results'), join(reportDir, 'public/mobile-visuals'));
-    for (const name of ['emulator', 'maestro']) if (existsSync(join(privateDir, `${name}.log`))) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(join(privateDir, `${name}.log`), 'utf8')));
     let cleanupError;
-    const clean = async (name, fn) => { try { await fn(); result.cleanup.push({ name, ok: true }); } catch (error) { cleanupError = error; result.cleanup.push({ name, ok: false, error: redact(error.message) }); } };
+    const clean = async (name, fn) => {
+      try { await fn(); result.cleanup.push({ name, ok: true }); }
+      catch (error) { cleanupError ??= error; result.cleanup.push({ name, ok: false, code: error.code ?? 'FAILED' }); }
+    };
     if (simulator) {
       await clean('simulator-shutdown', () => run('ios-shutdown', 'xcrun', ['simctl', 'shutdown', simulator]));
       await clean('simulator-delete', () => run('ios-delete', 'xcrun', ['simctl', 'delete', simulator]));
     }
-    if (emulator) await clean('emulator-stop', async () => { await stopOwned(emulator.child); await emulator.completion; });
-    if (cleanupError) { report.cleanupError = redact(cleanupError.message); throw cleanupError; }
+    if (emulator) await clean('emulator-stop', () => stopService(emulator, result.emulator = {}));
+    await clean('evidence', () => {
+      result.visuals ??= visuals(join(controls, 'maestro-results'), join(reportDir, 'public/mobile-visuals'));
+      for (const [name, folder] of [['emulator', privateDir], ['maestro', controls]]) {
+        const file = join(folder, `${name}.log`);
+        if (existsSync(file)) writeFileSync(join(reportDir, 'public', `${name}.log`), redact(readFileSync(file, 'utf8')));
+      }
+    });
+    if (cleanupError) report.cleanupError = 'Mobile cleanup incomplete';
   }
 }
 export const mobileWorkload = { scope: 'Native Android/iOS document controls; no Stage, S3, or permission-race acceptance', specs: ['e2e/mobile/documents.yaml'], run: runMobile };

@@ -33,7 +33,7 @@ on:
         type: choice
         options: [android, ios]
       native_platform:
-        description: "Standard native Electron runner (native-desktop mode only)"
+        description: "Native Electron runner (ubuntu-latest selects Ubuntu 24.04 x64 for Playwright video)"
         required: false
         default: ubuntu-latest
         type: choice
@@ -211,7 +211,8 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha != '' && inputs.diagnostic == 'native-desktop' }}
     permissions:
       contents: read
-    runs-on: ${{ inputs.native_platform == 'windows-latest' && 'windows-latest' || inputs.native_platform == 'macos-latest' && 'macos-latest' || 'ubuntu-latest' }}
+    # Playwright 1.58.2 has an FFmpeg 1011 download for 24.04 x64, not 26.04.
+    runs-on: ${{ inputs.native_platform == 'windows-latest' && 'windows-latest' || inputs.native_platform == 'macos-latest' && 'macos-latest' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     env:
       DIAGNOSTIC_TARGET_SHA: ${{ inputs.target_sha }}
@@ -236,6 +237,10 @@ jobs:
           [[ "$DIAGNOSTIC_NATIVE_PLATFORM" =~ ^(ubuntu-latest|windows-latest|macos-latest)$ ]]
           [[ "$DESKTOP_E2E_PROBE_MODE" =~ ^(page-first|no-page-probe)$ ]]
           [[ "$DIAGNOSTIC_DESKTOP_SCOPE" =~ ^(core|first)$ ]]
+          if [[ "$DIAGNOSTIC_NATIVE_PLATFORM" == ubuntu-latest ]]; then
+            source /etc/os-release
+            [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 && "$RUNNER_ARCH" == X64 ]]
+          fi
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.target_sha }}

@@ -52,6 +52,9 @@ export async function seed() {
       }
       return { ordinaryWrite: true, structuredUnchanged: true, futureUnchanged: true };
     },
-    async cleanup() { await client.deleteWorkspace(); },
+    async cleanup() {
+      await client.deleteWorkspace();
+      assert.equal((await client.getWorkspaces()).some((item) => item.id === workspace.id), false);
+    },
   };
 }

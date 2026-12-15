@@ -265,8 +265,10 @@ test('optional workflow keeps source independent from fixed candidate and uses o
   const job = workflow.jobs['native-desktop-diagnostic'];
   assert.deepEqual(job.permissions, { contents: 'read' });
   const runner = (value) => Function('inputs', `return (${job['runs-on'].slice(3, -2)});`)({ native_platform: value });
-  for (const os of ['ubuntu-latest', 'windows-latest', 'macos-latest']) assert.equal(runner(os), os);
-  for (const os of ['self-hosted', 'macos-latest-large', 'custom-paid']) assert.equal(runner(os), 'ubuntu-latest');
+  for (const os of ['windows-latest', 'macos-latest']) assert.equal(runner(os), os);
+  for (const os of ['ubuntu-latest', 'self-hosted', 'macos-latest-large', 'custom-paid']) assert.equal(runner(os), 'ubuntu-24.04');
+  const validate = job.steps.find(step => step.name === 'Validate full candidate SHA').run;
+  assert.ok(validate.includes('[[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 && "$RUNNER_ARCH" == X64 ]]'));
   assert.equal(job['continue-on-error'], undefined);
   const checkouts = job.steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkouts[0].with.ref, '${{ github.workflow_sha }}');
