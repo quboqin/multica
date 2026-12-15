@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
+import { ApiError } from "../api/client";
 import { createDocumentDraftController } from "./draft-controller";
 import { DocumentDraftRepository } from "./draft-repository";
 import type { DocumentContent, DocumentCopyInput } from "./schema";
@@ -61,6 +62,47 @@ it.each(["commit", "copy"] as const)("replays a lost %s response after recovery 
   expect(transport.preflight).toHaveBeenCalledOnce();
   expect(transport[action].mock.calls[1]).toEqual(transport[action].mock.calls[0]);
   expect(restored.store.getState().draft).toBeNull();
+});
+
+const diagramBusy = () => new ApiError("busy", 503, "Unavailable", { code: "diagram_analysis_unavailable" });
+
+it.each(["before", "after"])("saves only the latest edit made %s an explicit diagram refusal", async timing => {
+  const { controller, transport, repository } = setup();
+  transport.commit.mockImplementationOnce(async () => {
+    if (timing === "before") controller.edit("latest", base, ["new"]);
+    throw diagramBusy();
+  });
+  controller.edit("first", base, ["old"]);
+  await controller.flush();
+  expect(controller.store.getState().status).toBe("pending-retry");
+  expect(transport.accept).not.toHaveBeenCalled();
+  const recovered = createDocumentDraftController(scope, repository, transport);
+  recovered.recover(repository.list(scope).drafts[0]!);
+  if (timing === "after") recovered.edit("latest", base, ["new"]);
+  expect(recovered.store.getState().draft).toMatchObject({ body: "latest", attachmentIds: ["new"], base });
+  await recovered.flush();
+  expect(transport.commit.mock.calls.map(([input]) => input.body)).toEqual(["first", "latest"]);
+  expect(transport.preflight.mock.calls.map(([body]) => body)).toEqual(["first", "latest"]);
+  expect(transport.commit.mock.calls[1]![0]).toMatchObject({ base_version: 1, attachment_ids: ["new"] });
+  expect(transport.accept).toHaveBeenCalledExactlyOnceWith(content("latest"));
+  expect(recovered.store.getState().draft).toBeNull();
+});
+
+it("reuses an unchanged diagram request and preserves its identity if the retry response is lost", async () => {
+  const { controller, transport, repository } = setup();
+  transport.commit.mockRejectedValueOnce(diagramBusy()).mockRejectedValueOnce(new ApiError("lost", 503, "Unavailable"));
+  controller.edit("first", base, []);
+  await controller.flush();
+  await controller.flush();
+  const recovered = createDocumentDraftController(scope, repository, transport);
+  recovered.recover(repository.list(scope).drafts[0]!);
+  recovered.edit("latest", base, []);
+  await recovered.flush();
+  const calls = transport.commit.mock.calls;
+  expect(calls[1]).toEqual(calls[0]);
+  expect(calls[2]).toEqual(calls[0]);
+  expect(calls.map(([input]) => input.body)).toEqual(["first", "first", "first", "latest"]);
+  expect(recovered.store.getState().draft).toBeNull();
 });
 
 it("checks an unsent strict replacement after recovery and requires confirmation again after refusal", async () => {

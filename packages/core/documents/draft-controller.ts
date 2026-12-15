@@ -1,5 +1,6 @@
 import { DiagramCapacityError, validateDiagramCapacity } from "./capacity";
 import { createStore } from "zustand/vanilla";
+import { errorCode } from "../api/client";
 import { documentFormat, parseDocumentSource, type DocumentSource } from "./source";
 import { rebaseDocumentDraft } from "./rebase";
 import { type ContentDraft, type DraftBase, type DraftScope, DocumentDraftRepository } from "./draft-repository";
@@ -60,7 +61,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     const draft: ContentDraft = {
       scope, id: previous?.id ?? crypto.randomUUID(), generation: (previous?.generation ?? 0) + 1,
       body, base: previous?.base ?? base, attachmentIds,
-      operation: operation?.rejected && !operation.input.require_current_version ? null : operation ?? null,
+      operation: (operation?.rejected || operation?.analysisRefused) && !operation.input.require_current_version ? null : operation ?? null,
       copyOperation: previous?.copyOperation, updatedAt: Date.now(),
     };
     const { status, error } = store.getState();
@@ -97,6 +98,9 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
             mutation_id: crypto.randomUUID(), base_version: draft.base.version,
             expected_document_revision: draft.base.documentRevision, body: draft.body, document_format: documentFormat(draft.body), attachment_ids: draft.attachmentIds,
           } } };
+        } else if (draft.operation.analysisRefused) {
+          // The unchanged request keeps its identity. Its next response could be lost.
+          draft = { ...draft, operation: { ...draft.operation, analysisRefused: undefined } };
         }
         if (!persist(draft)) return;
         store.setState({ status: "saving" });
@@ -134,6 +138,14 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
           if (latest.generation !== checkedGeneration) { draft = latest; continue; }
           store.setState({ status: status === 413 || status === 422 || error instanceof DiagramCapacityError ? "invalid-local" : "pending-retry", error: message(error) });
           return;
+        }
+        if (submitted && !submitted.input.require_current_version && status === 503 && errorCode(error) === "diagram_analysis_unavailable") {
+          // This explicit pre-write refusal lets a newer edit supersede the request.
+          // A generic 503 leaves the outcome unknown and must still replay it.
+          const latest = store.getState().draft;
+          if (!latest) return;
+          const operation = latest.generation === submitted.generation ? { ...submitted, analysisRefused: true as const } : null;
+          if (!persist({ ...latest, operation })) return;
         }
         if (submitted && status === 409) {
           // Keep the refusal with the immutable request, even if the user has edited ahead.
