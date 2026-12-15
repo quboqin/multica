@@ -1361,6 +1361,7 @@
     "projects_failed": "Could not load projects.",
     "retry_projects": "Retry loading projects",
     "projects_empty": "No projects available.",
+    "project_unlisted": "Selected project not listed",
     "project_audience": "Members who can access this project receive the selected permission.",
     "owner_only": "Only the owner",
     "highest_permission": "Permissions add up: a collaborator with edit access keeps it when the wider scope is read-only.",

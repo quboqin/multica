@@ -2437,6 +2437,7 @@
     "projects_failed": "Не удалось загрузить проекты.",
     "retry_projects": "Загрузить проекты ещё раз",
     "projects_empty": "Нет доступных проектов.",
+    "project_unlisted": "Выбранного проекта нет в списке",
     "project_audience": "Members who can access this project receive the selected permission.",
     "owner_only": "Only the owner",
     "highest_permission": "Permissions add up: a collaborator with edit access keeps it when the wider scope is read-only.",

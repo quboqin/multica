@@ -145,6 +145,53 @@ function SharingWithAccess() {
   return access?.can_manage ? <DocumentSharing id="doc" wsId="ws" access={access} /> : null;
 }
 
+it.each(["unchanged", "replacement", "private"])("handles an unlisted sharing project with %s selection", async (mode) => {
+  const user = userEvent.setup();
+  const original = "01950000-0000-7000-8000-000000000011";
+  const alternative = "01950000-0000-7000-8000-000000000012";
+  api.getDocumentAccess.mockResolvedValue({
+    owner_id: "owner", scope: "project", scope_role: "edit", project_id: original,
+    revision: 3, can_edit: true, can_manage: true, collaborators: [],
+  });
+  api.listProjects.mockResolvedValue({
+    projects: [{ id: alternative, title: "Design" }], total: 1, has_more: false,
+  });
+  const { client } = mount(<SharingWithAccess />, createQueryClient());
+  await user.click(await screen.findByRole("button", { name: "Share" }));
+  const scope = screen.getByRole("combobox", { name: "Share with" });
+  const project = screen.getByRole("combobox", { name: "Select project" });
+  await waitFor(() => expect(project).toBeEnabled());
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(scope).toHaveTextContent("Project");
+  expect(screen.getByRole("combobox", { name: "Permission" })).toHaveTextContent("Can edit");
+  expect(project).toHaveTextContent("Selected project not listed");
+  expect(screen.getByTitle(original)).toHaveTextContent("Selected project not listed");
+  if (mode === "replacement") {
+    await user.click(project);
+    await user.click(await screen.findByRole("option", { name: "Design" }));
+    expect(project).toHaveTextContent("Design");
+    expect(screen.queryByTitle(original)).toBeNull();
+  } else if (mode === "private") {
+    await user.click(scope);
+    await user.click(await screen.findByRole("option", { name: "Collaborators only" }));
+    expect(scope).toHaveTextContent("Collaborators only");
+    expect(screen.queryByRole("combobox", { name: "Select project" })).toBeNull();
+  }
+  expect(api.listProjects).toHaveBeenCalledTimes(1);
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).not.toHaveBeenCalled();
+  api.updateDocumentAccess.mockRejectedValueOnce(new Error("Test rejection"));
+  await user.click(screen.getByRole("button", { name: "Save sharing" }));
+  await screen.findByText("Test rejection");
+  expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", {
+    scope: mode === "private" ? "private" : "project",
+    project_id: { private: null, replacement: alternative, unchanged: original }[mode],
+    scope_role: "edit", expected_revision: 3, collaborators: [],
+  }, "ws");
+  expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+});
+
 it.each(["existing", "new"])("recovers a failed document project lookup with %s project scope", async (mode) => {
   const user = userEvent.setup();
   const existing = mode === "existing";

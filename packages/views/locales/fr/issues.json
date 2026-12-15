@@ -1361,6 +1361,7 @@
     "projects_failed": "Impossible de charger les projets.",
     "retry_projects": "Recharger les projets",
     "projects_empty": "Aucun projet disponible.",
+    "project_unlisted": "Projet sélectionné absent de la liste",
     "project_audience": "Les membres ayant accès à ce projet reçoivent l’autorisation sélectionnée.",
     "owner_only": "Propriétaire uniquement",
     "highest_permission": "Les autorisations se cumulent : les collaborateurs autorisés à modifier conservent ce droit.",

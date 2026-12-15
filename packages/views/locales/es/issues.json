@@ -2257,6 +2257,7 @@
     "projects_failed": "No se pudieron cargar los proyectos.",
     "retry_projects": "Volver a cargar los proyectos",
     "projects_empty": "No hay proyectos disponibles.",
+    "project_unlisted": "El proyecto seleccionado no figura en la lista",
     "project_audience": "Members who can access this project receive the selected permission.",
     "owner_only": "Only the owner",
     "highest_permission": "Permissions add up: a collaborator with edit access keeps it when the wider scope is read-only.",

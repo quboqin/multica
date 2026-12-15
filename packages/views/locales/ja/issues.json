@@ -1306,6 +1306,7 @@
     "projects_failed": "プロジェクトを読み込めませんでした。",
     "retry_projects": "プロジェクトを再読み込み",
     "projects_empty": "選択できるプロジェクトはありません。",
+    "project_unlisted": "選択中のプロジェクトは一覧にありません",
     "project_audience": "このプロジェクトにアクセスできるメンバーに、選択した権限が付与されます。",
     "owner_only": "所有者のみ",
     "highest_permission": "権限は加算されます。編集権限のある共同作業者は、共有範囲が閲覧のみでも編集できます。",

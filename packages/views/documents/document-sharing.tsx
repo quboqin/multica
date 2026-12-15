@@ -145,6 +145,13 @@ function SharingForm({
   const projectQuery = useQuery(projectListOptions(wsId));
   const projects = projectQuery.data ?? [];
   const noProjectOptions = kind === "document" && projects.length === 0;
+  const unlistedProject =
+    kind === "document" &&
+    scope === "project" &&
+    projectId !== "" &&
+    projectQuery.isSuccess &&
+    projects.length > 0 &&
+    !projects.some((project) => project.id === projectId);
   const isSharingConflict = (error: unknown) =>
     kind === "document" && errorCode(error) === "document_sharing_conflict";
   const save = useMutation({
@@ -352,7 +359,10 @@ function SharingForm({
               >
                 <SelectValue
                   placeholder={t(($) => $.cortex_docs.select_project)}
-                />
+                  title={unlistedProject ? projectId : undefined}
+                >
+                  {unlistedProject ? t(($) => $.cortex_docs.project_unlisted) : undefined}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {projects.map((p) => (
