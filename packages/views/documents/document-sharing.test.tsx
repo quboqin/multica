@@ -532,6 +532,78 @@ it.each(["applied", "not delivered"])(
   },
 );
 
+it.each(["Escape", "Close"])(
+  "marks a document sharing form reopened during access refresh as stale after a revision change (%s)",
+  async (dismiss) => {
+    const user = userEvent.setup();
+    const initial = {
+      owner_id: "owner", scope: "private", scope_role: "view", project_id: null,
+      revision: 3, can_edit: true, can_manage: true, collaborators: [],
+    };
+    const current = { ...initial, scope: "workspace", scope_role: "edit", revision: 4 };
+    const refresh = Promise.withResolvers<typeof current>();
+    api.getDocumentAccess.mockResolvedValueOnce(initial).mockReturnValueOnce(refresh.promise);
+    api.updateDocumentAccess.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { client } = mount(<SharingWithAccess />, createQueryClient());
+    const open = async () => user.click(await screen.findByRole("button", { name: "Share" }));
+    const scope = () => screen.getByRole("combobox", { name: "Share with" });
+    const permission = () => screen.getByRole("combobox", { name: "Permission" });
+    const save = () => screen.getByRole("button", { name: "Save sharing" });
+    const { queryKey } = documentAccessOptions("ws", "doc");
+
+    await open();
+    await user.click(scope());
+    await user.click(await screen.findByRole("option", { name: "Workspace" }));
+    await user.click(permission());
+    await user.click(await screen.findByRole("option", { name: "Can edit" }));
+    await user.click(save());
+    await waitFor(() => expect(api.getDocumentAccess).toHaveBeenCalledTimes(2));
+    expect(api.updateDocumentAccess).toHaveBeenCalledWith("doc", {
+      expected_revision: 3, scope: "workspace", scope_role: "edit", project_id: null, collaborators: [],
+    }, "ws");
+    expect(client.isFetching({ queryKey })).toBe(1);
+    if (dismiss === "Escape") await user.keyboard("{Escape}");
+    else await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await open();
+    expect(scope()).toHaveTextContent("Collaborators only");
+    await user.click(await screen.findByRole("button", { name: /reader@test.local/ }));
+    expect(screen.queryByRole("status")).toBeNull();
+
+    await act(async () => refresh.resolve(current));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(client.getQueryData(queryKey)).toEqual(current);
+    expect(scope()).toHaveTextContent("Collaborators only");
+    expect(permission()).toHaveTextContent("Can read");
+    expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Sharing settings changed. Cancel and reopen Share",
+    );
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(1);
+
+    api.updateDocumentAccess.mockRejectedValueOnce(
+      new ApiError("Stale permissions", 409, "Conflict", { code: "document_sharing_conflict" }),
+    );
+    await user.click(save());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sharing settings changed");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(api.updateDocumentAccess).toHaveBeenLastCalledWith("doc", {
+      expected_revision: 3, scope: "private", scope_role: "view", project_id: null,
+      collaborators: [{ user_id: "reader", role: "view" }],
+    }, "ws");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await open();
+    expect(scope()).toHaveTextContent("Workspace");
+    expect(permission()).toHaveTextContent("Can edit");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.updateDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.updateCollectionAccess).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["background update", "missed update"])(
   "keeps a stale sharing form from resubmitting and reopens with current permissions (%s)",
   async (mode) => {

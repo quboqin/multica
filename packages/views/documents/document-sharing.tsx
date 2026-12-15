@@ -413,6 +413,11 @@ function SharingForm({
           </p>
         )}
       </section>
+      {kind === "document" && access.revision !== sharingRevision && save.isIdle && (
+        <p role="status" className="text-caption text-foreground">
+          {t(($) => $.cortex_docs.sharing_conflict)}
+        </p>
+      )}
       {save.error && (
         <p role="alert" className="text-caption text-destructive">
           {conflict
