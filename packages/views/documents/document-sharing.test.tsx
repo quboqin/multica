@@ -466,6 +466,51 @@ it("stops loading and lets readers refresh an initially unavailable version list
   expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
 });
 
+it.each(["latest", "explicit"])("refreshes paged history with the %s right version", async (mode) => {
+  const page = (ids: number[], next_cursor: number | null) => ({
+    versions: ids.map(storedVersion),
+    next_cursor,
+  });
+  api.listDocumentVersions
+    .mockResolvedValueOnce(page([4, 3, 2], 2))
+    .mockResolvedValueOnce(page([1], null))
+    .mockResolvedValueOnce(page([5, 4, 3], 3))
+    .mockResolvedValueOnce(page([2, 1], null));
+  api.getDocumentVersion.mockImplementation(async (_id, version) => storedVersion(version));
+  const { client } = mount(<HistoryPage issue={{ id: "doc", workspace_id: "ws" } as Issue} />);
+  await screen.findByText("Stored 4");
+  fireEvent.click(screen.getByRole("button", { name: "Older versions" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^v1/ }));
+  await screen.findByText("Stored 1");
+  fireEvent.click(screen.getByRole("switch", { name: "Compare saved versions" }));
+  const left = screen.getByLabelText("Left version");
+  const right = screen.getByLabelText("Right version");
+  await screen.findByText("Stored 4");
+  if (mode === "explicit") {
+    fireEvent.change(right, { target: { value: "3" } });
+    await screen.findByText("Stored 3");
+  }
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["documents", "ws"] });
+  });
+
+  await screen.findByRole("button", { name: /^v5/ });
+  expect(api.listDocumentVersions.mock.calls.map(([, , cursor]) => cursor)).toEqual([
+    undefined, 2, undefined, 3,
+  ]);
+  expect(Array.from(left.querySelectorAll("option"), (option) => option.value)).toEqual([
+    "5", "4", "3", "2", "1",
+  ]);
+  expect(left).toHaveValue("1");
+  const expected = mode === "explicit" ? "3" : "5";
+  expect(right).toHaveValue(expected);
+  expect(await screen.findByText(`Stored ${expected}`)).toBeVisible();
+  expect(screen.getByText("Stored 1")).toBeVisible();
+  expect(screen.queryByText("Stored 4")).toBeNull();
+  expect(api.restoreDocumentVersion).not.toHaveBeenCalled();
+});
+
 it("keeps the selected preview and retries the same cursor after older versions fail to load", async () => {
   api.listDocumentVersions
     .mockResolvedValueOnce({ versions: [storedVersion(3), storedVersion(2)], next_cursor: 2 })
