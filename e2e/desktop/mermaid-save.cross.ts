@@ -51,9 +51,8 @@ test("a busy private Mermaid parser leaves a retryable draft on the declined cli
     }, { times: 1 });
     try {
       await selectCodeLine(code, "A --> B");
-      await client.keyboard.press("ArrowRight");
       const response = client.waitForResponse(url, { timeout: 20000 });
-      await client.keyboard.insertText(" --> C");
+      await client.keyboard.insertText("A --> B --> C");
       await expect(code).toHaveText("flowchart LR\nA --> B --> C");
       return { ...item, response: await response };
     } finally {

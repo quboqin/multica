@@ -8,9 +8,10 @@ export async function selectCodeLine(code: Locator, line: string) {
   await expect(page.locator('[data-document-body] [contenteditable="true"]').first()).toBeFocused();
   await code.evaluate((root, line) => {
     const lines = (root.textContent ?? "").split("\n");
+    const wholeBlock = root.textContent === line;
     const index = lines.indexOf(line);
-    if (index < 0 || index !== lines.lastIndexOf(line)) throw new Error("Expected a unique code line");
-    const start = lines.slice(0, index).reduce((sum, row) => sum + row.length + 1, 0);
+    if (!wholeBlock && (index < 0 || index !== lines.lastIndexOf(line))) throw new Error("Expected a unique code line or the full block");
+    const start = wholeBlock ? 0 : lines.slice(0, index).reduce((sum, row) => sum + row.length + 1, 0);
     const end = start + line.length;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();

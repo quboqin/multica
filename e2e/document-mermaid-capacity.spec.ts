@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
+import { selectCodeLine } from "./document-code-selection";
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 test("keeps oversized Mermaid source offline, refuses the save online, and previews a repaired source", async ({ page, context }) => {
@@ -23,12 +24,9 @@ test("keeps oversized Mermaid source offline, refuses the save online, and previ
     const preview = block.locator(".mermaid-diagram-preview");
     await expect(preview.locator("iframe")).toBeVisible({ timeout: 30000 });
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    await code.click();
     const replace = async (value: string) => {
-      await expect(page.locator('[data-document-body] [contenteditable="true"]').first()).toBeFocused();
-      await code.selectText();
-      await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(source);
       await page.evaluate((text) => navigator.clipboard.writeText(text), value);
+      await selectCodeLine(code, source);
       await page.keyboard.press("ControlOrMeta+v");
       await expect(code).toHaveText(value);
     };
@@ -54,7 +52,6 @@ test("keeps oversized Mermaid source offline, refuses the save online, and previ
     await context.setOffline(true);
     await page.keyboard.press("ControlOrMeta+z");
     await expect(code).toHaveText(source);
-    await code.click();
     await replace(`${source}\nB --> C`);
     await expect(preview.locator("iframe")).toBeVisible();
     await context.setOffline(false);
