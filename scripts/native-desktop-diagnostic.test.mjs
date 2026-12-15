@@ -314,30 +314,70 @@ test('video preparation uses candidate CLI, probes the registered executable and
   mkdirSync(join(modules, 'playwright'));
   writeFileSync(join(modules, 'playwright/package.json'), '{}');
   writeFileSync(join(core, 'index.js'), `
+    if (process.env.FIXTURE === 'spawn') process.execPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
     exports.registry = { findExecutable: name => name === 'ffmpeg' && ({
-      revision: '123', executablePath: () => process.env.PLAYWRIGHT_BROWSERS_PATH
+      revision: process.env.FIXTURE === 'registry' ? 'secret' : '123',
+      executablePath: () => process.env.PLAYWRIGHT_BROWSERS_PATH
     }) };
   `);
   writeFileSync(join(cli, 'cli.js'), `
     console.error('private installer log', process.cwd());
     if (process.argv.slice(2).join(' ') !== 'install ffmpeg') process.exit(2);
-    if (process.env.FIXTURE === 'install') process.exit(1);
-    if (process.env.FIXTURE !== 'missing') require('node:fs').writeFileSync(
-      process.env.PLAYWRIGHT_BROWSERS_PATH, '#!/bin/sh\\n[ "$1" = "-version" ]\\n', { mode: 0o700 });
+    console.warn('Warning: unsupported platform, falling back to another build');
+    const fixture = process.env.FIXTURE;
+    if (fixture === 'signal') process.kill(process.pid, 'SIGTERM');
+    else if (fixture === 'http') {
+      console.error('Error: Download failed: server returned code 403 body secret URL: https://secret.invalid');
+      console.error('Error: EACCES: secret');
+      process.exitCode = 9;
+    } else if (fixture === 'install') process.exitCode = 1;
+    else if (fixture === 'platform') {
+      console.log('Error: ERROR: Playwright does not support ffmpeg on secret');
+      process.exitCode = 1;
+    } else if (fixture === 'cache') {
+      process.stderr.write('Error: EACCES: mkdir ' + process.cwd());
+      process.exitCode = 1;
+    } else if (fixture === 'size') {
+      console.error('Error: Download failed: size mismatch, file size: 10, expected size: 99');
+      process.exitCode = 1;
+    } else if (fixture !== 'missing') require('node:fs').writeFileSync(
+      process.env.PLAYWRIGHT_BROWSERS_PATH,
+      '#!/bin/sh\\n' + (fixture === 'version' ? 'exit 7' : '[ "$1" = "-version" ]') + '\\n',
+      { mode: fixture === 'permission' ? 0o600 : 0o700 });
   `);
   const run = fixture => {
     const proc = spawnSync(process.execPath, [resolve('scripts/prepare-desktop-ffmpeg.mjs')], {
-      cwd, encoding: 'utf8', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(cwd, 'registered'), FIXTURE: fixture },
+      cwd, encoding: 'utf8', env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(cwd, fixture), FIXTURE: fixture },
     });
     assert.equal(proc.stderr, '');
     assert.equal(proc.status, fixture === 'success' ? 0 : 1);
+    assert.ok(!proc.stdout.includes(cwd));
+    assert.doesNotMatch(proc.stdout, /secret|private|https?:|PLAYWRIGHT|Bearer/i);
     return JSON.parse(proc.stdout);
   };
-  const failed = { revision: '123', readable: false, executable: false };
-  assert.deepEqual(run('install'), { ...failed, failure: 'install' });
-  assert.deepEqual(run('missing'), { ...failed, failure: 'ENOENT' });
+  const pending = { revision: '123', readable: 'not-run', executable: 'not-run', version: 'not-run' };
+  const installed = { launch: 'started', exitCode: 0, signal: null, firstError: null };
+  assert.deepEqual(run('registry'), { ...pending, revision: null, failure: 'registry',
+    installer: { ...installed, launch: 'not-started', exitCode: null } });
+  const failed = { ...pending, failure: 'install' };
+  assert.deepEqual(run('spawn'), { ...failed, installer: { ...installed, launch: 'failed', exitCode: null,
+    firstError: { category: 'system', code: 'ENOENT' } } });
+  for (const [fixture, firstError] of [
+    ['install', { category: 'unknown' }], ['http', { category: 'http', status: 403 }],
+    ['platform', { category: 'unsupported-platform' }], ['cache', { category: 'system', code: 'EACCES' }],
+    ['size', { category: 'integrity' }],
+  ]) {
+    assert.deepEqual(run(fixture), { ...failed, installer: { ...installed, exitCode: fixture === 'http' ? 9 : 1, firstError } });
+  }
+  assert.deepEqual(run('missing'), { ...pending, installer: installed, failure: 'readable', readable: 'failed', code: 'ENOENT' });
   if (process.platform !== 'win32') {
-    assert.deepEqual(run('success'), { revision: '123', readable: true, executable: true });
+    assert.deepEqual(run('signal'), { ...failed, installer: { ...installed, exitCode: null,
+      signal: 'SIGTERM', firstError: { category: 'unknown' } } });
+    assert.deepEqual(run('permission'), { ...pending, installer: installed, failure: 'executable',
+      code: 'EACCES', readable: 'passed', executable: 'failed' });
+    const ready = { revision: '123', installer: installed, readable: 'passed', executable: 'passed' };
+    assert.deepEqual(run('version'), { ...ready, failure: 'version', version: 'failed' });
+    assert.deepEqual(run('success'), { ...ready, version: 'passed' });
   }
 });
 
