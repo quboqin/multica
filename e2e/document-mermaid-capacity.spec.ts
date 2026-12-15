@@ -26,10 +26,10 @@ test("keeps oversized Mermaid source offline, refuses the save online, and previ
     await code.click();
     const replace = async (value: string) => {
       await expect(page.locator('[data-document-body] [contenteditable="true"]').first()).toBeFocused();
-      await page.keyboard.press("Control+Home");
-      await page.keyboard.press("Control+Shift+End");
+      await code.selectText();
+      await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(source);
       await page.evaluate((text) => navigator.clipboard.writeText(text), value);
-      await page.keyboard.press("Control+V");
+      await page.keyboard.press("ControlOrMeta+v");
       await expect(code).toHaveText(value);
     };
     await context.setOffline(true);
@@ -52,7 +52,7 @@ test("keeps oversized Mermaid source offline, refuses the save online, and previ
     expect(rejected.body).toBe(baseline.body);
     expect(rejected.version).toBe(baseline.version);
     await context.setOffline(true);
-    await page.keyboard.press("Control+z");
+    await page.keyboard.press("ControlOrMeta+z");
     await expect(code).toHaveText(source);
     await code.click();
     await replace(`${source}\nB --> C`);

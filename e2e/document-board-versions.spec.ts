@@ -187,15 +187,18 @@ test("loads retained whiteboard files by version and limits a reader to the curr
     ]);
     expect(scene.files.shared.attachmentId).toBe(current.id);
     saved = edited;
-    await page.getByRole("tab", { name: "Versions", exact: true }).click();
-    await page.getByRole("switch", { name: "Compare saved versions" }).click();
-    await page.getByLabel("Left version", { exact: true }).selectOption(earlier.version);
-    await page.getByLabel("Right version", { exact: true }).selectOption(current.version);
     const comparison = page.getByRole("region", { name: "Version comparison" });
     const boards = comparison.locator("[data-native-excalidraw]");
-    await expect(boards).toHaveCount(2);
-    await check(boards.first(), "green");
-    await check(boards.last(), "blue");
+    const compare = async () => {
+      await page.getByRole("tab", { name: "Versions", exact: true }).click();
+      await page.getByRole("switch", { name: "Compare saved versions" }).click();
+      await page.getByLabel("Left version", { exact: true }).selectOption(earlier.version);
+      await page.getByLabel("Right version", { exact: true }).selectOption(current.version);
+      await expect(boards).toHaveCount(2);
+      await check(boards.first(), "green");
+      await check(boards.last(), "blue");
+    };
+    await compare();
     await comparison.screenshot({ path: test.info().outputPath("retained.png") });
     await viewer.addInitScript(token => {
       if (window.top !== window) return;
@@ -210,6 +213,9 @@ test("loads retained whiteboard files by version and limits a reader to the curr
     const visible = viewer.locator("[data-native-excalidraw]");
     await check(visible, "blue");
     await expect(visible.locator('input[type="file"]')).toHaveCount(0);
+    const ownerAccess = page.waitForResponse(response =>
+      new URL(response.url()).pathname === url + "/access" && response.request().method() === "GET",
+    );
     const revoked = await api.cortexRequest(url + "/access", "PUT", {
       scope: "private", scope_role: "view", expected_revision: access.body.revision, collaborators: [],
     });
@@ -217,8 +223,10 @@ test("loads retained whiteboard files by version and limits a reader to the curr
     await expect(visible).toHaveCount(0);
     expect((await reader.cortexRequest(current.metadata)).status).toBe(404);
     expect((await reader.cortexRequest(current.metadata + "/download")).status).toBe(404);
-    await check(boards.first(), "green");
-    await check(boards.last(), "blue");
+    // Changing the audience invalidates both sessions and unmounts the comparison.
+    expect((await ownerAccess).status()).toBe(200);
+    await check(editor, "blue");
+    await compare();
     expect((await api.cortexRequest(url + "/content")).body).toMatchObject({
       body: saved.body, version: saved.version, document_revision: saved.document_revision,
     });

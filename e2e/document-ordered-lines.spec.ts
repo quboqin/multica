@@ -55,8 +55,17 @@ for (const format of [0, 1]) {
       for (let pass = 1; pass <= 3; pass++) {
         const response = page.waitForResponse(r =>
           r.request().method() === "POST" && new URL(r.url()).pathname === path + "/commit");
-        await editor.getByText(target, { exact: true }).click();
-        await page.keyboard.press("End");
+        const text = editor.getByText(target, { exact: true });
+        await text.click();
+        await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+        await expect.poll(() => text.evaluate(node => {
+          const selection = window.getSelection();
+          if (!selection?.isCollapsed || !node.contains(selection.anchorNode)) return null;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          range.setEnd(selection.anchorNode!, selection.anchorOffset);
+          return range.toString();
+        })).toBe(target);
         await page.keyboard.insertText("文");
         target += "文";
         expect((await response).status()).toBe(200);

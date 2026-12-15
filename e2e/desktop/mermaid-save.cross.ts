@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { loginAsDefault } from "../helpers";
+import { selectCodeLine } from "../document-code-selection";
 import { test, expect } from "./fixtures";
 
 test.use({ recordDesktop: false });
@@ -49,10 +50,11 @@ test("a busy private Mermaid parser leaves a retryable draft on the declined cli
       await route.continue();
     }, { times: 1 });
     try {
-      await code.click();
-      await client.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+      await selectCodeLine(code, "A --> B");
+      await client.keyboard.press("ArrowRight");
       const response = client.waitForResponse(url, { timeout: 20000 });
       await client.keyboard.insertText(" --> C");
+      await expect(code).toHaveText("flowchart LR\nA --> B --> C");
       return { ...item, response: await response };
     } finally {
       release();
