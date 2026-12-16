@@ -15,7 +15,7 @@ const recover = (p: Page) => p.getByRole("button", { name: /^Recover local draft
 for (const client of ["web", "desktop"]) {
   const delayed = ["late save", "late copy", "restored save", "restored copy"];
   const destinations = client === "desktop" ? ["sidebar", "issues", "background", "close"] : ["sidebar", "issues"];
-  for (const scenario of ["save", "copy", "delete", "replace", ...destinations.flatMap(to => delayed.map(name => to + " " + name))]) {
+  for (const scenario of ["save", "copy", "delete", "replace", "identity-503", "identity-network", ...delayed.map(name => "refresh " + name), ...destinations.flatMap(to => delayed.map(name => to + " " + name))]) {
     test(client + " draft barrier: " + scenario, async ({ page: browser, desktop }, info) => {
       const native = client === "desktop";
       const page = native ? desktop.page : browser;
@@ -84,6 +84,76 @@ for (const client of ["web", "desktop"]) {
           inputs.push(r.postData()!);
         }
       });
+      const observe = () => page.evaluateHandle(({ id, ws }) => {
+        type Cache = { getQueryData: (k: string[]) => { version: number } | undefined;
+          refetchQueries: (filter: { queryKey: string[] }) => Promise<void> };
+        type Fiber = { return?: Fiber; memoizedProps?: { value?: Cache } };
+        const el = document.querySelector("[data-document-body]")!;
+        const key = Object.keys(el).find(k => k.startsWith("__reactFiber"))!;
+        for (let f = Reflect.get(el, key) as Fiber | undefined; f; f = f.return) {
+          const q = f.memoizedProps?.value;
+          if (q?.getQueryData) return {
+            version: () => q.getQueryData(["documents", ws, "content", id])?.version,
+            refresh: () => q.refetchQueries({ queryKey: ["documents", ws, "access", id] }),
+          };
+        }
+        throw new Error("No query client");
+      }, { id: doc.id, ws: doc.workspace_id });
+      if (scenario.startsWith("identity")) {
+        const cache = await observe();
+        const memory = scenario.endsWith("network");
+        await page.context().setOffline(true);
+        await field(page).fill("On disk");
+        await expect.poll(() => records(page, doc.id)).toMatchObject([{ body: "On disk" }]);
+        const saved = await records(page, doc.id);
+        if (memory) {
+          await page.evaluate(() => {
+            const write = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+              if (key.startsWith("document-draft:1:")) throw new DOMException("Full", "QuotaExceededError");
+              write.call(this, key, value);
+            };
+          });
+          await field(page).fill("Memory only");
+          await expect(page.getByText("Draft is not safely saved on this device", { exact: true })).toBeVisible();
+        }
+        let failures = 0;
+        const route = "**/api/me";
+        await page.route(route, async r => {
+          if (r.request().method() !== "GET") return r.continue();
+          failures++;
+          if (memory) await r.abort();
+          else await r.fulfill({ status: 503, json: { error: "Unavailable" } });
+        });
+        const rights = page.waitForResponse("**" + path + "/access");
+        await page.context().setOffline(false);
+        await expect.poll(() => failures).toBeGreaterThan(0);
+        await cache.evaluate(q => q.refresh());
+        expect((await rights).status()).toBe(200);
+        const download = button(page, "Download source").first();
+        const files: string[] = [];
+        page.on("download", file => files.push(file.suggestedFilename()));
+        const directory = info.outputPath("blocked");
+        mkdirSync(directory, { recursive: true });
+        if (native) {
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: directory, eventsEnabled: true });
+          cdp.on("Page.downloadWillBegin", e => files.push(e.suggestedFilename));
+        }
+        if (await download.isVisible()) await download.click();
+        await expect.soft(field(page)).not.toBeVisible({ timeout: 1500 });
+        const hidden = !await field(page).isVisible();
+        const retained = JSON.stringify(await records(page, doc.id)) === JSON.stringify(saved);
+        console.log("GATE", JSON.stringify({ client, scenario, hidden, retained, failures, access: 200, writes: writes.length, downloads: files.length, files: readdirSync(directory).length }));
+        expect(files).toEqual([]);
+        expect(readdirSync(directory)).toEqual([]);
+        expect(writes).toEqual([]);
+        expect(retained).toBe(true);
+        await page.unroute(route);
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await expect(field(page)).toHaveText(memory ? "Memory only" : "On disk");
+        return;
+      }
       if (copying || scenario === "replace") {
         await page.route("**" + commit, route => route.fulfill({ status: 409, json: { error: "Conflict" } }), { times: 1 });
       }
@@ -107,6 +177,58 @@ for (const client of ["web", "desktop"]) {
         expect(saved).toMatchObject([{ body: "Retained text" }]);
         const version = (await owner.cortexRequest(path + "/content")).body.version;
         const select = (id: string) => page.locator('a[data-document-link="' + id + '"]').first().click();
+        if (scenario.startsWith("refresh")) {
+          const restored = scenario.includes("restored");
+          const before = page.url();
+          const cache = await observe();
+          const initialVersion = await cache.evaluate(q => q.version());
+          expect(initialVersion).toBeDefined();
+          let resume!: () => void;
+          const pending = new Promise<void>(resolve => { resume = resolve; });
+          await page.route("**/api/me", async r => { await pending; await r.continue(); });
+          const denied = page.waitForResponse("**" + path + "/access");
+          try {
+            await share(false);
+            await cache.evaluate(q => q.refresh());
+            expect([403, 404]).toContain((await denied).status());
+            await expect(field(page)).toHaveCount(0);
+            if (restored) await share(true);
+            release();
+            const response = await ack;
+            expect(response.ok()).toBe(true);
+            await response.finished();
+            await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+            const cached = await cache.evaluate(q => q.version());
+            const retained = JSON.stringify(await records(page, doc.id)) === JSON.stringify(saved);
+            const hidden = !await field(page).isVisible();
+            const download = await button(page, "Download source").isVisible();
+            console.log("GATE", JSON.stringify({ client, scenario, denied: (await denied).status(), success: response.status(), initialVersion, cached, retained, hidden, download, sameRoute: page.url() === before, version }));
+            expect.soft(cached === undefined || cached === initialVersion).toBe(true);
+            expect.soft(page.url()).toBe(before);
+            expect.soft(hidden).toBe(true);
+            expect.soft(download).toBe(false);
+            expect(retained).toBe(true);
+            if (!restored) await share(true);
+          } finally { release(); resume(); }
+          await notify();
+          await expect(recover(page)).toBeVisible();
+          const replay = page.waitForResponse("**" + endpoint);
+          await recover(page).click();
+          if (copying) await button(page, "Retry private copy").click();
+          else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          const reconciled = await replay;
+          expect(reconciled.ok()).toBe(true);
+          if (copying) {
+            expect(copyId).toBeTruthy();
+            expect((await reconciled.json()).id).toBe(copyId);
+          }
+          expect(inputs.at(-1)).toBe(inputs.at(-2));
+          expect(writes.at(-1)).toBe(writes.at(-2));
+          expect(writes).toHaveLength(copying ? 3 : 2);
+          expect((await owner.cortexRequest(path + "/content")).body.version).toBe(version);
+          console.log("REPLAY", JSON.stringify({ client, scenario, identical: true, version, copyMatched: copying, status: reconciled.status() }));
+          return;
+        }
         const sidebar = scenario.startsWith("sidebar");
         const background = scenario.startsWith("background");
         const restored = scenario.includes("restored");

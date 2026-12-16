@@ -4,6 +4,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { api } from "../api";
 import { defaultStorage } from "../platform/storage";
 import type { Issue } from "../types";
+import { refreshDocumentAccess } from "./web-document-session";
 
 export const documentKeys = {
   all: (wsId: string) => ["documents", wsId] as const,
@@ -151,8 +152,7 @@ export function documentAccessOptions(
 ) {
   return queryOptions({
     queryKey: ["documents", wsId, "access", id],
-    queryFn: ({ signal }) =>
-      api.getDocumentAccess(id, { workspaceId: wsId, signal }),
+    queryFn: ({ client, signal }) => refreshDocumentAccess(client, wsId, id, signal),
     enabled: !!wsId && !!id && enabled,
     retry: false,
     refetchInterval: 15000,

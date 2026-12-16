@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { WebDocumentContext, WebDocumentSession, webDocumentSession } from "@multica/core/documents/session";
@@ -38,6 +38,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
   const [id, setId] = useState(route);
   const [status,setStatus] = useState<"pending"|"ready"|"locked"|"unavailable"|"unverified">("pending");
   const [concealed, setConcealed] = useState(false);
+  const verifying = useSyncExternalStore(session.subscribeGate, () => session.awaitingIdentity(id), () => false);
   const [notice,setNotice] = useState("");
   useEffect(() => {
     let sequence = 0;
@@ -72,7 +73,9 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
       } catch {
         // A transport failure alone cannot reopen a hidden editor. A live
         // page without a denial keeps its local input and the query retry.
-        if (sequence === current) setStatus(previous => previous === "pending" ? "unverified" : previous);
+        if (sequence === current) {
+          setStatus(previous => previous === "pending" ? "unverified" : previous);
+        }
       }
     };
     const unsubscribe = session.subscribe((reason, target) => {
@@ -107,7 +110,11 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
     window.addEventListener("multica:document-access",accessChanged);
     window.addEventListener("focus",verify);
     window.addEventListener("offline",session.interrupt);
-    window.addEventListener("online",verify);
+    const reconnect = () => {
+      session.beginReconnect(id);
+      void verify();
+    };
+    window.addEventListener("online",reconnect, true);
     document.addEventListener("visibilitychange",verify);
     void verify();
     return () => {
@@ -117,7 +124,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
       window.removeEventListener("multica:document-access",accessChanged);
       window.removeEventListener("focus",verify);
       window.removeEventListener("offline",session.interrupt);
-      window.removeEventListener("online",verify);
+      window.removeEventListener("online",reconnect, true);
       document.removeEventListener("visibilitychange",verify);
     };
   },[actorId,id,prefix,session,desktop]);
@@ -149,7 +156,8 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
   if (status === "locked") return <main role="alert">{t($ => $.document_editing.editor_changed)}</main>;
   if (status === "pending") return <main role="status">{t($ => $.cortex_docs.loading)}</main>;
   return <WebDocumentContext.Provider value={session}>
-    <div inert={concealed} style={concealed ? { display: "none" } : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
+    {verifying && <main role="alert">{t($ => $.cortex_docs.document_unavailable)}</main>}
+    <div inert={concealed || verifying} style={concealed || verifying ? { display: "none" } : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
       {notice && <p role="alert" className="p-2 text-destructive">{notice}</p>}
       <DocumentsPage documentId={id} web />
     </div>

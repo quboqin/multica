@@ -139,7 +139,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
     // A controller cannot adopt a later grant just because another check
     // completed while its write or preflight was in flight.
     const verify = async (session: NonNullable<typeof web>) => {
-      if (epoch) session.require(epoch);
+      if (epoch) session.requireCurrent(epoch);
       const result = await session.verify(documentId);
       session.require(result.epoch);
       epoch = result.epoch;

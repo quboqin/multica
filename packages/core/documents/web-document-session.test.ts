@@ -5,7 +5,7 @@ import { api } from "../api";
 import { issueKeys } from "../issues/queries";
 import { defaultStorage } from "../platform/storage";
 import { DocumentDraftRepository, type ContentDraft } from "./draft-repository";
-import { WebDocumentSession, documentContentKey, forgetWebDocument } from "./web-document-session";
+import { WebDocumentSession, documentContentKey, forgetWebDocument, refreshDocumentAccess } from "./web-document-session";
 
 vi.mock("../api", () => ({
   errorCode: () => undefined,
@@ -190,4 +190,56 @@ it("retires only the affected operation even after the desktop route has unmount
   const reopened = await otherTab.verify("doc");
   otherTab.require(reopened.epoch);
   expect(() => firstTab.require(a.epoch)).toThrow();
+});
+
+it.each([403, 404])("retires a shared grant before an independent %s rejection reaches the UI", async status => {
+  const session = setup();
+  const sibling = setup();
+  const old = await session.verify("doc");
+  const other = await sibling.verify("other");
+  const same = await sibling.verify("doc");
+  const notify = vi.fn();
+  const unsubscribe = session.subscribe(notify);
+  vi.mocked(api.getDocumentAccess).mockRejectedValueOnce({ status });
+  await expect(refreshDocumentAccess(client, "ws", "doc", new AbortController().signal)).rejects.toEqual({ status });
+  expect(notify).toHaveBeenCalledWith(status, "doc");
+  expect(() => session.require(old.epoch)).toThrow();
+  expect(() => sibling.require(same.epoch)).toThrow();
+  sibling.require(other.epoch);
+  unsubscribe();
+});
+
+it("does not let a stale refresh, network failure or view-only grant revoke the new reader", async () => {
+  const session = setup();
+  const old = await session.verify("doc");
+  let fail!: () => void;
+  vi.mocked(api.getDocumentAccess).mockImplementationOnce(() => new Promise((_, reject) => {
+    fail = () => reject({ status: 404 });
+  }));
+  const refresh = () => refreshDocumentAccess(client, "ws", "doc", new AbortController().signal);
+  const delayed = refresh();
+  forgetWebDocument(client, "ws", "doc");
+  const fresh = await session.verify("doc");
+  fail();
+  await expect(delayed).resolves.toEqual(fresh.access);
+  session.require(fresh.epoch);
+  vi.mocked(api.getDocumentAccess).mockRejectedValueOnce(new TypeError("offline"));
+  await expect(refresh()).rejects.toThrow("offline");
+  vi.mocked(api.getDocumentAccess).mockResolvedValueOnce({ ...old.access, can_edit: false });
+  expect((await refresh()).can_edit).toBe(false);
+  session.require(fresh.epoch);
+  expect(() => session.require(old.epoch)).toThrow();
+});
+
+it("suspends local reads and incoming receipts until reconnect verifies identity and access", async () => {
+  const session = setup();
+  const { epoch } = await session.verify("doc");
+  session.beginReconnect("doc");
+  vi.mocked(api.getMe).mockRejectedValueOnce({ status: 503 });
+  await expect(session.verify("doc")).rejects.toMatchObject({ status: 503 });
+  expect(() => session.require(epoch)).toThrow();
+  expect(session.canRead("doc")).toBe(false);
+  await session.verify("doc");
+  session.require(epoch);
+  expect(session.canRead("doc")).toBe(true);
 });

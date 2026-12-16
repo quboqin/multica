@@ -22,6 +22,36 @@ const grants = new WeakMap<QueryClient, Map<string, symbol>>();
 const grantKey = (workspace: string, id: string) => JSON.stringify([workspace, id]);
 type Check = { epoch: DocumentEpoch; access: DocumentAccess; content: DocumentContent };
 const sessions = new WeakMap<QueryClient, WebDocumentSession>();
+const mounted = new WeakMap<QueryClient, Set<WebDocumentSession>>();
+
+// The independent query can see a denial while both the realtime event
+// and the editor's own check are still in flight.
+export async function refreshDocumentAccess(client: QueryClient, workspaceId: string, id: string, signal: AbortSignal) {
+  const key = grantKey(workspaceId, id);
+  const grant = grants.get(client)?.get(key);
+  const queryKey = ["documents", workspaceId, "access", id];
+  const before = client.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+  try {
+    return await api.getDocumentAccess(id, { workspaceId, signal });
+  } catch (error) {
+    const status = (error as { status?: number })?.status;
+    const current = grants.get(client)?.get(key);
+    if (!signal.aborted && current && current !== grant) {
+      // A new grant has already published a verified access snapshot. Do not
+      // mark it unavailable because the previous grant's request arrived late.
+      const fresh = client.getQueryState<DocumentAccess>(queryKey);
+      if (fresh?.data && fresh.dataUpdateCount > before) return fresh.data;
+    }
+    if (!signal.aborted && grant && grant === current &&
+        (status === 401 || status === 403 || status === 404)) {
+      forgetWebDocument(client, workspaceId, id);
+      for (const session of mounted.get(client) ?? []) {
+        if (session.workspaceId === workspaceId) session.denyRead(id, status);
+      }
+    }
+    throw error;
+  }
+}
 
 // The shared web session outlives its route. Never create a session (or
 // switch workspaces) just to retire a pending operation.
@@ -49,14 +79,41 @@ export class WebDocumentSession {
   private checks = new Map<string, { task: Promise<Check>; controller: AbortController }>();
   private listeners = new Set<(reason?: number, documentId?: string) => void>();
   private editors = new Map<string, () => boolean>();
+  private reconnecting = new Set<string>();
+  private gateListeners = new Set<() => void>();
+  subscribeGate = (notify: () => void) => {
+    this.gateListeners.add(notify);
+    return () => { this.gateListeners.delete(notify); };
+  };
+  private endReconnect(id: string) {
+    if (this.reconnecting.delete(id)) this.gateListeners.forEach(fn => fn());
+  }
   private repository = new DocumentDraftRepository(defaultStorage);
 
   constructor(private client: QueryClient, readonly actorId: string, readonly workspaceId: string,
     private isOpen: () => boolean = () => true) {}
   subscribe = (fn: (reason?: number, documentId?: string) => void) => {
+    const active = mounted.get(this.client) ?? new Set<WebDocumentSession>();
+    mounted.set(this.client, active);
+    active.add(this);
     this.listeners.add(fn);
-    return () => { this.listeners.delete(fn); };
+    return () => {
+      this.listeners.delete(fn);
+      if (!this.listeners.size) active.delete(this);
+    };
   };
+  denyRead(id: string, status: number) {
+    this.forget(id);
+    this.listeners.forEach(fn => fn(status, id));
+  }
+  beginReconnect(id: string) {
+    this.interrupt();
+    this.reconnecting.add(id);
+    this.gateListeners.forEach(fn => fn());
+  }
+  awaitingIdentity(id: string) {
+    return this.reconnecting.has(id);
+  }
   // Keep verified visits for the live page, but never reuse a verification
   // across a network break or a trip to the background.
   interrupt = () => {
@@ -71,12 +128,16 @@ export class WebDocumentSession {
     } else if (status === 403 || status === 404) {
       // A missing attachment and a missing document can both return 404.
       // Recheck read access before enabling even purely local actions.
-      this.forget(epoch.id);
-      this.listeners.forEach(fn => fn(status, epoch.id));
+      this.denyRead(epoch.id, status);
     }
   }
   invalidate = (reason?: number) => {
+    for (const epoch of this.epochs.values()) {
+      if (this.valid(epoch)) grants.get(this.client)?.delete(grantKey(this.workspaceId, epoch.id));
+    }
     this.epochs.clear();
+    this.reconnecting.clear();
+    this.gateListeners.forEach(fn => fn());
     this.interrupt();
     this.opened.clear();
     this.visits.clear();
@@ -97,11 +158,15 @@ export class WebDocumentSession {
       grants.get(this.client)?.get(grantKey(this.workspaceId, epoch.id)) === epoch.grant;
   }
   require(epoch: DocumentEpoch | undefined) {
-    if (!epoch || !this.valid(epoch) || !this.current()) throw new DOMException("Document session expired", "AbortError");
+    if (!epoch || this.reconnecting.has(epoch.id)) throw new DOMException("Awaiting verification", "AbortError");
+    this.requireCurrent(epoch);
+  }
+  requireCurrent(epoch: DocumentEpoch) {
+    if (!this.valid(epoch) || !this.current()) throw new DOMException("Document session expired", "AbortError");
   }
   canRead(id: string) {
     const epoch = this.epochs.get(id);
-    return !!epoch && this.valid(epoch) && this.current() && this.visits.has(id);
+    return !!epoch && !this.reconnecting.has(id) && this.valid(epoch) && this.current() && this.visits.has(id);
   }
   canOpen(id: string) {
     const visit = this.visits.get(id);
@@ -116,6 +181,7 @@ export class WebDocumentSession {
       (baseline.document_format === 0 || baseline.document_format === 1);
   }
   forget(id: string) {
+    this.endReconnect(id);
     this.epochs.delete(id);
     this.checks.get(id)?.controller.abort();
     this.checks.delete(id);
@@ -179,8 +245,10 @@ export class WebDocumentSession {
   }
   private async read(id: string, epoch: DocumentEpoch, signal: AbortSignal): Promise<Check> {
     const requireOnline = () => {
-      this.require(epoch);
-      if (signal.aborted || !navigator.onLine) throw new DOMException("Verification interrupted", "AbortError");
+      this.requireCurrent(epoch);
+      if (signal.aborted || !navigator.onLine) {
+        throw new DOMException("Verification interrupted", "AbortError");
+      }
     };
     requireOnline();
     const workspaceId = this.workspaceId;
@@ -190,6 +258,10 @@ export class WebDocumentSession {
       if (me.id !== this.actorId) throw Object.assign(new Error("Account changed"), { status: 412 });
       const access = await api.getDocumentAccess(id, { workspaceId, signal });
       requireOnline();
+      if (this.reconnecting.has(id)) {
+        this.client.setQueryData(["documents", workspaceId, "access", id], access);
+        this.endReconnect(id);
+      }
       const content = await api.getDocumentContent(id, { workspaceId, editorId: this.actorId, signal });
       requireOnline();
       const key = documentContentKey(workspaceId, id);
