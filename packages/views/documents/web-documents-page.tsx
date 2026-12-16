@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
-import { WebDocumentContext, webDocumentSession } from "@multica/core/documents/session";
+import { WebDocumentContext, WebDocumentSession, webDocumentSession } from "@multica/core/documents/session";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useT } from "../i18n";
 import { DocumentsPage } from "./documents-page";
@@ -14,14 +14,29 @@ export function WebDocumentsPage({ documentId }: { documentId: string }) {
   return <ActivePage key={JSON.stringify([ws.id,actorId,documentId])} actorId={actorId} workspaceId={ws.id} route={documentId} />;
 }
 
-function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:string;route:string}) {
+// Electron shares a QueryClient between tabs. Only the mounted tab may
+// retain its verified visits when navigating the document sidebar.
+export function DesktopDocumentPage({ documentId, isOpen }: { documentId: string; isOpen: () => boolean }) {
+  const actorId = useAuthStore(state => state.user?.id ?? "");
+  const workspaceId = useCurrentWorkspace()?.id ?? "";
+  const client = useQueryClient();
+  const session = useMemo(() => new WebDocumentSession(client, actorId, workspaceId, isOpen),
+    [client, actorId, workspaceId, isOpen]);
+  if (!actorId || !workspaceId) return null;
+  return <ActivePage key={JSON.stringify([workspaceId,actorId,documentId])}
+    actorId={actorId} workspaceId={workspaceId} route={documentId} desktop={session} />;
+}
+
+function ActivePage({actorId, workspaceId, route, desktop}: {
+  actorId:string; workspaceId:string; route:string; desktop?: WebDocumentSession;
+}) {
   const { t } = useT("issues");
   const paths = useWorkspacePaths();
   const prefix = paths.documents() + "/";
   const client = useQueryClient();
-  const [session] = useState(() => webDocumentSession(client,actorId,workspaceId));
+  const [session] = useState(() => desktop ?? webDocumentSession(client,actorId,workspaceId));
   const [id, setId] = useState(route);
-  const [status,setStatus] = useState<"pending"|"ready"|"locked"|"unavailable">("pending");
+  const [status,setStatus] = useState<"pending"|"ready"|"locked"|"unavailable"|"unverified">("pending");
   const [notice,setNotice] = useState("");
   useEffect(() => {
     let sequence = 0;
@@ -35,7 +50,7 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
       const current = ++sequence;
       if (!navigator.onLine) {
         if (session.canOpen(id) && session.intact(id)) setStatus("ready");
-        else lock();
+        else setStatus(previous => previous === "pending" ? "unverified" : previous === "ready" ? "locked" : previous);
         return;
       }
       try {
@@ -45,7 +60,7 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
       } catch {
         // A transport failure alone cannot reopen a hidden editor. A live
         // page without a denial keeps its local input and the query retry.
-        if (sequence === current) setStatus(previous => previous === "ready" ? previous : "locked");
+        if (sequence === current) setStatus(previous => previous === "pending" ? "unverified" : previous);
       }
     };
     const unsubscribe = session.subscribe(reason => {
@@ -74,7 +89,7 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
         setNotice("");
       }
     };
-    window.addEventListener("popstate",back);
+    if (!desktop) window.addEventListener("popstate",back);
     window.addEventListener("multica:document-access",accessChanged);
     window.addEventListener("focus",verify);
     window.addEventListener("online",verify);
@@ -89,7 +104,7 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
       window.removeEventListener("online",verify);
       document.removeEventListener("visibilitychange",verify);
     };
-  },[actorId,id,prefix,session]);
+  },[actorId,id,prefix,session,desktop]);
 
   function select(event: MouseEvent) {
     if (event.defaultPrevented || event.button !== 0 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -98,6 +113,8 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
     const target = link.dataset.documentLink;
     const safe = session.canLeave(id);
     if (safe && navigator.onLine) return;
+    // Let the desktop router own navigation within this tab.
+    if (desktop && safe && session.intact(id) && target && session.canOpen(target) && session.intact(target)) return;
     event.preventDefault();
     event.stopPropagation();
     if (!safe || !session.intact(id)) { setNotice(t($ => $.document_editing.unsafe_local)); return; }
@@ -106,12 +123,13 @@ function ActivePage({actorId, workspaceId, route}: {actorId:string;workspaceId:s
       setNotice(t($ => $.cortex_docs.document_unavailable)); return;
     }
     setNotice("");
-    if (target !== id) {
+    if (!desktop && target !== id) {
       window.history.pushState(null,"",link.pathname);
       setId(target);
     }
   }
   if (status === "unavailable") return <main role="alert">{t($ => $.cortex_docs.document_unavailable)}</main>;
+  if (status === "unverified") return <main role="alert">{t($ => $.document_editing.verify_online)}</main>;
   if (status === "locked") return <main role="alert">{t($ => $.document_editing.editor_changed)}</main>;
   if (status === "pending") return <main role="status">{t($ => $.cortex_docs.loading)}</main>;
   return <WebDocumentContext.Provider value={session}>

@@ -38,6 +38,7 @@
     "download_source": "下載原始碼",
     "recovery_unreadable": "部分本機草稿無法讀取，原始記錄仍保留在此裝置上。",
     "unsupported_source": "目前版本無法編輯此文件原始碼，可下載以保留原稿。",
+    "verify_online": "請連上網路以確認存取權限，驗證通過後即可重新開啟文件。",
     "editor_changed": "登入帳號已變更。請在其他分頁切回原帳號，再回到此頁取回草稿。",
     "discard_unsaved": "捨棄未儲存的變更",
     "confirm_discard": "確認永久捨棄",

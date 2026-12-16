@@ -30,12 +30,13 @@ export class WebDocumentSession {
   private opened = new Set<string>();
   private visits = new Map<string, Visit>();
   private local = new Map<string, Map<string, string>>();
-  private checks = new Map<string, Promise<Check>>();
+  private checks = new Map<string, { task: Promise<Check>; controller: AbortController }>();
   private listeners = new Set<(reason?: number) => void>();
   private editors = new Map<string, () => boolean>();
   private repository = new DocumentDraftRepository(defaultStorage);
 
-  constructor(private client: QueryClient, readonly actorId: string, readonly workspaceId: string) {}
+  constructor(private client: QueryClient, readonly actorId: string, readonly workspaceId: string,
+    private isOpen: () => boolean = () => true) {}
   subscribe = (fn: (reason?:number) => void) => {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
@@ -45,6 +46,7 @@ export class WebDocumentSession {
     this.opened.clear();
     this.visits.clear();
     this.local.clear();
+    for (const { controller } of this.checks.values()) controller.abort();
     this.checks.clear();
     this.listeners.forEach(fn => fn(reason));
   };
@@ -54,7 +56,7 @@ export class WebDocumentSession {
     return () => { if (this.editors.get(id) === prepare) this.editors.delete(id); };
   }
   private current(epoch: number) {
-    return epoch === this.epoch && !document.hidden && !!this.actorId && !!this.workspaceId
+    return epoch === this.epoch && this.isOpen() && !document.hidden && !!this.actorId && !!this.workspaceId
       && useAuthStore.getState().user?.id === this.actorId && useAuthStore.getState().status === "authenticated";
   }
   require(epoch: number) {
@@ -73,6 +75,8 @@ export class WebDocumentSession {
       (baseline.document_format === 0 || baseline.document_format === 1);
   }
   forget(id: string) {
+    this.checks.get(id)?.controller.abort();
+    this.checks.delete(id);
     this.opened.delete(id);
     this.visits.delete(id);
     this.local.delete(id);
@@ -115,26 +119,30 @@ export class WebDocumentSession {
   }
   verify(id: string): Promise<Check> {
     const existing = this.checks.get(id);
-    if (existing) return existing;
+    if (existing) return existing.task;
     const epoch = this.epoch;
-    const task = this.read(id, epoch).finally(() => {
-      if (this.checks.get(id) === task) this.checks.delete(id);
+    const controller = new AbortController();
+    const task = this.read(id, epoch, controller.signal).finally(() => {
+      if (this.checks.get(id)?.controller === controller) this.checks.delete(id);
     });
-    this.checks.set(id, task);
+    this.checks.set(id, { task, controller });
     return task;
   }
-  private async read(id: string, epoch: number): Promise<Check> {
-    this.require(epoch);
-    if (!navigator.onLine) throw new DOMException("Offline", "AbortError");
+  private async read(id: string, epoch: number, signal: AbortSignal): Promise<Check> {
+    const requireOnline = () => {
+      this.require(epoch);
+      if (signal.aborted || !navigator.onLine) throw new DOMException("Verification interrupted", "AbortError");
+    };
+    requireOnline();
     const workspaceId = this.workspaceId;
     try {
       const me = await api.getMe();
-      this.require(epoch);
+      requireOnline();
       if (me.id !== this.actorId) throw Object.assign(new Error("Account changed"), { status: 412 });
-      const access = await api.getDocumentAccess(id, { workspaceId });
-      this.require(epoch);
-      const content = await api.getDocumentContent(id, { workspaceId, editorId: this.actorId });
-      this.require(epoch);
+      const access = await api.getDocumentAccess(id, { workspaceId, signal });
+      requireOnline();
+      const content = await api.getDocumentContent(id, { workspaceId, editorId: this.actorId, signal });
+      requireOnline();
       const key = documentContentKey(workspaceId, id);
       const previous = this.client.getQueryData<DocumentContent>(key);
       if (previous && previous.version > content.version) throw new DOMException("Stale document read", "AbortError");
@@ -144,7 +152,7 @@ export class WebDocumentSession {
       return { epoch, access, content };
     } catch (error) {
       const status = (error as {status?:number})?.status;
-      if (epoch === this.epoch && status && [401, 403, 404, 412].includes(status)) this.invalidate(status);
+      if (!signal.aborted && epoch === this.epoch && status && [401, 403, 404, 412].includes(status)) this.invalidate(status);
       throw error;
     }
   }

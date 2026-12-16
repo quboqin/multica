@@ -38,6 +38,7 @@
     "download_source": "Télécharger la source",
     "recovery_unreadable": "Certains brouillons locaux sont illisibles. Ils restent stockés sur cet appareil.",
     "unsupported_source": "Cette version ne peut pas modifier la source du document. Téléchargez-la pour conserver l’original.",
+    "verify_online": "Connectez-vous à Internet pour vérifier vos droits et rouvrir ce document.",
     "editor_changed": "Le compte connecté a changé. Reconnectez-vous au compte initial dans un autre onglet, puis revenez ici pour récupérer vos modifications.",
     "discard_unsaved": "Abandonner les modifications non enregistrées",
     "confirm_discard": "Supprimer définitivement",

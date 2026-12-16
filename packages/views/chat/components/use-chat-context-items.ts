@@ -4,6 +4,7 @@ import { issueStatusCategory } from "@multica/core/issues";
 import { useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
+import { useDocumentPreferences } from "@multica/core/documents";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import type { Issue, Project } from "@multica/core/types";
@@ -84,9 +85,14 @@ export function useChatContextItems(wsId: string): MentionItem[] {
   const { pathname, searchParams } = useNavigation();
   const currentRoute = parseCurrentContextRoute(pathname, searchParams);
   const recentEntries = useRecentContextStore(selectRecentContexts(wsId));
+  // Older clients also recorded document titles as recent issue contexts.
+  // Don't render or prefetch those entries while opening a saved draft.
+  const documents = useDocumentPreferences(state => state.recent[wsId]);
+  const opening = pathname.match(/^\/[^/]+\/documents\/([^/]+)\/?$/)?.[1];
   const visibleRecentEntries = useMemo(
-    () => recentEntries.slice(0, MAX_RECENT_MENTION_ITEMS),
-    [recentEntries],
+    () => recentEntries.filter(entry => entry.type !== "issue" ||
+      (entry.id !== opening && !documents?.includes(entry.id))).slice(0, MAX_RECENT_MENTION_ITEMS),
+    [recentEntries, documents, opening],
   );
 
   const { data: currentIssue } = useQuery({

@@ -1799,6 +1799,13 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
   const recordVisit = useRecentIssuesStore((s) => s.recordVisit);
   const recordRecentContext = useRecentContextStore((s) => s.recordVisit);
   useEffect(() => {
+    // Documents have their own history. Generic recents persist the title and
+    // fetch the issue body at startup, before document access is verified.
+    if (issue?.kind === "doc") {
+      useRecentIssuesStore.getState().forgetIssue(wsId, issue.id);
+      useRecentContextStore.getState().forgetContext(wsId, { type: "issue", id: issue.id });
+      return;
+    }
     if (issue) {
       recordVisit(wsId, issue.id);
       recordRecentContext(wsId, {

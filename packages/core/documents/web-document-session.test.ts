@@ -63,6 +63,42 @@ it("rejects an identity switch before any document read", async () => {
   expect(api.getDocumentContent).not.toHaveBeenCalled();
 });
 
+it("requires fresh verification after closing even if all queries are still warm", async () => {
+  const previous = setup();
+  await previous.verify("doc");
+  previous.register("doc", () => true);
+  const fresh = new WebDocumentSession(client, "actor", "ws");
+  const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  expect(previous.canOpen("doc")).toBe(true);
+  expect(fresh.canOpen("doc")).toBe(false);
+  await expect(fresh.verify("doc")).rejects.toMatchObject({name: "AbortError"});
+  network.mockReturnValue(true);
+  vi.mocked(api.getDocumentAccess).mockRejectedValueOnce(new Error("timeout"));
+  await expect(fresh.verify("doc")).rejects.toThrow("timeout");
+  expect(fresh.canOpen("doc")).toBe(false);
+  expect(api.getDocumentContent).toHaveBeenCalledTimes(1);
+  await fresh.verify("doc");
+  fresh.register("doc", () => true);
+  expect(fresh.canOpen("doc")).toBe(true);
+  expect(api.getMe).toHaveBeenCalledTimes(3);
+});
+
+it.each(["close", "forget", "disconnect"])("rejects late access after %s before reading private content", async (event) => {
+  setup();
+  let open = true;
+  const session = new WebDocumentSession(client, "actor", "ws", () => open);
+  const access = await api.getDocumentAccess("doc", { workspaceId: "ws" });
+  vi.mocked(api.getDocumentAccess).mockImplementationOnce(async () => {
+    if (event === "close") open = false;
+    if (event === "forget") session.forget("doc");
+    if (event === "disconnect") vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    return access;
+  });
+  await expect(session.verify("doc")).rejects.toMatchObject({name: "AbortError"});
+  expect(api.getDocumentContent).not.toHaveBeenCalled();
+  expect(session.canOpen("doc")).toBe(false);
+});
+
 it("drops a successful read that resolves after the session is invalidated", async () => {
   const session = setup();
   const response = await api.getDocumentContent("doc", {workspaceId:"ws", editorId:"actor"});

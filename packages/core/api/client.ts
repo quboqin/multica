@@ -1195,7 +1195,7 @@ export class ApiClient {
   }
 
   async getMe(): Promise<User> {
-    const raw = await this.fetch<unknown>("/api/me");
+    const raw = await this.fetch<unknown>("/api/me", { cache: "no-store" });
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "GET /api/me",
     });
@@ -2193,7 +2193,7 @@ export class ApiClient {
     return result;
   }
   async getDocumentAccess(id: string, options: {workspaceId: string; signal?: AbortSignal}) {
-    const raw = await this.fetch<unknown>(`/api/documents/${id}/access`, {signal: options.signal, headers: {"X-Workspace-ID": options.workspaceId}});
+    const raw = await this.fetch<unknown>(`/api/documents/${id}/access`, {cache: "no-store", signal: options.signal, headers: {"X-Workspace-ID": options.workspaceId}});
     const result = parseWithFallback<DocumentAccess | null>(raw, DocumentAccessSchema, null, {endpoint: "GET /api/documents/:id/access"});
     if (!result) throw new Error("Invalid document sharing response");
     return result;
@@ -2221,6 +2221,7 @@ export class ApiClient {
     const finish = startDocumentMeasure("content-fetch-decode");
     try {
       const response = await this.fetchRaw(`/api/documents/${id}/content`, {
+        cache: "no-store",
         signal: options.signal,
         headers: { "X-Workspace-ID": options.workspaceId, ...(options.editorId && { "X-Document-Editor-ID": options.editorId }) },
         extraHeaders: { "Content-Type": "application/json" },

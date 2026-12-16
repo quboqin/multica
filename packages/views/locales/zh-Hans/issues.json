@@ -38,6 +38,7 @@
     "download_source": "下载源码",
     "recovery_unreadable": "部分本地草稿无法读取，原始记录仍保留在此设备上。",
     "unsupported_source": "当前版本无法编辑此文档源码，可下载以保留原稿。",
+    "verify_online": "请联网核实访问权限，验证通过后即可重新打开文档。",
     "editor_changed": "登录账号已更换。请在其他标签页切回原账号，再回到此页取回草稿。",
     "discard_unsaved": "放弃未保存的修改",
     "confirm_discard": "确认永久放弃",

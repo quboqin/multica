@@ -38,6 +38,7 @@
     "download_source": "Download source",
     "recovery_unreadable": "Some local drafts could not be read. They remain stored on this device.",
     "unsupported_source": "This document source cannot be edited by this version. Download it to keep the original.",
+    "verify_online": "Connect to the internet to verify access and reopen this document.",
     "editor_changed": "The signed-in account changed. Switch back to the original account in another tab, then return here to recover your edits.",
     "discard_unsaved": "Discard unsaved edits",
     "confirm_discard": "Discard permanently",

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { WebDocumentContext, documentContentKey } from "./web-document-session";
-export { WebDocumentContext, documentContentKey, webDocumentSession } from "./web-document-session";
+export { WebDocumentContext, WebDocumentSession, documentContentKey, webDocumentSession } from "./web-document-session";
 import { create, useStore } from "zustand";
 import { CancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
