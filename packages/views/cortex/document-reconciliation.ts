@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { documentKeys } from "@multica/core/documents";
+import { observeDocumentGrant } from "@multica/core/documents/session";
 import { issueKeys } from "@multica/core/issues/queries";
 import type { Issue } from "@multica/core/types";
 
@@ -14,14 +15,15 @@ type Receipt = {
   id: string;
   revision: number | null; // null is a confirmed delete
   reading?: AbortController;
+  seen?: boolean;
 };
-type Ledger = { pending: Set<Receipt>; listeners: Set<() => void> };
+type Ledger = { pending: Map<string, Receipt>; listeners: Set<() => void> };
 const ledgers = new WeakMap<QueryClient, Ledger>();
 
 function ledger(client: QueryClient): Ledger {
   let state = ledgers.get(client);
   if (!state) {
-    state = { pending: new Set(), listeners: new Set() };
+    state = { pending: new Map(), listeners: new Set() };
     ledgers.set(client, state);
   }
   return state;
@@ -29,7 +31,13 @@ function ledger(client: QueryClient): Ledger {
 
 export function rememberDocumentResult(client: QueryClient, receipt: Receipt) {
   const state = ledger(client);
-  state.pending.add(receipt);
+  const key = JSON.stringify([receipt.actor, receipt.workspace, receipt.id]);
+  const previous = state.pending.get(key);
+  // A deletion supersedes all revisions of this id, even on reversed delivery.
+  if (previous && (previous.revision === null ||
+      (receipt.revision !== null && previous.revision >= receipt.revision))) return;
+  previous?.reading?.abort();
+  state.pending.set(key, { ...receipt });
   for (const check of state.listeners) check();
 }
 
@@ -50,22 +58,26 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
       }
       owned.clear();
     };
-    const reconcile = async (item: Receipt) => {
+    const reconcile = async (slot: string, item: Receipt) => {
       const { id, revision } = item;
       const detail = issueKeys.detail(workspace, id);
       const controller = new AbortController();
       const { signal } = controller;
       owned.add(item);
       item.reading = controller;
-      const current = () => !signal.aborted && active() && state.pending.has(item);
+      const grant = observeDocumentGrant(client, actor, workspace, id);
+      const initial = client.getQueryState(detail)?.dataUpdateCount;
+      const current = () => !signal.aborted && active() && state.pending.get(slot) === item &&
+        grant.current() && client.getQueryState(detail)?.dataUpdateCount === initial;
       try {
-        const me = await api.getMe();
-        if (!current() || me.id !== actor) return;
+        // Failure of /me says nothing about the existence of this target.
+        const me = await api.getMe().catch(() => undefined);
+        if (!current() || me?.id !== actor) return;
         await api.getDocumentAccess(id, { workspaceId: workspace, signal });
         if (!current() || revision === null) return;
         const doc = await api.getIssue(id, { workspaceId: workspace, signal });
         if (!current() || doc.id !== id || doc.workspace_id !== workspace || (doc.revision ?? 0) < revision) return;
-        state.pending.delete(item);
+        state.pending.delete(slot);
         client.setQueryData<Issue>(detail, old => (old?.revision ?? 0) > (doc.revision ?? 0) ? old : doc);
         client.setQueryData<Issue[]>(key, rows => {
           if (!rows) return rows;
@@ -75,7 +87,8 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
       } catch (error) {
         const status = (error as { status?: number } | null)?.status;
         if (!current() || (status !== 403 && status !== 404)) return;
-        state.pending.delete(item);
+        state.pending.delete(slot);
+        grant.deny(status);
         client.removeQueries({ queryKey: detail, exact: true });
         client.setQueryData<Issue[]>(key, rows => rows?.filter(row => row.id !== id));
       } finally {
@@ -89,21 +102,31 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
       if (!active()) return;
       const tree = client.getQueryState<Issue[]>(key);
       if (!tree?.data || tree.fetchStatus !== "idle") return;
-      for (const item of state.pending) {
-        if (item.workspace !== workspace || item.actor !== actor || item.reading) continue;
+      for (const [slot, item] of state.pending) {
+        if (item.workspace !== workspace || item.actor !== actor) continue;
         const row = tree.data.find(doc => doc.id === item.id);
-        if (item.revision === null ? !row : row && (row.revision ?? 0) >= item.revision) {
-          state.pending.delete(item);
+        // An initially missing create may be added. A row removed by a
+        // subsequent tree publication must never be resurrected by that read.
+        if (!row ? item.seen || item.revision === null : item.revision !== null && (row.revision ?? 0) >= item.revision) {
+          state.pending.delete(slot);
+          item.reading?.abort();
+          if (!row) {
+            client.removeQueries({ queryKey: issueKeys.detail(workspace, item.id), exact: true });
+            if (item.revision === null) observeDocumentGrant(client, actor, workspace, item.id).deny(404);
+          }
           continue;
         }
-        void reconcile(item);
+        if (row) item.seen = true;
+        if (!item.reading) void reconcile(slot, item);
       }
     };
     state.listeners.add(check);
     const stop = client.getQueryCache().subscribe(event => {
       if (event.type === "updated" && event.action.type === "success" &&
           event.query.queryKey[0] === "documents" && event.query.queryKey[1] === workspace &&
-          event.query.queryKey[2] === null) check();
+          event.query.queryKey[2] === null) {
+        check();
+      }
     });
     const visibility = () => document.hidden ? cancel() : check();
     document.addEventListener("visibilitychange", visibility);

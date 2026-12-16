@@ -24,6 +24,37 @@ type Check = { epoch: DocumentEpoch; access: DocumentAccess; content: DocumentCo
 const sessions = new WeakMap<QueryClient, WebDocumentSession>();
 const mounted = new WeakMap<QueryClient, Set<WebDocumentSession>>();
 
+// A sidebar read bypasses the access query. Bind its outcome to the grant
+// and last successful access publication that existed when it started.
+export function observeDocumentGrant(client: QueryClient, actor: string, workspace: string, id: string) {
+  const markers = grants.get(client) ?? new Map<string, symbol>();
+  grants.set(client, markers);
+  const key = grantKey(workspace, id);
+  const grant = markers.get(key) ?? Symbol();
+  markers.set(key, grant);
+  const access = ["documents", workspace, "access", id];
+  const snapshot = client.getQueryState(access);
+  const current = () => {
+    const auth = useAuthStore.getState();
+    const latest = client.getQueryState(access);
+    return auth.status === "authenticated" && auth.user?.id === actor &&
+      markers.get(key) === grant && latest?.dataUpdateCount === snapshot?.dataUpdateCount &&
+      latest?.dataUpdatedAt === snapshot?.dataUpdatedAt;
+  };
+  return {
+    current,
+    deny(status: number) {
+      if (!current() || (status !== 403 && status !== 404)) return;
+      forgetWebDocument(client, workspace, id);
+      for (const session of mounted.get(client) ?? []) {
+        if (session.workspaceId === workspace && session.actorId === actor) session.denyRead(id, status);
+      }
+      client.removeQueries({ queryKey: documentContentKey(workspace, id), exact: true });
+      client.removeQueries({ queryKey: access, exact: true });
+    },
+  };
+}
+
 // The independent query can see a denial while both the realtime event
 // and the editor's own check are still in flight.
 export async function refreshDocumentAccess(client: QueryClient, workspaceId: string, id: string, signal: AbortSignal) {

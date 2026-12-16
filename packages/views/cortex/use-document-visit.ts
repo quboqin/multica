@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import type { DocumentAccess } from "@multica/core/documents";
+import { observeDocumentGrant } from "@multica/core/documents/session";
 import { rememberDocumentResult, useDocumentReconciliation } from "./document-reconciliation";
 
 export interface DocumentIntent {
@@ -84,7 +85,12 @@ export function useDocumentVisit(workspaceId: string, activeId?: string) {
           check();
           check((await api.getMe()).id === actor);
           for (const id of new Set(targets)) {
-            const access = await api.getDocumentAccess(id, { workspaceId });
+            const grant = observeDocumentGrant(client, actor!, workspaceId, id);
+            const access = await api.getDocumentAccess(id, { workspaceId }).catch(error => {
+              grant.deny(error?.status);
+              throw error;
+            });
+            check(grant.current());
             grants.set(id, access.revision);
             check(access.can_manage && access.owner_id === actor);
           }

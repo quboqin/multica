@@ -5,7 +5,7 @@ import { api } from "../api";
 import { issueKeys } from "../issues/queries";
 import { defaultStorage } from "../platform/storage";
 import { DocumentDraftRepository, type ContentDraft } from "./draft-repository";
-import { WebDocumentSession, documentContentKey, forgetWebDocument, refreshDocumentAccess } from "./web-document-session";
+import { observeDocumentGrant, WebDocumentSession, documentContentKey, forgetWebDocument, refreshDocumentAccess } from "./web-document-session";
 
 vi.mock("../api", () => ({
   errorCode: () => undefined,
@@ -301,4 +301,33 @@ it("only permits a fresh check on a still valid reconnect after transient access
   vi.mocked(api.getDocumentAccess).mockRejectedValueOnce({ status: 403 });
   await expect(session.verify("doc")).rejects.toMatchObject({ status: 403 });
   expect(session.canVerify("doc")).toBe(false);
+});
+
+it.each([403, 404])("retires a visited document and a pending verification after a direct %s", async status => {
+  const session = setup();
+  const unsubscribe = session.subscribe(() => {});
+  try {
+    await session.verify("other");
+    const old = await session.verify("doc");
+    let finish!: (value: typeof old.content) => void;
+    vi.mocked(api.getDocumentContent).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = session.verify("doc");
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    const observed = observeDocumentGrant(client, "actor", "ws", "doc");
+    observed.deny(status);
+    expect(session.canRead("other")).toBe(true);
+    expect(session.canRead("doc")).toBe(false);
+    finish(old.content);
+    await expect(pending).rejects.toThrow();
+    expect(client.getQueryData(documentContentKey("ws", "doc"))).toBeUndefined();
+    await session.verify("doc");
+    observed.deny(status);
+    expect(session.canRead("doc")).toBe(true);
+    const late = observeDocumentGrant(client, "actor", "ws", "doc");
+    await session.verify("doc");
+    late.deny(status);
+    expect(session.canRead("doc")).toBe(true);
+  } finally {
+    unsubscribe();
+  }
 });

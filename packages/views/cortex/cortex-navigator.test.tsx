@@ -360,3 +360,53 @@ it("keeps search state while collapsed and removes hidden panel controls from na
   expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("Spec");
   expect(content).not.toHaveAttribute("inert");
 });
+
+it.each(["duplicate", "delete", "removed", "denied", "identity"] as const)(
+  "guards outstanding document reconciliation against %s",
+  async scenario => {
+    const client = new QueryClient();
+    api.getIssue.mockReset();
+    const receipt = { actor: "user-1", workspace: "ws-1", id: "child", revision: 3 };
+    const target = { ...doc("child", "New child"), workspace_id: "ws-1", revision: 3 };
+    const tree = ["documents", "ws-1", null];
+    const detail = ["issues", "ws-1", "detail", "child"];
+    mount(<DocumentNavigator activeDocumentId="root" />, client);
+    await screen.findByRole("link", { name: "Spec" });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const denied = { status: 404 };
+    if (scenario === "identity") api.getMe.mockRejectedValueOnce(denied);
+    if (scenario === "denied") api.getDocumentAccess.mockImplementationOnce(async () => { await pending; throw denied; });
+    api.getIssue.mockImplementationOnce(async () => { await pending; return target; });
+    rememberDocumentResult(client, receipt);
+    await waitFor(() => expect(api.getMe).toHaveBeenCalledTimes(1));
+    if (scenario === "identity") {
+      expect(api.getDocumentAccess).not.toHaveBeenCalled();
+      expect(screen.getByRole("link", { name: "Spec" })).toBeVisible();
+      return;
+    }
+    if (scenario === "denied") {
+      await waitFor(() => expect(api.getDocumentAccess).toHaveBeenCalled());
+      client.setQueryData(["documents", "ws-1", "access", "child"], { revision: 7 });
+      client.setQueryData(detail, target);
+      client.setQueryData(tree, [target]);
+    } else {
+      await waitFor(() => expect(api.getIssue).toHaveBeenCalledTimes(1));
+      if (scenario === "duplicate") rememberDocumentResult(client, { ...receipt });
+      if (scenario === "removed") client.setQueryData(tree, []);
+      if (scenario === "delete") {
+        api.getDocumentAccess.mockRejectedValueOnce(denied);
+        rememberDocumentResult(client, { ...receipt, revision: null });
+        rememberDocumentResult(client, { ...receipt });
+        await waitFor(() => expect(screen.queryByRole("link", { name: "Spec" })).toBeNull());
+      }
+    }
+    finish();
+    await pending;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const absent = scenario === "delete" || scenario === "removed";
+    expect(client.getQueryData(detail)).toEqual(absent ? undefined : target);
+    expect(client.getQueryData<Issue[]>(tree)?.find(row => row.id === "child")).toEqual(absent ? undefined : target);
+    expect(api.getIssue).toHaveBeenCalledTimes(scenario === "denied" ? 0 : 1);
+  },
+);
