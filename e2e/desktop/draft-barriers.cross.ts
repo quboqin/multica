@@ -81,6 +81,7 @@ for (const client of ["web", "desktop"]) {
         if (copying) await button(page, "Save private copy").click();
         await success;
         const saved = await records(page, doc.id);
+        expect(saved).toMatchObject([{ body: "Retained text" }]);
         const version = (await owner.cortexRequest(path + "/content")).body.version;
         const select = (id: string) => page.locator('a[data-document-link="' + id + '"]').first().click();
         try {
@@ -157,6 +158,9 @@ for (const client of ["web", "desktop"]) {
         expect((await refresh).status()).toBe(200);
         expect(writes).toEqual([]);
         expect((await records(page, doc.id)).find(d => d.key === saved[0].key)).toEqual(saved[0]);
+        // Let the ordinary preview release the private renderer before testing
+        // the single explicit confirmation. The earlier 503 remains mandatory.
+        await expect(page.getByRole("img", { name: "PlantUML", exact: true }).first()).toBeVisible();
         const written = page.waitForResponse("**" + commit);
         await confirm(page);
         const response = await written;

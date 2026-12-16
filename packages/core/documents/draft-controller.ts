@@ -202,9 +202,14 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
   function recover(draft: ContentDraft) {
     if (active || store.getState().draft) throw new Error("Save or resolve the active draft before recovering another");
     if (draft.scope.actorId !== scope.actorId || draft.scope.workspaceId !== scope.workspaceId || draft.scope.documentId !== scope.documentId) throw new Error("Cannot recover a draft from another account or document");
+    // Never resume a confirmation that did not make it past preflight.
+    // Older pending records stored the reviewed version in base.
+    if (draft.operation?.preflightPending) {
+      draft = { ...draft, operation: null, replacementConflict: draft.replacementConflict ?? draft.base };
+    }
     // Recovery forks the local session; another window may still own the original key.
     const saved = persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() });
-    if (draft.acknowledgedConflict || draft.operation?.conflicted || draft.operation?.preflightPending ||
+    if (draft.acknowledgedConflict || draft.operation?.conflicted ||
         (draft.replacementConflict && !draft.operation)) store.setState({ status: "conflict" });
     if (!saved) return;
     if (draft.operation?.rejected) store.setState({ status: draft.operation.input.require_current_version ? "conflict" : "invalid-local" });

@@ -110,6 +110,11 @@ it("checks an unsent strict replacement after recovery and requires confirmation
   controller.resolve("invalid replacement", base, [], true);
   const recovered = createDocumentDraftController(scope, repository, transport);
   recovered.recover(repository.list(scope).drafts[0]!);
+  await recovered.flush();
+  expect(transport.preflight).not.toHaveBeenCalled();
+  expect(transport.commit).not.toHaveBeenCalled();
+  expect(recovered.store.getState()).toMatchObject({ status: "conflict", draft: { operation: null, body: "invalid replacement" } });
+  recovered.resolve("invalid replacement", base, [], true);
   transport.preflight.mockRejectedValueOnce(Object.assign(new Error("cannot count"), { status: 422 }));
   await recovered.flush();
   expect(transport.commit).not.toHaveBeenCalled();
