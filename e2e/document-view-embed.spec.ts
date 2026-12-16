@@ -48,9 +48,22 @@ test("a saved collection view stays a reference across document edits and privat
     const editor = page.locator("[data-document-body] .tiptap").first();
     const embed = editor.locator('[data-type="saved-view"]');
     await expect(editor).toContainText("Reading notes", { timeout: 30000 });
+    const order = () => editor.evaluate(el => Array.from(el.children)
+      .filter(node => node.textContent || node.querySelector('[data-type="saved-view"]'))
+      .map(node => node.querySelector('[data-type="saved-view"]') ? "view" : node.textContent === "Reading notes" ? "initial" : node.textContent === "Reading notes 已核对" ? "edited" : "other"));
+    const submissions: string[] = [];
+    page.on("request", r => {
+      if (r.url().endsWith(path + "/content/commit") && r.method() === "POST") submissions.push(r.postDataJSON().body);
+    });
     await editor.getByText("Reading notes").click();
     await page.keyboard.press("End");
     await page.keyboard.press("Enter");
+    const selection = await editor.evaluate(el => {
+      const cursor = window.getSelection();
+      return { collapsed: cursor?.isCollapsed, offset: cursor?.anchorOffset, afterText: el.children[1]?.contains(cursor?.anchorNode ?? null) };
+    });
+    console.log("CARET", JSON.stringify(selection));
+    expect(selection).toEqual({ collapsed: true, offset: 0, afterText: true });
     await page.keyboard.type("/view");
     await page.getByRole("button", { name: /^\/view/ }).click();
     const dialog = page.getByRole("dialog", { name: "Choose a view to embed" });
@@ -58,9 +71,14 @@ test("a saved collection view stays a reference across document edits and privat
     await dialog.getByText(title, { exact: true }).click();
     await expect(dialog.getByTestId("insert-view-preview")).toHaveText(marker);
     await dialog.getByRole("button", { name: "Insert", exact: true }).click();
+    await expect(embed).toBeVisible();
+    const insertedOrder = await order();
+    expect(insertedOrder).toEqual(["initial", "view"]);
     await expect(embed).toContainText(record, { timeout: 30000 });
     await expect.poll(async () => (await content()).body).toContain(marker);
     const inserted = await content();
+    expect(submissions.at(-1)?.trim()).toBe("Reading notes\n\n" + marker);
+    expect(inserted.body).toBe(submissions.at(-1));
     await editor.getByText("Reading notes").click();
     await page.keyboard.press("End");
     await page.keyboard.insertText(" 已核对");
@@ -68,8 +86,12 @@ test("a saved collection view stays a reference across document edits and privat
     const saved = await content();
     expect(saved.version).toBe(inserted.version + 1);
     expect(saved.body.trim()).toBe("Reading notes 已核对\n\n" + marker);
+    expect(saved.body).toBe(submissions.at(-1));
     await page.reload();
     await expect(embed).toContainText(record, { timeout: 30000 });
+    const reopened = await order();
+    console.log("ORDER", JSON.stringify({ insertedOrder, submissionMatches: true, readBack: true, reopened }));
+    expect(reopened).toEqual(["edited", "view"]);
     await page.getByRole("tab", { name: "Versions", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^v${inserted.version} ·`) }).click();
     const history = page.getByRole("region", { name: "Version preview" });

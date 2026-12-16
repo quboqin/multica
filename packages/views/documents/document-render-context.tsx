@@ -2,6 +2,10 @@
 
 import { createContext } from "react";
 
+// A document page closes its portals without tearing down the editor. Other
+// editor hosts (e.g. issues) still use their ordinary editable state.
+export const DocumentActionContext = createContext<(() => boolean) | null>(() => true);
+
 export const DocumentRenderContext = createContext<{
   documentId: string;
   workspaceId: string;

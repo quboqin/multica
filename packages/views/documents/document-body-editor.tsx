@@ -22,7 +22,7 @@ import { parseDocumentView } from "./document-view-source";
 import { ensureDocumentHeadingIds } from "@multica/core/documents/headings";
 import { documentBlock, documentSourceHeader } from "@multica/core/documents/source";
 import { DocumentImageContext } from "./document-image-context";
-import { DocumentRenderContext } from "./document-render-context";
+import { DocumentActionContext, DocumentRenderContext } from "./document-render-context";
 import { DocumentCalculationProvider } from "./native-sheet";
 import { preflightDocumentDiagrams } from "./source-preflight";
 import { MermaidPreflightError } from "./mermaid-browser";
@@ -36,6 +36,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
 } & Omit<ComponentProps<typeof ContentEditor>, "value" | "defaultValue" | "onUpdate" | "ref">) {
   const { t } = useT("issues");
   const { t: editorT } = useT("editor");
+  const canAct = useContext(DocumentActionContext);
   const actorId = useAuthStore((state) => state.user?.id ?? "");
   const readingScope = documentReadingKey({ actorId, workspaceId: issue.workspace_id, documentId: issue.id });
   const [awaitingAutosave, setAwaitingAutosave] = useState(false);
@@ -229,12 +230,12 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
         }}
       />}
     </section>}
-    <DocumentReplaceAction available={status === "conflict" && !draft?.copyOperation} body={draft?.body ?? body} baseline={baseline} replace={async (body, base) => {
-      if (useAuthStore.getState().user?.id !== actorId || session.store.getState().draft?.body !== body) return false;
+    {canAct && <DocumentReplaceAction available={status === "conflict" && !draft?.copyOperation} body={draft?.body ?? body} baseline={baseline} replace={async (body, base) => {
+      if (!canAct() || !session.canRead() || useAuthStore.getState().user?.id !== actorId || session.store.getState().draft?.body !== body) return false;
       session.resolve(body, base, referencedAttachments(body), true);
       await session.flush();
       return !session.store.getState().draft;
-    }} />
+    }} />}
     <DocumentCopyAction key={session.id} available={status === "conflict" && !!draft} pending={copying} storageFailed={storageError !== null}
       retrying={!!draft?.copyOperation && !draft.copyOperation.rejected} refused={!!draft?.copyOperation?.rejected}
       needsRepair={!!draft?.copyOperation?.rejected && draft.generation === draft.copyOperation.generation}

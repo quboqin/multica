@@ -35,17 +35,19 @@ export function useCreateDocument(wsId: string) {
   const create = async (options: {
     parent?: Pick<Issue, "id" | "project_id">;
     projectId?: string;
+    current?: () => boolean;
   }) => {
-    const doc = await command.mutateAsync(() =>
-      api.createIssue({
+    const doc = await command.mutateAsync(() => {
+      if (options.current && !options.current()) throw new DOMException("Document access changed", "AbortError");
+      return api.createIssue({
         kind: "doc",
         title: t(($) => $.cortex_docs.untitled),
         parent_issue_id: options.parent?.id,
         project_id:
           options.parent?.project_id ?? (options.projectId || undefined),
-      }),
-    );
-    navigation.push(paths.documentDetail(doc.id));
+      });
+    });
+    if (!options.current || options.current()) navigation.push(paths.documentDetail(doc.id));
     return doc;
   };
   return { create, isPending: command.isPending, error: command.error };

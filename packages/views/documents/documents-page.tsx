@@ -1,7 +1,7 @@
 "use client";
 
 import { markDocumentEvent } from "@multica/core/documents/performance";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -18,6 +18,7 @@ import {
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
+import { DocumentActionContext } from "./document-render-context";
 import { parseDocumentView } from "./document-view-source";
 import { documentContentKey, useActiveDocumentDraftBody, useDocumentDraftPresence, useDocumentEditorGuard } from "@multica/core/documents/session";
 import { useDocumentReadDenied, useDocumentAccessError } from "./document-read-denied";
@@ -253,16 +254,30 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
     };
   }, [canManage, documents, issue]);
 
+  // A queued command or late response belongs to the visit that started it.
+  // Reauthorizing the same document must never revive the old operation.
+  const allowDialogs = !verifying && !concealed && !editorChanged && !unavailable;
+  const visitScope = useMemo(() => ({ draftScope, allowed: allowDialogs, revision: access?.revision }),
+    [draftScope, allowDialogs, access?.revision]);
+  const live = useRef<typeof visitScope | null>(null);
+  useLayoutEffect(() => {
+    live.current = visitScope;
+    return () => { live.current = null; };
+  }, [visitScope]);
+  const canAct = () => live.current === visitScope && allowDialogs && canRead(documentId);
+  const canManageNow = () => canManage && canAct();
+
   const moveUp = () => {
-    if (!issue || !moveTarget) return;
-    command.mutate(() =>
-      api.moveDocument(
+    if (!issue || !moveTarget || !canManageNow()) return;
+    command.mutate(() => {
+      if (!canManageNow()) throw new DOMException("Document access changed", "AbortError");
+      return api.moveDocument(
         issue.id,
         issue.parent_issue_id,
         moveTarget.position,
         moveTarget.beforeId,
-      ),
-    );
+      );
+    });
   };
   const scrollToDiscussion = () =>
     document
@@ -277,9 +292,6 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
         : access?.collaborators.length || (access && !access.can_manage)
           ? t(($) => $.cortex_docs.only_collaborators)
           : t(($) => $.cortex_docs.owner_only);
-  // Dialog portals escape the editor's hidden/inert container. Unmount
-  // them during verification without dropping the editor's local buffer.
-  const allowDialogs = !verifying && !concealed;
   const primaryAction =
     allowDialogs && access && canManage ? (
       <DocumentSharing
@@ -339,7 +351,7 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
     );
 
   return (
-    <>
+    <DocumentActionContext.Provider value={allowDialogs ? canAct : null}>
     {verifying && <main role="status">{t($ => $.document_editing.verify_online)}</main>}
     <div inert={concealed || verifying} className={cn("flex min-h-0 min-w-0 flex-1 flex-col md:flex-row", concealed && "invisible", verifying && "hidden")} onKeyDown={(event) => {
       if (!historyOpen && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
@@ -414,7 +426,7 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
             </TooltipContent>
           </Tooltip>
           {allowDialogs && <DocumentExport documentId={documentId} workspaceId={wsId} canRead={canRead} />}
-          <DropdownMenu>
+          {allowDialogs && <DropdownMenu>
             <DropdownMenuTrigger
               render={
                 <Button
@@ -445,9 +457,9 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
               <DropdownMenuItem
                 disabled={!issue || !canManage || creator.isPending}
                 onClick={() => {
-                  if (issue)
+                  if (issue && canManageNow())
                     void creator
-                      .create({ parent: issue })
+                      .create({ parent: issue, current: canManageNow })
                       .catch(() => undefined);
                 }}
               >
@@ -463,7 +475,7 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
                 variant="destructive"
                 disabled={!issue || !canManage}
                 onClick={() =>
-                  actions.openDeleteConfirm({
+                  canManageNow() && actions.openDeleteConfirm({
                     onDeletedFallbackPath: paths.documents(),
                   })
                 }
@@ -472,7 +484,7 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
                 {t(($) => $.cortex_docs.delete)}
               </DropdownMenuItem>
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu>}
         </header>
         {unsavedDownload}
         {(command.error || creator.error) && (
@@ -576,7 +588,7 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
         />
       )}
     </div>
-    </>
+    </DocumentActionContext.Provider>
   );
 }
 
