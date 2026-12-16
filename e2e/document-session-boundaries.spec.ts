@@ -37,7 +37,7 @@ async function setup(page: Page, body = "Private paragraph") {
   await share("edit");
   // Delay permission notifications independently of the HTTP authorization checks.
   await page.routeWebSocket(/.*/, () => {});
-  return { ws, owner, doc, path, url, share, commit: path + "/content/commit" };
+  return { ws, owner, actor, doc, path, url, share, commit: path + "/content/commit" };
 }
 
 test("v1 search and floating chat retain tasks but never hydrate documents before verification", async ({ page }) => {
@@ -249,8 +249,8 @@ test("a late merged receipt remains in conflict after page close, reverify and r
 });
 
 test("returning online to the original route after an offline switch rechecks the chosen document", async ({ page }) => {
-  const { owner, url, doc, path, ws } = await setup(page);
-  const other = await owner.createIssue("Second page", { kind: "doc", description: "Second" });
+  const { actor, url, doc, path, ws } = await setup(page);
+  const other = await actor.createIssue("Second page", { kind: "doc", description: "Second" });
   const select = (id: string) => page.locator(`a[data-document-link="${id}"]:visible`).first().click();
   await page.goto(`/${ws.slug}/documents/${other.id}`);
   await expect(field(page)).toHaveText("Second");
