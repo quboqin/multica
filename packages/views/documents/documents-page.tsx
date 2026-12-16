@@ -179,7 +179,7 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
     [actorId, wsId, documentId],
   );
   const warningId = useId();
-  const { locked: editorChanged, concealed } = useDocumentEditorGuard(actorId, issueError || accessError);
+  const { locked: editorChanged, concealed, canRead } = useDocumentEditorGuard(actorId, issueError || accessError);
   const [discarding, setDiscarding] = useState<UnsavedDocument | null>(null);
   const [unsaved, dispatchUnsaved] = useReducer(
     (drafts: UnsavedDocument[], draft: UnsavedDocument | { discard: UnsavedDocument }) =>
@@ -302,14 +302,14 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
               variant="outline"
               size="sm"
               aria-describedby={warningId + " " + timeId}
-              onClick={() => downloadSource(draft.body)}
+              onClick={() => { if (canRead(documentId)) downloadSource(draft.body); }}
             >
               {t(($) => $.document_editing.download_source)}
             </Button>
             {discarding === draft ? (
               <>
                 <Button size="sm" variant="destructive" aria-describedby={warningId + " " + timeId}
-                  onClick={() => { keepUnsaved({ discard: draft }); setDiscarding(null); }}>
+                  onClick={() => { if (!canRead(documentId)) return; keepUnsaved({ discard: draft }); setDiscarding(null); }}>
                   {t(($) => $.document_editing.confirm_discard)}
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => setDiscarding(null)}>

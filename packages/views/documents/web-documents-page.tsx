@@ -37,6 +37,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
   const [session] = useState(() => desktop ?? webDocumentSession(client,actorId,workspaceId));
   const [id, setId] = useState(route);
   const [status,setStatus] = useState<"pending"|"ready"|"locked"|"unavailable"|"unverified">("pending");
+  const [concealed, setConcealed] = useState(false);
   const [notice,setNotice] = useState("");
   useEffect(() => {
     let sequence = 0;
@@ -46,17 +47,28 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
     };
     let rechecking = false;
     const verify = async () => {
-      if (document.hidden) { session.invalidate(); return; }
+      if (document.hidden) {
+        sequence++;
+        session.interrupt();
+        setConcealed(true);
+        return;
+      }
       const current = ++sequence;
       if (!navigator.onLine) {
-        if (session.canOpen(id) && session.intact(id)) setStatus("ready");
+        if (session.canOpen(id) && session.intact(id)) {
+          setConcealed(false);
+          setStatus("ready");
+        }
         else setStatus(previous => previous === "pending" ? "unverified" : previous === "ready" ? "locked" : previous);
         return;
       }
       try {
         const result = await session.verify(id);
         session.require(result.epoch);
-        if (sequence === current) setStatus("ready");
+        if (sequence === current) {
+          setConcealed(false);
+          setStatus("ready");
+        }
       } catch {
         // A transport failure alone cannot reopen a hidden editor. A live
         // page without a denial keeps its local input and the query retry.
@@ -92,6 +104,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
     if (!desktop) window.addEventListener("popstate",back);
     window.addEventListener("multica:document-access",accessChanged);
     window.addEventListener("focus",verify);
+    window.addEventListener("offline",session.interrupt);
     window.addEventListener("online",verify);
     document.addEventListener("visibilitychange",verify);
     void verify();
@@ -101,6 +114,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
       window.removeEventListener("popstate",back);
       window.removeEventListener("multica:document-access",accessChanged);
       window.removeEventListener("focus",verify);
+      window.removeEventListener("offline",session.interrupt);
       window.removeEventListener("online",verify);
       document.removeEventListener("visibilitychange",verify);
     };
@@ -133,7 +147,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
   if (status === "locked") return <main role="alert">{t($ => $.document_editing.editor_changed)}</main>;
   if (status === "pending") return <main role="status">{t($ => $.cortex_docs.loading)}</main>;
   return <WebDocumentContext.Provider value={session}>
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
+    <div inert={concealed} style={concealed ? { display: "none" } : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
       {notice && <p role="alert" className="p-2 text-destructive">{notice}</p>}
       <DocumentsPage documentId={id} web />
     </div>

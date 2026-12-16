@@ -62,6 +62,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       scope, id: previous?.id ?? crypto.randomUUID(), generation: (previous?.generation ?? 0) + 1,
       body, base: previous?.base ?? base, attachmentIds,
       operation: (operation?.rejected || operation?.analysisRefused) && !operation.input.require_current_version ? null : operation ?? null,
+      acknowledgedConflict: previous?.acknowledgedConflict,
       copyOperation: previous?.copyOperation, updatedAt: Date.now(),
     };
     const { status, error } = store.getState();
@@ -117,7 +118,9 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
         }
         const rebased = rebaseDocumentDraft(operation.input.body, latest.body, saved.body);
         if (rebased === null) {
-          persist({ ...latest, operation: null });
+          persist({ ...latest, operation: null, acknowledgedConflict: {
+            body: saved.body, version: saved.version, documentRevision: saved.document_revision,
+          } });
           store.setState({ status: "conflict", error: "New edits overlap the acknowledged version" });
           return;
         }
@@ -183,7 +186,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     if (draft.scope.actorId !== scope.actorId || draft.scope.workspaceId !== scope.workspaceId || draft.scope.documentId !== scope.documentId) throw new Error("Cannot recover a draft from another account or document");
     // Recovery forks the local session; another window may still own the original key.
     const saved = persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() });
-    if (draft.operation?.conflicted) store.setState({ status: "conflict" });
+    if (draft.acknowledgedConflict || draft.operation?.conflicted) store.setState({ status: "conflict" });
     if (!saved) return;
     if (draft.operation?.rejected) store.setState({ status: draft.operation.input.require_current_version ? "conflict" : "invalid-local" });
     if (draft.copyOperation) store.setState({ status: "conflict" });

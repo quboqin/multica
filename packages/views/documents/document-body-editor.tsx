@@ -144,7 +144,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       <p>{t(($) => $.document_editing.read_only_draft)}</p>
       <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{draft.body}</pre>
       {storageError !== null && <p role="alert">{t(($) => $.document_editing.unsafe_local)}</p>}
-      <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>
+      <Button size="sm" variant="ghost" onClick={() => { if (session.canRead()) downloadSource(draft.body); }}>{t(($) => $.document_editing.download_source)}</Button>
     </section>}
     <DocumentCopyAction key={session.id} available={!!draft && !query.isError} pending={copying} storageFailed={storageError !== null}
       retrying={!!draft?.copyOperation && !draft.copyOperation.rejected} refused={!!draft?.copyOperation?.rejected}
@@ -193,7 +193,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     /></DocumentReadingSurface></DocumentTranslation> : <section className="space-y-2">
       <p role="status">{t(($) => $.document_editing.unsupported_source)}</p>
       <pre className="max-h-96 overflow-auto whitespace-pre-wrap">{body}</pre>
-      <Button variant="outline" size="sm" onClick={() => downloadSource(body)}>{t(($) => $.document_editing.download_source)}</Button>
+      <Button variant="outline" size="sm" onClick={() => { if (session.canRead()) downloadSource(body); }}>{t(($) => $.document_editing.download_source)}</Button>
     </section>}
     <div className="text-caption text-muted-foreground" role="status">
       {pending ? t(($) => $.cortex.saving)
@@ -201,13 +201,14 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
         : draft ? t(($) => $.document_editing.saved_locally) : t(($) => $.cortex.saved)}
     </div>
     {draft && !pending && status !== "conflict" && status !== "invalid-local" && editable && <Button size="sm" variant="outline" onClick={() => { void session.flush(); }}>{t(($) => $.cortex.retry_save)}</Button>}
-    {draft && <Button size="sm" variant="ghost" onClick={() => downloadSource(draft.body)}>{t(($) => $.document_editing.download_source)}</Button>}
+    {draft && <Button size="sm" variant="ghost" onClick={() => { if (session.canRead()) downloadSource(draft.body); }}>{t(($) => $.document_editing.download_source)}</Button>}
     {(error || status === "conflict") && <section className="mt-3 space-y-2 rounded-md border border-destructive p-3" aria-label={t(($) => $.cortex.conflict)}>
       {error && <p role="alert">{error}</p>}
       {status === "conflict" && draft && <DocumentMergeForm
         key={session.id}
         body={draft.body}
         baseline={baseline}
+        acknowledged={draft.acknowledgedConflict}
         disabled={copying || !!draft.copyOperation}
         edit={(merged) => {
           // Reconnect can surface a conflict before the rich editor's debounce
@@ -241,9 +242,10 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   </div></DocumentAnchorPicker></DocumentCalculationProvider></DocumentRenderContext.Provider></DocumentImageContext.Provider>;
 }
 
-function DocumentMergeForm({ body, baseline, disabled, edit, compare, save }: {
+function DocumentMergeForm({ body, baseline, acknowledged, disabled, edit, compare, save }: {
   body: string;
   baseline: DraftBase;
+  acknowledged?: DraftBase;
   disabled: boolean;
   edit: (body: string) => void;
   compare: () => Promise<DraftBase | undefined>;
@@ -251,7 +253,7 @@ function DocumentMergeForm({ body, baseline, disabled, edit, compare, save }: {
 }) {
   const { t } = useT("issues");
   // A background refresh must not rebase a merge written against the displayed version.
-  const [reviewed, setReviewed] = useState(baseline);
+  const [reviewed, setReviewed] = useState(acknowledged ?? baseline);
   const stale = reviewed.version !== baseline.version;
   return <>
     <Button size="sm" variant="outline" onClick={async () => {

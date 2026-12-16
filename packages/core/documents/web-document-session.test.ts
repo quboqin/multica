@@ -8,6 +8,7 @@ import { DocumentDraftRepository, type ContentDraft } from "./draft-repository";
 import { WebDocumentSession, documentContentKey } from "./web-document-session";
 
 vi.mock("../api", () => ({
+  errorCode: () => undefined,
   api: { getMe: vi.fn(), getDocumentAccess: vi.fn(), getDocumentContent: vi.fn() },
 }));
 vi.mock("../auth", () => ({
@@ -129,4 +130,36 @@ it("checks each live draft against its original generation and bytes before offl
   expect(session.intact("doc")).toBe(false);
   repo.remove(scope,draft.id);
   expect(session.intact("doc")).toBe(false);
+});
+
+it("starts a new check on reconnect and drops a delayed pre-disconnect reply", async () => {
+  const session = setup();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const access = await api.getDocumentAccess("doc", { workspaceId: "ws" });
+  vi.mocked(api.getDocumentAccess).mockImplementationOnce(async () => { await held; return access; });
+  const old = session.verify("doc");
+  await Promise.resolve();
+  session.interrupt();
+  const fresh = session.verify("doc");
+  release();
+  await expect(old).rejects.toMatchObject({ name: "AbortError" });
+  await fresh;
+  expect(api.getMe).toHaveBeenCalledTimes(2);
+  expect(api.getDocumentContent).toHaveBeenCalledTimes(1);
+});
+
+it.each([403, 404])("blocks the local draft on a %s write and ignores earlier callbacks", async status => {
+  const session = setup();
+  const { epoch } = await session.verify("doc");
+  session.register("doc", () => true);
+  expect(session.canOpen("doc")).toBe(true);
+  session.rejectWrite(epoch, { status });
+  expect(session.canOpen("doc")).toBe(false);
+  expect(() => session.require(epoch)).toThrow();
+  await session.verify("doc");
+  session.register("doc", () => true);
+  session.rejectWrite(epoch, { status });
+  expect(session.canOpen("doc")).toBe(true);
+  expect(() => session.require(epoch)).toThrow();
 });

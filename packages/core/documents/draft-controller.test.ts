@@ -419,3 +419,40 @@ it("validates an explicit replacement without discarding its retained source", a
   expect(transport.commit).toHaveBeenCalledOnce();
   expect(transport.commit.mock.calls[0]![0].require_current_version).toBe(true);
 });
+
+it("keeps a post-ack conflict through recovery, typing, quota failure and a second race", async () => {
+  const { controller, repository, transport, storage } = setup();
+  const sent = deferred<void>(), receipt = deferred<DocumentContent>();
+  transport.commit.mockImplementationOnce(() => { sent.resolve(); return receipt.promise; });
+  controller.edit("sent", base, []);
+  const pending = controller.flush();
+  await sent.promise;
+  controller.edit("later", base, []);
+  receipt.resolve(content("merged", 3));
+  await pending;
+  const [stored] = repository.list(scope).drafts;
+  const next = createDocumentDraftController(scope, repository, transport);
+  next.recover(stored!);
+  await next.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  expect(next.store.getState()).toMatchObject({ status: "conflict", draft: {
+    body: "later", base, operation: null,
+    acknowledgedConflict: { body: "merged", version: 3, documentRevision: 3 },
+  } });
+  next.edit("continued", base, []);
+  const original = storage.setItem;
+  storage.setItem = () => { throw new Error("quota"); };
+  const another = createDocumentDraftController(scope, repository, transport);
+  another.recover(repository.list(scope).drafts.find(d => d.body === "continued")!);
+  storage.setItem = original;
+  await another.flush();
+  expect(another.store.getState()).toMatchObject({ status: "conflict", storageError: "quota" });
+  expect(transport.commit).toHaveBeenCalledTimes(1);
+  transport.commit.mockRejectedValueOnce(Object.assign(new Error("race"), { status: 409 }));
+  another.resolve("chosen", { body: "merged", version: 3, documentRevision: 3 }, []);
+  await another.flush();
+  await another.flush();
+  expect(transport.commit).toHaveBeenCalledTimes(2);
+  expect(another.store.getState().status).toBe("conflict");
+  expect(repository.read(scope, stored!.id)).toEqual(stored);
+});

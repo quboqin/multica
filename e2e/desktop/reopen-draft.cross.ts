@@ -117,7 +117,7 @@ for (const client of ["desktop", "web"]) for (const changed of [false, true]) {
         await author.evaluate(({ ws, id, subtitle }) => {
           localStorage.setItem("multica_recent_contexts", JSON.stringify({
             state: { byWorkspace: { [ws]: [{ type: "issue", id, subtitle, visitedAt: Date.now() }] } },
-            version: 0,
+            version: 1,
           }));
         }, { ws: doc.workspace_id, id: doc.id, subtitle: title });
         await page.close();

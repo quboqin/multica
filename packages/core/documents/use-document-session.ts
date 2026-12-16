@@ -76,7 +76,10 @@ export function useDocumentEditorGuard(actorId: string, accessFailed = false) {
       document.removeEventListener("visibilitychange", check);
     };
   }, [actorId, web, accessFailed]);
-  return { locked: !web && (locked || (!accessFailed && pendingActor === actorId)), concealed };
+  return {
+    locked: !web && (locked || (!accessFailed && pendingActor === actorId)), concealed,
+    canRead: (id: string) => web ? web.canRead(id) : !locked && !concealed && !accessFailed && useAuthStore.getState().user?.id === actorId,
+  };
 }
 
 
@@ -191,7 +194,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         const request = api.commitDocumentContent(documentId, input, workspaceId, actorId);
         if (!web) return guardEditor(actorId, request);
         return request.catch(error => {
-          if (errorCode(error) === "document_editor_changed") web.invalidate();
+          web.rejectWrite(epoch, error);
           throw error;
         });
       },
@@ -200,7 +203,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         requireActor();
         const copying = api.copyDocument(documentId, input, workspaceId, actorId);
         const issue = await (web ? copying.catch(error => {
-          if (errorCode(error) === "document_editor_changed") web.invalidate();
+          web.rejectWrite(epoch, error);
           throw error;
         }) : guardEditor(actorId, copying));
         requireActor();
@@ -220,6 +223,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
     });
     return {
       ...controller, repository, scope, id: crypto.randomUUID(),
+      canRead: () => web ? web.canRead(documentId) : useAuthStore.getState().user?.id === actorId && useEditorLock.getState().actorId !== actorId,
       allowed: web?.matches.bind(web, scope),
       discarded: web?.discard.bind(web, documentId),
     };

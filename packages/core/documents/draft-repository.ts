@@ -21,6 +21,8 @@ export const documentDraftSchema = z.object({
   base: baseSchema,
   attachmentIds: z.array(z.string()),
   operation: operationSchema.nullable(),
+  // A successful operation can still conflict with subsequent typing.
+  acknowledgedConflict: baseSchema.optional(),
   copyOperation: z.object({ generation: z.number().int().positive(), input: DocumentCopyInputSchema, rejected: z.boolean().optional() }).optional(),
   updatedAt: z.number(),
 });

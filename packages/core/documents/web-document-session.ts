@@ -1,6 +1,6 @@
 import { createContext } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { api } from "../api";
+import { api, errorCode } from "../api";
 import { useAuthStore } from "../auth";
 import { issueKeys } from "../issues/queries";
 import type { Issue } from "../types";
@@ -41,13 +41,29 @@ export class WebDocumentSession {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
   };
+  // Keep verified visits for the live page, but never reuse a verification
+  // across a network break or a trip to the background.
+  interrupt = () => {
+    for (const { controller } of this.checks.values()) controller.abort();
+    this.checks.clear();
+  };
+  rejectWrite(epoch: number, error: unknown) {
+    if (epoch !== this.epoch || !this.isOpen()) return;
+    const status = (error as { status?: number })?.status;
+    if (status === 401 || status === 412 || errorCode(error) === "document_editor_changed") {
+      this.invalidate();
+    } else if (status === 403 || status === 404) {
+      // A missing attachment and a missing document can both return 404.
+      // Recheck read access before enabling even purely local actions.
+      this.invalidate(status);
+    }
+  }
   invalidate = (reason?: number) => {
     this.epoch++;
+    this.interrupt();
     this.opened.clear();
     this.visits.clear();
     this.local.clear();
-    for (const { controller } of this.checks.values()) controller.abort();
-    this.checks.clear();
     this.listeners.forEach(fn => fn(reason));
   };
   register(id: string, prepare: () => boolean) {
@@ -61,6 +77,9 @@ export class WebDocumentSession {
   }
   require(epoch: number) {
     if (!this.current(epoch)) throw new DOMException("Document session expired", "AbortError");
+  }
+  canRead(id: string) {
+    return this.current(this.epoch) && this.visits.has(id);
   }
   canOpen(id: string) {
     const visit = this.visits.get(id);
@@ -94,7 +113,7 @@ export class WebDocumentSession {
     this.local.set(scope.documentId, records);
   }
   matches(scope: DraftScope, draft: ContentDraft) {
-    if (scope.actorId !== this.actorId || scope.workspaceId !== this.workspaceId || !this.current(this.epoch)) return false;
+    if (scope.actorId !== this.actorId || scope.workspaceId !== this.workspaceId || !this.canRead(scope.documentId)) return false;
     try {
       const current = this.repository.read(scope, draft.id);
       const expected = this.local.get(scope.documentId)?.get(draft.id);

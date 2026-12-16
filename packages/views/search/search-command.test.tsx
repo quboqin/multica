@@ -14,7 +14,7 @@ import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-s
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueTimelineOptions, recentTasksOptions } from "@multica/core/issues/queries";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
 import {
@@ -729,11 +729,10 @@ describe("SearchCommand", () => {
         { id: "deleted-issue", visitedAt: 950 },
         { id: "issue-2", visitedAt: 900 },
       ];
-      seed(issueDetailOptions("ws-test", "issue-1"), makeIssue({ id: "issue-1", identifier: "MUL-1", title: "First issue" }));
-      seed(
-        issueDetailOptions("ws-test", "issue-2"),
+      seed(recentTasksOptions("ws-test", ["issue-1", "deleted-issue", "issue-2"]), [
+        makeIssue({ id: "issue-1", identifier: "MUL-1", title: "First issue" }),
         makeIssue({ id: "issue-2", identifier: "MUL-2", title: "Second issue", status: "done" }),
-      );
+      ]);
       renderSearch();
 
       expect(screen.getByText("Recent")).toBeInTheDocument();
