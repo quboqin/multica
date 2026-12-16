@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { WebDocumentContext } from "@multica/core/documents/session";
+import { useContext, useState } from "react";
 import { ApiError } from "@multica/core/api";
 
 // Query can retain the last successful response during consecutive failures.
@@ -10,4 +11,17 @@ export function useDocumentReadDenied(error: unknown) {
   ));
   if (next !== denied) setDenied(next);
   return next;
+}
+
+// Both the document shell and the embedded issue detail observe access.
+// Keep an interrupted refetch from unmounting an already verified editor.
+// A cold open, a prior denial or any HTTP error must still fail closed.
+export function useDocumentAccessError(id: string, query: {
+  isError: boolean; isRefetchError: boolean; error: unknown;
+}) {
+  const session = useContext(WebDocumentContext);
+  const denied = useDocumentReadDenied(query.error);
+  const interrupted = query.isRefetchError && query.error instanceof TypeError &&
+    !denied && session?.canOpen(id);
+  return { denied, unavailable: query.isError && !interrupted };
 }

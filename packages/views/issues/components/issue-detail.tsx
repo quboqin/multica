@@ -51,6 +51,7 @@ import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { documentAccessOptions } from "@multica/core/documents";
 import { ReadonlyContent } from "../../editor/readonly-content";
+import { useDocumentAccessError } from "../../documents/document-read-denied";
 import { DocumentBodyEditor } from "../../documents/document-body-editor";
 import type { DocumentViewSource } from "../../documents/document-view-source";
 import { DocumentAnchorBadge, DocumentAnchorProvider } from "../../documents/document-anchor-badge";
@@ -1771,6 +1772,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
   useMarkIssueReadWhileViewing(wsId, issue?.id ?? "");
   useMarkIssueInboxReadWhileViewing(wsId, issue?.id ?? "", readsInbox);
   const documentAccess = useQuery(documentAccessOptions(wsId,issue?.id ?? id,issue?.kind === "doc"));
+  const { unavailable: documentUnavailable } = useDocumentAccessError(issue?.id ?? id, documentAccess);
   const documentReadOnly = issue?.kind === "doc" && documentAccess.data?.can_edit !== true;
   const descriptionSourceId = `description:${id}`;
   const descriptionAnnotations = useCommentAnnotations({
@@ -3092,7 +3094,7 @@ export function IssueDetail({ issueId, onDelete, onDone, onUnsubscribeArchive, d
     return <IssueDetailSkeleton leading={leadingAction} trailing={trailingActions} sidebar={!isPeek && desktopSidebarOpen} layoutId={layoutId} />;
   }
 
-  if (!issue || (issue.kind === "doc" && documentAccess.isError)) {
+  if (!issue || (issue.kind === "doc" && documentUnavailable)) {
     return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={trailingActions} />;
   }
 
