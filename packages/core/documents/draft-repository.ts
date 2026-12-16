@@ -23,6 +23,8 @@ export const documentDraftSchema = z.object({
   operation: operationSchema.nullable(),
   // A successful operation can still conflict with subsequent typing.
   acknowledgedConflict: baseSchema.optional(),
+  // The snapshot explicitly reviewed for replacement is not the editing base.
+  replacementConflict: baseSchema.optional(),
   copyOperation: z.object({ generation: z.number().int().positive(), input: DocumentCopyInputSchema, rejected: z.boolean().optional() }).optional(),
   updatedAt: z.number(),
 });

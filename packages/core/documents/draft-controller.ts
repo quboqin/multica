@@ -15,6 +15,7 @@ interface DraftTransport {
   preflight?: DocumentDraftPreflight;
   read: () => Promise<DocumentContent>;
   commit: (input: DocumentCommitInput) => Promise<DocumentContent>;
+  requireActor?: () => void;
   accept: (content: DocumentContent) => void;
   copy?: (input: DocumentCopyInput) => Promise<Issue>;
 }
@@ -63,6 +64,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       body, base: previous?.base ?? base, attachmentIds,
       operation: (operation?.rejected || operation?.analysisRefused) && !operation.input.require_current_version ? null : operation ?? null,
       acknowledgedConflict: previous?.acknowledgedConflict,
+      replacementConflict: previous?.replacementConflict,
       copyOperation: previous?.copyOperation, updatedAt: Date.now(),
     };
     const { status, error } = store.getState();
@@ -74,7 +76,15 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       let submitted: ContentDraft["operation"] = null;
       let checking = false;
       let checkedGeneration = draft.generation;
-      let strictCheck = false;
+      const replacing = draft.operation?.preflightPending && draft.operation.input.require_current_version;
+      const pauseReplacement = (reason: string) => {
+        const latest = store.getState().draft;
+        if (!latest) return;
+        // Nothing was sent. The persisted pending record is itself a barrier
+        // if this update also fails (e.g. quota or abrupt close).
+        persist({ ...latest, operation: null });
+        store.setState({ status: "conflict", error: reason });
+      };
       try {
         // Reconnect must verify current access/format, while the server still owns the historical base.
         const remote = await transport.read();
@@ -84,10 +94,16 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
         // An existing sent identity may already have a successful receipt. Never
         // make its replay depend on a new parser result or analyzer availability.
         if (!draft.operation || draft.operation.preflightPending) {
-          if (!persist(draft)) return;
+          if (replacing && draft.operation?.generation !== draft.generation) {
+            pauseReplacement("Draft changed before analysis");
+            return;
+          }
+          if (!persist(draft)) {
+            if (replacing) pauseReplacement("Draft is not safely saved");
+            return;
+          }
           checking = true;
           checkedGeneration = draft.generation;
-          strictCheck = !!draft.operation?.input.require_current_version;
           store.setState({ status: "saving" });
           await preflight(draft.operation?.input.body ?? draft.body);
           if (store.getState().draft?.generation !== checkedGeneration) throw new DOMException("Draft changed during analysis", "AbortError");
@@ -103,12 +119,17 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
           // The unchanged request keeps its identity. Its next response could be lost.
           draft = { ...draft, operation: { ...draft.operation, analysisRefused: undefined } };
         }
-        if (!persist(draft)) return;
+        transport.requireActor?.();
+        if (!persist(draft)) {
+          if (replacing) pauseReplacement("Draft is not safely saved");
+          return;
+        }
         store.setState({ status: "saving" });
         const operation = draft.operation!;
         submitted = operation;
         const saved = await transport.commit(operation.input);
         transport.accept(saved);
+        transport.requireActor?.();
         const latest = store.getState().draft;
         if (!latest) return;
         if (latest.generation === operation.generation) {
@@ -118,26 +139,23 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
         }
         const rebased = rebaseDocumentDraft(operation.input.body, latest.body, saved.body);
         if (rebased === null) {
-          persist({ ...latest, operation: null, acknowledgedConflict: {
+          persist({ ...latest, operation: null, replacementConflict: undefined, acknowledgedConflict: {
             body: saved.body, version: saved.version, documentRevision: saved.document_revision,
           } });
           store.setState({ status: "conflict", error: "New edits overlap the acknowledged version" });
           return;
         }
-        draft = { ...latest, body: rebased, base: { body: saved.body, version: saved.version, documentRevision: saved.document_revision }, operation: null };
+        draft = { ...latest, body: rebased, base: { body: saved.body, version: saved.version, documentRevision: saved.document_revision }, operation: null, replacementConflict: undefined };
         if (!persist(draft)) return;
       } catch (error) {
         const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
+        if (replacing && !submitted) {
+          pauseReplacement(message(error));
+          return;
+        }
         if (checking) {
           const latest = store.getState().draft;
           if (!latest) return;
-          if (strictCheck) {
-            // Analysis never sent this replacement. Changed or invalid bytes
-            // require another explicit confirmation against the current version.
-            persist({ ...latest, operation: null });
-            store.setState({ status: "conflict", error: message(error) });
-            return;
-          }
           if (latest.generation !== checkedGeneration) { draft = latest; continue; }
           store.setState({ status: status === 413 || status === 422 || error instanceof DiagramCapacityError ? "invalid-local" : "pending-retry", error: message(error) });
           return;
@@ -186,7 +204,8 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
     if (draft.scope.actorId !== scope.actorId || draft.scope.workspaceId !== scope.workspaceId || draft.scope.documentId !== scope.documentId) throw new Error("Cannot recover a draft from another account or document");
     // Recovery forks the local session; another window may still own the original key.
     const saved = persist({ ...draft, id: crypto.randomUUID(), scope, updatedAt: Date.now() });
-    if (draft.acknowledgedConflict || draft.operation?.conflicted) store.setState({ status: "conflict" });
+    if (draft.acknowledgedConflict || draft.operation?.conflicted || draft.operation?.preflightPending ||
+        (draft.replacementConflict && !draft.operation)) store.setState({ status: "conflict" });
     if (!saved) return;
     if (draft.operation?.rejected) store.setState({ status: draft.operation.input.require_current_version ? "conflict" : "invalid-local" });
     if (draft.copyOperation) store.setState({ status: "conflict" });
@@ -200,7 +219,12 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       expected_document_revision: base.documentRevision, body,
       document_format: documentFormat(body), attachment_ids: attachmentIds, require_current_version: true,
     } } : null;
-    persist({ scope, id: previous?.id ?? crypto.randomUUID(), generation, body, base, attachmentIds, operation, updatedAt: Date.now() });
+    const saved = persist({
+      scope, id: previous?.id ?? crypto.randomUUID(), generation, body, attachmentIds, operation,
+      base: requireCurrentVersion && previous ? previous.base : base,
+      replacementConflict: requireCurrentVersion ? base : undefined, updatedAt: Date.now(),
+    });
+    if (!saved && requireCurrentVersion) store.setState({ status: "conflict" });
   }
   async function copy(title: string): Promise<{ issue: Issue; cleared: boolean }> {
     if (active || store.getState().copying || !transport.copy) throw new Error("Wait for the current operation");
@@ -228,6 +252,7 @@ export function createDocumentDraftController(scope: DraftScope, repository: Doc
       store.setState({ status: "conflict" });
       submitted = true;
       const issue = await transport.copy(operation.input);
+      transport.requireActor?.();
       const latest = store.getState().draft;
       const cleared = !!latest && latest.generation === operation.generation;
       if (latest && cleared) {

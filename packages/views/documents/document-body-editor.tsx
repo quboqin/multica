@@ -208,7 +208,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
         key={session.id}
         body={draft.body}
         baseline={baseline}
-        acknowledged={draft.acknowledgedConflict}
+        acknowledged={draft.acknowledgedConflict ?? draft.replacementConflict}
         disabled={copying || !!draft.copyOperation}
         edit={(merged) => {
           // Reconnect can surface a conflict before the rich editor's debounce

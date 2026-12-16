@@ -12,7 +12,10 @@ export const documentContentKey = (ws: string, id: string) => ["documents", ws, 
 export const WebDocumentContext = createContext<WebDocumentSession | null>(null);
 
 type Visit = { version: number; revision: number; hash: string; access: number };
-type Check = { epoch: number; access: DocumentAccess; content: DocumentContent };
+// Stable across ordinary refetches. Forgetting a document retires the
+// capability permanently, even if the same actor regains access.
+export type DocumentEpoch = { readonly id: string };
+type Check = { epoch: DocumentEpoch; access: DocumentAccess; content: DocumentContent };
 const sessions = new WeakMap<QueryClient, WebDocumentSession>();
 
 export function webDocumentSession(client: QueryClient, actorId: string, workspaceId: string) {
@@ -26,18 +29,18 @@ export function webDocumentSession(client: QueryClient, actorId: string, workspa
 
 // This is a live page capability. It cannot be reconstructed from storage or a URL.
 export class WebDocumentSession {
-  private epoch = 0;
+  private epochs = new Map<string, DocumentEpoch>();
   private opened = new Set<string>();
   private visits = new Map<string, Visit>();
   private local = new Map<string, Map<string, string>>();
   private checks = new Map<string, { task: Promise<Check>; controller: AbortController }>();
-  private listeners = new Set<(reason?: number) => void>();
+  private listeners = new Set<(reason?: number, documentId?: string) => void>();
   private editors = new Map<string, () => boolean>();
   private repository = new DocumentDraftRepository(defaultStorage);
 
   constructor(private client: QueryClient, readonly actorId: string, readonly workspaceId: string,
     private isOpen: () => boolean = () => true) {}
-  subscribe = (fn: (reason?:number) => void) => {
+  subscribe = (fn: (reason?: number, documentId?: string) => void) => {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
   };
@@ -47,19 +50,20 @@ export class WebDocumentSession {
     for (const { controller } of this.checks.values()) controller.abort();
     this.checks.clear();
   };
-  rejectWrite(epoch: number, error: unknown) {
-    if (epoch !== this.epoch || !this.isOpen()) return;
+  rejectWrite(epoch: DocumentEpoch, error: unknown) {
+    if (epoch !== this.epochs.get(epoch.id) || !this.isOpen()) return;
     const status = (error as { status?: number })?.status;
     if (status === 401 || status === 412 || errorCode(error) === "document_editor_changed") {
       this.invalidate();
     } else if (status === 403 || status === 404) {
       // A missing attachment and a missing document can both return 404.
       // Recheck read access before enabling even purely local actions.
-      this.invalidate(status);
+      this.forget(epoch.id);
+      this.listeners.forEach(fn => fn(status, epoch.id));
     }
   }
   invalidate = (reason?: number) => {
-    this.epoch++;
+    this.epochs.clear();
     this.interrupt();
     this.opened.clear();
     this.visits.clear();
@@ -71,19 +75,19 @@ export class WebDocumentSession {
     this.editors.set(id, prepare);
     return () => { if (this.editors.get(id) === prepare) this.editors.delete(id); };
   }
-  private current(epoch: number) {
-    return epoch === this.epoch && this.isOpen() && !document.hidden && !!this.actorId && !!this.workspaceId
+  private current() {
+    return this.isOpen() && !document.hidden && !!this.actorId && !!this.workspaceId
       && useAuthStore.getState().user?.id === this.actorId && useAuthStore.getState().status === "authenticated";
   }
-  require(epoch: number) {
-    if (!this.current(epoch)) throw new DOMException("Document session expired", "AbortError");
+  require(epoch: DocumentEpoch | undefined) {
+    if (!epoch || this.epochs.get(epoch.id) !== epoch || !this.current()) throw new DOMException("Document session expired", "AbortError");
   }
   canRead(id: string) {
-    return this.current(this.epoch) && this.visits.has(id);
+    return this.current() && this.visits.has(id);
   }
   canOpen(id: string) {
     const visit = this.visits.get(id);
-    if (!visit || !this.opened.has(id) || !this.current(this.epoch)) return false;
+    if (!visit || !this.opened.has(id) || !this.current()) return false;
     const ws = this.workspaceId;
     const access = this.client.getQueryData<DocumentAccess>(["documents", ws, "access", id]);
     const baseline = this.client.getQueryData<DocumentContent>(documentContentKey(ws, id));
@@ -94,6 +98,7 @@ export class WebDocumentSession {
       (baseline.document_format === 0 || baseline.document_format === 1);
   }
   forget(id: string) {
+    this.epochs.delete(id);
     this.checks.get(id)?.controller.abort();
     this.checks.delete(id);
     this.opened.delete(id);
@@ -107,7 +112,7 @@ export class WebDocumentSession {
     return this.editors.get(id)?.() ?? true;
   }
   track(scope: DraftScope, draft: ContentDraft | null) {
-    if (!draft || !this.current(this.epoch) || !this.visits.has(scope.documentId)) return;
+    if (!draft || !this.current() || !this.visits.has(scope.documentId)) return;
     const records = this.local.get(scope.documentId) ?? new Map<string, string>();
     records.set(draft.id, JSON.stringify(documentDraftSchema.parse(draft)));
     this.local.set(scope.documentId, records);
@@ -139,7 +144,8 @@ export class WebDocumentSession {
   verify(id: string): Promise<Check> {
     const existing = this.checks.get(id);
     if (existing) return existing.task;
-    const epoch = this.epoch;
+    const epoch = this.epochs.get(id) ?? { id };
+    this.epochs.set(id, epoch);
     const controller = new AbortController();
     const task = this.read(id, epoch, controller.signal).finally(() => {
       if (this.checks.get(id)?.controller === controller) this.checks.delete(id);
@@ -147,7 +153,7 @@ export class WebDocumentSession {
     this.checks.set(id, { task, controller });
     return task;
   }
-  private async read(id: string, epoch: number, signal: AbortSignal): Promise<Check> {
+  private async read(id: string, epoch: DocumentEpoch, signal: AbortSignal): Promise<Check> {
     const requireOnline = () => {
       this.require(epoch);
       if (signal.aborted || !navigator.onLine) throw new DOMException("Verification interrupted", "AbortError");
@@ -170,8 +176,7 @@ export class WebDocumentSession {
       this.visits.set(id, { version: content.version, hash: content.source_hash, revision: content.document_revision, access: access.revision });
       return { epoch, access, content };
     } catch (error) {
-      const status = (error as {status?:number})?.status;
-      if (!signal.aborted && epoch === this.epoch && status && [401, 403, 404, 412].includes(status)) this.invalidate(status);
+      if (!signal.aborted) this.rejectWrite(epoch, error);
       throw error;
     }
   }

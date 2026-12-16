@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { WebDocumentContext, documentContentKey } from "./web-document-session";
+import { WebDocumentContext, documentContentKey, type DocumentEpoch } from "./web-document-session";
 export { WebDocumentContext, WebDocumentSession, documentContentKey, webDocumentSession } from "./web-document-session";
 import { create, useStore } from "zustand";
 import { CancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -135,22 +135,36 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
   const session = useMemo(() => {
     const scope = { actorId, workspaceId, documentId };
     const repository = new DocumentDraftRepository(defaultStorage);
-    let epoch = -1;
+    let epoch: DocumentEpoch | undefined;
+    // A controller cannot adopt a later grant just because another check
+    // completed while its write or preflight was in flight.
+    const verify = async (session: NonNullable<typeof web>) => {
+      if (epoch) session.require(epoch);
+      const result = await session.verify(documentId);
+      session.require(result.epoch);
+      epoch = result.epoch;
+      return result;
+    };
     const requireActor = () => {
       if (web) return web.require(epoch);
       if (!actorId || useEditorLock.getState().actorId === actorId || useAuthStore.getState().user?.id !== actorId) throw new Error("Document editing session ended");
     };
     const controller = createDocumentDraftController(scope, repository, {
+      requireActor,
       preflight: async (body, signal, parsed) => {
-        if (web && controller.store.getState().copying) epoch = (await web.verify(documentId)).epoch;
+        if (web && controller.store.getState().copying) await verify(web);
         requireActor();
-        await preflightRef.current?.(body, signal, parsed);
+        try {
+          await preflightRef.current?.(body, signal, parsed);
+        } catch (error) {
+          if (web && epoch && !signal.aborted) web.rejectWrite(epoch, error);
+          throw error;
+        }
         requireActor();
       },
       read: async () => {
         if (web) {
-          const verified = await web.verify(documentId);
-          epoch = verified.epoch;
+          const verified = await verify(web);
           requireActor();
           if (!verified.access.can_edit) throw new Error("Document is read-only");
           return verified.content;
@@ -194,16 +208,16 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
         const request = api.commitDocumentContent(documentId, input, workspaceId, actorId);
         if (!web) return guardEditor(actorId, request);
         return request.catch(error => {
-          web.rejectWrite(epoch, error);
+          if (epoch) web.rejectWrite(epoch, error);
           throw error;
         });
       },
       copy: async (input) => {
-        if (web) epoch = (await web.verify(documentId)).epoch;
+        if (web) await verify(web);
         requireActor();
         const copying = api.copyDocument(documentId, input, workspaceId, actorId);
         const issue = await (web ? copying.catch(error => {
-          web.rejectWrite(epoch, error);
+          if (epoch) web.rejectWrite(epoch, error);
           throw error;
         }) : guardEditor(actorId, copying));
         requireActor();

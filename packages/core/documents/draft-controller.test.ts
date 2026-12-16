@@ -456,3 +456,48 @@ it("keeps a post-ack conflict through recovery, typing, quota failure and a seco
   expect(another.store.getState().status).toBe("conflict");
   expect(repository.read(scope, stored!.id)).toEqual(stored);
 });
+
+it.each(["503", "edit", "quota", "read", "interrupted"])("keeps the original base and comparison across an unsent replacement (%s)", async failure => {
+  const { repository, storage, transport } = setup();
+  const comparison = { body: "changed elsewhere", version: 2, documentRevision: 2 };
+  const write = storage.setItem;
+  const controller = createDocumentDraftController(scope, repository, {
+    ...transport, preflight: async () => {
+      if (failure === "quota") storage.setItem = () => { throw new Error("quota"); };
+      if (failure === "edit") controller.edit("continued", comparison, []);
+      if (failure === "503") throw Object.assign(new Error("busy"), { status: 503 });
+    },
+  });
+  controller.edit("local", base, []);
+  controller.resolve("local", comparison, [], true);
+  if (failure === "read") transport.read.mockRejectedValueOnce(new Error("network"));
+  if (failure !== "interrupted") {
+    await controller.flush();
+    await controller.flush();
+    expect(controller.store.getState().status).toBe("conflict");
+  }
+  if (failure === "quota") {
+    controller.edit("memory draft", comparison, []);
+    expect(controller.store.getState()).toMatchObject({ storageError: "quota", draft: { body: "memory draft" } });
+    storage.setItem = write;
+  }
+  const record = repository.list(scope).drafts[0]!;
+  const fresh = createDocumentDraftController(scope, repository, transport);
+  fresh.recover(record);
+  for (let i = 0; i < 3; ++i) await fresh.flush();
+  expect(transport.commit).not.toHaveBeenCalled();
+  expect(fresh.store.getState()).toMatchObject({ status: "conflict", draft: {
+    body: failure === "edit" ? "continued" : "local", base, replacementConflict: comparison,
+  } });
+  fresh.edit("after recovery", comparison, []);
+  await fresh.flush();
+  expect(transport.commit).not.toHaveBeenCalled();
+  expect(repository.read(scope, record.id)).toEqual(record);
+  fresh.resolve("after recovery", comparison, [], true);
+  transport.commit.mockRejectedValueOnce(Object.assign(new Error("race"), { status: 409 }));
+  await fresh.flush();
+  await fresh.flush();
+  expect(transport.commit).toHaveBeenCalledOnce();
+  expect(transport.commit.mock.calls[0]![0]).toMatchObject({ base_version: 2, expected_document_revision: 2, require_current_version: true });
+  expect(fresh.store.getState()).toMatchObject({ status: "conflict", draft: { body: "after recovery", base } });
+});

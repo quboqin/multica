@@ -163,3 +163,16 @@ it.each([403, 404])("blocks the local draft on a %s write and ignores earlier ca
   expect(session.canOpen("doc")).toBe(true);
   expect(() => session.require(epoch)).toThrow();
 });
+
+it("never restores a forgotten operation when its document is granted again", async () => {
+  const session = setup();
+  const first = await session.verify("doc");
+  const second = await session.verify("other");
+  session.forget("doc");
+  await session.verify("doc");
+  expect(() => session.require(first.epoch)).toThrow();
+  session.rejectWrite(first.epoch, { status: 404 });
+  session.require(second.epoch);
+  expect(session.canRead("doc")).toBe(true);
+  expect(session.canRead("other")).toBe(true);
+});

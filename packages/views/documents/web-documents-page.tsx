@@ -75,7 +75,8 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
         if (sequence === current) setStatus(previous => previous === "pending" ? "unverified" : previous);
       }
     };
-    const unsubscribe = session.subscribe(reason => {
+    const unsubscribe = session.subscribe((reason, target) => {
+      if (target && target !== id) return;
       lock(reason);
       if (!rechecking && (reason === 403 || reason === 404)) {
         rechecking = true;

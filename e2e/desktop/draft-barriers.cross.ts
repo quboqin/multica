@@ -1,0 +1,223 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import type { Page } from "@playwright/test";
+import { TestApiClient } from "../fixtures";
+import { expect, test } from "./fixtures";
+
+test.use({ recordDesktop: false, trace: "off", video: "off", viewport: { width: 1600, height: 1050 } });
+
+const field = (p: Page) => p.locator('[data-document-body] .tiptap[contenteditable="true"]').first();
+const records = (p: Page, id: string) => p.evaluate(id => Object.entries(localStorage)
+  .filter(([key]) => key.startsWith("document-draft:1:") && key.includes(id))
+  .map(([key, raw]) => ({ key, ...JSON.parse(raw) })), id);
+const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
+const recover = (p: Page) => p.getByRole("button", { name: /^Recover local drafts / }).first();
+const notify = (page: Page, id: string) => page.evaluate(detail =>
+  window.dispatchEvent(new CustomEvent("multica:document-access", { detail })), id);
+
+for (const client of ["web", "desktop"]) {
+  for (const scenario of ["save", "copy", "delete", "late save", "late copy", "restored save", "restored copy", "replace"]) {
+    test(client + " draft barrier: " + scenario, async ({ page: browser, desktop }, info) => {
+      const native = client === "desktop";
+      const page = native ? desktop.page : browser;
+      const { api: owner, slug } = desktop;
+      const actor = native ? new TestApiClient() : new TestApiClient(page.request);
+      const { user } = await actor.login("barrier-" + randomUUID() + "@e2e.test", "Editor");
+      const doc = await owner.createIssue("Private ledger", { kind: "doc", description: "Original text" });
+      const other = await owner.createIssue("Second ledger", { kind: "doc", description: "Another page" });
+      await owner.addTestWorkspaceMember(doc.workspace_id, user.id);
+      actor.setWorkspaceId(doc.workspace_id);
+      actor.setWorkspaceSlug(slug);
+      await actor.markUserOnboarded();
+      const path = "/api/documents/" + doc.id;
+      const commit = path + "/content/commit";
+      const copy = path + "/copies";
+      const analysis = path + "/analyze/plantuml";
+      const url = "/" + slug + "/documents/" + doc.id;
+      let revision = 1;
+      const share = async (grant: boolean) => {
+        const result = await owner.cortexRequest(path + "/access", "PUT", {
+          expected_revision: revision, scope: "private", scope_role: "view",
+          collaborators: grant ? [{ user_id: user.id, role: "edit" }] : [],
+        });
+        expect(result.status).toBe(200);
+        revision = result.body.revision;
+      };
+      await share(true);
+      expect((await owner.cortexRequest("/api/documents/" + other.id + "/access", "PUT", {
+        expected_revision: 1, scope: "private", scope_role: "view", collaborators: [{ user_id: user.id, role: "edit" }],
+      })).status).toBe(200);
+      await page.routeWebSocket(/.*/, () => {});
+      if (native) {
+        await page.evaluate(token => localStorage.setItem("multica_token", token!), actor.getToken());
+        await page.reload();
+        await expect(button(page, "New Issue").first()).toBeVisible();
+        await desktop.openDocument(doc.id);
+      } else await page.goto(url);
+      await expect(field(page)).toHaveText("Original text", { timeout: 20000 });
+      const copying = scenario.endsWith("copy");
+      const endpoint = copying ? copy : commit;
+      let release!: () => void;
+      const hold = new Promise<void>(resolve => { release = resolve; });
+      const writes: string[] = [];
+      page.on("request", r => {
+        if ([commit, copy].includes(new URL(r.url()).pathname) && r.method() === "POST") writes.push(r.postDataJSON().mutation_id);
+      });
+      if (copying || scenario === "replace") {
+        await page.route("**" + commit, route => route.fulfill({ status: 409, json: { error: "Conflict" } }), { times: 1 });
+      }
+      if (scenario.includes(" ")) {
+        let done!: () => void;
+        const success = new Promise<void>(resolve => { done = resolve; });
+        await page.route("**" + endpoint, async route => {
+          const result = await route.fetch();
+          expect(result.ok()).toBe(true);
+          done();
+          await hold;
+          await route.fulfill({ response: result });
+        }, { times: 1 });
+        const ack = page.waitForResponse("**" + endpoint);
+        await field(page).fill("Retained text");
+        if (copying) await button(page, "Save private copy").click();
+        await success;
+        const saved = await records(page, doc.id);
+        const version = (await owner.cortexRequest(path + "/content")).body.version;
+        const select = (id: string) => page.locator('a[data-document-link="' + id + '"]').first().click();
+        try {
+          await select(other.id);
+          await expect(field(page)).toHaveText("Another page");
+          await share(false);
+          await notify(page, doc.id);
+          if (scenario.startsWith("restored")) {
+            await share(true);
+            await notify(page, doc.id);
+          }
+        } finally { release(); }
+        expect((await ack).ok()).toBe(true);
+        await page.context().setOffline(true);
+        await field(page).fill("Independent offline edit");
+        await expect.poll(() => records(page, other.id)).toMatchObject([{ body: "Independent offline edit" }]);
+        expect(await records(page, doc.id)).toEqual(saved);
+        await expect(field(page)).toHaveText("Independent offline edit");
+        if (scenario.startsWith("late")) await share(true);
+        await page.context().setOffline(false);
+        await select(doc.id);
+        const replay = page.waitForResponse("**" + endpoint);
+        await recover(page).click();
+        if (copying) await button(page, "Retry private copy").click();
+        else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        expect((await replay).ok()).toBe(true);
+        expect(writes).toHaveLength(copying ? 3 : 2);
+        expect(writes.at(-1)).toBe(writes.at(-2));
+        expect((await owner.cortexRequest(path + "/content")).body.version).toBe(version);
+        return;
+      }
+
+      const insert = () => button(page, "Insert PlantUML").click();
+      if (copying || scenario === "replace") {
+        await insert();
+        await expect(button(page, "Save private copy")).toBeVisible();
+        writes.length = 0;
+      }
+      if (scenario === "replace") {
+        const confirm = async (p: Page) => {
+          await button(p, "Replace with draft").click();
+          await button(p, "Confirm replacement").click();
+        };
+        await page.route("**" + analysis, route => route.fulfill({ status: 503, json: { error: "busy" } }), { times: 1 });
+        const refused = page.waitForResponse("**" + analysis);
+        await confirm(page);
+        expect((await refused).status()).toBe(503);
+        await expect(page.getByRole("alertdialog").getByRole("alert")).toBeVisible();
+        expect(writes).toEqual([]);
+        const saved = await records(page, doc.id);
+        expect(saved[0].body).toContain("plantuml");
+        expect((await owner.cortexRequest("/api/issues/" + doc.id, "PUT", {
+          title: "Changed title", expected_document_revision: saved[0].base.documentRevision,
+        })).status).toBe(200);
+        if (native) {
+          await page.keyboard.press("Escape");
+          await expect(page.getByRole("alertdialog")).toHaveCount(0);
+          await page.locator('[data-tab-frame][data-active="true"] button').click({ button: "middle" });
+          await expect(page.locator("[data-document-body]")).toHaveCount(0);
+          await desktop.openDocument(doc.id);
+        } else {
+          // A reload destroys the page session and its in-memory controller.
+          await page.reload();
+        }
+        await recover(page).click();
+        await page.evaluate(() => {
+          for (const event of ["focus", "online", "online"]) window.dispatchEvent(new Event(event));
+        });
+        const compare = button(page, "Compare latest version");
+        await expect.soft(compare).toBeVisible({ timeout: 2500 });
+        expect(writes).toEqual([]);
+        const refresh = page.waitForResponse("**" + path + "/content");
+        await compare.click();
+        expect((await refresh).status()).toBe(200);
+        expect(writes).toEqual([]);
+        expect((await records(page, doc.id)).find(d => d.key === saved[0].key)).toEqual(saved[0]);
+        const written = page.waitForResponse("**" + commit);
+        await confirm(page);
+        const response = await written;
+        expect(response.status()).toBe(200);
+        expect(response.request().postDataJSON()).toMatchObject({ body: saved[0].body, require_current_version: true, base_version: 2 });
+        expect(writes).toHaveLength(1);
+        return;
+      }
+
+      const directory = info.outputPath("local-files");
+      mkdirSync(directory, { recursive: true });
+      const files: string[] = [];
+      page.on("download", file => files.push(file.suggestedFilename()));
+      if (native) {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: directory, eventsEnabled: true });
+        cdp.on("Page.downloadWillBegin", event => files.push(event.suggestedFilename));
+      }
+      const saveFile = async () => {
+        const file = native ? undefined : page.waitForEvent("download");
+        await download.click();
+        if (file) await (await file).saveAs(directory + "/document.source.md");
+        await expect.poll(() => readdirSync(directory)).toContain("document.source.md");
+        expect(readFileSync(directory + "/document.source.md")).toEqual(Buffer.from(saved[0].body));
+      };
+      let revoked = false;
+      await page.route("**" + path + "/access", async route => {
+        if (revoked) await hold;
+        await route.continue();
+      });
+      await page.route("**" + analysis, async route => {
+        if (scenario === "delete") expect((await owner.cortexRequest("/api/issues/" + doc.id, "DELETE")).status).toBe(204);
+        else await share(false);
+        revoked = true;
+        await route.continue();
+      }, { times: 1 });
+      const rejection = page.waitForResponse("**" + analysis);
+      if (copying) await button(page, "Save private copy").click();
+      else await insert();
+      expect((await rejection).status()).toBe(404);
+      const saved = await records(page, doc.id);
+      expect(saved[0].body).toContain("plantuml");
+      const download = button(page, "Download source").first();
+      try {
+        await expect.soft(page.locator("[data-document-body]")).toHaveCount(0, { timeout: 1500 });
+        if (await download.isVisible()) {
+          await saveFile();
+        }
+        expect.soft(files).toEqual([]);
+        expect.soft(readdirSync(directory)).toEqual([]);
+        expect.soft(await page.locator("body").innerText()).not.toMatch(/Private ledger|Original text/);
+        await expect.soft(page.getByRole("button", { name: /Download source|Save private copy|Discard|Save draft/ })).toHaveCount(0, { timeout: 500 });
+        expect(await records(page, doc.id)).toEqual(saved);
+        expect(writes).toEqual([]);
+      } finally { release(); }
+      if (scenario !== "delete") {
+        await share(true);
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await saveFile();
+        expect(await records(page, doc.id)).toEqual(saved);
+      }
+    });
+  }
+}
