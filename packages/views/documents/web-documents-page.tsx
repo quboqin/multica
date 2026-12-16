@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { WebDocumentContext, WebDocumentSession, webDocumentSession } from "@multica/core/documents/session";
@@ -40,6 +40,19 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
   const [concealed, setConcealed] = useState(false);
   const verifying = useSyncExternalStore(session.subscribeGate, () => session.awaitingIdentity(id), () => false);
   const [notice,setNotice] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const priorFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (verifying) return;
+    const target = priorFocus.current;
+    priorFocus.current = null;
+    // Hiding the editor during verification moves focus to the body. Keep
+    // keyboard undo/delete working only in the same, reverified editor.
+    if (target && root.current?.contains(target) && document.activeElement === document.body &&
+        !document.hidden && !concealed && status === "ready" && session.canRead(id)) {
+      target.focus({ preventScroll: true });
+    }
+  }, [verifying, id, session, concealed, status]);
   useEffect(() => {
     let sequence = 0;
     const lock = (reason?: number) => {
@@ -111,6 +124,8 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
     window.addEventListener("focus",verify);
     window.addEventListener("offline",session.interrupt);
     const reconnect = () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && root.current?.contains(active)) priorFocus.current = active;
       session.beginReconnect(id);
       void verify();
     };
@@ -156,7 +171,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
   if (status === "locked") return <main role="alert">{t($ => $.document_editing.editor_changed)}</main>;
   if (status === "pending") return <main role="status">{t($ => $.cortex_docs.loading)}</main>;
   return <WebDocumentContext.Provider value={session}>
-    <div inert={concealed} style={concealed ? { display: "none" } : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
+    <div ref={root} inert={concealed} style={concealed ? { display: "none" } : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
       {notice && <p role="alert" className="p-2 text-destructive">{notice}</p>}
       <DocumentsPage documentId={id} web verifying={verifying} />
     </div>
