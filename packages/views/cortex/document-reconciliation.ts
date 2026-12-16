@@ -58,7 +58,7 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
       }
       owned.clear();
     };
-    const reconcile = async (slot: string, item: Receipt) => {
+    const reconcile = async (slot: string, item: Receipt, treeUpdates: number) => {
       const { id, revision } = item;
       const detail = issueKeys.detail(workspace, id);
       const controller = new AbortController();
@@ -67,6 +67,7 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
       item.reading = controller;
       const grant = observeDocumentGrant(client, actor, workspace, id);
       const initial = client.getQueryState(detail)?.dataUpdateCount;
+      let recheck = false;
       const current = () => !signal.aborted && active() && state.pending.get(slot) === item &&
         grant.current() && client.getQueryState(detail)?.dataUpdateCount === initial;
       try {
@@ -77,6 +78,13 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
         if (!current() || revision === null) return;
         const doc = await api.getIssue(id, { workspaceId: workspace, signal });
         if (!current() || doc.id !== id || doc.workspace_id !== workspace || (doc.revision ?? 0) < revision) return;
+        // A newly created document can be absent in both snapshots. A newer
+        // list without it invalidates this read, not the original command.
+        const tree = client.getQueryState<Issue[]>(key);
+        if (!tree?.data || (tree.dataUpdateCount !== treeUpdates && !tree.data.some(row => row.id === id))) {
+          recheck = true;
+          return;
+        }
         state.pending.delete(slot);
         client.setQueryData<Issue>(detail, old => (old?.revision ?? 0) > (doc.revision ?? 0) ? old : doc);
         client.setQueryData<Issue[]>(key, rows => {
@@ -88,6 +96,9 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
         const status = (error as { status?: number } | null)?.status;
         if (!current() || (status !== 403 && status !== 404)) return;
         state.pending.delete(slot);
+        // The list may have started before the denial. Stop it before
+        // publishing the removal so it cannot put the denied row back.
+        void client.cancelQueries({ queryKey: key, exact: true });
         grant.deny(status);
         client.removeQueries({ queryKey: detail, exact: true });
         client.setQueryData<Issue[]>(key, rows => rows?.filter(row => row.id !== id));
@@ -95,6 +106,7 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
         if (item.reading === controller) {
           owned.delete(item);
           item.reading = undefined;
+          if (recheck) check();
         }
       }
     };
@@ -122,7 +134,7 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
           continue;
         }
         if (row) item.seen = true;
-        if (tree.fetchStatus === "idle" && !item.reading) void reconcile(slot, item);
+        if (tree.fetchStatus === "idle" && !item.reading) void reconcile(slot, item, tree.dataUpdateCount);
       }
     };
     state.listeners.add(check);

@@ -75,7 +75,7 @@ let push: ReturnType<typeof vi.fn<(path: string) => void>>;
 beforeEach(() => {
   vi.clearAllMocks();
   api.getMe.mockResolvedValue({ id: "user-1" });
-  api.getDocumentAccess.mockResolvedValue({ owner_id: "user-1", can_manage: true, revision: 1 });
+  api.getDocumentAccess.mockReset().mockResolvedValue({ owner_id: "user-1", can_manage: true, revision: 1 });
   useDocumentPreferences.setState({ navigator: {}, favorites: {}, recent: {} });
   api.listDocuments.mockResolvedValue([
     doc("root", "Product"),
@@ -359,6 +359,57 @@ it("keeps search state while collapsed and removes hidden panel controls from na
   fireEvent.click(screen.getByRole("button", { name: "Expand panel" }));
   expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("Spec");
   expect(content).not.toHaveAttribute("inert");
+});
+
+it.each([403, 404])("discards an older tree after a target read returns %i", async status => {
+  const client = new QueryClient();
+  const tree = ["documents", "ws-1", null];
+  mount(<DocumentNavigator activeDocumentId="root" />, client);
+  await screen.findByRole("link", { name: "Spec" });
+  const old = client.getQueryData<Issue[]>(tree)!;
+  let deny!: (error: unknown) => void;
+  api.getDocumentAccess.mockImplementationOnce(() => new Promise((_, reject) => { deny = reject; }));
+  rememberDocumentResult(client, { actor: "user-1", workspace: "ws-1", id: "child", revision: 3 });
+  await waitFor(() => expect(deny).toBeDefined());
+  let release!: () => void;
+  const request = client.fetchQuery({
+    queryKey: tree, queryFn: () => new Promise<Issue[]>(resolve => { release = () => resolve(old); }),
+  }).catch(() => undefined);
+  deny({ status });
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Spec" })).toBeNull());
+  release();
+  await request;
+  expect(client.getQueryData(tree)).toEqual(old.filter(row => row.id !== "child"));
+  expect(client.getQueryState(tree)?.fetchStatus).toBe("idle");
+});
+
+it.each([true, false])("rechecks a missing create after a newer list, still allowed: %s", async allowed => {
+  const client = new QueryClient();
+  const tree = ["documents", "ws-1", null];
+  const target = { ...doc("new", "Created"), workspace_id: "ws-1", revision: 1 };
+  let release!: () => void;
+  api.getIssue.mockReset().mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(target); }));
+  mount(<DocumentNavigator activeDocumentId="root" />, client);
+  await screen.findByRole("link", { name: "Spec" });
+  const initial = client.getQueryData<Issue[]>(tree)!;
+  rememberDocumentResult(client, { actor: "user-1", workspace: "ws-1", id: "new", revision: 1 });
+  await waitFor(() => expect(release).toBeDefined());
+  if (allowed) api.getIssue.mockResolvedValueOnce({ ...target, revision: 2 });
+  else api.getDocumentAccess.mockRejectedValueOnce({ status: 404 });
+  const published: number[] = [];
+  const stop = client.getQueryCache().subscribe(() => {
+    const row = client.getQueryData<Issue[]>(tree)?.find(row => row.id === "new");
+    if (row) published.push(row.revision!);
+  });
+  client.setQueryData(tree, initial.slice());
+  release();
+  await waitFor(() => expect(api.getDocumentAccess).toHaveBeenCalledTimes(2));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  stop();
+  expect(published).not.toContain(1);
+  const expected = allowed ? [{ ...target, revision: 2 }] : [];
+  expect(client.getQueryData(tree)).toEqual([...initial, ...expected]);
+  expect(client.getQueryData(["issues", "ws-1", "detail", "new"])).toEqual(expected[0]);
 });
 
 it.each(["duplicate", "delete", "removed", "refreshing", "denied", "identity"] as const)(
