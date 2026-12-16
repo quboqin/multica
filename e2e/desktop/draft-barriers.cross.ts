@@ -12,11 +12,10 @@ const records = (p: Page, id: string) => p.evaluate(id => Object.entries(localSt
   .map(([key, raw]) => ({ key, ...JSON.parse(raw) })), id);
 const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
 const recover = (p: Page) => p.getByRole("button", { name: /^Recover local drafts / }).first();
-const notify = (page: Page, id: string) => page.evaluate(detail =>
-  window.dispatchEvent(new CustomEvent("multica:document-access", { detail })), id);
-
 for (const client of ["web", "desktop"]) {
-  for (const scenario of ["save", "copy", "delete", "late save", "late copy", "restored save", "restored copy", "replace"]) {
+  const delayed = ["late save", "late copy", "restored save", "restored copy"];
+  const destinations = client === "desktop" ? ["sidebar", "issues", "background", "close"] : ["sidebar", "issues"];
+  for (const scenario of ["save", "copy", "delete", "replace", ...destinations.flatMap(to => delayed.map(name => to + " " + name))]) {
     test(client + " draft barrier: " + scenario, async ({ page: browser, desktop }, info) => {
       const native = client === "desktop";
       const page = native ? desktop.page : browser;
@@ -47,7 +46,25 @@ for (const client of ["web", "desktop"]) {
       expect((await owner.cortexRequest("/api/documents/" + other.id + "/access", "PUT", {
         expected_revision: 1, scope: "private", scope_role: "view", collaborators: [{ user_id: user.id, role: "edit" }],
       })).status).toBe(200);
-      await page.routeWebSocket(/.*/, () => {});
+      // Control delivery on the wire, keeping auth, the WS dispatcher, query resets
+      // and the actual access API. An isolated DOM event would skip cache eviction.
+      let send: (() => void) | undefined;
+      await page.routeWebSocket(url => url.pathname === "/ws", socket => {
+        socket.onMessage(() => socket.send(JSON.stringify({ type: "auth_ack" })));
+        send = () => socket.send(JSON.stringify({
+          type: "document:access_changed", payload: { document_id: doc.id },
+        }));
+      });
+      const notify = async () => {
+        await page.evaluate(() => {
+          document.documentElement.removeAttribute("data-test-received");
+          window.addEventListener("multica:document-access", () =>
+            document.documentElement.setAttribute("data-test-received", "yes"), { once: true });
+        });
+        expect(send).toBeDefined();
+        send!();
+        await expect(page.locator("html")).toHaveAttribute("data-test-received", "yes");
+      };
       if (native) {
         await page.evaluate(token => localStorage.setItem("multica_token", token!), actor.getToken());
         await page.reload();
@@ -60,18 +77,24 @@ for (const client of ["web", "desktop"]) {
       let release!: () => void;
       const hold = new Promise<void>(resolve => { release = resolve; });
       const writes: string[] = [];
+      const inputs: string[] = [];
       page.on("request", r => {
-        if ([commit, copy].includes(new URL(r.url()).pathname) && r.method() === "POST") writes.push(r.postDataJSON().mutation_id);
+        if ([commit, copy].includes(new URL(r.url()).pathname) && r.method() === "POST") {
+          writes.push(r.postDataJSON().mutation_id);
+          inputs.push(r.postData()!);
+        }
       });
       if (copying || scenario === "replace") {
         await page.route("**" + commit, route => route.fulfill({ status: 409, json: { error: "Conflict" } }), { times: 1 });
       }
       if (scenario.includes(" ")) {
+        let copyId: string | undefined;
         let done!: () => void;
         const success = new Promise<void>(resolve => { done = resolve; });
         await page.route("**" + endpoint, async route => {
           const result = await route.fetch();
           expect(result.ok()).toBe(true);
+          if (copying) copyId = (await result.json()).id;
           done();
           await hold;
           await route.fulfill({ response: result });
@@ -84,30 +107,73 @@ for (const client of ["web", "desktop"]) {
         expect(saved).toMatchObject([{ body: "Retained text" }]);
         const version = (await owner.cortexRequest(path + "/content")).body.version;
         const select = (id: string) => page.locator('a[data-document-link="' + id + '"]').first().click();
+        const sidebar = scenario.startsWith("sidebar");
+        const background = scenario.startsWith("background");
+        const restored = scenario.includes("restored");
+        const tab = page.locator('[data-tab-frame][data-active="true"]');
+        const initial = native ? await tab.getAttribute("data-tab-id") : null;
+        let resume!: () => void;
+        const pending = new Promise<void>(resolve => { resume = resolve; });
         try {
-          await select(other.id);
-          await expect(field(page)).toHaveText("Another page");
-          await share(false);
-          await notify(page, doc.id);
-          if (scenario.startsWith("restored")) {
-            await share(true);
-            await notify(page, doc.id);
+          if (sidebar) {
+            await select(other.id);
+            await expect(field(page)).toHaveText("Another page");
+            const rights = "**/api/documents/" + other.id + "/access";
+            await page.route(rights, async route => { await pending; await route.continue(); });
+            const refreshing = page.waitForRequest(rights);
+            await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+            await refreshing;
+            await field(page).fill("Unfinished B");
+          } else if (scenario.startsWith("close")) {
+            await tab.locator("button").click({ button: "middle" });
+            await expect(page.locator('[data-tab-id="' + initial + '"]')).toHaveCount(0);
+          } else {
+            if (background) {
+              await page.getByRole("button", { name: /^New tab$/i }).click();
+            } else {
+              await page.locator('a[href$="/' + slug + '/issues"]:visible').first().click();
+            }
+            if (native) {
+              if (background) await expect(tab).not.toHaveAttribute("data-tab-id", initial!);
+              else await expect(tab).toHaveAttribute("data-tab-id", initial!);
+            }
+            await expect(page.locator("[data-document-body]:visible")).toHaveCount(0);
           }
-        } finally { release(); }
+          await share(false);
+          await notify();
+          if (restored) {
+            await share(true);
+            await notify();
+          }
+          if (sidebar) await page.context().setOffline(true);
+        } finally { release(); resume(); }
         expect((await ack).ok()).toBe(true);
-        await page.context().setOffline(true);
-        await field(page).fill("Independent offline edit");
-        await expect.poll(() => records(page, other.id)).toMatchObject([{ body: "Independent offline edit" }]);
+        if (sidebar) {
+          await expect(field(page)).toHaveText("Unfinished B");
+          await field(page).press("End");
+          await page.keyboard.insertText(" offline");
+          await expect.poll(() => records(page, other.id)).toMatchObject([{ body: "Unfinished B offline" }]);
+          await expect(field(page)).toHaveText("Unfinished B offline");
+        } else {
+          await expect(page.locator("[data-document-body]:visible")).toHaveCount(0);
+        }
         expect(await records(page, doc.id)).toEqual(saved);
-        await expect(field(page)).toHaveText("Independent offline edit");
-        if (scenario.startsWith("late")) await share(true);
+        if (!restored) await share(true);
         await page.context().setOffline(false);
-        await select(doc.id);
+        if (sidebar) await select(doc.id);
+        else if (native) await desktop.openDocument(doc.id);
+        else await page.goto(url);
         const replay = page.waitForResponse("**" + endpoint);
         await recover(page).click();
         if (copying) await button(page, "Retry private copy").click();
         else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-        expect((await replay).ok()).toBe(true);
+        const reconciled = await replay;
+        expect(reconciled.ok()).toBe(true);
+        if (copying) {
+          expect(copyId).toBeTruthy();
+          expect((await reconciled.json()).id).toBe(copyId);
+        }
+        expect(inputs.at(-1)).toBe(inputs.at(-2));
         expect(writes).toHaveLength(copying ? 3 : 2);
         expect(writes.at(-1)).toBe(writes.at(-2));
         expect((await owner.cortexRequest(path + "/content")).body.version).toBe(version);

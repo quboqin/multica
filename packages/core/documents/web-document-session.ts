@@ -18,6 +18,13 @@ export type DocumentEpoch = { readonly id: string };
 type Check = { epoch: DocumentEpoch; access: DocumentAccess; content: DocumentContent };
 const sessions = new WeakMap<QueryClient, WebDocumentSession>();
 
+// The shared web session outlives its route. Never create a session (or
+// switch workspaces) just to retire a pending operation.
+export function forgetWebDocument(client: QueryClient, workspaceId: string, documentId: string) {
+  const session = sessions.get(client);
+  if (session?.workspaceId === workspaceId) session.forget(documentId);
+}
+
 export function webDocumentSession(client: QueryClient, actorId: string, workspaceId: string) {
   const current = sessions.get(client);
   if (current && current.actorId === actorId && current.workspaceId === workspaceId) return current;
