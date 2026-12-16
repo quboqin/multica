@@ -21,7 +21,7 @@ export function useDocumentAccessError(id: string, query: {
 }) {
   const session = useContext(WebDocumentContext);
   const denied = useDocumentReadDenied(query.error);
-  const interrupted = query.isRefetchError && query.error instanceof TypeError &&
+  const interrupted = navigator.onLine === false && query.isRefetchError && query.error instanceof TypeError &&
     !denied && session?.canOpen(id);
   return { denied, unavailable: query.isError && !interrupted };
 }
