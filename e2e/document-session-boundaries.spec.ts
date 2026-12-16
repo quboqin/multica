@@ -248,6 +248,27 @@ test("a late merged receipt remains in conflict after page close, reverify and r
   await reopened.close();
 });
 
+test("returning online to the original route after an offline switch rechecks the chosen document", async ({ page }) => {
+  const { owner, url, doc, path, ws } = await setup(page);
+  const other = await owner.createIssue("Second page", { kind: "doc", description: "Second" });
+  const select = (id: string) => page.locator(`a[data-document-link="${id}"]:visible`).first().click();
+  await page.goto(`/${ws.slug}/documents/${other.id}`);
+  await expect(field(page)).toHaveText("Second");
+  await select(doc.id);
+  await expect(field(page)).toHaveText("Private paragraph");
+  await page.context().setOffline(true);
+  await select(other.id);
+  await expect(field(page)).toHaveText("Second");
+  const reconnected = page.waitForResponse("**/documents/" + other.id + "/content");
+  await page.context().setOffline(false);
+  expect((await reconnected).status()).toBe(200);
+  const access = page.waitForResponse("**" + path + "/access");
+  await select(doc.id);
+  await expect(page).toHaveURL(url);
+  expect((await access).status()).toBe(200);
+  await expect(field(page)).toHaveText("Private paragraph");
+});
+
 test("returning to the same verified page offline retains unsynced input", async ({ page }) => {
   const { url, doc } = await setup(page);
   await page.goto(url);

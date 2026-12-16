@@ -177,7 +177,20 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
     if (!link || link.target === "_blank") return;
     const target = link.dataset.documentLink;
     const safe = session.canLeave(id);
-    if (safe && navigator.onLine) return;
+    if (safe && navigator.onLine) {
+      // Offline navigation changes the local selection without remounting the
+      // route. Returning to that route can reuse this component and its old id.
+      if (!desktop && id !== route && target === route && link.origin === location.origin &&
+          link.pathname === paths.documentDetail(route)) {
+        event.preventDefault();
+        event.stopPropagation();
+        window.history.pushState(null, "", link.pathname);
+        setNotice("");
+        setStatus("pending");
+        setId(route);
+      }
+      return;
+    }
     // Let the desktop router own navigation within this tab.
     if (desktop && safe && session.intact(id) && target && session.canOpen(target) && session.intact(target)) return;
     event.preventDefault();
