@@ -44,7 +44,9 @@ vi.mock("@multica/core/documents", () => ({
   documentKeys: { all: () => [] }, documentPath: () => [],
   useDocumentPreferences: Object.assign((select: (value: typeof state.preferences) => unknown) => select(state.preferences), { getState: () => state.preferences }),
 }));
-vi.mock("@multica/core/documents/session", () => ({ useDocumentEditorGuard: () => ({ locked: state.changed, concealed: false, canRead: () => !state.changed }), useDocumentDraftPresence: () => false, useActiveDocumentDraftBody: () => undefined,
+vi.mock("@multica/core/documents/session", async () => ({
+  WebDocumentContext: (await import("react")).createContext(null),
+  useDocumentEditorGuard: () => ({ locked: state.changed, concealed: false, canRead: () => !state.changed }), useDocumentDraftPresence: () => false, useActiveDocumentDraftBody: () => undefined,
   documentContentKey: (ws: string, doc: string) => ["content", ws, doc],
   useDocumentSession: (scope: unknown) => ({
     session: { ...state.session, canRead: () => !state.changed, scope, repository: new DocumentDraftRepository(defaultStorage), recover: vi.fn() },

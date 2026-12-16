@@ -1,7 +1,7 @@
 "use client";
 
 import { markDocumentEvent } from "@multica/core/documents/performance";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -19,7 +19,7 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
 import { parseDocumentView } from "./document-view-source";
-import { documentContentKey, useActiveDocumentDraftBody, useDocumentDraftPresence, useDocumentEditorGuard } from "@multica/core/documents/session";
+import { WebDocumentContext, documentContentKey, useActiveDocumentDraftBody, useDocumentDraftPresence, useDocumentEditorGuard } from "@multica/core/documents/session";
 import { useDocumentReadDenied } from "./document-read-denied";
 import {
   documentAccessOptions,
@@ -141,7 +141,7 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
   const { data: issue, isError: issueError } = useQuery(
     issueDetailOptions(wsId, documentId),
   );
-  const { data: access, isError: accessError, error: accessFailure } = useQuery(
+  const { data: access, isError: accessFailed, isRefetchError, error: accessFailure } = useQuery(
     documentAccessOptions(wsId, documentId),
   );
   // The editor owns the content query. A second observer with a disabled
@@ -151,6 +151,11 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
     queryClient.getQueryState(documentContentKey(wsId, documentId))?.error, () => null);
   const contentDenied = useDocumentReadDenied(contentError);
   const accessDenied = useDocumentReadDenied(accessFailure);
+  const session = useContext(WebDocumentContext);
+  // A network break can also fail the periodic access query. Keep only a
+  // live, verified editor with its matching baseline, never a denied read.
+  const accessError = accessFailed && !(isRefetchError && accessFailure instanceof TypeError &&
+    !accessDenied && !contentDenied && session?.canOpen(documentId));
   useEffect(() => {
     // Offline deletion can miss the socket event and leave a stale title
     // in the navigator until its next periodic refresh.
