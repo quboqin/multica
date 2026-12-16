@@ -171,6 +171,10 @@ export class WebDocumentSession {
     const epoch = this.epochs.get(id);
     return !!epoch && !this.reconnecting.has(id) && this.valid(epoch) && this.current() && this.visits.has(id);
   }
+  canVerify(id: string) {
+    const epoch = this.epochs.get(id);
+    return !!epoch && this.valid(epoch) && this.current();
+  }
   canOpen(id: string) {
     const visit = this.visits.get(id);
     if (!visit || !this.opened.has(id) || !this.canRead(id)) return false;

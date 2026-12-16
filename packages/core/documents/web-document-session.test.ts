@@ -260,3 +260,22 @@ it("suspends local reads and incoming receipts until reconnect verifies identity
   session.require(epoch);
   expect(session.canRead("doc")).toBe(true);
 });
+
+it("only permits a fresh check on a still valid reconnect after transient access failure", async () => {
+  const session = setup();
+  await session.verify("doc");
+  session.beginReconnect("doc");
+  vi.mocked(api.getDocumentAccess).mockRejectedValueOnce(new TypeError("network"));
+  await expect(session.verify("doc")).rejects.toThrow("network");
+  expect(session.canRead("doc")).toBe(false);
+  expect(session.canVerify("doc")).toBe(true);
+  const task = session.verify("doc");
+  expect(session.verify("doc")).toBe(task);
+  await task;
+  expect(api.getDocumentContent).toHaveBeenCalledTimes(2);
+  expect(session.canRead("doc")).toBe(true);
+  session.beginReconnect("doc");
+  vi.mocked(api.getDocumentAccess).mockRejectedValueOnce({ status: 403 });
+  await expect(session.verify("doc")).rejects.toMatchObject({ status: 403 });
+  expect(session.canVerify("doc")).toBe(false);
+});

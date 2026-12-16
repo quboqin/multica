@@ -55,19 +55,27 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
   }, [verifying, id, session, concealed, status]);
   useEffect(() => {
     let sequence = 0;
-    const lock = (reason?: number) => {
+    let disposed = false;
+    let retry: number | undefined;
+    let attempts = 0;
+    const cancel = () => {
+      window.clearTimeout(retry);
       sequence++;
+    };
+    const lock = (reason?: number) => {
+      cancel();
       setStatus(reason === 403 || reason === 404 ? "unavailable" : "locked");
     };
     let rechecking = false;
     const verify = async () => {
+      if (disposed) return;
+      cancel();
       if (document.hidden) {
-        sequence++;
         session.interrupt();
         setConcealed(true);
         return;
       }
-      const current = ++sequence;
+      const current = sequence;
       if (!navigator.onLine) {
         if (session.canOpen(id) && session.intact(id)) {
           setConcealed(false);
@@ -83,11 +91,23 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
           setConcealed(false);
           setStatus("ready");
         }
-      } catch {
+      } catch (error) {
         // A transport failure alone cannot reopen a hidden editor. A live
         // page without a denial keeps its local input and the query retry.
         if (sequence === current) {
           setStatus(previous => previous === "pending" ? "unverified" : previous);
+          // The network can return before the access service. The editor
+          // may already be unmounted and no second online event will fire.
+          const code = (error as { status?: number } | null)?.status;
+          const temporary = error instanceof TypeError || code === 408 || code === 429 ||
+            (code !== undefined && code >= 500 && code < 600);
+          if (temporary && session.awaitingIdentity(id) && attempts < 6) {
+            const delay = Math.min(1000 * 2 ** attempts++, 8000);
+            retry = window.setTimeout(() => {
+              if (current === sequence && session.awaitingIdentity(id) && navigator.onLine &&
+                  !document.hidden && session.canVerify(id)) void verify();
+            }, delay);
+          }
         }
       }
     };
@@ -122,7 +142,12 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
     if (!desktop) window.addEventListener("popstate",back);
     window.addEventListener("multica:document-access",accessChanged);
     window.addEventListener("focus",verify);
-    window.addEventListener("offline",session.interrupt);
+    const disconnect = () => {
+      cancel();
+      attempts = 0;
+      session.interrupt();
+    };
+    window.addEventListener("offline",disconnect);
     const reconnect = () => {
       const active = document.activeElement;
       if (active instanceof HTMLElement && root.current?.contains(active)) priorFocus.current = active;
@@ -133,12 +158,13 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
     document.addEventListener("visibilitychange",verify);
     void verify();
     return () => {
-      sequence++;
+      disposed = true;
+      cancel();
       auth?.close(); unwatch(); unsubscribe();
       window.removeEventListener("popstate",back);
       window.removeEventListener("multica:document-access",accessChanged);
       window.removeEventListener("focus",verify);
-      window.removeEventListener("offline",session.interrupt);
+      window.removeEventListener("offline",disconnect);
       window.removeEventListener("online",reconnect, true);
       document.removeEventListener("visibilitychange",verify);
     };

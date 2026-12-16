@@ -13,6 +13,8 @@ import { CollectionNavigator, DocumentNavigator, NewTablePopover } from "./corte
 
 const api = vi.hoisted(() => ({
   listDocuments: vi.fn(),
+  getMe: vi.fn(),
+  getDocumentAccess: vi.fn(),
   listCollections: vi.fn(),
   listProjects: vi.fn(),
   listMembers: vi.fn(),
@@ -27,7 +29,7 @@ vi.mock("@multica/core/api", () => ({ api }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@multica/core/auth", () => {
-  const state = () => ({ user: { id: "user-1" } });
+  const state = () => ({ user: { id: "user-1" }, status: "authenticated" });
   return {
     useAuthStore: Object.assign(
       (selector?: (s: ReturnType<typeof state>) => unknown) =>
@@ -70,6 +72,8 @@ const doc = (id: string, title: string, parent: string | null = null) =>
 let push: ReturnType<typeof vi.fn<(path: string) => void>>;
 beforeEach(() => {
   vi.clearAllMocks();
+  api.getMe.mockResolvedValue({ id: "user-1" });
+  api.getDocumentAccess.mockResolvedValue({ owner_id: "user-1", can_manage: true, revision: 1 });
   useDocumentPreferences.setState({ navigator: {}, favorites: {}, recent: {} });
   api.listDocuments.mockResolvedValue([
     doc("root", "Product"),
@@ -218,6 +222,28 @@ it("keeps the document and the dialog when the server refuses the delete", async
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith("forbidden"));
   expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   expect(push).not.toHaveBeenCalled();
+});
+
+it("withdraws a row confirmation after the target loses access", async () => {
+  const user = userEvent.setup();
+  mount(<DocumentNavigator activeDocumentId="root" />);
+  await user.click(await screen.findByRole("button", { name: "Actions for Spec" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete document" }));
+  expect(await screen.findByRole("alertdialog")).toBeVisible();
+  fireEvent(window, new CustomEvent("multica:document-access", { detail: "child" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(api.deleteIssue).not.toHaveBeenCalled();
+});
+
+it("checks the row owner instead of borrowing the active document's permission", async () => {
+  const user = userEvent.setup();
+  api.getDocumentAccess.mockResolvedValueOnce({ owner_id: "another", can_manage: false, revision: 2 });
+  mount(<DocumentNavigator activeDocumentId="root" />);
+  await user.click(await screen.findByRole("button", { name: "Actions for Spec" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete document" }));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(api.getDocumentAccess).toHaveBeenCalledWith("child", { workspaceId: "ws-1" }));
+  expect(api.deleteIssue).not.toHaveBeenCalled();
 });
 
 it("lets the table owner delete it from its row", async () => {

@@ -16,7 +16,12 @@ import { useT } from "../i18n";
 export function useDocumentCommand(wsId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ run, current }: { run: () => Promise<Issue>; current?: () => boolean }) => {
+    mutationFn: async ({ run, current, verify }: {
+      run: () => Promise<Issue>;
+      current?: () => boolean;
+      verify?: () => Promise<void>;
+    }) => {
+      if (verify) await verify();
       if (current && !current()) throw new DOMException("Document access changed", "AbortError");
       return run();
     },
@@ -49,10 +54,12 @@ export function useCreateDocument(wsId: string) {
   const create = async (options: {
     parent?: Pick<Issue, "id" | "project_id">;
     projectId?: string;
+    verify?: () => Promise<void>;
     current?: () => boolean;
   }) => {
     const doc = await command.mutateAsync({
       current: options.current,
+      verify: options.verify,
       run: () => api.createIssue({
         kind: "doc",
         title: t(($) => $.cortex_docs.untitled),
