@@ -156,10 +156,9 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
   if (status === "locked") return <main role="alert">{t($ => $.document_editing.editor_changed)}</main>;
   if (status === "pending") return <main role="status">{t($ => $.cortex_docs.loading)}</main>;
   return <WebDocumentContext.Provider value={session}>
-    {verifying && <main role="alert">{t($ => $.cortex_docs.document_unavailable)}</main>}
-    <div inert={concealed || verifying} style={concealed || verifying ? { display: "none" } : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
+    <div inert={concealed} style={concealed ? { display: "none" } : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onClickCapture={select}>
       {notice && <p role="alert" className="p-2 text-destructive">{notice}</p>}
-      <DocumentsPage documentId={id} web />
+      <DocumentsPage documentId={id} web verifying={verifying} />
     </div>
   </WebDocumentContext.Provider>;
 }

@@ -76,12 +76,12 @@ const emptyIds: string[] = [];
 
 // Storage failures must survive route and editor unmounts, but never a page reload.
 const memoryDrafts = new Map<string, UnsavedDocument>();
-export function DocumentsPage({ documentId, web = false }: { documentId?: string; web?: boolean }) {
+export function DocumentsPage({ documentId, web = false, verifying = false }: { documentId?: string; web?: boolean; verifying?: boolean }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <DocumentNavigator activeDocumentId={documentId} />
+      {!verifying && <DocumentNavigator activeDocumentId={documentId} />}
       {documentId ? (
-        <DocumentView key={documentId} documentId={documentId} web={web} />
+        <DocumentView key={documentId} documentId={documentId} web={web} verifying={verifying} />
       ) : (
         <DocumentsEmptyState />
       )}
@@ -127,7 +127,7 @@ const LIFECYCLE_CHIP: Record<DocumentLifecycle, string> = {
   published: "bg-success/10 text-success",
 };
 
-function DocumentView({ documentId, web }: { documentId: string; web: boolean }) {
+function DocumentView({ documentId, web, verifying }: { documentId: string; web: boolean; verifying: boolean }) {
   useLayoutEffect(() => { markDocumentEvent("route-commit"); }, []);
   const { t } = useT("issues");
   const ws = useCurrentWorkspace();
@@ -335,7 +335,9 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
     );
 
   return (
-    <div inert={concealed} className={cn("flex min-h-0 min-w-0 flex-1 flex-col md:flex-row", concealed && "invisible")} onKeyDown={(event) => {
+    <>
+    {verifying && <main role="status">{t($ => $.document_editing.verify_online)}</main>}
+    <div inert={concealed || verifying} className={cn("flex min-h-0 min-w-0 flex-1 flex-col md:flex-row", concealed && "invisible", verifying && "hidden")} onKeyDown={(event) => {
       if (!historyOpen && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         const find = event.currentTarget.querySelector<HTMLInputElement>("[data-document-find]");
         if (find) { event.preventDefault(); find.focus(); find.select(); }
@@ -570,6 +572,7 @@ function DocumentView({ documentId, web }: { documentId: string; web: boolean })
         />
       )}
     </div>
+    </>
   );
 }
 
