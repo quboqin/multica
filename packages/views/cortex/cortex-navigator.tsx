@@ -374,7 +374,7 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
     parent: string | null,
     position: number,
     beforeId?: string,
-  ) => command.mutate(() => api.moveDocument(id, parent, position, beforeId));
+  ) => command.mutate({ run: () => api.moveDocument(id, parent, position, beforeId) });
   const readDrag = (event: DragEvent) => {
     event.preventDefault();
     event.stopPropagation();

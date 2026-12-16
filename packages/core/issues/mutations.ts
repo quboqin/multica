@@ -434,12 +434,18 @@ export function useUpdateIssue() {
   });
 }
 
-export function useDeleteIssue() {
+export function useDeleteIssue(current?: () => boolean) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    mutationFn: (id: string) => api.deleteIssue(id),
+    mutationFn: (id: string) => {
+      if (current && !current()) throw new DOMException("Document access changed", "AbortError");
+      return api.deleteIssue(id);
+    },
     onMutate: async (id) => {
+      // A document confirmation can expire while offline. Avoid a speculative
+      // removal that would need to be rolled back into a different session.
+      if (current) return;
       await Promise.all([
         qc.cancelQueries({ queryKey: issueKeys.list(wsId) }),
         qc.cancelQueries({ queryKey: issueKeys.myAll(wsId) }),
@@ -506,6 +512,11 @@ export function useDeleteIssue() {
       }
     },
     onSuccess: (_data, id, ctx) => {
+      if (current && !current()) {
+        void qc.invalidateQueries({ queryKey: ["documents", wsId, null], exact: true, refetchType: "none" });
+        void qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id), exact: true, refetchType: "none" });
+        return;
+      }
       useRecentContextStore.getState().forgetContext(wsId, { type: "issue", id });
       cleanupDeletedIssueCaches(qc, wsId, id, ctx?.metadata);
       // The deleting client's own inbox rows go with the issue; the WS echo
@@ -514,6 +525,7 @@ export function useDeleteIssue() {
       void onInboxIssuesDeleted(qc, wsId, [id]);
     },
     onSettled: (_data, _err, _id, ctx) => {
+      if (current && !current()) return;
       qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
       qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
       qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });

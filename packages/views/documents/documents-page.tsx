@@ -62,6 +62,7 @@ import {
   useDocumentCommand,
 } from "../cortex/use-document-commands";
 import { useIssueActions } from "../issues/actions/use-issue-actions";
+import { DeleteIssueConfirmModal } from "../modals/delete-issue-confirm";
 import { IssueDetail, IssueDetailSkeleton } from "../issues/components/issue-detail";
 import { AppLink, useNavigation } from "../navigation";
 import { useT, useTimeAgo } from "../i18n";
@@ -138,12 +139,14 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
   const queryClient = useQueryClient();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
-  const { data: documents = [] } = useQuery(documentTreeOptions(wsId));
-  const { data: issue, isError: issueError } = useQuery(
-    issueDetailOptions(wsId, documentId),
-  );
+  const { data: documents = [] } = useQuery({
+    ...documentTreeOptions(wsId), enabled: !!wsId && !verifying,
+  });
+  const { data: issue, isError: issueError } = useQuery({
+    ...issueDetailOptions(wsId, documentId), enabled: !verifying,
+  });
   const accessQuery = useQuery(
-    documentAccessOptions(wsId, documentId),
+    documentAccessOptions(wsId, documentId, !verifying),
   );
   // The editor owns the content query. A second observer with a disabled
   // query function can interfere with the editor's refresh after a restore.
@@ -201,7 +204,8 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
   }, [web]);
   const readingScope = documentReadingKey(draftScope);
   const pageDrafts = unsaved.filter((draft) => draft.scope === readingScope);
-  const history = useDocumentHistory(issue, historyOpen && !editorChanged, pageDrafts.length > 0);
+  const allowDialogs = !verifying && !concealed && !editorChanged && !issueError && !accessError;
+  const history = useDocumentHistory(issue, historyOpen && allowDialogs, pageDrafts.length > 0);
   const hasDraft = useDocumentDraftPresence(draftScope) || pageDrafts.length > 0;
   const draftBody = useActiveDocumentDraftBody(draftScope);
   useEffect(() => {
@@ -256,9 +260,9 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
 
   // A queued command or late response belongs to the visit that started it.
   // Reauthorizing the same document must never revive the old operation.
-  const allowDialogs = !verifying && !concealed && !editorChanged && !issueError && !accessError;
   const visitScope = useMemo(() => ({ draftScope, allowed: allowDialogs, revision: access?.revision }),
     [draftScope, allowDialogs, access?.revision]);
+  const [deleteVisit, setDeleteVisit] = useState<typeof visitScope | null>(null);
   const live = useRef<typeof visitScope | null>(null);
   useLayoutEffect(() => {
     live.current = visitScope;
@@ -269,14 +273,14 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
 
   const moveUp = () => {
     if (!issue || !moveTarget || !canManageNow()) return;
-    command.mutate(() => {
-      if (!canManageNow()) throw new DOMException("Document access changed", "AbortError");
-      return api.moveDocument(
+    command.mutate({
+      current: canManageNow,
+      run: () => api.moveDocument(
         issue.id,
         issue.parent_issue_id,
         moveTarget.position,
         moveTarget.beforeId,
-      );
+      ),
     });
   };
   const scrollToDiscussion = () =>
@@ -352,6 +356,13 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
 
   return (
     <DocumentActionContext.Provider value={allowDialogs ? canAct : null}>
+    {deleteVisit === visitScope && allowDialogs && canManage && (
+      <DeleteIssueConfirmModal
+        data={{ issueId: documentId, onDeletedFallbackPath: paths.documents() }}
+        current={canManageNow}
+        onClose={() => setDeleteVisit(null)}
+      />
+    )}
     {verifying && <main role="status">{t($ => $.document_editing.verify_online)}</main>}
     <div inert={concealed || verifying} className={cn("flex min-h-0 min-w-0 flex-1 flex-col md:flex-row", concealed && "invisible", verifying && "hidden")} onKeyDown={(event) => {
       if (!historyOpen && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
@@ -474,11 +485,7 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
               <DropdownMenuItem
                 variant="destructive"
                 disabled={!issue || !canManage}
-                onClick={() =>
-                  canManageNow() && actions.openDeleteConfirm({
-                    onDeletedFallbackPath: paths.documents(),
-                  })
-                }
+                onClick={() => { if (canManageNow()) setDeleteVisit(visitScope); }}
               >
                 <Trash2 />
                 {t(($) => $.cortex_docs.delete)}

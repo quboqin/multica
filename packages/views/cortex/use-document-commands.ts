@@ -16,8 +16,22 @@ import { useT } from "../i18n";
 export function useDocumentCommand(wsId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (action: () => Promise<Issue>) => action(),
-    onSuccess: (doc) => {
+    mutationFn: async ({ run, current }: { run: () => Promise<Issue>; current?: () => boolean }) => {
+      if (current && !current()) throw new DOMException("Document access changed", "AbortError");
+      return run();
+    },
+    onSuccess: (doc, { current }) => {
+      if (current && !current()) {
+        // The server committed this once. Let the verified observers reconcile
+        // on re-enable or remount, without publishing the obsolete response.
+        void queryClient.invalidateQueries({
+          queryKey: issueKeys.detail(wsId, doc.id), exact: true, refetchType: "none",
+        });
+        void queryClient.invalidateQueries({
+          queryKey: documentKeys.tree(wsId), exact: true, refetchType: "none",
+        });
+        return;
+      }
       queryClient.setQueryData<Issue>(issueKeys.detail(wsId, doc.id), (old) =>
         !old || (old.revision ?? 0) <= (doc.revision ?? 0) ? doc : old,
       );
@@ -37,15 +51,15 @@ export function useCreateDocument(wsId: string) {
     projectId?: string;
     current?: () => boolean;
   }) => {
-    const doc = await command.mutateAsync(() => {
-      if (options.current && !options.current()) throw new DOMException("Document access changed", "AbortError");
-      return api.createIssue({
+    const doc = await command.mutateAsync({
+      current: options.current,
+      run: () => api.createIssue({
         kind: "doc",
         title: t(($) => $.cortex_docs.untitled),
         parent_issue_id: options.parent?.id,
         project_id:
           options.parent?.project_id ?? (options.projectId || undefined),
-      });
+      }),
     });
     if (!options.current || options.current()) navigation.push(paths.documentDetail(doc.id));
     return doc;
