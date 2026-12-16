@@ -130,7 +130,17 @@ for (const scenario of ["revoke", "delete", "copy", "downgrade", "attachment"]) 
       } else if (scenario !== "attachment") await share(scenario === "downgrade" ? "view" : undefined);
       refused = true;
       if (scenario === "attachment") {
-        return route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), attachment_ids: [randomUUID()] }) });
+        // A missing scene resource (unlike an unused attachment hint)
+        // produces the same status as a revoked document.
+        const id = randomUUID();
+        const scene = {
+          schemaVersion: 1, id, kind: "excalidraw", appState: {},
+          elements: [{ id: "image", type: "image", x: 0, y: 0, width: 100, height: 100, fileId: "file" }],
+          files: { file: { attachmentId: randomUUID() } },
+        };
+        const source = ["<!-- multica-document:1 -->", "", "<!-- multica:block " + id + " -->",
+          "```multica-diagram", JSON.stringify(scene), "```"].join("\n");
+        return route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), body: source, document_format: 1 }) });
       }
       return route.continue();
     });
