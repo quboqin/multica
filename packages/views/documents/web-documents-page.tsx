@@ -22,9 +22,6 @@ export function DesktopDocumentPage({ documentId, isOpen }: { documentId: string
   const client = useQueryClient();
   const session = useMemo(() => new WebDocumentSession(client, actorId, workspaceId, isOpen),
     [client, actorId, workspaceId, isOpen]);
-  // A tab can remain open on an unrelated route after its document listener
-  // is gone. Retire this tab's session then, keeping the pending draft for replay.
-  useEffect(() => () => session.invalidate(), [session]);
   if (!actorId || !workspaceId) return null;
   return <ActivePage key={JSON.stringify([workspaceId,actorId,documentId])}
     actorId={actorId} workspaceId={workspaceId} route={documentId} desktop={session} />;

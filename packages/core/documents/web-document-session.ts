@@ -14,13 +14,19 @@ export const WebDocumentContext = createContext<WebDocumentSession | null>(null)
 type Visit = { version: number; revision: number; hash: string; access: number };
 // Stable across ordinary refetches. Forgetting a document retires the
 // capability permanently, even if the same actor regains access.
-export type DocumentEpoch = { readonly id: string };
+export type DocumentEpoch = { readonly id: string; readonly grant: symbol };
+
+// A background tab can finish a save after its view has unmounted. Share
+// revocation markers, never editor state or permissions, across the tabs.
+const grants = new WeakMap<QueryClient, Map<string, symbol>>();
+const grantKey = (workspace: string, id: string) => JSON.stringify([workspace, id]);
 type Check = { epoch: DocumentEpoch; access: DocumentAccess; content: DocumentContent };
 const sessions = new WeakMap<QueryClient, WebDocumentSession>();
 
 // The shared web session outlives its route. Never create a session (or
 // switch workspaces) just to retire a pending operation.
 export function forgetWebDocument(client: QueryClient, workspaceId: string, documentId: string) {
+  grants.get(client)?.delete(grantKey(workspaceId, documentId));
   const session = sessions.get(client);
   if (session?.workspaceId === workspaceId) session.forget(documentId);
 }
@@ -58,7 +64,7 @@ export class WebDocumentSession {
     this.checks.clear();
   };
   rejectWrite(epoch: DocumentEpoch, error: unknown) {
-    if (epoch !== this.epochs.get(epoch.id) || !this.isOpen()) return;
+    if (!this.valid(epoch) || !this.isOpen()) return;
     const status = (error as { status?: number })?.status;
     if (status === 401 || status === 412 || errorCode(error) === "document_editor_changed") {
       this.invalidate();
@@ -86,15 +92,20 @@ export class WebDocumentSession {
     return this.isOpen() && !document.hidden && !!this.actorId && !!this.workspaceId
       && useAuthStore.getState().user?.id === this.actorId && useAuthStore.getState().status === "authenticated";
   }
+  private valid(epoch: DocumentEpoch) {
+    return this.epochs.get(epoch.id) === epoch &&
+      grants.get(this.client)?.get(grantKey(this.workspaceId, epoch.id)) === epoch.grant;
+  }
   require(epoch: DocumentEpoch | undefined) {
-    if (!epoch || this.epochs.get(epoch.id) !== epoch || !this.current()) throw new DOMException("Document session expired", "AbortError");
+    if (!epoch || !this.valid(epoch) || !this.current()) throw new DOMException("Document session expired", "AbortError");
   }
   canRead(id: string) {
-    return this.current() && this.visits.has(id);
+    const epoch = this.epochs.get(id);
+    return !!epoch && this.valid(epoch) && this.current() && this.visits.has(id);
   }
   canOpen(id: string) {
     const visit = this.visits.get(id);
-    if (!visit || !this.opened.has(id) || !this.current()) return false;
+    if (!visit || !this.opened.has(id) || !this.canRead(id)) return false;
     const ws = this.workspaceId;
     const access = this.client.getQueryData<DocumentAccess>(["documents", ws, "access", id]);
     const baseline = this.client.getQueryData<DocumentContent>(documentContentKey(ws, id));
@@ -151,7 +162,13 @@ export class WebDocumentSession {
   verify(id: string): Promise<Check> {
     const existing = this.checks.get(id);
     if (existing) return existing.task;
-    const epoch = this.epochs.get(id) ?? { id };
+    const markers = grants.get(this.client) ?? new Map<string, symbol>();
+    grants.set(this.client, markers);
+    const key = grantKey(this.workspaceId, id);
+    const grant = markers.get(key) ?? Symbol();
+    markers.set(key, grant);
+    const current = this.epochs.get(id);
+    const epoch = current?.grant === grant ? current : { id, grant };
     this.epochs.set(id, epoch);
     const controller = new AbortController();
     const task = this.read(id, epoch, controller.signal).finally(() => {

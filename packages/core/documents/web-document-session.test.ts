@@ -5,7 +5,7 @@ import { api } from "../api";
 import { issueKeys } from "../issues/queries";
 import { defaultStorage } from "../platform/storage";
 import { DocumentDraftRepository, type ContentDraft } from "./draft-repository";
-import { WebDocumentSession, documentContentKey } from "./web-document-session";
+import { WebDocumentSession, documentContentKey, forgetWebDocument } from "./web-document-session";
 
 vi.mock("../api", () => ({
   errorCode: () => undefined,
@@ -175,4 +175,19 @@ it("never restores a forgotten operation when its document is granted again", as
   session.require(second.epoch);
   expect(session.canRead("doc")).toBe(true);
   expect(session.canRead("other")).toBe(true);
+});
+
+it("retires only the affected operation even after the desktop route has unmounted", async () => {
+  const firstTab = setup();
+  const otherTab = setup();
+  const a = await firstTab.verify("doc");
+  const b = await otherTab.verify("other");
+  forgetWebDocument(client, "elsewhere", "doc");
+  firstTab.require(a.epoch);
+  forgetWebDocument(client, "ws", "doc");
+  expect(() => firstTab.require(a.epoch)).toThrow();
+  otherTab.require(b.epoch);
+  const reopened = await otherTab.verify("doc");
+  otherTab.require(reopened.epoch);
+  expect(() => firstTab.require(a.epoch)).toThrow();
 });
