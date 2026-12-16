@@ -1,4 +1,5 @@
-import { createContext, useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { WebDocumentContext } from "@multica/core/documents/session";
 import {
   DocumentDraftRepository,
   type ContentDraft,
@@ -38,6 +39,7 @@ export function DocumentDraftRecovery({
   onRecover?: (draft: ContentDraft) => void;
 }) {
   const { t } = useT("issues");
+  const web = useContext(WebDocumentContext);
   const read = useCallback(() => {
     try {
       const list = repository.list(scope);
@@ -54,12 +56,15 @@ export function DocumentDraftRecovery({
     const refresh = () => setRecoveries(read());
     refresh();
     const unsubscribe = repository.subscribe(scope, refresh);
+    // Reverification can change which stored drafts are readable without a storage event.
+    const unsubscribeGate = web?.subscribeGate(refresh);
     window.addEventListener("focus", refresh);
     return () => {
       unsubscribe();
+      unsubscribeGate?.();
       window.removeEventListener("focus", refresh);
     };
-  }, [hasDraft, read, repository, scope]);
+  }, [hasDraft, read, repository, scope, web]);
 
   const label = t(($) => $.document_editing.recover_drafts);
   return (
