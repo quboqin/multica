@@ -361,7 +361,7 @@ it("keeps search state while collapsed and removes hidden panel controls from na
   expect(content).not.toHaveAttribute("inert");
 });
 
-it.each(["duplicate", "delete", "removed", "denied", "identity"] as const)(
+it.each(["duplicate", "delete", "removed", "refreshing", "denied", "identity"] as const)(
   "guards outstanding document reconciliation against %s",
   async scenario => {
     const client = new QueryClient();
@@ -394,6 +394,17 @@ it.each(["duplicate", "delete", "removed", "denied", "identity"] as const)(
       await waitFor(() => expect(api.getIssue).toHaveBeenCalledTimes(1));
       if (scenario === "duplicate") rememberDocumentResult(client, { ...receipt });
       if (scenario === "removed") client.setQueryData(tree, []);
+      if (scenario === "refreshing") {
+        const stale = client.getQueryData<Issue[]>(tree)!;
+        const request = client.fetchQuery({
+          queryKey: tree, staleTime: 0, queryFn: async () => { await pending; return stale; },
+        }).catch(() => undefined);
+        expect(client.getQueryState(tree)?.fetchStatus).toBe("fetching");
+        client.setQueryData(tree, []);
+        finish();
+        await request;
+        expect(client.getQueryState(tree)?.fetchStatus).toBe("idle");
+      }
       if (scenario === "delete") {
         api.getDocumentAccess.mockRejectedValueOnce(denied);
         rememberDocumentResult(client, { ...receipt, revision: null });
@@ -404,7 +415,7 @@ it.each(["duplicate", "delete", "removed", "denied", "identity"] as const)(
     finish();
     await pending;
     await new Promise(resolve => setTimeout(resolve, 0));
-    const absent = scenario === "delete" || scenario === "removed";
+    const absent = scenario === "delete" || scenario === "removed" || scenario === "refreshing";
     expect(client.getQueryData(detail)).toEqual(absent ? undefined : target);
     expect(client.getQueryData<Issue[]>(tree)?.find(row => row.id === "child")).toEqual(absent ? undefined : target);
     expect(api.getIssue).toHaveBeenCalledTimes(scenario === "denied" ? 0 : 1);

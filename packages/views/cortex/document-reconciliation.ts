@@ -101,23 +101,28 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
     const check = () => {
       if (!active()) return;
       const tree = client.getQueryState<Issue[]>(key);
-      if (!tree?.data || tree.fetchStatus !== "idle") return;
+      if (!tree?.data) return;
       for (const [slot, item] of state.pending) {
         if (item.workspace !== workspace || item.actor !== actor) continue;
         const row = tree.data.find(doc => doc.id === item.id);
         // An initially missing create may be added. A row removed by a
         // subsequent tree publication must never be resurrected by that read.
-        if (!row ? item.seen || item.revision === null : item.revision !== null && (row.revision ?? 0) >= item.revision) {
+        const removed = !row && (item.seen || item.revision === null);
+        const published = row && item.revision !== null && (row.revision ?? 0) >= item.revision;
+        if (removed || published) {
           state.pending.delete(slot);
           item.reading?.abort();
-          if (!row) {
+          if (removed) {
+            // A published removal can precede a fetch started on the old
+            // tree. Revert that fetch to the latest manual publication.
+            if (tree.fetchStatus !== "idle") void client.cancelQueries({ queryKey: key, exact: true });
             client.removeQueries({ queryKey: issueKeys.detail(workspace, item.id), exact: true });
             if (item.revision === null) observeDocumentGrant(client, actor, workspace, item.id).deny(404);
           }
           continue;
         }
         if (row) item.seen = true;
-        if (!item.reading) void reconcile(slot, item);
+        if (tree.fetchStatus === "idle" && !item.reading) void reconcile(slot, item);
       }
     };
     state.listeners.add(check);
