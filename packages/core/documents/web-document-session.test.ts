@@ -231,6 +231,23 @@ it("does not let a stale refresh, network failure or view-only grant revoke the 
   expect(() => session.require(old.epoch)).toThrow();
 });
 
+it("shares reconnect verification on duplicate online events but interrupts it on disconnect", async () => {
+  const session = setup();
+  await session.verify("doc");
+  session.beginReconnect("doc");
+  const pending = session.verify("doc");
+  session.beginReconnect("doc");
+  const repeated = session.verify("doc");
+  const results = await Promise.allSettled([pending, repeated]);
+  expect(results.map(result => result.status)).toEqual(["fulfilled", "fulfilled"]);
+  expect(repeated).toBe(pending);
+  session.beginReconnect("doc");
+  const interrupted = session.verify("doc");
+  session.interrupt();
+  await expect(interrupted).rejects.toMatchObject({ name: "AbortError" });
+  expect(session.canRead("doc")).toBe(false);
+});
+
 it("suspends local reads and incoming receipts until reconnect verifies identity and access", async () => {
   const session = setup();
   const { epoch } = await session.verify("doc");

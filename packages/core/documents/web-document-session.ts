@@ -107,6 +107,9 @@ export class WebDocumentSession {
     this.listeners.forEach(fn => fn(status, id));
   }
   beginReconnect(id: string) {
+    // Duplicate online events must join the pending check used by the
+    // draft flush. A real disconnect still aborts it via interrupt().
+    if (this.reconnecting.has(id)) return;
     this.interrupt();
     this.reconnecting.add(id);
     this.gateListeners.forEach(fn => fn());
