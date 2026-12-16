@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { WebDocumentContext, WebDocumentSession, webDocumentSession } from "@multica/core/documents/session";
@@ -53,7 +53,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
       target.focus({ preventScroll: true });
     }
   }, [verifying, id, session, concealed, status]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let sequence = 0;
     let disposed = false;
     let retry: number | undefined;
@@ -160,6 +160,7 @@ function ActivePage({actorId, workspaceId, route, desktop}: {
     return () => {
       disposed = true;
       cancel();
+      session.leavePage(id);
       auth?.close(); unwatch(); unsubscribe();
       window.removeEventListener("popstate",back);
       window.removeEventListener("multica:document-access",accessChanged);

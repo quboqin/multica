@@ -123,6 +123,14 @@ export class WebDocumentSession {
     for (const { controller } of this.checks.values()) controller.abort();
     this.checks.clear();
   };
+  // End the page read at route cleanup, not the document grant. Previously
+  // opened drafts and already dispatched writes outlive the active view.
+  leavePage(id: string) {
+    const check = this.checks.get(id);
+    if (!check) return;
+    this.checks.delete(id);
+    check.controller.abort();
+  }
   rejectWrite(epoch: DocumentEpoch, error: unknown) {
     if (!this.valid(epoch) || !this.isOpen()) return;
     const status = (error as { status?: number })?.status;
@@ -190,8 +198,7 @@ export class WebDocumentSession {
   forget(id: string) {
     this.endReconnect(id);
     this.epochs.delete(id);
-    this.checks.get(id)?.controller.abort();
-    this.checks.delete(id);
+    this.leavePage(id);
     this.opened.delete(id);
     this.visits.delete(id);
     this.local.delete(id);

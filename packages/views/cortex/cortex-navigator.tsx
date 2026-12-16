@@ -718,7 +718,10 @@ function DocumentDeleteConfirm({
     try {
       await verify();
       await deleteIssue.mutateAsync(deletion.doc.id);
-      if (!current()) return;
+      if (!current()) {
+        deletion.intent.reconcile(deletion.doc.id, null);
+        return;
+      }
       // The server has confirmed: leave the deleted page before anything on it
       // asks for the document again.
       if (isActive) navigation.push(paths.documents());
@@ -727,6 +730,7 @@ function DocumentDeleteConfirm({
       toast.success(t(($) => $.cortex_docs.document_deleted));
       onClose();
     } catch (cause) {
+      deletion.intent.reject(cause);
       if (!current()) return;
       toast.error(cause instanceof Error ? cause.message : String(cause));
     } finally {

@@ -8,6 +8,7 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
+import type { DocumentIntent } from "./use-document-visit";
 
 /**
  * Runs a document command (create / move / transition) and folds the returned
@@ -20,12 +21,13 @@ export function useDocumentCommand(wsId: string) {
       run: () => Promise<Issue>;
       current?: () => boolean;
       verify?: () => Promise<void>;
+      reconcile?: DocumentIntent["reconcile"];
     }) => {
       if (verify) await verify();
       if (current && !current()) throw new DOMException("Document access changed", "AbortError");
       return run();
     },
-    onSuccess: (doc, { current }) => {
+    onSuccess: (doc, { current, reconcile }) => {
       if (current && !current()) {
         // The server committed this once. Let the verified observers reconcile
         // on re-enable or remount, without publishing the obsolete response.
@@ -35,6 +37,7 @@ export function useDocumentCommand(wsId: string) {
         void queryClient.invalidateQueries({
           queryKey: documentKeys.tree(wsId), exact: true, refetchType: "none",
         });
+        reconcile?.(doc.id, doc.revision ?? 0);
         return;
       }
       queryClient.setQueryData<Issue>(issueKeys.detail(wsId, doc.id), (old) =>
@@ -56,10 +59,12 @@ export function useCreateDocument(wsId: string) {
     projectId?: string;
     verify?: () => Promise<void>;
     current?: () => boolean;
+    reconcile?: DocumentIntent["reconcile"];
   }) => {
     const doc = await command.mutateAsync({
       current: options.current,
       verify: options.verify,
+      reconcile: options.reconcile,
       run: () => api.createIssue({
         kind: "doc",
         title: t(($) => $.cortex_docs.untitled),

@@ -38,6 +38,29 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it.each(["getMe", "getDocumentAccess", "getDocumentContent"] as const)(
+  "retires a page waiting for %s without losing the current visit or joining it on return",
+  async stage => {
+    const session = setup();
+    const opened = await session.verify("doc");
+    let reject!: (cause: Error) => void;
+    const pending = new Promise<never>((_, fail) => { reject = fail; });
+    vi.mocked(api[stage]).mockReturnValueOnce(pending);
+    const old = session.verify("doc");
+    await vi.waitFor(() => expect(api[stage]).toHaveBeenCalledTimes(2));
+    session.leavePage("doc");
+    session.require(opened.epoch);
+    const next = session.verify("doc");
+    expect(next).not.toBe(old);
+    await next;
+    const before = client.getQueryState(documentContentKey("ws", "doc"))?.dataUpdateCount;
+    reject(Object.assign(new Error("late denial"), { status: 403 }));
+    await expect(old).rejects.toMatchObject({ status: 403 });
+    expect(session.canRead("doc")).toBe(true);
+    expect(client.getQueryState(documentContentKey("ws", "doc"))?.dataUpdateCount).toBe(before);
+  },
+);
+
 it("shares a verification in flight, rechecks later and requires an actual mounted editor", async () => {
   const session = setup();
   const first = session.verify("doc");

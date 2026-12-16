@@ -10,10 +10,12 @@ import { NavigationProvider } from "../navigation/context";
 import type { NavigationAdapter } from "../navigation";
 import { renderWithI18n } from "../test/i18n";
 import { CollectionNavigator, DocumentNavigator, NewTablePopover } from "./cortex-navigator";
+import { rememberDocumentResult } from "./document-reconciliation";
 
 const api = vi.hoisted(() => ({
   listDocuments: vi.fn(),
   getMe: vi.fn(),
+  getIssue: vi.fn(),
   getDocumentAccess: vi.fn(),
   listCollections: vi.fn(),
   listProjects: vi.fn(),
@@ -92,7 +94,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function mount(ui: ReactNode) {
+function mount(ui: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   push = vi.fn<(path: string) => void>();
   const adapter: NavigationAdapter = {
     push,
@@ -103,7 +105,6 @@ function mount(ui: ReactNode) {
     hash: "",
     getShareableUrl: (path) => path,
   };
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
     <NavigationProvider value={adapter}>
       <QueryClientProvider client={client}>
@@ -224,6 +225,24 @@ it("keeps the document and the dialog when the server refuses the delete", async
   expect(push).not.toHaveBeenCalled();
 });
 
+it("reconciles only missing revisions in the signed-in workspace after rechecking the target", async () => {
+  const client = new QueryClient();
+  const receipt = { actor: "user-1", workspace: "ws-1", id: "late", revision: 3 };
+  const target = { ...doc("late", "Late child"), workspace_id: "ws-1", revision: 3 };
+  api.getIssue.mockResolvedValueOnce(target);
+  rememberDocumentResult(client, { ...receipt, actor: "other" });
+  rememberDocumentResult(client, { ...receipt, workspace: "other" });
+  rememberDocumentResult(client, receipt);
+  mount(<DocumentNavigator activeDocumentId="root" />, client);
+  expect(await screen.findByRole("link", { name: "Late child" })).toBeVisible();
+  rememberDocumentResult(client, { ...receipt });
+  expect(api.getMe).toHaveBeenCalledTimes(1);
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.getDocumentAccess).toHaveBeenCalledWith("late", expect.objectContaining({ workspaceId: "ws-1" }));
+  expect(api.getIssue).toHaveBeenCalledTimes(1);
+  expect(push).not.toHaveBeenCalled();
+});
+
 it("withdraws a row confirmation after the target loses access", async () => {
   const user = userEvent.setup();
   mount(<DocumentNavigator activeDocumentId="root" />);
@@ -235,6 +254,26 @@ it("withdraws a row confirmation after the target loses access", async () => {
   expect(api.deleteIssue).not.toHaveBeenCalled();
 });
 
+it.each(["actor", "access", "business"])("requires a new confirmation after a direct %s denial", async stage => {
+  const user = userEvent.setup();
+  const denied = Object.assign(new Error("denied"), { status: 403 });
+  if (stage === "actor") api.getMe.mockResolvedValueOnce({ id: "other" });
+  if (stage === "access") api.getDocumentAccess.mockRejectedValueOnce(denied);
+  if (stage === "business") api.deleteIssue.mockRejectedValueOnce(denied);
+  mount(<DocumentNavigator activeDocumentId="root" />);
+  const submit = async () => {
+    await user.click(await screen.findByRole("button", { name: "Actions for Spec" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete document" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+  };
+  await submit();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  const sent = stage === "business" ? 1 : 0;
+  expect(api.deleteIssue).toHaveBeenCalledTimes(sent);
+  await submit();
+  await waitFor(() => expect(api.deleteIssue).toHaveBeenCalledTimes(sent + 1));
+});
+
 it("checks the row owner instead of borrowing the active document's permission", async () => {
   const user = userEvent.setup();
   api.getDocumentAccess.mockResolvedValueOnce({ owner_id: "another", can_manage: false, revision: 2 });
@@ -243,6 +282,7 @@ it("checks the row owner instead of borrowing the active document's permission",
   await user.click(await screen.findByRole("menuitem", { name: "Delete document" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(api.getDocumentAccess).toHaveBeenCalledWith("child", { workspaceId: "ws-1" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(api.deleteIssue).not.toHaveBeenCalled();
 });
 
