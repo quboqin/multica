@@ -256,7 +256,7 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
 
   // A queued command or late response belongs to the visit that started it.
   // Reauthorizing the same document must never revive the old operation.
-  const allowDialogs = !verifying && !concealed && !editorChanged && !unavailable;
+  const allowDialogs = !verifying && !concealed && !editorChanged && !issueError && !accessError;
   const visitScope = useMemo(() => ({ draftScope, allowed: allowDialogs, revision: access?.revision }),
     [draftScope, allowDialogs, access?.revision]);
   const live = useRef<typeof visitScope | null>(null);
