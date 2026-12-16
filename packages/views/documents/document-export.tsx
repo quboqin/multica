@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useAuthStore } from "@multica/core/auth";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -18,9 +18,11 @@ import type { ExportFormat } from "./export/run";
 export function DocumentExport({
   documentId,
   workspaceId,
+  canRead,
 }: {
   documentId: string;
   workspaceId: string;
+  canRead: (id: string) => boolean;
 }) {
   const { t } = useT("issues");
   const actor = useAuthStore((s) => s.user?.id);
@@ -29,7 +31,7 @@ export function DocumentExport({
   const [failed, setFailed] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const active = useRef<AbortController | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setBusy(false);
     setFailed(false);
     setProblems([]);
@@ -39,34 +41,30 @@ export function DocumentExport({
     };
   }, [actor, workspaceId, documentId]);
   const start = (format: ExportFormat) => {
-    if (active.current || !actor) return;
+    if (active.current || !actor || !canRead(documentId)) return;
     const controller = new AbortController();
     active.current = controller;
+    const current = () =>
+      active.current === controller &&
+      !controller.signal.aborted &&
+      useAuthStore.getState().user?.id === actor &&
+      canRead(documentId);
     setBusy(true);
     setFailed(false);
     setProblems([]);
     void import("./export/run")
-      .then(({ exportSavedDocument }) =>
-        exportSavedDocument(documentId, workspaceId, format, controller.signal),
-      )
+      .then(({ exportSavedDocument }) => {
+        if (!current()) return;
+        return exportSavedDocument(documentId, workspaceId, format, controller.signal);
+      })
       .then(
         (result) => {
-          if (
-            controller.signal.aborted ||
-            useAuthStore.getState().user?.id !== actor ||
-            active.current !== controller
-          )
-            return;
+          if (!result || !current()) return;
           downloadBlob(result.blob, result.filename);
           setOpen(false);
         },
         (error: unknown) => {
-          if (
-            controller.signal.aborted ||
-            useAuthStore.getState().user?.id !== actor ||
-            active.current !== controller
-          )
-            return;
+          if (!current()) return;
           setFailed(true);
           if (
             error instanceof Error &&

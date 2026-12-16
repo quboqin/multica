@@ -74,7 +74,9 @@ export function ResourceSharing({
   wsId,
   access,
   disabled,
+  canRead,
 }: {
+  canRead?: (id: string) => boolean;
   id: string;
   wsId: string;
   access: DocumentAccess;
@@ -113,6 +115,7 @@ export function ResourceSharing({
             id={id}
             wsId={wsId}
             access={access}
+            canRead={canRead}
             onSaved={closeForm}
           />
         )}
@@ -126,7 +129,9 @@ function SharingForm({
   wsId,
   access,
   onSaved,
+  canRead,
 }: {
+  canRead?: (id: string) => boolean;
   id: string;
   wsId: string;
   access: DocumentAccess;
@@ -178,8 +183,9 @@ function SharingForm({
   const isUnconfirmedSave = (error: unknown) =>
     kind === "document" && error instanceof TypeError;
   const save = useMutation({
-    mutationFn: () =>
-      (kind === "document"
+    mutationFn: () => {
+      if (canRead && !canRead(id)) throw new DOMException("Verification required", "AbortError");
+      return (kind === "document"
         ? api.updateDocumentAccess.bind(api)
         : api.updateCollectionAccess.bind(api))(
         id,
@@ -191,8 +197,10 @@ function SharingForm({
           expected_revision: sharingRevision,
         },
         wsId,
-      ),
+      );
+    },
     onError: async (error) => {
+      if (canRead && !canRead(id)) return;
       const unconfirmed = isUnconfirmedSave(error);
       if (!unconfirmed && !isSharingConflict(error)) return;
       const { queryKey } = documentAccessOptions(wsId, id);
@@ -201,6 +209,9 @@ function SharingForm({
       }
     },
     onSuccess: async () => {
+      // A PUT already accepted by the server must not trigger a content
+      // refetch while identity is pending. Verification reads fresh access.
+      if (canRead && !canRead(id)) return;
       await Promise.all([
         qc.invalidateQueries({
           queryKey:
@@ -501,7 +512,9 @@ function SharingForm({
         </Button>
         <Button
           disabled={save.isPending || conflict || (scope === "project" && !projectId)}
-          onClick={() => save.mutate()}
+          onClick={() => {
+            if (!canRead || canRead(id)) save.mutate();
+          }}
         >
           {t(($) =>
             save.isPending ? $.cortex.saving : $.cortex_docs.save_sharing,

@@ -24,14 +24,31 @@ beforeEach(() => {
   auth.user = { id: "alice" };
 });
 afterEach(cleanup);
-async function mount() {
+async function mount(canRead = () => true) {
   const view = renderWithI18n(
-    <DocumentExport documentId="doc" workspaceId="ws" />,
+    <DocumentExport documentId="doc" workspaceId="ws" canRead={canRead} />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Export document" }));
   await screen.findByRole("button", { name: "DOCX" });
   return view;
 }
+it("checks the live session before fetching and again before handing off a file", async () => {
+  let allowed = false;
+  await mount(() => allowed);
+  const button = screen.getByRole("button", { name: "DOCX" });
+  fireEvent.click(button);
+  expect(button).toBeEnabled();
+  expect(run).not.toHaveBeenCalled();
+  allowed = true;
+  run.mockImplementationOnce(async () => {
+    allowed = false;
+    return { blob: new Blob(["private"]), filename: "saved.docx" };
+  });
+  fireEvent.click(button);
+  await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(download).not.toHaveBeenCalled();
+});
 it("downloads only after success and keeps failure retryable", async () => {
   run
     .mockRejectedValueOnce(new Error("conversion failed"))

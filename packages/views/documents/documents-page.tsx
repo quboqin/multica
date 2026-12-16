@@ -277,12 +277,16 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
         : access?.collaborators.length || (access && !access.can_manage)
           ? t(($) => $.cortex_docs.only_collaborators)
           : t(($) => $.cortex_docs.owner_only);
+  // Dialog portals escape the editor's hidden/inert container. Unmount
+  // them during verification without dropping the editor's local buffer.
+  const allowDialogs = !verifying && !concealed;
   const primaryAction =
-    access && canManage ? (
+    allowDialogs && access && canManage ? (
       <DocumentSharing
         id={documentId}
         wsId={wsId}
         access={access}
+        canRead={canRead}
         disabled={hasDraft}
       />
     ) : null;
@@ -409,7 +413,7 @@ function DocumentView({ documentId, web, verifying }: { documentId: string; web:
               {t(($) => $.actions.copy_link)}
             </TooltipContent>
           </Tooltip>
-          <DocumentExport documentId={documentId} workspaceId={wsId} />
+          {allowDialogs && <DocumentExport documentId={documentId} workspaceId={wsId} canRead={canRead} />}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
