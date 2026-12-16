@@ -203,15 +203,20 @@ it("conceals drafts while returning to a tab and unlocks only after the original
   const guard = renderHook(() => useDocumentEditorGuard("actor"));
   try {
     expect(guard.result.current.concealed).toBe(true);
+    expect(guard.result.current.canRead("doc")).toBe(false);
     hidden.mockReturnValue(false);
     me.mockResolvedValueOnce({ id: "other" } as Identity);
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     expect(guard.result.current.locked).toBe(true);
+    expect(guard.result.current.canRead("doc")).toBe(false);
     me.mockRejectedValueOnce(new Error("offline"));
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(guard.result.current.locked).toBe(true);
+    expect(guard.result.current.canRead("doc")).toBe(false);
     await act(async () => { window.dispatchEvent(new Event("online")); });
-    expect(guard.result.current).toEqual({ locked: false, concealed: false });
+    const { canRead, ...state } = guard.result.current;
+    expect(state).toEqual({ locked: false, concealed: false });
+    expect(canRead("doc")).toBe(true);
   } finally {
     hidden.mockRestore();
     guard.unmount();
@@ -232,8 +237,10 @@ it("requires a fresh identity after a denied read even when an older identity ch
     guard.rerender(false);
     await act(async () => { resolve({ id: "actor" } as Identity); });
     expect(guard.result.current.locked).toBe(true);
+    expect(guard.result.current.canRead("doc")).toBe(false);
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(guard.result.current.locked).toBe(true);
+    expect(guard.result.current.canRead("doc")).toBe(false);
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(guard.result.current.locked).toBe(false);
   } finally {

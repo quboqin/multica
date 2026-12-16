@@ -78,7 +78,7 @@ export function useDocumentEditorGuard(actorId: string, accessFailed = false) {
   }, [actorId, web, accessFailed]);
   return {
     locked: !web && (locked || (!accessFailed && pendingActor === actorId)), concealed,
-    canRead: (id: string) => web ? web.canRead(id) : !locked && !concealed && !accessFailed && useAuthStore.getState().user?.id === actorId,
+    canRead: (id: string) => web ? web.canRead(id) : !locked && pendingActor !== actorId && !concealed && !accessFailed && useAuthStore.getState().user?.id === actorId,
   };
 }
 
