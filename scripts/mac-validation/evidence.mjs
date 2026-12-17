@@ -113,7 +113,7 @@ export function deliverySource({ config, keys, now, journal, archive, seal, appr
   };
 }
 
-export function authorizations(db, config, keys) {
+export function authorizations(db, config, keys, registerRetry) {
   function all() {
     requireValid(db.current(), "WITNESS");
     return structuredClone(Object.values(db.state));
@@ -131,7 +131,12 @@ export function authorizations(db, config, keys) {
         requireValid(saved.fingerprint === fingerprint && digest(saved.request) === digest(request) && saved.at === at, "REPLAY");
         return;
       }
-      db.state[request.request] = { request: structuredClone(request), at, fingerprint, status: "pending" };
+      const intent = { request: structuredClone(request), at, fingerprint, status: "pending" };
+      if (request.action === "retry") {
+        intent.reportPending = registerRetry(request.request, request.subject, digest(request));
+        requireValid(typeof intent.reportPending === "boolean", "RETRY_ORDER");
+      }
+      db.state[request.request] = intent;
       db.save();
     },
     // Called only with a witnessed, committed controller decision. Stops
@@ -149,6 +154,7 @@ export function authorizations(db, config, keys) {
         return;
       }
       const stop = ["cancel", "revoke"].includes(row.request.action);
+      if (!rejected && row.request.action === "retry") requireValid(row.reportPending === false, "RETRY_ORDER");
       if (!rejected && !stop) approval(row.request, config, keys, time(decided_at));
       db.state[record.delivery] = { ...row, status: rejected ? "rejected" : "effective",
         rejected, decided_at, outcome };
@@ -244,6 +250,7 @@ export function issueCheckpoint(request, sources) {
       digest(row.request) === digest(control), "GRANT_GAP");
   }
   for (const row of controls) {
+    if (row.request.action === "retry" && row.status === "effective") requireValid(row.reportPending === false, "RETRY_ORDER");
     const local = relevant.has(row.request.subject) && row.request.tested_sha === job.request.tested_sha;
     if (local) {
       requireValid(row.request.action !== "revoke", "REVOKED");

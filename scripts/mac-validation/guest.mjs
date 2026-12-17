@@ -133,22 +133,26 @@ export async function observeChild(child, input, inputDigest, probe, events, sta
         try { events.started(linked, child.pid); }
         catch (error) { child.kill("SIGKILL"); reject(error); }
       });
-      child.once("exit", (code, signal) => resolve({ code, signal, end: Date.now() }));
+      child.once("exit", (code, signal) => resolve({ code, signal, observed: performance.now(), end: Date.now() }));
     });
-    const { code, signal, end } = await waited;
+    const { code, signal, observed, end } = await waited;
     const exit = {
       state: "finished", started_at: new Date(started).toISOString(), finished_at: new Date(end).toISOString(),
       observation: { execution: "started", exit_code: code, signal: signal ? signals[signal] : null },
       timed_out,
     };
     clearTimeout(timer);
-    events.exited(linked, exit);
+    events.exited(linked, exit, observed);
+    const remaining = () => sampleLimit - Math.max(performance.now() - observed, Date.now() - end);
     let deadline;
     try {
-      const samples = await Promise.race([probe.collectAndStopGroup(child.pid), new Promise((_, reject) => {
-        deadline = setTimeout(() => reject(new Error("PROBE_TIMEOUT")), sampleLimit);
-      })]);
-      requireValid(samples.group_stopped === true && samples.task_id === input.task_id &&
+      const left = remaining();
+      requireValid(left > 0, "PROBE_TIMEOUT");
+      const timeout = new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error("PROBE_TIMEOUT")), Math.ceil(left));
+      });
+      const samples = await Promise.race([probe.collectAndStopGroup(child.pid), timeout]);
+      requireValid(remaining() >= 0 && samples.group_stopped === true && samples.task_id === input.task_id &&
         samples.input_digest === inputDigest && hex(samples.evidence_digest), "PROBE");
       return { ...exit, cases: samples.cases, evidence_digest: samples.evidence_digest };
     } catch {

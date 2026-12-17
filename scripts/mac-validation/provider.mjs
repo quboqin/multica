@@ -197,6 +197,10 @@ export function coverage(commandId) {
   };
 }
 
+// An unsealed exit may only be completed with its original live clock.
+// Reopening a serialized exit cannot recreate that anchor.
+const sampleDeadlines = new WeakMap();
+
 // The journal and probe endpoint belong to the protected supervisor. VM
 // start waits for ack() only. Poll reads sample() over a separate channel.
 export function guestChannel(token, db, probe, now = Date.now) {
@@ -205,6 +209,10 @@ export function guestChannel(token, db, probe, now = Date.now) {
     typeof probe?.arm === "function", "MONITOR");
   const binding = digest(token);
   const row = db.state;
+  const inWindow = (at) => {
+    const deadline = sampleDeadlines.get(row.exit);
+    return deadline !== undefined && at <= row.sampleUntil && performance.now() <= deadline;
+  };
   const linked = (data) => requireValid(data.task_id === token.task_id &&
     data.input_digest === token.input_digest && row.binding === binding && db.current(), "BINDING");
   const events = {
@@ -214,21 +222,24 @@ export function guestChannel(token, db, probe, now = Date.now) {
       row.pid = pid;
       db.save();
     },
-    exited(data, exit) {
+    exited(data, exit, observed = performance.now()) {
       linked(data);
       const obs = observation(exit.observation);
       requireValid(row.pid && !row.exit && obs.execution === "started" &&
         (obs.exit_code === null) !== (obs.signal === null), "EXIT");
       row.exit = structuredClone(exit);
+      sampleDeadlines.set(row.exit, observed + sampleLimit);
       row.sampleUntil = Math.min(now() + sampleLimit, time(exit.finished_at) + sampleLimit, time(token.expires_at));
       db.save();
     },
     finished(data, sample) {
       linked(data);
       const { cases, evidence_digest, ...exit } = sample;
+      requireValid(row.exit && !row.sample && digest(row.exit) === digest(exit) && hex(evidence_digest), "PROBE");
+      const snapshot = { ...row.exit, binding, cases: structuredClone(cases), evidence_digest };
       const collected = now();
-      requireValid(row.exit && !row.sample && collected <= row.sampleUntil && digest(row.exit) === digest(exit) && hex(evidence_digest), "PROBE");
-      row.sample = { ...row.exit, binding, collected_at: utc(collected), cases: structuredClone(cases), evidence_digest };
+      requireValid(inWindow(collected), "PROBE");
+      row.sample = { ...snapshot, collected_at: utc(collected) };
       db.save();
     },
   };
@@ -244,7 +255,7 @@ export function guestChannel(token, db, probe, now = Date.now) {
         isolated: native.isolated, read_only: native.read_only, credentials_absent: native.credentials_absent,
         async collectAndStopGroup(pid) {
           linked(token);
-          requireValid(row.exit && row.pid === pid && !row.sample, "PROBE");
+          requireValid(row.exit && row.pid === pid && !row.sample && inWindow(now()), "PROBE");
           const proof = await native.stopAndRead(pid);
           requireValid(proof.binding === binding && proof.pid === pid && proof.group_stopped === true &&
             hex(proof.evidence_digest) && Array.isArray(proof.events) && proof.events.length <= 3003, "PROBE");
@@ -273,7 +284,7 @@ export function guestChannel(token, db, probe, now = Date.now) {
       // A copy made before the cutoff can be stale by the time it arrives.
       // Only the producer can attest that no more samples can be sealed.
       return structuredClone(row.sample ?? (row.exit
-        ? { ...row.exit, state: "exited", binding, sample_closed: now() > row.sampleUntil }
+        ? { ...row.exit, state: "exited", binding, sample_closed: !inWindow(now()) }
         : { binding, state: "running" }));
     },
   };

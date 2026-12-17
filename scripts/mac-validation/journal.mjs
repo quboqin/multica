@@ -10,6 +10,7 @@ export function journal(directory, name, witness, initial) {
   requireValid(directory === resolve(directory) && directory === realpathSync(directory) && stat.isDirectory() && stat.uid === process.getuid?.() &&
     (stat.mode & 0o777) === 0o700 && /^[a-z]+$/.test(name), "PRIVATE_DIRECTORY");
   const file = join(directory, name + ".json");
+  const pendingFence = file + ".fence";
   const lock = file + ".lock";
   // Never infer death from a PID, timeout or missing response. Only the
   // external supervisor can attest to the exact retired writer incarnation.
@@ -38,18 +39,21 @@ export function journal(directory, name, witness, initial) {
     unlinkSync(lock);
   };
   try {
+    // A previous writer stopped with an uncertain commit. Even matching
+    // heads cannot prove that the witnessed lease is safe to recover.
+    requireValid(!lstatSync(pendingFence, { throwIfNoEntry: false }), "ROLLBACK");
     let version = 0;
     let previous = null;
     let broken = false;
     const head = () => witness.head(name);
-    function replace(record) {
-      const tmp = join(directory, randomUUID());
+    function replace(record, pending = false) {
+      const tmp = pending ? pendingFence : join(directory, randomUUID());
       const fd = openSync(tmp, "wx", 0o600);
       try {
         writeFileSync(fd, record);
         fsyncSync(fd);
       } finally { closeSync(fd); }
-      renameSync(tmp, file);
+      if (!pending) renameSync(tmp, file);
       const parent = openSync(directory, "r");
       try { fsyncSync(parent); } finally { closeSync(parent); }
     }
@@ -58,6 +62,9 @@ export function journal(directory, name, witness, initial) {
     function persist(stop) {
       let record;
       try {
+        // Keep both versions intact. Even an incomplete exclusive marker
+        // blocks reopening. It is never a witnessed source of evidence.
+        if (broken && stop) replace(JSON.stringify({ version, previous, state }), true);
         requireValid(!broken && (stop || head() === previous), "ROLLBACK");
         broken = true;
         record = JSON.stringify({ version: ++version, previous, state });

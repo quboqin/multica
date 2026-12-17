@@ -56,7 +56,7 @@ export type Services = {
   git: Git, config: Config, github: Client, now: () => number, manager?: Manager
   keys: { control: import("node:crypto").KeyObject, channel: import("node:crypto").KeyObject,
     witness: import("node:crypto").KeyObject, webhook?: Buffer }
-  gate: ReturnType<typeof import("./checks.mjs").reportGate>
+  gate: Omit<ReturnType<typeof import("./checks.mjs").reportGate>, "registerRetry">
   reporter: (task: string) => Promise<{ check_run_id: number, report?: Entry["report"] }>
   authority: (request: Challenge) => Promise<{ record: Checkpoint, signature: string }>
   sequence: () => number, caughtUp: () => boolean, guard: () => void

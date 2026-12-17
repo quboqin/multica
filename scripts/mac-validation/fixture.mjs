@@ -67,7 +67,7 @@ export function fixture(paths = both, realtime = false) {
   };
   const store = (state) => ({ state, save: () => {}, current: () => true });
   const originals = new Map();
-  const grants = authorizations(store({}), config, keys);
+  const grants = authorizations(store({}), config, keys, (...args) => f.gate.registerRetry(...args));
   const source = deliverySource({ config, keys, now: f.now, journal: store([]),
     archive: { put: (key, raw) => originals.set(key, structuredClone(raw)), get: (key) => originals.get(key) },
     seal: (domain, record) => seal("channel", domain, record), approvals: grants });
@@ -215,6 +215,8 @@ export function fixture(paths = both, realtime = false) {
       if (state.deliveries[id].fingerprint !== fingerprint) throw new Error("REPLAY");
       return state.deliveries[id].key;
     }
+    // Direct unit tests enqueue before capture. Use the same gate order.
+    if (request.action === "retry") f.gate.registerRetry(id, request.subject, digest(request));
     const key = await enqueue(state, request, f, id);
     state.deliveries[id] = { fingerprint, key, received_at: utc(clock) };
     if (envelope && !state.deliveries[envelope.delivery].sequence) {

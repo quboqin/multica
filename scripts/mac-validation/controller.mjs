@@ -55,7 +55,7 @@ function authorize(state, request, now, services) {
   // prevent the old generation from completing its outstanding read.
   const held = services.gate.status(job.key);
   requireValid(!held?.conflict, "REPORT_CONFLICT");
-  requireValid(!held, "REPORT_PENDING");
+  requireValid(!held && services.gate.retryPending(request.request, digest(request)) === false, "REPORT_PENDING");
   const { scope, generation } = entry.plan;
   job.history[scope].push({ ...attempt(job.candidate, scope, generation + 1, now), authorization: grant });
 }

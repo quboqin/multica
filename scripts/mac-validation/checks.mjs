@@ -209,8 +209,28 @@ export function reportGate(db, now) {
     requireValid(hex(key) && db.current(), "GATE");
     return structuredClone(db.state[key] ?? null);
   }
+  function retryPending(id, identity) {
+    requireValid(db.current() && hex(identity), "GATE");
+    const row = db.state.retries?.[digest(id)];
+    requireValid(row?.identity === identity && typeof row.pending === "boolean", "RETRY_ORDER");
+    return row.pending;
+  }
   return {
     status,
+    retryPending,
+    // Only the independent approval owner may register. Serialize this
+    // write with complete(), even if delivery or its ACK is interrupted.
+    registerRetry(id, task, identity) {
+      requireValid(db.current() && hex(task) && hex(identity), "GATE");
+      const retries = db.state.retries ??= {};
+      const key = digest(id);
+      if (!retries[key]) {
+        const held = Object.values(db.state).find((row) => row.task === task);
+        retries[key] = { identity, pending: !!held, sequence: held?.sequence };
+        db.save();
+      }
+      return retryPending(id, identity);
+    },
     /** @param {string} key @param {string} task @param {number} [sequence] */
     begin(key, task, sequence) {
       const row = status(key);
