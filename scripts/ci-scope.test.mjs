@@ -97,7 +97,7 @@ test("missing, malformed and unsupported filter results fail closed", () => {
 // unsupported formatting fails the assertions instead of being silently ignored.
 const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
 const jobSource = workflow.slice(workflow.indexOf("\njobs:\n") + "\njobs:\n".length);
-const headings = [...jobSource.matchAll(/^  ([\w-]+):$/gm)];
+const headings = [...jobSource.matchAll(/^ {2}([\w-]+):$/gm)];
 const jobs = Object.fromEntries(headings.map((match, index) => [
   match[1], jobSource.slice(match.index, headings[index + 1]?.index),
 ]));
@@ -107,13 +107,13 @@ function field(source, pattern) {
   return match[1];
 }
 function productionMapping(gate) {
-  return JSON.parse(field(jobs[gate], /^          JOB_SCOPES: '(.+)'$/m));
+  return JSON.parse(field(jobs[gate], /^ {10}JOB_SCOPES: '(.+)'$/m));
 }
 function productionNeeds(gate, outputs) {
-  const dependencies = field(jobs[gate], /^    needs: \[(.+)\]$/m).split(", ");
+  const dependencies = field(jobs[gate], /^ {4}needs: \[(.+)\]$/m).split(", ");
   return Object.fromEntries(dependencies.map((job) => {
     if (job === "changes") return [job, { result: "success", outputs }];
-    const scope = field(jobs[job], /^    if: \$\{\{ needs\.changes\.outputs\.(\w+) == 'true' \}\}$/m);
+    const scope = field(jobs[job], /^ {4}if: \$\{\{ needs\.changes\.outputs\.(\w+) == 'true' \}\}$/m);
     return [job, { result: outputs[scope] === "true" ? "success" : "skipped" }];
   }));
 }
@@ -121,9 +121,9 @@ function productionNeeds(gate, outputs) {
 for (const gate of ["frontend", "backend", "ci-gate"]) {
   test(`production ${gate} gate matches every dependency, condition and scope output`, () => {
     const mapping = productionMapping(gate);
-    assert.match(jobs[gate], /^    if: \$\{\{ !cancelled\(\) \}\}$/m);
-    assert.match(jobs[gate], /^          NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
-    assert.match(jobs[gate], /^        run: node scripts\/ci-scope\.mjs gate$/m);
+    assert.match(jobs[gate], /^ {4}if: \$\{\{ !cancelled\(\) \}\}$/m);
+    assert.match(jobs[gate], /^ {10}NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
+    assert.match(jobs[gate], /^ {8}run: node scripts\/ci-scope\.mjs gate$/m);
     for (const scope of Object.values(mapping)) {
       assert.ok(jobs.changes.includes(`      ${scope}: \${{ steps.decide.outputs.${scope} }}`));
     }
@@ -199,9 +199,9 @@ test("no gated job or shared quality step continues past a failure", () => {
 test("path-filtered workflows never cancel or supersede a main run", () => {
   for (const name of ["ci.yml", "mobile-verify.yml"]) {
     const source = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
-    const block = field(source, /^concurrency:\n((?:  .+\n)+)/m);
-    assert.match(block, /^  group: .*\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}$/m, name);
-    assert.match(block, /^  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m, name);
+    const block = field(source, /^concurrency:\n((?: {2}.+\n)+)/m);
+    assert.match(block, /^ {2}group: .*\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}$/m, name);
+    assert.match(block, /^ {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m, name);
   }
 });
 
@@ -439,4 +439,68 @@ test("the Go test scan follows relative paths, constants and repo-root helpers",
   const missing = uncoveredReads(root, reads, [".env.example", "examples/plugins/**", "scripts/*.sh"]);
   assert.equal(missingFilterMessage(missing).split("\n").at(-1),
     '  ".multica/environments.toml"  (read by server/pkg/a/a_test.go)');
+});
+
+test("independent Mac selection matches the reviewed installer and process filters", async () => {
+  const { paths, decide } = await import("./mac-validation/policy.mjs");
+  assert.deepEqual(paths.install, filters.installer);
+  assert.deepEqual(paths.processtree, filters.processtree);
+  for (const path of new Set([...filters.installer, ...filters.processtree, "README.md", "server/go.mod"])) {
+    const file = path.replace("**", "nested/deleted.go");
+    const expected = filterFiles([file]);
+    for (const event of ["pr", "push"]) {
+      assert.deepEqual(decide(event, [file]).decisions.map((item) => String(item.selected)),
+        [expected.installer, expected.processtree]);
+    }
+  }
+});
+
+test("Mac command and coverage changes require a matching policy review", async () => {
+  const { commands } = await import("./mac-validation/policy.mjs");
+  const { install, processtree } = commands;
+  assert.equal(install.cwd, ".");
+  assert.ok(jobs.installer.includes("        run: " + install.argv.join(" ") + "\n"));
+  const processJob = jobs["macos-processtree"];
+  assert.ok(processJob.includes("        working-directory: " + processtree.cwd + "\n"));
+  assert.ok(processJob.includes("        run: " + processtree.argv.join(" ") + "\n"));
+
+  const script = readFileSync(new URL("./install.test.sh", import.meta.url), "utf8");
+  const entries = script.match(/^test_\w+$/gm);
+  assert.equal(entries.length, 8);
+  assert.ok(script.trimEnd().endsWith('echo "install.sh tests passed"'));
+  assert.deepEqual(install.cases, { ...Object.fromEntries(entries.map((name) => [name, 1])), end_marker: 1 });
+  const tests = readFileSync(new URL("../server/internal/daemon/processtree/run_unix_test.go", import.meta.url), "utf8");
+  const names = [...tests.matchAll(/^func (Test\w+)\(/gm)].map((match) => match[1]);
+  assert.equal(names.length, 2);
+  assert.ok(tests.includes("i < 1000"));
+  assert.deepEqual(processtree.cases, { ...Object.fromEntries(names.map((name) => [name, 3])), drain_iterations: 3000 });
+});
+
+test("both aggregates still require every selected installer and the existing Mac dependencies", () => {
+  const outputs = decideScopes("workflow_dispatch", {});
+  for (const gate of ["backend", "ci-gate"]) {
+    const mapping = productionMapping(gate);
+    const needs = productionNeeds(gate, outputs);
+    assert.equal(mapping.installer, "installer");
+    assert.equal(mapping["macos-runtime"], "full");
+    if (gate === "backend") assert.equal(mapping["macos-processtree"], "processtree");
+    for (const job of ["installer", "macos-runtime", ...(gate === "backend" ? ["macos-processtree"] : [])]) {
+      assert.equal(needs[job].result, "success");
+      assert.throws(() => checkGate({ ...needs, [job]: { result: "failure" } }, mapping), new RegExp(job));
+    }
+  }
+  const installer = jobs.installer;
+  assert.match(installer, /^ {4}runs-on: \$\{\{ matrix\.os \}\}$/m);
+  assert.match(installer, /^ {6}fail-fast: false$/m);
+  const platforms = field(installer, /^ {8}os: \[(.+)\]$/m).split(", ");
+  const steps = installer.split(/^ {6}- /m).slice(1);
+  for (const platform of ["ubuntu", "macos", "windows"]) {
+    assert.ok(platforms.some((os) => os.startsWith(platform + "-")));
+    const windows = platform === "windows";
+    const shells = steps.filter((step) => {
+      const condition = step.match(/^ {8}if: runner\.os (==|!=) 'Windows'$/m);
+      return condition && (condition[1] === "==") === windows;
+    }).map((step) => step.match(/^ {8}shell: (\w+)$/m)?.[1] ?? "default");
+    assert.deepEqual(shells.sort(), windows ? ["powershell", "pwsh"] : ["default"]);
+  }
 });
