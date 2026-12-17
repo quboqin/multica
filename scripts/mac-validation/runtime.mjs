@@ -104,6 +104,9 @@ export async function run(role, action, args, { config, keys, capabilities: c })
 
   const git = objects(c.mirror);
   const client = github(c.reader, role === "reporter" ? c.writer : undefined);
+  // A connection token is not revocable by dropping a cached endpoint.
+  // Bind the actual write in the same session as the reporter journal.
+  if (client.write && c.witness?.ordinary) client.write = c.witness.ordinary(client.write);
   const services = { config, keys, github: client, git, now: Date.now, authority: c.authority, gate: c.gate, guard };
   if (role === "reporter" || role === "verifier") {
     git.checkMirror(await resolve(client, branch));
@@ -119,11 +122,18 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     } finally { db.close(); }
   }
   requireValid(role === "controller" && !client.write, "ROLE");
-  return control(action, args, c, services, manager(c.socket, c.managerKey));
+  const live = c.witness.ordinary ? c.witness.ordinary(guard) : guard;
+  return control(action, args, c, services, manager(c.socket, c.managerKey, live));
 }
 
 export async function control(action, args, c, services, call) {
   const { config, keys, guard, git, github: client } = services;
+  if (c.witness?.ordinary) {
+    const raw = call;
+    const ordinary = c.witness.ordinary(raw);
+    call = (message, source) => ["destroy", "read"].includes(message.operation)
+      ? raw(message, source) : ordinary(message, source);
+  }
   const clock = (init = false) => journal(c.directory, "clock", c.witness, init ? {} : undefined);
   if (action === "schedule") {
     const db = clock();

@@ -7,8 +7,10 @@ import { digest, hex, id, repoId, requireValid, scopes, sha, task, time, utc } f
 import { receive } from "./intake.mjs";
 import { checkFence, terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
-import { conclusions, summary, verifyFailure } from "./checks.mjs";
-import { validateJob } from "./store.mjs";
+import { conclusions, readClosed, reconcile, reportGate, summary, verifyFailure } from "./checks.mjs";
+import { locked, validateJob } from "./store.mjs";
+import { drain } from "./controller.mjs";
+import { writerSession } from "./journal.mjs";
 
 // Append-only CAS. The independently owned directory is not mounted in the
 // client. A partial record or removed predecessor fails closed.
@@ -224,6 +226,182 @@ function checkPrefix(facts, gate, applied) {
     const row = applied.deliveries[record.delivery];
     requireValid(row?.sequence === record.sequence && row.header === digest(record), "DELIVERY_GAP");
   }
+}
+
+// Protected endpoints only. The supervisor keeps admission closed during
+// handoff and supplies the complete ordered list of disputed originals.
+// Keep the archive, registration and signer reads out of controller RPCs.
+export function reopenDelivery({ config, keys, now, archive, seal, books, alert, applied }) {
+  const session = writerSession(config.deployment, alert);
+  const { bind, reopen, close } = session;
+  const project = (object, names) => Object.freeze(Object.fromEntries(
+    names.split(" ").map((name) => [name, bind(object[name])])));
+  try {
+    const db = reopen("gate", books.gate);
+    const intents = reopen("approvals", books.approvals);
+    const rows = reopen("channel", books.channel);
+    requireValid(db.state?.constructor === Object && intents.state?.constructor === Object &&
+      Array.isArray(rows.state), "PARTITION");
+    const gate = reportGate(db, now);
+    const grants = authorizations(intents, config, keys, bind(gate.registerRetry));
+    const channel = deliverySource({ config, keys, now, archive, seal, journal: rows, approvals: grants });
+    const status = bind(gate.status);
+    const settle = bind((decision) => {
+      const key = decision.record.delivery;
+      requireValid(isDeepStrictEqual(applied().outcomes[key], decision), "INTENT");
+      grants.settle(decision);
+    });
+    const controller = {
+      gate: project(gate, "status candidate begin complete freeze retryPending"),
+      ...project(channel, "delivery highWater"), settle,
+    };
+    const signer = { channel: project(channel, "highWater original"),
+      approvals: project(grants, "all"), status };
+
+    function checkOrder(request, sequence, held) {
+      const key = request.request;
+      const index = digest(key);
+      if (!Object.hasOwn(db.state.retries ?? {}, index)) {
+        requireValid(held && !sequence && !grants.lookup(key), "RETRY_ORDER");
+        return;
+      }
+      const saved = db.state.retries[index];
+      requireValid(gate.retryPending(key, digest(request)) === true &&
+        Number.isSafeInteger(saved.sequence) && saved.sequence >= 0 &&
+        saved.sequence < (sequence ?? channel.highWater() + 1) &&
+        (!held || saved.sequence <= held.sequence), "RETRY_ORDER");
+    }
+
+    // No ACK or general admission until all originals, first decisions,
+    // grants and signed headers agree. Never replace an absent first decision
+    // after close, or infer its value from a sequence or wall clock.
+    function replay(job, entry, pending, settled) {
+      const held = status(job.key);
+      const target = entry.plan.task_id;
+      const state = applied();
+      requireValid(Object.keys(db.state).every((key) => key === "retries" || key === job.key && held) &&
+        (!held || !held.conflict && held.task === target && gate.candidate(target) === job.key &&
+        Number.isSafeInteger(held.sequence) && held.sequence >= 0 && held.sequence <= state.sequence), "UNRESOLVED");
+      const facts = sourceFacts(channel, state.origin, job, config, keys);
+      const ids = new Set(pending.map((p) => p.delivery));
+      requireValid(ids.size === pending.length && state.received <= facts.size &&
+        new Set(facts.headers.map((header) => header.delivery)).size === facts.size &&
+        Object.keys(state.outcomes).every((key) => ids.has(key)) &&
+        Object.values(state.inbox).every(({ record }) => ids.has(record.delivery) &&
+          facts.controls.get(record.delivery)?.signature === state.inbox[record.sequence]?.signature), "GAP");
+      for (const record of facts.headers) {
+        const prior = state.deliveries[record.delivery];
+        requireValid(prior ? prior.sequence === record.sequence && prior.header === digest(record) :
+          ids.has(record.delivery) && record.sequence > state.sequence, "DELIVERY_GAP");
+      }
+      const decisions = new Set(pending.map((p) => digest(p.delivery)));
+      for (const intent of grants.all()) {
+        const key = intent.request.request;
+        requireValid(ids.has(key) || facts.controls.has(key) && intent.status !== "pending", "GRANT_GAP");
+        if (intent.request.action === "retry") decisions.add(digest(key));
+      }
+      requireValid(Object.keys(db.state.retries ?? {}).every((key) => decisions.has(key)), "RETRY_ORDER");
+      for (const [key, { request, record }] of facts.controls) {
+        const intent = grants.lookup(key);
+        requireValid(intent && intent.at === time(record.captured_at) && intent.fingerprint === record.digest &&
+          digest(intent.request) === digest(request), "GRANT_GAP");
+        if (request.action === "retry") {
+          requireValid(gate.retryPending(key, digest(request)) === intent.reportPending, "RETRY_ORDER");
+          if (intent.reportPending) checkOrder(request, record.sequence, null);
+        }
+      }
+      let last = 0;
+      const missing = [];
+      for (const { delivery, fingerprint } of pending) {
+        const envelope = archive.get(delivery);
+        requireValid(envelope?.delivery === delivery && digest(envelope) === fingerprint, "ORIGINAL");
+        const intent = grants.lookup(delivery);
+        const request = receive(envelope, config, keys, intent?.at ?? now());
+        requireValid(request.action === "retry" && request.subject === target &&
+          request.tested_sha === entry.plan.tested_sha, "SUBJECT");
+        const prior = facts.controls.get(delivery)?.record;
+        checkOrder(request, prior?.sequence, held);
+        if (intent) requireValid(intent.reportPending === true && intent.fingerprint === fingerprint &&
+          digest(intent.request) === digest(request) && (intent.status === "pending" ||
+          prior && intent.status === "rejected" && intent.rejected === "REPORT_PENDING"), "GRANT_GAP");
+        if (!prior) {
+          requireValid(!settled, "GAP");
+          missing.push({ envelope, fingerprint });
+          continue;
+        }
+        requireValid(!missing.length && prior.sequence > last && prior.digest === fingerprint, "GAP");
+        last = prior.sequence;
+        if (settled) {
+          const { record, signature } = facts.controls.get(delivery);
+          const { rejected, decided_at, outcome } = intent;
+          requireValid(intent.status === "rejected" && rejected === "REPORT_PENDING" &&
+            state.deliveries[delivery]?.rejection === rejected && time(decided_at) >= intent.at &&
+            outcome === digest({ record, signature, rejected, decided_at }), "INTENT");
+        }
+      }
+      for (const { envelope, fingerprint } of missing) channel.capture(envelope, fingerprint, config.deployment);
+      if (settled) checkPrefix(facts, null, state);
+    }
+
+    let started = false;
+    return {
+      close, signer,
+      async resume({ directory, witness, services, taskId, checkId }) {
+        session.guard();
+        requireValid(!started, "RETIRED");
+        started = true;
+        try {
+          const pending = structuredClone(archive.pending());
+          requireValid(Array.isArray(pending) && digest(config) === digest(services.config), "UNRESOLVED");
+          const verify = bind((job, entry, settled) => {
+            requireValid(isDeepStrictEqual(archive.pending(), pending), "DELIVERY_GAP");
+            replay(job, entry, pending, settled);
+          });
+          const controlWitness = session.watch("controller", witness);
+          await bind(locked)(directory, config, async (state, save, current) => {
+            const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
+              .find((item) => item.plan.task_id === taskId);
+            const job = state.jobs[entry?.plan.candidate_key];
+            requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict &&
+              !job.revocation && entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
+              (!entry.lease || entry.result.cleanup_digest) && id(checkId) && entry.check_run_id === checkId, "UNRESOLVED");
+            const guard = () => {
+              session.guard();
+              services.guard();
+              requireValid(current() && isDeepStrictEqual(applied().jobs[job.key], job), "ROLLBACK");
+            };
+            const reader = { ...controller, config, keys: services.keys, now, guard, git: services.git,
+              github: { get: services.github.get, write: null }, authority: services.authority,
+              sequence: () => state.sequence, caughtUp: () => state.sequence === channel.highWater() &&
+                !Object.keys(state.outcomes).length && !Object.keys(state.inbox).length };
+            guard();
+            verify(job, entry, false);
+            await drain(state, save, reader, channel.highWater());
+            guard();
+            verify(job, entry, true);
+            try {
+              if (status(job.key)) await reconcile(reader, entry, () => {
+                guard();
+                save();
+                guard();
+                verify(job, entry, true);
+              });
+              else await readClosed(reader, entry);
+            } catch (error) {
+              if (entry.conflict) { job.conflict = taskId; save(); }
+              throw error;
+            }
+            guard();
+            verify(job, entry, true);
+            requireValid(!status(job.key) && entry.check_run_id === checkId, "UNRESOLVED");
+          }, undefined, controlWitness, services.keys);
+          requireValid(isDeepStrictEqual(archive.pending(), pending), "DELIVERY_GAP");
+          return { controller: { ...controller, witness: controlWitness }, intake: project(channel, "capture header"),
+            bind, watch: session.watch, safety: session.safety };
+        } catch (error) { close(); throw error; }
+      },
+    };
+  } catch (error) { close(); throw error; }
 }
 
 // The plan/history is a proposal. The other sources MUST be separate from

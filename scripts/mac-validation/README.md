@@ -41,6 +41,7 @@ pnpm test:scripts
 | `boundaries.test.mjs` | 首次扫描前后重开、末次等待期间独立落盘、失败补证、控制意图与入渠之间中断、跨批读回。可用 `node --test scripts/mac-validation/boundaries.test.mjs` 单跑 | 时钟可控。实际重开文件和套接字。采集方在另一轮事件循环写入，控制意图写入内存后注入异常。独立止动、补证归档、库存与 App 由替身提供 |
 | `interleaving.test.mjs` | 截止端首次止动时见证故障、正常重开和截止端子进程 SIGKILL、末次旧快照跨线、创建意图刷盘及批准表两次读取间来件。可用 `node --test scripts/mac-validation/interleaving.test.mjs` 单跑 | 文件、见证提交、套接字及阻塞事件循环的等待真实。UTC 时序受控。强停回调写标记，来宾、批准、库存和 App 均为替身 |
 | `gate-save.test.mjs` | 关门及首次登记的普通保存前读头失败、原件重投及同毫秒新授权。可用 `node --test scripts/mac-validation/gate-save.test.mjs` 单跑 | 在原失败报告上用 begin 设置待核占用。单写者，文件、见证、重开和子进程关门真实。故障、渠道、时钟、派工和 Checks 用替身 |
+| `succession.test.mjs` | `node --test scripts/mac-validation/succession.test.mjs` 验保存故障、旧回调、原检查对账、独立止损。门、授权、渠道、控制账及各自文件见证实际重开，子进程实测锁争用和遗留锁，Unix 连接实测退役后零发送 | 同 UID，退役裁决、时钟、原件保管、Checks、管理驱动及两路库存为替身。跨账对账在同一进程演练，不证明现场身份、断电或物理销毁 |
 | `ordering.test.mjs` | 续期提交后读头失败、控制账本保存期间补验、生产端自退出起计时。可用 `node --test scripts/mac-validation/ordering.test.mjs` 单跑 | 独立子进程重开或中断，文件、见证、套接字和空子进程等待真实。UTC、停机、采集、审批和 App 数据受控 |
 | `deadlines.integration.mjs` | 另起沙箱预留至少 150 秒。五套单槽账本并行，清理延迟 0.7、33、121 秒，另核退出 7 和退出 0 后库存异常，30 秒通信超时断开至撤销后 121 秒再补读，核新挑战和单次启动 | 连接、时钟、刷盘和签名真实，退出、资源、销毁、远端 ID 用替身。长测独立于通配符套件 |
 | `handoff.test.mjs` | 经实际 control 入口重开文件账本、见证 CAS、缺页恢复、撤销、定时、报送冲突和签名交叉校验 | 投递、批准、管理和报送分源构造，时钟、驱动、对端 UID 和 HTTP 为替身，未证明跨身份独立性 |
@@ -77,6 +78,26 @@ pnpm test:scripts
 普通 `save()` 从核前驱起到核完新头期间，`current()` 均为 false。即使只有前置读头失败一次，也须停用该实例，关闭后按原文件和见证重开。双方不符则保全两侧并停写。关门或首次登记失败时，禁止沿用内存占用或首判确认补验。恢复后仍有占用时重投原件，按原 ID 核清，提前补验仍为 REPORT_PENDING。截止端的 `saveFence(stop)` 仍先保留首停或待核标记并执行强停，不等待见证恢复。
 
 残锁恢复需要独立监督端以 `witness.retired(name,{id,pid},head)` 核已登记的进程实例 UUID、PID、见证头和实际退出。程序还会核文件摘要、互斥恢复锁并保留原锁，超时、PID 缺失、见证不明或客户端自述均不能解锁。缺此接口时拒绝残锁恢复。
+
+### 保存失败后的停用与接续
+
+1. 受保护的适配端每次接续新建 `writerSession(deployment, alert)`。用 `watch(role, witness)` 包装原独立见证，或用 `reopen(name, {directory, witness})` 打开原私有账。只向角色投递绑定后的能力。入口、队列、连接池和实际调用点均用本次 `bind(fn)`，包括 valid、授权、确认、报送及续租。runtime 在使用受监护见证时也会在 Checks 写入、管理调用及连接建立时核本次绑定。包外 connect 仍须独立鉴权、撤销旧连接及身份，未接入监护的普通见证没有跨回调停用保证。
+2. 普通保存失败立即拒绝该会话及迟到的成功答复。同步、非阻塞的 alert 只收 BUSINESS_PAUSED、仓库、部署、角色、账名、写者 UUID 摘要和阶段。predecessor 与 local 尚未提交见证，commit_unknown 不知提交结果，readback 已返回提交但未核回。保全文件、临时记录、锁主、标记、独立见证和原件。先停入口再 `close()`，在途未完报 IN_FLIGHT 并保留锁。核清外部在途并等本地调用结束后才能再次 close。该会话不能复活。
+3. 独立监督端始终另持截止账和槽。用 `safety("STOP", owner.sweep)`、`safety("CLEANUP", engine.watchdog)` 分别包住原止动和回收调用。STOP_FAILED 和 CLEANUP_FAILED 分开告警并透传失败。独立撤销、强停及回收不得等待 close、见证或普通服务恢复。最早止动起 120 秒不变，超期或缺证继续物理止损并封停，不得释放槽。
+4. 已有失败报告且仅待核该任务的提前补验时，监督端可按下列顺序离线装配。books 中 gate、approvals、channel 各含原 directory 和独立 witness。archive.pending() 由受保护的原件保管方按原顺序提供完整的 `[{delivery, fingerprint}]`，覆盖未写首判和未确认的原件。须在接收前保全原字节，核清在途，冻结入口直到对账及交接完成。只有明确无争议件才返回空数组。无法核实时抛错。applied() 独立读回见证相符的控制版本，不能依赖退役客户端。
+
+```js
+const handoff = reopenDelivery({ config, keys, now, archive, seal, books, alert, applied });
+// 仅在签发端重绑原件、批准和门查询，保留独立 reports.get 等来源
+sources.channel = handoff.signer.channel;
+sources.approvals = handoff.signer.approvals;
+sources.reports.status = handoff.signer.status;
+const ports = await handoff.resume({ directory, witness, services, taskId, checkId });
+```
+
+这里的 directory、witness 属于原控制账。services 仅需 config、公钥 keys、guard、git、github.get 及独立 authority。taskId、checkId 必须来自原记录。适配按原件、首判、授权、签名序号重核，缺件仅沿 capture 重投。无占用又缺首判时暂停。drain 决定及 settle 核回 REPORT_PENDING 后，有占用仅走 reconcile 的已存报告路径，已关门走原 ID 只读及独立 audit。持久关门后另发的新授权仍走正常入口。失败保留争议并停用，禁止补序或回填。
+
+成功后按既有白名单分别接 `ports.intake` 和 `ports.controller`。监督端用 ports.watch 包装其他关联角色原见证，ports.bind 绑定各自调用。退役时调用 handoff.close。此装配仅演练已存单任务报告的接续，不新增角色或 RPC。禁止把整套 ports、原件、私钥或其他角色目录交给控制端。现场仍需按身份分开持有、独立核在途与退役、两路库存及完整部署签名。其他未决任务、未知创建、授权次序不明和分歧均不通过此入口恢复。
 
 ### 接单、补漏与审批
 

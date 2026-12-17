@@ -1,7 +1,7 @@
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { digest, requireValid } from "./policy.mjs";
+import { digest, hex, repoId, requireValid } from "./policy.mjs";
 
 // The witness has a separate, monotonic head. An interrupted two-store
 // commit freezes recovery; neither side may adopt the other automatically.
@@ -12,6 +12,7 @@ export function journal(directory, name, witness, initial) {
   const file = join(directory, name + ".json");
   const pendingFence = file + ".fence";
   const lock = file + ".lock";
+  const recovery = lock + ".recovery";
   // Never infer death from a PID, timeout or missing response. Only the
   // external supervisor can attest to the exact retired writer incarnation.
   const owner = { id: randomUUID(), pid: process.pid };
@@ -23,7 +24,6 @@ export function journal(directory, name, witness, initial) {
   try { claim(); }
   catch (error) {
     if (!(error instanceof Error && "code" in error) || error.code !== "EEXIST" || typeof witness?.retired !== "function" || initial) throw error;
-    const recovery = lock + ".recovery";
     closeSync(openSync(recovery, "wx", 0o600));
     try {
       const previous = JSON.parse(readFileSync(lock, "utf8"));
@@ -34,13 +34,16 @@ export function journal(directory, name, witness, initial) {
       claim();
     } finally { unlinkSync(recovery); }
   }
+  let closed = false;
   const close = () => {
+    closed = true;
     requireValid(JSON.parse(readFileSync(lock, "utf8")).id === owner.id, "OWNER");
     unlinkSync(lock);
   };
   try {
     // A previous writer stopped with an uncertain commit. Even matching
     // heads cannot prove that the witnessed lease is safe to recover.
+    requireValid(!lstatSync(recovery, { throwIfNoEntry: false }), "LOCKED");
     requireValid(!lstatSync(pendingFence, { throwIfNoEntry: false }), "ROLLBACK");
     let version = 0;
     let previous = null;
@@ -59,9 +62,11 @@ export function journal(directory, name, witness, initial) {
     }
     // Only the deadline owner can stop before consulting the witness.
     // A lost commit then leaves a mismatched head, never a live old lease.
+    let stage = "predecessor";
     function persist(stop) {
       let record;
       try {
+        requireValid(!closed, "CLOSED");
         // Keep both versions intact. Even an incomplete exclusive marker
         // blocks reopening. It is never a witnessed source of evidence.
         if (broken && stop) replace(JSON.stringify({ version, previous, state }), true);
@@ -69,7 +74,9 @@ export function journal(directory, name, witness, initial) {
         // Callers already mutated state. Even a failed predecessor read
         // must invalidate this writer until the journal is reopened.
         broken = true;
+        stage = "predecessor";
         if (!stop) requireValid(head() === previous, "ROLLBACK");
+        stage = "local";
         record = JSON.stringify({ version: ++version, previous, state });
         replace(record);
       } finally {
@@ -77,17 +84,27 @@ export function journal(directory, name, witness, initial) {
       }
       if (stop) requireValid(head() === previous, "ROLLBACK");
       const next = digest([name, record]);
+      stage = "commit_unknown";
       witness.commit(name, previous, next, record);
+      stage = "readback";
       requireValid(head() === next, "WITNESS");
       previous = next;
       broken = false;
+    }
+    function save() {
+      const first = !closed && !broken;
+      try { persist(undefined); }
+      catch (error) {
+        if (first) witness.failed?.(name, digest(owner.id), stage);
+        throw error;
+      }
     }
     let state;
     if (initial) {
       requireValid(head() === null, "EXISTS");
       closeSync(openSync(file, "wx", 0o600));
       state = initial;
-      persist(undefined);
+      save();
     } else {
       const stat = lstatSync(file);
       requireValid(stat.isFile() && stat.uid === process.getuid?.() && !(stat.mode & 0o077), "PRIVATE_FILE");
@@ -97,7 +114,84 @@ export function journal(directory, name, witness, initial) {
       ({ state, version } = JSON.parse(record));
       requireValid(Number.isSafeInteger(version) && version > 0, "VERSION");
     }
-    return { state, save: () => persist(undefined), saveFence: (stop) => persist(stop),
-      close, current: () => !broken && previous === head() };
+    return { state, save, saveFence: (stop) => persist(stop),
+      close, current: () => !closed && !broken && previous === head() };
   } catch (error) { close(); throw error; }
+}
+
+// One incarnation of a protected endpoint and its dependencies. Bind at
+// the final call site as well as at ingress. A retired binding never follows
+// a replacement writer, even if the two journal heads are identical.
+export function writerSession(deployment, alert) {
+  requireValid(hex(deployment) && typeof alert === "function", "SESSION");
+  let active = true;
+  let running = 0;
+  const books = new Map();
+  const guard = () => requireValid(active, "RETIRED");
+  const notify = (code, fields) => {
+    try { alert({ code, repoId, deployment, ...fields }); }
+    catch { /* A diagnostic sink cannot restore a writer or veto a stop. */ }
+  };
+  function watch(role, witness) {
+    guard();
+    requireValid(/^[a-z]+$/.test(role), "PARTITION");
+    return {
+      ordinary: bind,
+      head: bind((...args) => witness.head(...args)),
+      commit: bind((...args) => witness.commit(...args)),
+      retired: witness.retired && bind(witness.retired.bind(witness)),
+      failed(name, writer, stage) {
+        active = false;
+        notify("BUSINESS_PAUSED", { role, name, writer, stage });
+      },
+    };
+  }
+  function bind(fn) {
+    guard();
+    return (...args) => {
+      guard();
+      running++;
+      let pending = false;
+      try {
+        const result = fn(...args);
+        if (typeof result?.then === "function") {
+          pending = true;
+          return Promise.resolve(result).then((value) => { guard(); return value; })
+            .finally(() => { running--; });
+        }
+        guard();
+        return result;
+      } finally { if (!pending) running--; }
+    };
+  }
+  return {
+    guard, watch, bind,
+    reopen(name, { directory, witness }) {
+      guard();
+      requireValid(!books.has(name), "LOCKED");
+      const db = journal(directory, name, watch(name, witness), undefined);
+      books.set(name, db);
+      return db;
+    },
+    close() {
+      active = false;
+      requireValid(!running, "IN_FLIGHT");
+      for (const [name, db] of books) {
+        db.close();
+        books.delete(name);
+      }
+    },
+    // Only the independent supervisor receives these callbacks. They do
+    // not acquire business locks, disarm a lease or compute a new deadline.
+    safety(code, fn) {
+      requireValid(code === "STOP" || code === "CLEANUP", "SAFETY");
+      const failed = (error) => { notify(code + "_FAILED", {}); throw error; };
+      return (...args) => {
+        try {
+          const result = fn(...args);
+          return typeof result?.then === "function" ? Promise.resolve(result).catch(failed) : result;
+        } catch (error) { return failed(error); }
+      };
+    },
+  };
 }

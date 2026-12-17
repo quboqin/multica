@@ -270,6 +270,25 @@ function definite(error) {
   return error instanceof Error && /^(CHECK_|CONFLICT|REPORT_CONFLICT|INTENT|AUTHORITY$|UNTRUSTED|DRIFT|FROZEN|REVOKED|STALE|READBACK|NOT_PENDING|SIGNATURE|SEMANTICS|MEASUREMENT|BINDING|CLEANUP|GENERATION|UNSIGNED_CANCEL)/.test(error.message);
 }
 
+// A close may have committed before losing the reply. Do not reopen the
+// gate to recheck a known ID. No reporter or Checks write is available here.
+export async function readClosed(services, entry) {
+  const { plan, check_run_id } = entry;
+  try {
+    confirmed(await services.github.get("/check-runs/" + check_run_id), entry);
+    const record = await trusted(services, "audit", plan.candidate_key);
+    requireValid(record.job.key === plan.candidate_key && record.sequence === services.sequence() &&
+      isDeepStrictEqual(record.job.history[plan.scope].at(-1), entry), "DRIFT");
+    await unchanged(services, record);
+  } catch (error) {
+    if (definite(error)) {
+      entry.conflict = true;
+      throw new Error("REPORT_CONFLICT");
+    }
+    throw error;
+  }
+}
+
 // Reporter receives only the task ID. Recover the candidate from the
 // independent pending record even when the first checkpoint is refused.
 export async function publish(services, taskId, db) {

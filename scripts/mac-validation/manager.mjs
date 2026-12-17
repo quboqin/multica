@@ -7,8 +7,8 @@ import { authenticate, commands, digest, exact, hex, id, limits, requireValid, s
 
 // One authenticated request/response per connection. The manager keeps an
 // independent watchdog and tombstones revoked leases, even before VM creation.
-/** @param {string} socket @param {Buffer} key @returns {Manager} */
-export function manager(socket, key) {
+/** @param {string} socket @param {Buffer} key @param {() => void} [guard] @returns {Manager} */
+export function manager(socket, key, guard) {
   requireValid(socket?.startsWith("/") && Buffer.byteLength(socket) <= 103 && Buffer.isBuffer(key) && key.length === 32, "MANAGER");
   return (message, source) => new Promise((resolve, reject) => {
     const client = createConnection({ path: socket });
@@ -20,6 +20,10 @@ export function manager(socket, key) {
       if (!client.readableEnded) reject(new Error("MANAGER_DISCONNECTED"));
     });
     client.on("connect", () => {
+      // The connection itself can still be queued at writer retirement.
+      if (!("operation" in message && (message.operation === "destroy" || message.operation === "read"))) {
+        try { guard?.(); } catch { client.destroy(new Error("RETIRED")); return; }
+      }
       const body = JSON.stringify({ message, files: source?.files, bytes: source?.batch.length ?? 0 });
       client.write(JSON.stringify({ body, mac: sign(key, "request\n" + body) }) + "\n");
       if (source) client.write(source.batch);
