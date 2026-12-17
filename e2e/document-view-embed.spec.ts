@@ -51,19 +51,43 @@ test("a saved collection view stays a reference across document edits and privat
     const order = () => editor.evaluate(el => Array.from(el.children)
       .filter(node => node.textContent || node.querySelector('[data-type="saved-view"]'))
       .map(node => node.querySelector('[data-type="saved-view"]') ? "view" : node.textContent === "Reading notes" ? "initial" : node.textContent === "Reading notes 已核对" ? "edited" : "other"));
+    const storedOrder = (body: string) => body.trim().split(/\n\n+/).map(block => {
+      if (block === marker) return "view";
+      if (block === "Reading notes") return "initial";
+      if (block === "Reading notes 已核对") return "edited";
+      return "other";
+    });
     const submissions: string[] = [];
     page.on("request", r => {
-      if (r.url().endsWith(path + "/content/commit") && r.method() === "POST") submissions.push(r.postDataJSON().body);
+      if (r.url().endsWith(path + "/content/commit") && r.method() === "POST") {
+        const body = r.postDataJSON().body;
+        submissions.push(body);
+        console.log("SUBMIT", JSON.stringify(storedOrder(body)));
+      }
     });
     await editor.getByText("Reading notes").click();
     await page.keyboard.press("End");
     await page.keyboard.press("Enter");
-    const selection = await editor.evaluate(el => {
+    // A split at the start also puts the caret at offset zero in the second paragraph.
+    const { selection, splitOrder } = await editor.evaluate(el => {
       const cursor = window.getSelection();
-      return { collapsed: cursor?.isCollapsed, offset: cursor?.anchorOffset, afterText: el.children[1]?.contains(cursor?.anchorNode ?? null) };
+      const selection = {
+        collapsed: cursor?.isCollapsed,
+        offset: cursor?.anchorOffset,
+        afterText: el.children[1]?.contains(cursor?.anchorNode ?? null),
+      };
+      const splitOrder = Array.from(el.children, node => {
+        if (node.tagName !== "P") return "other";
+        if (node.textContent === "Reading notes") return "initial";
+        if (node.textContent === "" && !node.querySelector(":not(br)")) return "empty";
+        return "other";
+      });
+      return { selection, splitOrder };
     });
     console.log("CARET", JSON.stringify(selection));
+    console.log("SPLIT", JSON.stringify(splitOrder));
     expect(selection).toEqual({ collapsed: true, offset: 0, afterText: true });
+    expect(splitOrder).toEqual(["initial", "empty"]);
     await page.keyboard.type("/view");
     await page.getByRole("button", { name: /^\/view/ }).click();
     const dialog = page.getByRole("dialog", { name: "Choose a view to embed" });
@@ -73,10 +97,15 @@ test("a saved collection view stays a reference across document edits and privat
     await dialog.getByRole("button", { name: "Insert", exact: true }).click();
     await expect(embed).toBeVisible();
     const insertedOrder = await order();
+    console.log("INSERT", JSON.stringify(insertedOrder));
     expect(insertedOrder).toEqual(["initial", "view"]);
     await expect(embed).toContainText(record, { timeout: 30000 });
+    const logReadBack = (phase: string, body: string) => console.log("READBACK", JSON.stringify({
+      phase, order: storedOrder(body), matches: submissions.at(-1) === body,
+    }));
     await expect.poll(async () => (await content()).body).toContain(marker);
     const inserted = await content();
+    logReadBack("insert", inserted.body);
     expect(submissions.at(-1)?.trim()).toBe("Reading notes\n\n" + marker);
     expect(inserted.body).toBe(submissions.at(-1));
     await editor.getByText("Reading notes").click();
@@ -84,6 +113,7 @@ test("a saved collection view stays a reference across document edits and privat
     await page.keyboard.insertText(" 已核对");
     await expect.poll(async () => (await content()).body).toContain("已核对");
     const saved = await content();
+    logReadBack("edit", saved.body);
     expect(saved.version).toBe(inserted.version + 1);
     expect(saved.body.trim()).toBe("Reading notes 已核对\n\n" + marker);
     expect(saved.body).toBe(submissions.at(-1));
