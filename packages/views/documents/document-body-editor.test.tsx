@@ -11,13 +11,14 @@ import { renderWithI18n } from "../test/i18n";
 import { DocumentBodyEditor } from "./document-body-editor";
 import { useContext, useImperativeHandle, type Ref } from "react";
 import { DocumentImageContext } from "./document-image-context";
+import { PlantUMLPreview } from "./plantuml-preview";
 import { createExcalidrawSource, updateExcalidrawSource } from "@multica/core/documents/excalidraw";
 import { documentBlock, documentFence, documentSourceHeader } from "@multica/core/documents/source";
 import { parseDocumentView } from "./document-view-source";
 import { documentReadingKey } from "@multica/core/documents/reading";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
-const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), analyzeDocumentPlantUML: vi.fn(), listAgents: vi.fn() }));
+const api = vi.hoisted(() => ({ getDocumentContent: vi.fn(), commitDocumentContent: vi.fn(), copyDocument: vi.fn(), analyzeDocumentPlantUML: vi.fn(), renderDocumentPlantUML: vi.fn(), listAgents: vi.fn() }));
 const auth = vi.hoisted(() => ({ user: { id: "alice" } }));
 const flushPendingUpdate = vi.hoisted(() => vi.fn<() => string | null>());
 vi.mock("@multica/core/api", async original => ({
@@ -35,7 +36,8 @@ vi.mock("../editor", () => ({
   }) => {
     const upload = useContext(DocumentImageContext);
     useImperativeHandle(ref, () => ({ flushPendingUpdate }), []);
-    return <><textarea aria-label="Body" value={value} onFocus={() => onContentAdopt?.(value)} onChange={(event) => onDraftChange(event.target.value, "Original")} onBlur={(event) => onUpdate(event.target.value, "Original")} />
+    return <>{value.includes("Alice -> Bob") && <PlantUMLPreview source="@startuml\nAlice -> Bob\n@enduml" />}
+      <textarea aria-label="Body" value={value} onFocus={() => onContentAdopt?.(value)} onChange={(event) => onDraftChange(event.target.value, "Original")} onBlur={(event) => onUpdate(event.target.value, "Original")} />
       <button onClick={() => { void upload?.("00000000-0000-4000-8000-000000000001", new File(["image"], "image.png"), { id: "image", type: "image", fileId: "file", x: 0, y: 0, width: 10, height: 10 }); }}>Upload image</button></>;
   },
 }));
@@ -97,6 +99,45 @@ it("checks the retained PlantUML draft through the scoped API before committing 
   const repaired = body.replace("unknown syntax", "A -> B");
   fireEvent.change(editor, { target: { value: repaired } }); fireEvent.blur(editor);
   await waitFor(() => expect(api.commitDocumentContent).toHaveBeenCalledExactlyOnceWith("doc", expect.objectContaining({ body: repaired }), "ws", "alice"));
+});
+it.each(["success", "failure", "actor changed"])("waits for an in-flight PlantUML preview (%s) before manual revalidation", async result => {
+  let finish!: () => void;
+  let rendering = false;
+  api.renderDocumentPlantUML.mockImplementation(() => new Promise((resolve, reject) => {
+    rendering = true;
+    finish = () => {
+      rendering = false;
+      if (result === "failure") reject(new Error("preview failed"));
+      else resolve({ png: "b2s=", source_hash: "a".repeat(64) });
+    };
+  }));
+  const busy = Object.assign(new Error("busy"), { status: 503 });
+  api.analyzeDocumentPlantUML.mockRejectedValueOnce(busy).mockImplementation(async () => {
+    if (rendering) throw busy;
+    return { count: 2 };
+  });
+  await mount();
+  const editor = screen.getByLabelText("Body");
+  const body = "```plantuml\n@startuml\nAlice -> Bob\n@enduml\n```";
+  fireEvent.change(editor, { target: { value: body } });
+  fireEvent.blur(editor);
+  await screen.findByText("busy");
+  await waitFor(() => expect(api.renderDocumentPlantUML).toHaveBeenCalledTimes(1));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save draft" })); });
+  expect(repository.list(scope).drafts[0]?.body).toBe(body);
+  expect(api.analyzeDocumentPlantUML).toHaveBeenCalledTimes(1);
+  expect(api.commitDocumentContent).not.toHaveBeenCalled();
+  if (result === "actor changed") auth.user = { id: "bob" };
+  await act(async () => { finish(); });
+  if (result === "actor changed") {
+    expect(api.analyzeDocumentPlantUML).toHaveBeenCalledTimes(1);
+    expect(api.commitDocumentContent).not.toHaveBeenCalled();
+    expect(repository.list(scope).drafts[0]?.body).toBe(body);
+    return;
+  }
+  await waitFor(() => expect(repository.list(scope).drafts).toEqual([]));
+  expect(api.analyzeDocumentPlantUML).toHaveBeenCalledTimes(2);
+  expect(api.commitDocumentContent).toHaveBeenCalledExactlyOnceWith("doc", expect.objectContaining({ body }), "ws", "alice");
 });
 it("does not let a route's older parse make a newer unknown source editable", async () => {
   const future = "<!-- multica-document:2 -->\n\nFuture source";

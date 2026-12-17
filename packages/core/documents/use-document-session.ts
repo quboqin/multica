@@ -236,7 +236,7 @@ export function useDocumentSession(scope: DraftScope, documentRevision: number, 
       },
     });
     return {
-      ...controller, repository, scope, id: crypto.randomUUID(),
+      ...controller, repository, scope, requireActor, id: crypto.randomUUID(),
       canRead: () => web ? web.canRead(documentId) : useAuthStore.getState().user?.id === actorId && useEditorLock.getState().actorId !== actorId,
       allowed: web?.matches.bind(web, scope),
       discarded: web?.discard.bind(web, documentId),

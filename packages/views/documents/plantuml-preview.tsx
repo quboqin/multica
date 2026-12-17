@@ -15,8 +15,9 @@ export function PlantUMLPreview({ source }: { source: string }) {
   return <ScopedPreview key={`${scope.workspaceId}:${scope.documentId}`} {...scope} source={source} />;
 }
 
-function ScopedPreview({ source, documentId, workspaceId, deferPlantUML }: {
+function ScopedPreview({ source, documentId, workspaceId, deferPlantUML, activePlantUMLPreviews }: {
   source: string; documentId: string; workspaceId: string; deferPlantUML?: boolean;
+  activePlantUMLPreviews?: Set<Promise<unknown>>;
 }) {
   const { t } = useT("issues");
   const actorId = useAuthStore((state) => state.user?.id ?? "");
@@ -32,7 +33,12 @@ function ScopedPreview({ source, documentId, workspaceId, deferPlantUML }: {
   }, [source, deferPlantUML]);
   const query = useQuery({
     queryKey: [...plantUMLPreviewKey(actorId, workspaceId, documentId), debounced],
-    queryFn: ({ signal }) => api.renderDocumentPlantUML(documentId, debounced, { workspaceId, signal }),
+    queryFn: async ({ signal }) => {
+      const request = api.renderDocumentPlantUML(documentId, debounced, { workspaceId, signal });
+      activePlantUMLPreviews?.add(request);
+      try { return await request; }
+      finally { activePlantUMLPreviews?.delete(request); }
+    },
     enabled: !!actorId && !!debounced.trim(),
     gcTime: 0,
     retry: (count, error) => count < 2 && "status" in error && [503, 504].includes(Number(error.status)),

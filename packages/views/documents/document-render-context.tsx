@@ -10,6 +10,7 @@ export const DocumentRenderContext = createContext<{
   documentId: string;
   workspaceId: string;
   deferPlantUML?: boolean;
+  activePlantUMLPreviews?: Set<Promise<unknown>>;
 } | null>(null);
 
 export function plantUMLPreviewKey(actorId: string, workspaceId: string, documentId: string) {

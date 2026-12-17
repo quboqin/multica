@@ -40,6 +40,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
   const actorId = useAuthStore((state) => state.user?.id ?? "");
   const readingScope = documentReadingKey({ actorId, workspaceId: issue.workspace_id, documentId: issue.id });
   const [awaitingAutosave, setAwaitingAutosave] = useState(false);
+  const [activePlantUMLPreviews] = useState(() => new Set<Promise<unknown>>());
   const editorRef = useRef<ContentEditorRef>(null);
   const flushPendingUpdate = () => {
     editorRef.current?.flushPendingUpdate();
@@ -54,6 +55,13 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
     // The next edit still needs the new baseline after this draft is cleared.
     adopted.current = { body: saved.body, version: saved.version, documentRevision: saved.document_revision };
   }, !readOnly, async (_body, signal, parsed) => {
+    // A manual save can arrive after the preview debounce has already fired.
+    // Wait only for this editor's in-flight requests, never a preview retry.
+    if (activePlantUMLPreviews.size) {
+      await Promise.allSettled(activePlantUMLPreviews);
+      signal.throwIfAborted();
+      session.requireActor();
+    }
     try { await preflightDocumentDiagrams(parsed, issue.id, issue.workspace_id, signal); }
     catch (error) {
       if (error instanceof DiagramCapacityError) throw Object.assign(new Error(editorT(($) => $.mermaid.capacity_exceeded)), { status: 413 });
@@ -153,7 +161,7 @@ export function DocumentBodyEditor({ issue, attachmentIds, onCopyCreated, readOn
       copy={() => session.copy(remote.title)} onCreated={onCopyCreated} />
   </div>;
 
-  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{ documentId: issue.id, workspaceId: issue.workspace_id, deferPlantUML: pending || (awaitingAutosave && !!draft) }}><DocumentCalculationProvider snapshot={remote} currentBody={body} parsedBody={source}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source} version={remote.version} save={async () => {
+  return <DocumentImageContext.Provider value={uploadImage}><DocumentRenderContext.Provider value={{ documentId: issue.id, workspaceId: issue.workspace_id, activePlantUMLPreviews, deferPlantUML: pending || (awaitingAutosave && !!draft) }}><DocumentCalculationProvider snapshot={remote} currentBody={body} parsedBody={source}><DocumentAnchorPicker actorId={actorId} workspaceId={issue.workspace_id} documentId={issue.id} body={body} parsedBody={source} version={remote.version} save={async () => {
       flushPendingUpdate();
       await session.flush();
       if (session.store.getState().draft) return null;
