@@ -58,7 +58,7 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
       }
       owned.clear();
     };
-    const reconcile = async (slot: string, item: Receipt, treeUpdates: number) => {
+    const reconcile = async (slot: string, item: Receipt, allowRecheck = true) => {
       const { id, revision } = item;
       const detail = issueKeys.detail(workspace, id);
       const controller = new AbortController();
@@ -74,6 +74,8 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
         // Failure of /me says nothing about the existence of this target.
         const me = await api.getMe().catch(() => undefined);
         if (!current() || me?.id !== actor) return;
+        // Lists published during the identity check predate both target reads.
+        const treeUpdates = client.getQueryState(key)?.dataUpdateCount;
         await api.getDocumentAccess(id, { workspaceId: workspace, signal });
         if (!current() || revision === null) return;
         const doc = await api.getIssue(id, { workspaceId: workspace, signal });
@@ -106,7 +108,11 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
         if (item.reading === controller) {
           owned.delete(item);
           item.reading = undefined;
-          if (recheck) check();
+          // Coalesce intervening lists into one fresh read. If it too is
+          // superseded, leave the receipt pending for the next tree refresh.
+          if (recheck && allowRecheck && client.getQueryState(key)?.fetchStatus === "idle") {
+            void reconcile(slot, item, false);
+          }
         }
       }
     };
@@ -134,7 +140,7 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
           continue;
         }
         if (row) item.seen = true;
-        if (tree.fetchStatus === "idle" && !item.reading) void reconcile(slot, item, tree.dataUpdateCount);
+        if (tree.fetchStatus === "idle" && !item.reading) void reconcile(slot, item);
       }
     };
     state.listeners.add(check);

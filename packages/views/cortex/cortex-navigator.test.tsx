@@ -383,6 +383,60 @@ it.each([403, 404])("discards an older tree after a target read returns %i", asy
   expect(client.getQueryState(tree)?.fetchStatus).toBe("idle");
 });
 
+it("uses the latest tree when target verification starts after the identity check", async () => {
+  const client = new QueryClient();
+  const tree = ["documents", "ws-1", null];
+  const target = { ...doc("new", "Created"), workspace_id: "ws-1", revision: 1 };
+  api.getIssue.mockReset().mockResolvedValue(target);
+  mount(<DocumentNavigator activeDocumentId="root" />, client);
+  await screen.findByRole("link", { name: "Spec" });
+  let resume!: () => void;
+  api.getMe.mockImplementationOnce(() => new Promise(resolve => { resume = () => resolve({ id: "user-1" }); }));
+  rememberDocumentResult(client, { actor: "user-1", workspace: "ws-1", id: "new", revision: 1 });
+  await waitFor(() => expect(resume).toBeDefined());
+  client.setQueryData<Issue[]>(tree, rows => rows?.slice());
+  expect(api.getDocumentAccess).not.toHaveBeenCalled();
+  resume();
+  await screen.findByRole("link", { name: "Created" });
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(1);
+  expect(api.getIssue).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])("bounds immediate rechecks across missing lists, refreshed row: %s", async published => {
+  const client = new QueryClient();
+  const tree = ["documents", "ws-1", null];
+  const target = { ...doc("new", "Created"), workspace_id: "ws-1", revision: 1 };
+  const releases: Array<() => void> = [];
+  api.getIssue.mockReset().mockImplementation(() => new Promise(resolve => {
+    releases.push(() => resolve(target));
+  }));
+  mount(<DocumentNavigator activeDocumentId="root" />, client);
+  await screen.findByRole("link", { name: "Spec" });
+  const initial = client.getQueryData<Issue[]>(tree)!;
+  rememberDocumentResult(client, { actor: "user-1", workspace: "ws-1", id: "new", revision: 1 });
+  for (const i of [0, 1]) {
+    await waitFor(() => expect(releases).toHaveLength(i + 1));
+    client.setQueryData(tree, initial.slice());
+    client.setQueryData(tree, initial.slice());
+    releases[i]!();
+  }
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(api.getMe).toHaveBeenCalledTimes(2);
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(2);
+  expect(api.getIssue).toHaveBeenCalledTimes(2);
+  expect(client.getQueryData(tree)).toEqual(initial);
+  expect(client.getQueryData(["issues", "ws-1", "detail", "new"])).toBeUndefined();
+  client.setQueryData(tree, published ? [...initial, target] : initial.slice());
+  if (!published) {
+    await waitFor(() => expect(releases).toHaveLength(3));
+    releases[2]!();
+  }
+  await screen.findByRole("link", { name: "Created" });
+  expect(client.getQueryData(tree)).toEqual([...initial, target]);
+  expect(api.getIssue).toHaveBeenCalledTimes(published ? 2 : 3);
+  api.getIssue.mockReset();
+});
+
 it.each([true, false])("rechecks a missing create after a newer list, still allowed: %s", async allowed => {
   const client = new QueryClient();
   const tree = ["documents", "ws-1", null];
