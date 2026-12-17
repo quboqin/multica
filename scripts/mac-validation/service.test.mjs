@@ -24,8 +24,9 @@ async function scenario(t, enabled = true) {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "vm-"));
   const key = randomBytes(32);
   const witness = memoryWitness();
+  const stops = new Map();
   const driver = {
-    fault: () => undefined, arm: async () => true, emergencyStop: () => {}, disarm: async () => true,
+    fault: (key) => stops.get(key), arm: async () => true, emergencyStop: () => {}, disarm: async () => true,
     auditInventory: async () => [], revoked: () => false,
     starts: 0, destroys: 0, available: async () => true, inventory: async () => [],
     async clone(binding) {
@@ -40,11 +41,12 @@ async function scenario(t, enabled = true) {
       return { binding, observation: { execution: "started", exit_code: null, signal: null } };
     },
     async observe(binding) {
-      return { binding, state: "finished", started_at: lease.issued_at, finished_at: utc(f.now()),
+      return { binding, state: "finished", started_at: lease.issued_at, finished_at: utc(f.now()), collected_at: utc(f.now()),
         observation: { execution: "started", exit_code: 0, signal: null }, timed_out: false,
         cases: commands.install.cases, evidence_digest: digest(binding) };
     },
     async fenceAndDestroy(binding, resources) {
+      stops.set(binding, { binding, at: f.now(), cause: "WITHDRAWN" });
       this.destroys++;
       return { binding, removed: resources, fenced: true, group_stopped: true, powered_off: true,
         unregistered: true, layer_removed: true, media_removed: true };

@@ -90,6 +90,9 @@ export function deadlineOwner(db, now, stop) {
       requireValid(db.current(), "WITNESS");
       const row = leases[key];
       requireValid(row && (!row.fenced || row.fault), "FENCE");
+      // A recovery read can precede the periodic sweep. Commit the same
+      // original deadline here before reporting that a lease is still live.
+      if (!row.fenced && now() >= Math.min(row.until, row.hard)) fence(key);
       return structuredClone(row.fault);
     },
     disarm(key) {

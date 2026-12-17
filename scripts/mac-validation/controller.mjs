@@ -4,7 +4,7 @@ import { inspect, resolve, schedule } from "./intake.mjs";
 import { exchange, isolation, lease, observation, resultOf, terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
 import { validateJob } from "./store.mjs";
-import { conclusions, reconcile, verifyCandidate } from "./checks.mjs";
+import { verifyFailure, reconcile, verifyCandidate } from "./checks.mjs";
 
 /** @import { Scope, Request, Candidate, Services, Result, Entry, Job, Ledger, Save } from "./contracts.js" */
 
@@ -180,17 +180,8 @@ export async function completeFailure(entry, services, save) {
   requireValid(entry.failureProof === "pending" && entry.result?.reason === "CLEANUP" && !entry.report &&
     entry.revoked && entry.lease && manager, "PENDING");
   const reply = await exchange(manager, "read", entry.lease);
-  requireValid(reply.revoked_at !== undefined && ["quarantined", "destroyed"].includes(reply.state) &&
-    (!entry.isolation || isDeepStrictEqual(reply.isolation, entry.isolation)), "PENDING");
   const proof = terminalResult(entry.plan, entry.lease, reply, now());
-  const prior = entry.observation;
-  requireValid(reply.first_reason !== "PASS" && proof.execution !== "unknown" &&
-    (!prior || prior.execution !== "started" || proof.execution === "started") &&
-    (prior?.exit_code == null || prior.exit_code === proof.exit_code) &&
-    (prior?.signal == null || prior.signal === proof.signal), "PENDING");
-  requireValid(conclusions[proof.reason] === "failure" && (!reply.cleanup ||
-    time(reply.cleanup.verified_at) <= time(entry.revoked.at) + limits.destroy), "PENDING");
-  entry.revoked.at = utc(Math.min(time(entry.revoked.at), reply.revoked_at));
+  entry.revoked.at = verifyFailure(entry, reply, proof, now());
   entry.result = proof;
   entry.observation = observation(reply.observation);
   entry.first_reason = proof.first_reason;

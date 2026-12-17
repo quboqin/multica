@@ -38,7 +38,8 @@ pnpm test:scripts
 | --- | --- | --- |
 | `interrupt.test.mjs` | 经 control 重开、Unix 连接及子进程 SIGKILL 核授权、首因、原 ID、双项停写、残锁及原清理时限 | 退役确认、VM、独立记录和 HTTP 用替身。仅在沙箱内中断清理进程和模拟 POST 已提交的报送进程 |
 | `resumption.test.mjs` | 旧报告与补验、封停与待决取消、串接来宾通道与受控驱动、撤销落盘前 SIGKILL、清理时序、跨投递读回 | 假时钟控制边界，使用真实 Unix 套接字和独立文件。来宾、强停、探针、审批和 App 均为替身 |
-| `deadlines.integration.mjs` | 另起沙箱预留至少 150 秒。四套单槽账本并行，清理延迟 0.7、33、121 秒，另核 30 秒通信超时后断开至撤销后 121 秒再补读，核新挑战和单次启动 | 连接、时钟、刷盘和签名真实，退出 7、资源、销毁、远端 ID 用替身。长测独立于通配符套件 |
+| `boundaries.test.mjs` | 首次扫描前后重开、末次等待期间独立落盘、失败补证、控制意图与入渠之间中断、跨批读回。可用 `node --test scripts/mac-validation/boundaries.test.mjs` 单跑 | 时钟可控。实际重开文件和套接字。采集方在另一轮事件循环写入，控制意图写入内存后注入异常。独立止动、补证归档、库存与 App 由替身提供 |
+| `deadlines.integration.mjs` | 另起沙箱预留至少 150 秒。五套单槽账本并行，清理延迟 0.7、33、121 秒，另核退出 7 和退出 0 后库存异常，30 秒通信超时断开至撤销后 121 秒再补读，核新挑战和单次启动 | 连接、时钟、刷盘和签名真实，退出、资源、销毁、远端 ID 用替身。长测独立于通配符套件 |
 | `handoff.test.mjs` | 经实际 control 入口重开文件账本、见证 CAS、缺页恢复、撤销、定时、报送冲突和签名交叉校验 | 投递、批准、管理和报送分源构造，时钟、驱动、对端 UID 和 HTTP 为替身，未证明跨身份独立性 |
 | `adapters.test.mjs`、`service.test.mjs` | 无害 Git 对象、完整裸库和缺对象拒绝、文件展开、锁与刷盘、带认证的 Unix 客户端和服务端、断帧、重放、进程重开时的状态恢复 | 同 UID 套接字，内存见证方，模拟驱动及其时间、关机和清理清单。没有跨身份、跨客体或断电实测 |
 | `intake.test.mjs`、`recovery.test.mjs` | 短期随机密钥验签、变更程序或身份拒绝、补漏与回退、倒序失效、同头冻结、排队及逐轮反例 | 签发方、GitHub、时钟与受保护探针用合成数据。部署审批只在内存中测试签名与内容验证 |
@@ -103,6 +104,12 @@ approve 和 revoke 的 subject 为候选摘要，retry 和 cancel 指向当前�
 4. 监督端在管理端之外每秒执行 sweep。见证中断时立刻调用 `fence(binding,"WITNESS")`，独立截止端持久记录首个故障时间并强停。`fault(binding)` 必须可用，返回 `{binding,cause,at}`，at 为 UTC 毫秒。仅已登记且未止动可返回 undefined，缺记录、旧格式、时刻不明或错绑定须拒绝。心跳或硬限触发的止动取较早到期值。管理端再与本地撤销和独立止动时间取最早值，沿用原 120 秒，过期即封停。撤销源或授权不可核为 AUTHORITY_UNAVAILABLE，监督失败为 SUPERVISOR。CANCELLED 另需同部署、SHA、任务、代次的签名取消。原生时钟、止动及两路独立库存仍需现场核验。
 5. cleaning 中的故障为暂存值。监督故障前已退出 7 的首因为 TEST，强停后信号 9 保留 SUPERVISOR 和原信号。控制端超过回收限仍断连时，保持封停并记 `failureProof=pending`，tick 只向原租约发新挑战 read。已核的封停失败或原期限内已销毁的失败可补证为 verified，独立记录逐项一致后才报原 ID。错绑定、未知、迟到成功、缺证均不放行。禁止重派、补验、自动解封。
 
+### 跨时限恢复时的接口要求
+
+- `fault(binding)` 在首次扫描前读到已过期租约时，先按原到期时间持久止动。封锁后、两路库存核对后和 disarm 后均须能读到同一记录。管理端按最早有效止动重算截止。签发端直接向独立监督端取 `sources.fault(binding)`。管理端撤销不得晚于独立止动，清理确认不得早于它。仅确证未认领、未启动且有清理证明时免查。封停不能声明未认领。
+- 受保护通道的 finished 样本和回执都必须带 UTC `collected_at`。退出后最多 5 秒内封存。最后一次等待跨线时至多再读一次已封存快照，读取余量最多 25 毫秒，仍受心跳和租约限制。禁止触发新采集。采集时间缺失、绑定或退出事实不符均拒绝。回执摘要随之变化，整包换版须新建部署分区，旧回执不可补填时间。
+- 签发端对每个任务调用 `sources.recovery(task_id)`。独立见证方在控制端首次写入 pending 时保留原 Entry，替换和重启后仍须能读回。明确从未进入补证才返回 null，无法核查则报错。控制端的 verified 只表示本地核过管理回包。报送还需签发端对照原任务、租约、检查 ID、执行观测、撤销及超限时间，独立复算终态和首因。测试通过后库存异常且已封停时只补报原 ID 的 failure，首因及结果均为 CLEANUP。正常销毁后迟到的 PASS 不得补报。
+
 ### 独立报送和验收
 
 `evidence.mjs` 提供可分别部署的适配，实际签发进程必须独立于接单、控制和候选。离线装配及反例见 `fixture.mjs`、`handoff.test.mjs`。
@@ -110,7 +117,7 @@ approve 和 revoke 的 subject 为候选摘要，retry 和 cancel 指向当前�
 - `witnessStore(directory,deployment,role)` 使用独立属主的 0700 目录，按分区逐版排他创建、刷盘和核前驱。外部存储须防尾部截断及与客户端同步回滚。测试只覆盖文件和版本行为。
 - `deliverySource` 需要独立日志、原文 archive.put/get、签名 seal、时钟、配置、验签材料及 `authorizations(...).record`。原文端按捕获时间验签，重放不延长有效期。控制端仅用签名头和公开验证材料。外部需能核漏投、补投并限时返回，控制端无权自填区间。
 - `issueCheckpoint(request,sources)` 只将 proposal 当作待证历史。原文端复验投递、仓库、安装、ref、before/P、连续性与语义摘要。另核独立基线 origin、clock 时隙、approvals.all()、measures.get(task_id) 的原始绑定与管理回执、reports.get(task_id) 的真实报送 ID 和结论、reports.status(key) 的冲突状态，再由独立 seal 签发。不得把原文、签名私钥或报送令牌传给控制端或候选。
-
+- 每次 report 签发还需从 `sources.applied()` 读回经独立见证的控制端版本。核对 sequence、received、cursor、空 inbox 和 outcomes，以及每个 deliveries 条目的 sequence 和 header 摘要。与原文、批准决定、渠道头及已开 gate 一致才可签发。无关控制意图尚未入渠时暂停，补投原件并 drain 后由原任务恢复。远端慢查询后、写前重新挑战，写后仍须双读。本地许可与远端写入无法原子提交。
 
 `authority({purpose,target,nonce})` 返回签名的 Checkpoint，目的为 report、audit 或 release，分别绑定任务 ID、候选摘要或 P。环境方从独立投递、批准和撤销、管理端实测及报送记录产生，不能从待验报告、本地可改账本或调用者声明推断。每次挑战有效期最多 30 秒。记录真实区间、连续游标、完整任务历史，另从最新授权记录给出两项 latest。新代一经批准立即列入，尚未报送的检查 ID 留空。操作前后核版本头、完整性、授权、序号、游标、两项任务、代次、检查 ID、执行状态和各证据摘要。
 

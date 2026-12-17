@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import { authenticate, commands, digest, exact, hex, limits, requireValid, sign, time, utc } from "./policy.mjs";
-import { decodeRequest, isolation, observation, inventoryDigest, sampleLimit, terminalResult } from "./manager.mjs";
+import { checkFence, decodeRequest, isolation, observation, inventoryDigest, sampleLimit, terminalResult } from "./manager.mjs";
 import { journal } from "./journal.mjs";
 
 export const emptySlot = () => ({ schema: 3, active: null, tasks: {}, declined: {}, nonces: {}, quarantine: false });
@@ -41,7 +41,7 @@ function receipt(row, observed) {
     image_digest: token.image_digest, tested_sha: token.tested_sha, lease_digest: token.lease_digest,
     os: proof.os, os_version: proof.os_version, arch: proof.arch, go_version: proof.go_version,
     bash_version: proof.bash_version, cwd: cmd.cwd, argv: cmd.argv, started_at, finished_at,
-    duration_ms: time(finished_at) - time(started_at), exit_code, signal, timed_out,
+    collected_at: observed.collected_at, duration_ms: time(finished_at) - time(started_at), exit_code, signal, timed_out,
     cases: complete ? cmd.cases : {}, evidence_digest,
     reason: complete && exit_code === 0 && signal === null && !timed_out ? "PASS" : "TEST",
   };
@@ -97,9 +97,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       if (row.phase === "revoked") requireValid(Number.isSafeInteger(row.revoked_at) &&
         issued <= row.revoked_at && row.revoked_at <= now(), "TIME");
       fault = driver.fault(row.binding);
-      if (fault !== undefined) requireValid(fault?.binding === row.binding &&
-        ["WITNESS", "MISSING", "TIMEOUT", "SUPERVISOR", "AUTHORITY_UNAVAILABLE", "WITHDRAWN", "CANCELLED"].includes(fault.cause) &&
-        Number.isSafeInteger(fault.at) && issued <= fault.at && fault.at <= now(), "FAULT");
+      if (fault !== undefined) checkFence(fault, row.binding, issued, now());
     } catch { return quarantine(row); }
     const local = row.revoked_at ?? now();
     const at = Math.min(local, deadline, fault?.at ?? Infinity);
@@ -122,6 +120,17 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         // Fence prevents a late clone or execute from reviving a retired lease.
         const stopped = await driver.fenceAndDestroy(row.binding, row.resources);
         requireValid(stopped.binding === row.binding && row.phase === "revoked", "FENCE");
+        // The first fence may have been recorded by fenceAndDestroy.
+        // Never acknowledge removal on the strength of the VM's flag alone.
+        const sealed = driver.fault(row.binding);
+        checkFence(sealed, row.binding, issued, now());
+        requireValid(!fault || isDeepStrictEqual(fault, sealed), "FENCE");
+        if (sealed.at < row.revoked_at) {
+          row.revoked_at = sealed.at;
+          row.fault = sealed.cause;
+          if (!row.finished_at) row.reason = sealed.cause;
+          save();
+        }
         if (stopped.observation) {
           const last = observation(stopped.observation);
           if (last.execution === "started" && row.observation?.exit_code == null && row.observation?.signal == null) {
@@ -136,9 +145,10 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         const after = await driver.inventory();
         const independent = await driver.auditInventory(row.binding);
         requireValid(isDeepStrictEqual(independent, []), "INVENTORY");
-        return { stopped, after, independent };
+        return { stopped, after, independent, sealed };
       })(), remaining);
-      const { stopped, after, independent } = result;
+      const { stopped, after, independent, sealed } = result;
+      requireValid(isDeepStrictEqual(driver.fault(row.binding), sealed), "FENCE");
       requireValid(stopped.binding === row.binding && stopped.fenced === true &&
         stopped.group_stopped === true && stopped.powered_off === true &&
         stopped.unregistered === true && stopped.layer_removed === true && stopped.media_removed === true &&
@@ -147,6 +157,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       const left = row.revoked_at + limits.destroy - now();
       requireValid(left > 0 && await bounded(driver.disarm(row.binding), left) === true &&
         now() <= row.revoked_at + limits.destroy, "DEADLINE");
+      requireValid(isDeepStrictEqual(driver.fault(row.binding), sealed), "FENCE");
       row.inventory = { resources: row.resources, removed: stopped.removed, driver: after, independent,
         fenced: stopped.fenced, powered_off: stopped.powered_off, group_stopped: stopped.group_stopped, disarmed: true };
       row.cleanup = { stopped: true, unregistered: true, layer_removed: true, media_removed: true,
@@ -377,25 +388,31 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         // A final probe is allowed only the remaining part of the fixed
         // window. Never send another running heartbeat after wait(2).
         if (sample.state === "exited") {
-          const until = Math.min(time(row.finished_at) + sampleLimit, time(token.expires_at),
-            row.heartbeat + limits.heartbeat);
-          // Snapshot adapters may return "exited" immediately. Poll under a
-          // single budget, with no heartbeat or new window on subsequent reads.
+          const until = time(row.finished_at) + sampleLimit;
+          const leaseEnd = Math.min(time(token.expires_at), row.heartbeat + limits.heartbeat);
           const wallEnd = performance.now() + Math.max(0, until - now());
-          do {
+          // The producer stops at 'until'. Allow at most one extra snapshot
+          // read (one poll interval), never new collection or a heartbeat.
+          const interval = 25;
+          for (;;) {
             const left = Math.min(until - now(), wallEnd - performance.now());
-            requireValid(left > 0 && row.phase === "running", "PROBE");
-            sample = await bounded(driver.observe(binding, true), Math.ceil(left));
-            requireValid(row.phase === "running" && sample.binding === binding &&
+            const last = left <= 0;
+            const budget = Math.min(leaseEnd - now(), Math.max(0, left) + interval);
+            requireValid(budget > 0 && row.phase === "running", "PROBE");
+            sample = await bounded(driver.observe(binding, true), Math.ceil(budget));
+            requireValid(row.phase === "running" && sample.binding === binding && !expired(row) &&
               sample.started_at === row.started_at && sample.finished_at === row.finished_at &&
-              isDeepStrictEqual(sample.observation, row.observation) && now() <= until, "PROBE");
+              isDeepStrictEqual(sample.observation, row.observation), "PROBE");
             if (await stopIfWithdrawn()) return terminal(row);
-            if (sample.state === "exited") await delay(Math.min(25, until - now()));
-          } while (sample.state === "exited");
+            if (sample.state !== "exited") break;
+            requireValid(!last && now() < until && performance.now() < wallEnd, "PROBE");
+            const sleep = Math.min(interval, until - now(), wallEnd - performance.now(), leaseEnd - now());
+            if (sleep > 0) await delay(sleep);
+          }
         }
         // A protected sample can already be on disk when the next poll
         // arrives. Bound collection time, not the interval between polls.
-        const collected = sample.collected_at ? time(sample.collected_at) : now();
+        const collected = time(sample.collected_at);
         requireValid(sample.state === "finished" && !expired(row) && collected <= now() &&
           collected >= time(row.finished_at) && collected <= time(row.finished_at) + sampleLimit, "PROBE");
         row.receipt = receipt(row, sample);

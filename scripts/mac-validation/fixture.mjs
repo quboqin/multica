@@ -72,6 +72,7 @@ export function fixture(paths = both, realtime = false) {
     archive: { put: (key, raw) => originals.set(key, structuredClone(raw)), get: (key) => originals.get(key) },
     seal: (domain, record) => seal("channel", domain, record), approvals: grants });
   const measures = new Map();
+  const stops = new Map();
   const reports = new Map();
   const slots = new Map();
   function observeRun(value) {
@@ -116,6 +117,7 @@ export function fixture(paths = both, realtime = false) {
   f.reporter = (taskId) => publish(f, taskId, intents);
   f.intents = intents;
   f.sources = {
+    recovery: () => null, applied: () => state, fault: (key) => stops.get(key),
     config, keys, now: f.now, origin: base, channel: source, approvals: grants, measures,
     reports: { status: (key) => f.gate.status(key), get: (task) => reports.get(task) },
     schedule: (slot) => slots.get(slot),
@@ -163,7 +165,7 @@ export function fixture(paths = both, realtime = false) {
         schema: 1, task_id: token.task_id, generation: token.generation, tested_sha: token.tested_sha,
         input_digest: token.input_digest, image_digest: token.image_digest, lease_digest: token.lease_digest,
         os: "darwin", os_version: "15.0", arch: "arm64", bash_version: "3.2.57", go_version: "1.27.4",
-        ...structuredClone(commands[scope]), started_at: token.issued_at, finished_at: utc(clock),
+        ...structuredClone(commands[scope]), started_at: token.issued_at, finished_at: utc(clock), collected_at: utc(clock),
         duration_ms: clock - Date.parse(token.issued_at), exit_code: 0, signal: null, timed_out: false,
         reason: "PASS", evidence_digest: digest(token),
       };
@@ -191,6 +193,7 @@ export function fixture(paths = both, realtime = false) {
         reply.state = "quarantined";
         delete reply.cleanup;
       }
+      stops.set(reply.binding, { binding: reply.binding, at: reply.revoked_at, cause: "WITHDRAWN" });
       measures.set(token.task_id, structuredClone({ token, reply }));
     }
     return reply;
@@ -249,6 +252,21 @@ export async function entrypoint(t, f = fixture(["scripts/install.sh"]), externa
   f.git.checkMirror = () => {};
   const c = { directory: directory(t), witness: witnessStore(directory(t), f.config.deployment, "controller"),
     delivery: channel.delivery, settle: f.sources.approvals.settle, highWater: channel.highWater, reporter: f.reporter };
+  // Simulate archival at the independent witness, before the controller
+  // can replace the original pending entry with a recovered measurement.
+  const pending = new Map();
+  const commit = c.witness.commit;
+  c.witness.commit = (name, previous, next, record) => {
+    commit(name, previous, next, record);
+    if (name !== "controller") return;
+    for (const job of Object.values(JSON.parse(record).state.jobs)) {
+      for (const entry of Object.values(job.history).flat()) {
+        const id = entry.plan.task_id;
+        if (entry.failureProof === "pending" && !pending.has(id)) pending.set(id, entry);
+      }
+    }
+  };
+  f.sources.recovery = (task) => structuredClone(pending.get(task) ?? null);
   // Signing authorities read proposals from persisted controller versions,
   // never from the controller object under test.
   function view() {
@@ -262,6 +280,11 @@ export async function entrypoint(t, f = fixture(["scripts/install.sh"]), externa
     binding = ["execute", "prepare"].includes(msg.operation) ? reply.binding : null;
     return reply;
   }));
+  f.sources.applied = () => {
+    const record = readFileSync(join(c.directory, "controller.json"), "utf8");
+    assert.equal(c.witness.head("controller"), digest(["controller", record]));
+    return JSON.parse(record).state;
+  };
   f.sources.proposal = ({ target }) => Object.values(view().jobs).find((job) =>
     Object.values(job.history).some((list) => list.at(-1).plan.task_id === target));
   f.sources.schedule = (slot) => JSON.parse(readFileSync(join(c.directory, "clock.json"), "utf8")).state[slot];

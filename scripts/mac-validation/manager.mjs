@@ -87,6 +87,14 @@ export function isolation(proof, image) {
 // extend either the execution lease or the original cleanup window.
 export const sampleLimit = 5000;
 
+// Both the manager and the independent signer must consult the deadline
+// owner's durable record, including after disarm. A live lease has no proof.
+export function checkFence(stop, binding, issued, now) {
+  requireValid(stop?.binding === binding &&
+    ["WITNESS", "MISSING", "TIMEOUT", "SUPERVISOR", "AUTHORITY_UNAVAILABLE", "WITHDRAWN", "CANCELLED"].includes(stop.cause) &&
+    Number.isSafeInteger(stop.at) && issued <= stop.at && stop.at <= now, "FENCE");
+}
+
 export function inventoryDigest(binding, proof) {
   requireValid(proof, "CLEANUP");
   if (proof.never_claimed === true) exact(proof, "never_claimed");
@@ -139,7 +147,7 @@ export function terminalResult(plan, token, reply, now) {
     requireValid(reply.isolation && obs.execution === "started" && obs.exit_code === r.exit_code &&
       obs.signal === r.signal && (r.exit_code !== null || r.signal !== null) &&
       r.started_at === reply.started_at && r.finished_at === reply.finished_at, "OBSERVATION");
-    exact(r, "schema task_id generation tested_sha input_digest lease_digest image_digest os os_version arch bash_version go_version cwd argv started_at finished_at duration_ms exit_code signal timed_out cases reason evidence_digest");
+    exact(r, "schema task_id generation tested_sha input_digest lease_digest image_digest os os_version arch bash_version go_version cwd argv started_at finished_at collected_at duration_ms exit_code signal timed_out cases reason evidence_digest");
     const fields = /** @type {const} */ (["task_id", "generation", "tested_sha", "lease_digest", "input_digest", "image_digest"]);
     for (const field of fields) {
       requireValid(r[field] === token[field], "BINDING");
@@ -149,7 +157,8 @@ export function terminalResult(plan, token, reply, now) {
     const end = time(r.finished_at);
     requireValid(r.schema === 1 && r.os === "darwin" && r.arch === "arm64" && r.go_version === "1.27.4" &&
       r.os_version === reply.isolation.os_version && r.bash_version === reply.isolation.bash_version && r.cwd === cmd.cwd && isDeepStrictEqual(cmd.argv, r.argv) &&
-      issued <= start && start <= end && end <= revoked &&
+      issued <= start && start <= end && end <= time(r.collected_at) &&
+      time(r.collected_at) <= Math.min(revoked, end + sampleLimit, time(token.expires_at)) &&
       r.duration_ms === end - start && hex(r.evidence_digest) && typeof r.timed_out === "boolean" &&
       (r.exit_code === null || (Number.isInteger(r.exit_code) && r.exit_code >= 0 && r.exit_code <= 255)) &&
       (r.signal === null || (id(r.signal) && r.signal <= 127)), "MISSING");
@@ -160,7 +169,7 @@ export function terminalResult(plan, token, reply, now) {
   } else {
     requireValid(first !== "PASS", "MISSING");
     if (first === "TEST") requireValid((obs.signal || obs.exit_code) &&
-      (!reply.finished_at || time(reply.finished_at) <= revoked), "OBSERVATION");
+      reply.finished_at && time(reply.finished_at) <= revoked, "OBSERVATION");
     if (reply.fault === "SUPERVISOR" && reply.finished_at && (obs.signal || obs.exit_code)) {
       const end = time(reply.finished_at);
       if (end < revoked) requireValid(first === "TEST" || first === "TIMEOUT", "REASON");
@@ -168,7 +177,7 @@ export function terminalResult(plan, token, reply, now) {
     }
   }
   if (reply.state === "quarantined") {
-    requireValid(!reply.cleanup, "CLEANUP");
+    requireValid(!reply.cleanup && !(reply.inventory && "never_claimed" in reply.inventory), "CLEANUP");
     return { ...obs, ...timing, reason: "CLEANUP", first_reason: first === "PASS" ? "CLEANUP" : reason };
   }
   requireValid(["finished", "destroyed"].includes(reply.state), "MISSING");

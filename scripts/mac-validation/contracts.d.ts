@@ -37,7 +37,7 @@ export type Cleanup = {
 }
 export type Receipt = Pick<Lease, "task_id" | "generation" | "input_digest" | "image_digest" | "tested_sha" | "lease_digest"> & {
   schema: number, os: string, os_version: string, arch: string, bash_version: string, go_version: string, cwd: string
-  argv: string[], started_at: string, finished_at: string, duration_ms: number, exit_code: number | null
+  argv: string[], started_at: string, finished_at: string, collected_at: string, duration_ms: number, exit_code: number | null
   signal: number | null, timed_out: boolean, cases: Record<string, number | Round[]>, reason: string, evidence_digest: string
 }
 export type Round = { round: number, descendants_killed: boolean, drain_passed: boolean, drain_iterations: number }
@@ -102,7 +102,7 @@ export type InventoryProof = {
   powered_off: boolean, group_stopped: boolean, disarmed: boolean
 } | { never_claimed: true }
 export type Sample = {
-  state: "finished", binding: string, collected_at?: string, observation: Observation, started_at: string, finished_at: string,
+  state: "finished", binding: string, collected_at: string, observation: Observation, started_at: string, finished_at: string,
   timed_out: boolean, cases: Receipt["cases"], evidence_digest: string
 }
 export type Driver = {
@@ -117,9 +117,9 @@ export type Driver = {
   clone(binding: string, image: string): Promise<{ binding: string, resources: Resources, isolation: Isolation }>
   start(binding: string, input: Pick<Lease, "task_id" | "command_id">, source: Source):
     Promise<{ binding: string, observation: Observation }>
-  observe(binding: string, final?: boolean): Promise<Sample | (Omit<Sample, "state" | "cases" | "evidence_digest"> & { state: "exited" }) | { state: "running", binding: string }>
+  observe(binding: string, final?: boolean): Promise<Sample | (Omit<Sample, "state" | "cases" | "evidence_digest" | "collected_at"> & { state: "exited" }) | { state: "running", binding: string }>
   fenceAndDestroy(binding: string, resources?: Resources): Promise<{
-    binding: string, removed?: Resources, observation?: Observation, exit?: Omit<Sample, "cases" | "evidence_digest">, fenced: boolean, group_stopped: boolean,
+    binding: string, removed?: Resources, observation?: Observation, exit?: Omit<Sample, "cases" | "evidence_digest" | "collected_at">, fenced: boolean, group_stopped: boolean,
     powered_off: boolean, unregistered: boolean, layer_removed: boolean, media_removed: boolean
   }>
 }

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { branch, digest, hex, id, repo, requireValid, scopes, sha, time, utc } from "./policy.mjs";
+import { branch, digest, hex, id, limits, repo, requireValid, scopes, sha, time, utc } from "./policy.mjs";
 import { validateJob } from "./store.mjs";
 import { signed, snapshot } from "./trust.mjs";
 import { inspect, resolve } from "./intake.mjs";
@@ -12,6 +12,28 @@ export const conclusions = {
   QUEUE_EXPIRED: "action_required", PREPARATION: "failure", PASS: "success", UNMATCHED: "skipped", NO_EXECUTOR: "action_required", CANCELLED: "cancelled",
   TIMEOUT: "timed_out", TEST: "failure", MISSING: "failure", CLEANUP: "failure", ISOLATION: "failure",
 };
+
+// Apply identical recovery rules to the controller's pending row and the
+// independent signer's witnessed copy of that row, before it was replaced.
+export function verifyFailure(pending, reply, proof, now) {
+  requireValid(pending?.failureProof === "pending" && pending.result?.reason === "CLEANUP" &&
+    !pending.report && !pending.conflict && id(pending.check_run_id) && pending.lease && pending.revoked &&
+    reply.binding === digest(pending.lease) && ["quarantined", "destroyed"].includes(reply.state) &&
+    (!pending.isolation || isDeepStrictEqual(reply.isolation, pending.isolation)), "PENDING");
+  const start = time(pending.revoked.at);
+  const prior = pending.observation;
+  requireValid(time(pending.lease.issued_at) <= start && start + limits.destroy <= time(pending.completed_at) &&
+    time(pending.completed_at) <= now && (!reply.cleanup || time(reply.cleanup.verified_at) <= start + limits.destroy) &&
+    proof.execution !== "unknown" && (!prior || prior.execution === "unknown" || prior.execution === proof.execution) &&
+    (prior?.exit_code == null || prior.exit_code === proof.exit_code) &&
+    (prior?.signal == null || prior.signal === proof.signal) &&
+    (proof.exit_code == null && proof.signal == null || reply.finished_at) &&
+    conclusions[proof.reason] === "failure", "PENDING");
+  // A passed test with failed cleanup is itself a proved failure.
+  if (reply.first_reason === "PASS") requireValid(reply.state === "quarantined" &&
+    proof.reason === "CLEANUP" && proof.first_reason === "CLEANUP" && !reply.cleanup, "PENDING");
+  return utc(Math.min(start, reply.revoked_at));
+}
 
 /** @param {string} readToken @param {string} [checksToken] */
 export function github(readToken, checksToken, transport = fetch) {
@@ -127,6 +149,18 @@ async function trusted(services, purpose, target, expectedId = undefined, recove
   const fresh = await inspect(job.request, services);
   requireValid(fresh.key === job.key && fresh.review === job.review &&
     isDeepStrictEqual(fresh.candidate, job.candidate), "STALE");
+  if (purpose === "report") {
+    // The remote PR/ref reads above can outlive the signed prefix. Challenge
+    // the independent witness last, with no intervening remote lookups.
+    const permit = await snapshot(services, purpose, target);
+    requireValid(isDeepStrictEqual(permit.job, job) && isDeepStrictEqual(permit.latest, record.latest) &&
+      permit.cursor === record.cursor && isDeepStrictEqual(permit.delivery, record.delivery), "DRIFT");
+    if (permit.sequence > record.sequence) throw new Error("DELIVERY_GAP");
+    requireValid(permit.sequence === record.sequence && permit.head === record.head, "DRIFT");
+    const gate = services.gate.status(job.key);
+    requireValid(gate?.task === target && !gate.conflict, "REPORT_CONFLICT");
+    requireValid(gate.sequence === permit.sequence, "DELIVERY_GAP");
+  }
   return record;
 }
 
@@ -284,6 +318,12 @@ export async function reconcile(services, entry, save) {
   const { task_id: task, candidate_key: key } = entry.plan;
   const gate = services.gate;
   try {
+    // A cancellation can be pending even before its channel append.
+    // Do not turn it into an in-flight revocation by opening a new gate.
+    if (!gate.status(key)) {
+      const ready = await snapshot(services, "report", task);
+      requireValid(ready.sequence === services.sequence(), "DELIVERY_GAP");
+    }
     gate.begin(key, task, services.sequence());
     // A crash may have left a witnessed report and an outstanding gate.
     // Finish the second read only, without invoking the writer again.
@@ -304,6 +344,7 @@ export async function reconcile(services, entry, save) {
     gate.complete(key, task);
   } catch (error) {
     if (gate.status(key)?.conflict || definite(error)) {
+      if (!gate.status(key)) gate.begin(key, task, services.sequence());
       gate.freeze(key, task);
       entry.conflict = true;
       throw new Error("REPORT_CONFLICT");

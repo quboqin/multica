@@ -10,10 +10,14 @@ import { openManager, listen } from "./service.mjs";
 import { exchange, manager } from "./manager.mjs";
 
 export function simulatedDriver(f) {
+  const stops = new Map();
+  const stop = (binding, cause = "WITHDRAWN") => {
+    if (!stops.has(binding)) stops.set(binding, { binding, cause, at: f.now() });
+  };
   const driver = {
     starts: 0, destroys: 0, stops: 0, available: async () => true, inventory: async () => [],
-    auditInventory: async () => [], revoked: f.sources.approvals.check, emergencyStop: () => { driver.stops++; },
-    fault: () => undefined, arm: async () => true, disarm: async () => true,
+    auditInventory: async () => [], revoked: f.sources.approvals.check, emergencyStop: (...args) => { driver.stops++; stop(...args); },
+    fault: (key) => stops.get(key), arm: async () => true, disarm: async () => true,
     clone: async (binding) => ({ binding, isolation: f.isolation, resources: {
       guest: digest([binding, 1]), layer: digest([binding, 2]), media: digest([binding, 3]),
     } }),
@@ -22,11 +26,12 @@ export function simulatedDriver(f) {
       return { binding, observation: { execution: "started", exit_code: null, signal: null } };
     },
     async observe(binding) {
-      return { binding, state: "finished", started_at: utc(f.now()), finished_at: utc(f.now()),
+      return { binding, state: "finished", started_at: utc(f.now()), finished_at: utc(f.now()), collected_at: utc(f.now()),
         observation: { execution: "started", exit_code: 7, signal: null }, timed_out: false,
         cases: commands.install.cases, evidence_digest: digest(binding) };
     },
     async fenceAndDestroy(binding, removed) {
+      stop(binding);
       driver.destroys++;
       return { binding, removed, fenced: true, group_stopped: true, powered_off: true,
         unregistered: true, layer_removed: true, media_removed: true };
@@ -37,7 +42,7 @@ export function simulatedDriver(f) {
 
 // No candidate command is executed. Only the Unix transport, journals,
 // clocks and verification logic run against real local resources.
-export async function socketScenario(t, both = false, childManager = false, realtime = true) {
+export async function socketScenario(t, both = false, childManager = false, realtime = true, setup = undefined) {
   const f = fixture(both ? undefined : ["scripts/install.sh"], realtime);
   const s = {};
   t.after(close);
@@ -49,6 +54,8 @@ export async function socketScenario(t, both = false, childManager = false, real
   f.git.source = (tree) => ({ tree, files, batch, input_digest: digest([tree, files, digest(batch)]) });
   const client = (...args) => manager(socket, key)(...args);
   const driver = simulatedDriver(f);
+  setup?.(driver, f);
+  f.sources.fault = (key) => driver.fault(key);
   const opts = { directory: root, witness: memoryWitness(), driver, guard: f.guard, now: f.now };
   async function open(initialize) {
     s.engine = await openManager({ ...opts, initialize });

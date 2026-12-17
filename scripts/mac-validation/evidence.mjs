@@ -5,9 +5,9 @@ import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, readdirSync, r
 import { join } from "node:path";
 import { digest, hex, id, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
 import { receive } from "./intake.mjs";
-import { terminalResult } from "./manager.mjs";
+import { checkFence, terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
-import { conclusions, summary } from "./checks.mjs";
+import { conclusions, summary, verifyFailure } from "./checks.mjs";
 import { validateJob } from "./store.mjs";
 
 // Append-only CAS. The independently owned directory is not mounted in the
@@ -169,7 +169,8 @@ export function authorizations(db, config, keys) {
 function sourceFacts(source, origin, job, config, keys) {
   const size = source.highWater();
   const chain = new Map();
-  const controls = [];
+  const controls = new Map();
+  const headers = [];
   /** @type {import("./contracts.js").Checkpoint["delivery"] | undefined} */
   let delivery;
   for (let n = 1; n <= size; n++) {
@@ -178,6 +179,7 @@ function sourceFacts(source, origin, job, config, keys) {
     requireValid(record.sequence === n && record.delivery === envelope.delivery &&
       record.deployment === config.deployment && record.event === envelope.event &&
       record.digest === digest(envelope), "ORIGINAL");
+    headers.push(record);
     const request = receive(envelope, config, keys, time(record.captured_at));
     requireValid(record.semantics === digest([record.digest, request]), "SEMANTICS");
     if (request.event === "push") {
@@ -185,7 +187,10 @@ function sourceFacts(source, origin, job, config, keys) {
       requireValid(!chain.has(request.before) || chain.get(request.before) === after, "FORK");
       chain.set(request.before, after);
     }
-    if (request.action) controls.push({ request, record, signature });
+    if (request.action) {
+      requireValid(!controls.has(record.delivery), "REPLAY");
+      controls.set(record.delivery, { request, record, signature });
+    }
     if (record.delivery === job.delivery) {
       requireValid(isDeepStrictEqual(request, job.request), "SEMANTICS");
       delivery = { id: job.delivery, key: job.key, fingerprint: digest([record.event, envelope.body]),
@@ -200,7 +205,19 @@ function sourceFacts(source, origin, job, config, keys) {
     cursor = after;
   }
   requireValid(!chain.size && size === source.highWater(), "GAP");
-  return { size, delivery, controls, cursor };
+  return { size, delivery, controls, cursor, headers };
+}
+
+// The gate counter is only a claim. Verify the applied prefix against
+// every original header, including intervening batches and rejections.
+function checkPrefix(facts, gate, applied) {
+  requireValid((!gate || gate.sequence === facts.size) && applied?.sequence === facts.size &&
+    applied.received === facts.size && applied.cursor === facts.cursor &&
+    !Object.keys(applied.inbox).length && !Object.keys(applied.outcomes).length, "DELIVERY_GAP");
+  for (const record of facts.headers) {
+    const row = applied.deliveries[record.delivery];
+    requireValid(row?.sequence === record.sequence && row.header === digest(record), "DELIVERY_GAP");
+  }
 }
 
 // The plan/history is a proposal. The other sources MUST be separate from
@@ -221,20 +238,22 @@ export function issueCheckpoint(request, sources) {
   for (const { request: req, at } of controls) approval(req, config, keys, at);
   const requests = new Map(controls.map((row) => [row.request.request, row]));
   const relevant = new Set([job.key, ...Object.values(job.history).flat().map((e) => e.plan.task_id)]);
-  for (const { request: control, record } of facts.controls) {
+  for (const { request: control, record } of facts.controls.values()) {
     const row = requests.get(control.request);
     requireValid(row && row.at === time(record.captured_at) && row.fingerprint === record.digest &&
       digest(row.request) === digest(control), "GRANT_GAP");
   }
   for (const row of controls) {
-    if (!relevant.has(row.request.subject) || row.request.tested_sha !== job.request.tested_sha) continue;
-    requireValid(row.request.action !== "revoke", "REVOKED");
-    if (row.request.action === "cancel" && row.status === "pending" && gate) throw new Error("REVOKED");
-    const source = facts.controls.find((c) => c.record.delivery === row.request.request);
+    const local = relevant.has(row.request.subject) && row.request.tested_sha === job.request.tested_sha;
+    if (local) {
+      requireValid(row.request.action !== "revoke", "REVOKED");
+      if (row.request.action === "cancel" && row.status === "pending" && gate) throw new Error("REVOKED");
+    }
+    const source = facts.controls.get(row.request.request);
     requireValid(source && ["effective", "rejected"].includes(row.status) &&
       row.status === (row.rejected ? "rejected" : "effective") && time(row.decided_at) >= row.at &&
       row.outcome === digest({ record: source.record, signature: source.signature, rejected: row.rejected,
-        decided_at: row.decided_at }), "CONTROL_PENDING");
+        decided_at: row.decided_at }), local ? "CONTROL_PENDING" : "DELIVERY_GAP");
   }
   function authorized(grant) {
     if (!grant) return;
@@ -270,14 +289,32 @@ export function issueCheckpoint(request, sources) {
         requireValid(result && run.conclusion === conclusions[result.reason] &&
           run.summary === digest(JSON.stringify(summary(plan, result))), "READBACK");
       } else if (run) requireValid(run.status === "in_progress" && run.conclusion === null, "PENDING");
+      // Null explicitly attests no pending recovery. Absence or an
+      // unavailable history must not bypass recovery checks by omission.
+      const pending = sources.recovery(plan.task_id);
+      requireValid(pending === null ? item.failureProof === undefined :
+        pending && item.failureProof === "verified" && item.lease && result && run, "EVIDENCE_PENDING");
       let measured;
       if (item.lease && result) {
         const evidence = measures.get(plan.task_id);
-        requireValid(evidence && item.failureProof !== "pending", "EVIDENCE_PENDING");
+        requireValid(evidence, "EVIDENCE_PENDING");
         requireValid(digest(evidence.token) === digest(item.lease) &&
           evidence.reply.binding === digest(evidence.token) && (!item.isolation ||
           isDeepStrictEqual(item.isolation, evidence.reply.isolation)), "BINDING");
         measured = terminalResult(plan, evidence.token, evidence.reply, now());
+        const { binding, revoked_at, inventory, cleanup } = evidence.reply;
+        if (!(cleanup && inventory?.never_claimed === true)) {
+          const stop = sources.fault(binding);
+          checkFence(stop, binding, time(item.lease.issued_at), now());
+          requireValid(revoked_at <= stop.at && (!cleanup || stop.at <= time(cleanup.verified_at)), "FENCE");
+        }
+        if (pending) {
+          const at = verifyFailure(pending, evidence.reply, measured, now());
+          requireValid(pending.check_run_id === run.id && isDeepStrictEqual(pending.plan, plan) &&
+            item.completed_at === pending.completed_at && item.revoked?.at === at &&
+            item.first_reason === measured.first_reason && isDeepStrictEqual(item.observation, evidence.reply.observation),
+            "MEASUREMENT");
+        }
         requireValid(measured.first_reason !== "CANCELLED" || cancelled, "UNSIGNED_CANCEL");
         for (const field of ["execution", "exit_code", "signal", "cleanup_digest", "receipt_digest",
           "evidence_digest", "reason", "first_reason", "started_at", "finished_at", "duration_ms"])
@@ -298,10 +335,11 @@ export function issueCheckpoint(request, sources) {
       };
     }
   }
+  if (request.purpose === "report") checkPrefix(facts, gate, sources.applied());
   const currentControls = approvals.all();
   const progress = channel.highWater();
   requireValid(isDeepStrictEqual(gate, reports.status(job.key)), "DRIFT");
-  if (request.purpose === "report" && progress > facts.size) {
+  if (request.purpose === "report" && (progress > facts.size || !isDeepStrictEqual(currentControls, controls))) {
     const relevantControls = (rows) => rows.filter(({ request: r }) =>
       relevant.has(r.subject) && r.tested_sha === job.request.tested_sha);
     requireValid(isDeepStrictEqual(relevantControls(currentControls), relevantControls(controls)), "DRIFT");
