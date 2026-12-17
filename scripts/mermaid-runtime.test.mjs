@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
+import process from "node:process";
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { createMermaidAnalysisServer } from "../packages/views/scripts/mermaid-elements-server.mjs";
@@ -44,6 +45,32 @@ test("all callers share admission until a disconnected worker has been reaped", 
   await reaped;
   response = await post("after close");
   assert.equal(response.status, 200);
+  assert.equal(calls, 2);
+});
+
+test("a group pending at the deadline blocks admission until ESRCH", async (t) => {
+  let calls = 0;
+  const post = await listen(t, async () => {
+    if (++calls === 1) throw Object.assign(new Error("timeout"), { pendingGroup: 12345 });
+    return { status: "counted" };
+  });
+  let result;
+  const kill = process.kill.bind(process);
+  t.mock.method(process, "kill", (pid, signal) => {
+    if (pid !== -12345) return kill(pid, signal);
+    assert.equal(signal, 0);
+    if (result) throw Object.assign(new Error(), { code: result });
+    return true;
+  });
+  assert.equal((await post("first")).status, 504);
+  for (result of [undefined, "EPERM", "EINVAL"]) {
+    const response = await post("blocked");
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "parser_busy" });
+    assert.equal(calls, 1);
+  }
+  result = "ESRCH";
+  assert.equal((await post("next")).status, 200);
   assert.equal(calls, 2);
 });
 

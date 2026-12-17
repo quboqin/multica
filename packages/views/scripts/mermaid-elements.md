@@ -42,7 +42,11 @@ bounded analysis object; it is not a public or authenticated document endpoint.
 All API replicas must use the same service instance: its single admission slot
 rejects concurrent requests with 503/Retry-After, without a queue or source cache.
 Disconnects cancel and reap the worker process group before releasing the slot;
-the container init reaps orphaned descendants. Input has a 9 second upload budget,
+the container init reaps orphaned descendants. On POSIX, pipe close alone does
+not establish that the group is gone. The parent checks for ESRCH with signal 0
+within the existing worker budget. If the group remains visible or probing
+fails, admission stays closed until a subsequent request confirms ESRCH.
+Input has a 9 second upload budget,
 followed by the worker's 9 second compute deadline (API clients have a 10 second
 total budget). Timeout is 504; process/output/version failures are 503. Syntax
 errors and unsupported models retain null counts. Nothing logs submitted source.

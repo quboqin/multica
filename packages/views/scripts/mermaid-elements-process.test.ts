@@ -16,7 +16,7 @@ it("enforces the parent deadline even when the child event loop cannot service t
   await expect(analyzeMermaidSource("flowchart TB\nA-->B")).rejects.toThrow("timeout");
   expect(child?.signalCode).toBe("SIGKILL");
   expect(typeof child?.pid).toBe("number");
-  expect(() => process.kill(child!.pid!, 0)).toThrow();
+  expect(() => process.kill(child!.pid!, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
 }, 15000);
 
 it("kills and reaps a child that exceeds the output budget", async () => {
@@ -45,7 +45,36 @@ it.runIf(process.platform !== "win32")("terminates descendants holding the outpu
   controller.abort();
   await expect(result).rejects.toThrow("cancelled");
   expect(child?.signalCode).toBe("SIGKILL");
-  expect(() => process.kill(-child!.pid!, 0)).toThrow();
+  expect(child!.stdout!.closed).toBe(true);
+  expect(child!.stderr!.closed).toBe(true);
+  expect(() => process.kill(-child!.pid!, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+});
+
+it.runIf(process.platform !== "win32")("waits for init to reap a ready descendant after pipe close", async () => {
+  const controller = new AbortController();
+  let closed = false;
+  let probes = 0;
+  const kill = process.kill.bind(process);
+  const spy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (closed && pid === -child!.pid! && signal === 0 && ++probes === 1) return true;
+    return kill(pid, signal);
+  });
+  try {
+    vi.mocked(spawn).mockImplementationOnce((_command, _args, options) => {
+      child = actual.spawn(process.execPath, ["-e", `
+        require('node:child_process').spawn(process.execPath, [
+          '-e', "process.stdout.write('ready'); setInterval(()=>{},1000)"
+        ], {stdio:'inherit'});
+      `], options);
+      child.once("close", () => { closed = true; });
+      child.stdout!.once("data", () => controller.abort());
+      return child;
+    });
+    await expect(analyzeMermaidSource("flowchart TB\nA", { signal: controller.signal })).rejects.toThrow("cancelled");
+    expect(child?.signalCode).toBe("SIGKILL");
+    expect(probes).toBeGreaterThanOrEqual(2);
+    expect(() => kill(-child!.pid!, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+  } finally { spy.mockRestore(); }
 });
 
 it("does not give the child caller credentials or NODE_OPTIONS", async () => {

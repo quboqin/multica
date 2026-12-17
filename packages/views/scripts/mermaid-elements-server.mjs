@@ -5,13 +5,14 @@ import { pathToFileURL } from "node:url";
 import process from "node:process";
 import { TextDecoder } from "node:util";
 import { setTimeout, clearTimeout } from "node:timers";
-import { analyzeMermaidBatch, analyzeMermaidSource } from "./mermaid-elements.mjs";
+import { analyzeMermaidBatch, analyzeMermaidSource, workerGroupGone } from "./mermaid-elements.mjs";
 
 import { decodeBatchInput } from "./diagram-batch-protocol.mjs";
 
 /** One shared slot across API replicas; no queue or source cache. */
 export function createMermaidAnalysisServer(analyze = analyzeMermaidSource, analyzeBatch = analyzeMermaidBatch) {
   let busy = false;
+  let pendingGroup;
   const server = createServer(async (request, response) => {
     const send = (status, body) => {
       if (response.destroyed) return;
@@ -21,7 +22,8 @@ export function createMermaidAnalysisServer(analyze = analyzeMermaidSource, anal
     if (request.method === "GET" && request.url === "/health") return send(200, { contract: "diagram-elements-v1", parser: "mermaid@11.14.0" });
     const batch = request.url === "/analyze-batch";
     if (request.method !== "POST" || (!batch && request.url !== "/analyze")) return send(404, { error: "not_found" });
-    if (busy) {
+    if (pendingGroup && workerGroupGone(pendingGroup)) pendingGroup = undefined;
+    if (busy || pendingGroup) {
       response.setHeader("Retry-After", "2");
       return send(503, { error: "parser_busy" });
     }
@@ -60,11 +62,12 @@ export function createMermaidAnalysisServer(analyze = analyzeMermaidSource, anal
       const result = await analyze(source, { signal: controller.signal });
       send(200, result);
     } catch (error) {
+      pendingGroup = error.pendingGroup;
       // Never expose parser exceptions, source or host paths.
       send(error.message === "timeout" ? 504 : 503, { error: error.message === "timeout" ? "parser_timeout" : error.message === "parser_limit" ? "parser_limit" : "parser_unavailable" });
     } finally {
       clearTimeout(uploadDeadline);
-      // analyze waits for child close before releasing capacity, including aborts.
+      // A group still present at the deadline keeps admission closed.
       response.off("close", cancel);
       busy = false;
     }
