@@ -15,7 +15,8 @@ export function approval(request, config, keys, now) {
     record.target_sha === "" && record.action === (request.action ?? request.event) &&
     record.sha === request.tested_sha && record.subject === (request.subject ?? null) &&
     record.ref === request.ref && record.request_id === request.request &&
-    time(record.expires_at) > now && time(record.expires_at) <= now + 300_000, "AUTHORIZATION");
+    time(record.expires_at) <= now + 300_000, "AUTHORIZATION");
+  requireValid(time(record.expires_at) > now, "EXPIRED");
 }
 
 // An independent authority answers a fresh challenge from its own monotonic
@@ -28,7 +29,7 @@ export async function snapshot(services, purpose, target) {
   requireValid(record.nonce === nonce && record.purpose === purpose && record.target === target &&
     record.deployment === services.config.deployment && record.active === true &&
     time(record.expires_at) > now && time(record.expires_at) <= now + 30_000 &&
-    id(record.sequence) && hex(record.head) && record.complete === true && record.revoked === false &&
+    (id(record.sequence) || record.sequence === 0 && record.job?.request?.event === "schedule") && hex(record.head) && record.complete === true && record.revoked === false &&
     record.job && digest(record.job.candidate) === record.job.key, "CHECKPOINT");
   return record;
 }

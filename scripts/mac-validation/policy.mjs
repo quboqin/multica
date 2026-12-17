@@ -118,5 +118,5 @@ export function task(candidate, scope, generation) {
   const command_id = scope + "-v1";
   const decision_digest = digest([candidate, decision]);
   const task_id = digest([decision_digest, name, command_id, commands[scope], generation]);
-  return { ...candidate, ...decision, name, generation, command_id, task_id, decision_digest };
+  return { ...candidate, ...decision, candidate_key: digest(candidate), name, generation, command_id, task_id, decision_digest };
 }

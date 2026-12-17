@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, randomUUID, sign as edSign } from "node:crypto";
 import { github, publish } from "./checks.mjs";
+import { authorizations, deliverySource, issueCheckpoint } from "./evidence.mjs";
 import { accept, tick } from "./controller.mjs";
 import { initial } from "./store.mjs";
 import { branch, commands, digest, policy, repo, repoId, sign, utc } from "./policy.mjs";
@@ -58,6 +59,15 @@ export function fixture(paths = both) {
       bash_version: "3.2.57", bsd_tools: true,
     },
   };
+  const store = (state) => ({ state, save: () => {}, current: () => true });
+  const originals = new Map();
+  const grants = authorizations(store({}), config, keys);
+  const source = deliverySource({ config, keys, now: f.now, journal: store([]),
+    archive: { put: (key, raw) => originals.set(key, structuredClone(raw)), get: (key) => originals.get(key) },
+    seal: (domain, record) => seal("channel", domain, record), authorize: grants.record });
+  const measures = new Map();
+  const reports = new Map();
+  const slots = new Map();
   const transport = async (url, options) => {
     const root = "https://api.github.com/repos/" + repo;
     assert.ok(url.startsWith(root));
@@ -81,6 +91,11 @@ export function fixture(paths = both) {
       const checks = runs.filter((run) => run.head_sha === path.split("/")[2]);
       value = { total_count: checks.length, check_runs: checks.slice((page - 1) * 100, page * 100) };
     } else throw new Error("Unexpected API path");
+    if (method !== "GET") reports.set(value.external_id, {
+      app: value.app.id, id: value.id, name: value.name, sha: value.head_sha, task_id: value.external_id,
+      status: value.status, conclusion: value.conclusion,
+      summary: value.output ? digest(value.output.summary) : undefined,
+    });
     const copy = structuredClone(value);
     f.onApi?.({ method, path, value: copy });
     return { ok: true, json: async () => copy };
@@ -88,22 +103,19 @@ export function fixture(paths = both) {
   f.github = github(randomUUID(), randomUUID(), transport);
   const intents = { state: {}, save: () => {}, current: () => true };
   f.reporter = (taskId) => publish(f, taskId, intents);
-  f.authority = async (request) => {
-    const job = Object.values(state.jobs).find((job) => request.purpose === "release"
+  f.intents = intents;
+  f.sources = {
+    config, keys, now: f.now, origin: base, channel: source, approvals: grants, measures,
+    reports: { frozen: () => Boolean(intents.state.frozen), get: (task) => reports.get(task) },
+    schedule: (slot) => slots.get(slot),
+    proposal: (request) => Object.values(state.jobs).find((job) => request.purpose === "release"
       ? job.request.event === "push" && job.request.tested_sha === request.target
       : request.purpose === "audit" ? job.key === request.target
-      : Object.values(job.history).some((entries) => entries.at(-1).plan.task_id === request.target));
-    assert.ok(job);
-    const record = { ...request, active: true, revoked: false, complete: true, expires_at: utc(clock + 10000),
-      deployment: config.deployment, head: digest(state), sequence: Math.max(1, state.sequence), cursor: state.cursor,
-      latest: Object.fromEntries(Object.entries(job.history).map(([scope, entries]) => {
-        const { plan, result, check_run_id } = entries.at(-1);
-        return [scope, { generation: plan.generation, task_id: plan.task_id, check_run_id: check_run_id ?? null,
-          execution: result?.execution ?? null, receipt_digest: result?.receipt_digest ?? null,
-          cleanup_digest: result?.cleanup_digest ?? null, evidence_digest: result?.evidence_digest ?? null }];
-      })),
-      job: structuredClone(job), delivery: { id: job.delivery, ...structuredClone(state.deliveries[job.delivery]),
-        before: job.request.before, after: job.request.tested_sha } };
+      : Object.values(job.history).some((entries) => entries.at(-1).plan.task_id === request.target)),
+    seal: (domain, record) => seal("witness", domain, record),
+  };
+  f.authority = async (request) => {
+    const { record } = issueCheckpoint(request, f.sources);
     f.onSnapshot?.(record);
     return { record, signature: seal("witness", "checkpoint", record) };
   };
@@ -134,6 +146,8 @@ export function fixture(paths = both) {
       };
     }
     f.onManager?.(operation, reply);
+    if (operation === "poll" && reply.receipt)
+      measures.set(token.task_id, structuredClone({ token, reply }));
     return reply;
   };
   f.envelope = (event = "pull_request", patch = {}, delivery = randomUUID()) => {
@@ -148,11 +162,13 @@ export function fixture(paths = both) {
   f.receive = async (envelope) => {
     const key = await accept(state, () => {}, f, envelope);
     if (envelope && !state.deliveries[envelope.delivery].sequence) {
-      const record = { sequence: ++state.sequence, deployment: config.deployment,
-        delivery: envelope.delivery, event: envelope.event, digest: digest(envelope) };
+      const { record, signature } = source.capture(envelope, digest(envelope), config.deployment);
+      state.sequence = record.sequence;
+      state.received = state.sequence;
       Object.assign(state.deliveries[envelope.delivery], { sequence: record.sequence,
-        header: digest(record), proof: { record, signature: seal("channel", "delivery", record) } });
+        header: digest(record), proof: { record, signature } });
     }
+    if (!envelope) slots.set(state.jobs[key].delivery, structuredClone(state.jobs[key].request));
     return key;
   };
   f.step = (ms = 1000) => {

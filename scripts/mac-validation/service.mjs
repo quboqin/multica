@@ -7,7 +7,7 @@ import { authenticate, commands, digest, exact, hex, limits, requireValid, sign,
 import { decodeRequest, isolation, observation } from "./manager.mjs";
 import { journal } from "./journal.mjs";
 
-export const emptySlot = () => ({ schema: 1, active: null, tasks: {}, nonces: {}, quarantine: false });
+export const emptySlot = () => ({ schema: 2, active: null, tasks: {}, declined: {}, nonces: {}, quarantine: false });
 
 function bounded(operation, ms) {
   let timer;
@@ -47,14 +47,30 @@ function receipt(row, observed) {
 
 export async function openManager({ directory, witness, driver, now = Date.now, initialize = false, guard }) {
   const db = journal(directory, "manager", witness, initialize ? emptySlot() : undefined);
-  const { state, save } = db;
+  const { state } = db;
+  function save() {
+    try { db.save(); }
+    catch (error) {
+      state.quarantine = true;
+      const row = active();
+      // Independent fencing is armed before allocation and survives manager
+      // failure. Expedite it even when the journal cannot record revocation.
+      if (row) driver?.emergencyStop(row.binding);
+      throw error;
+    }
+  }
   const active = () => state.tasks[state.active];
+  function terminal(row) {
+    return { state: row.cleanup ? "destroyed" : row.phase === "quarantined" ? "quarantined" : "cleaning",
+      first_reason: row.reason, observation: row.observation, receipt: row.receipt, isolation: row.proof,
+      cleanup: row.cleanup, revoked_at: row.revoked_at };
+  }
   let busy = false;
   let cleaning;
   function quarantine(row) {
     state.quarantine = true;
     row.phase = "quarantined";
-    save();
+    try { save(); } finally { driver?.emergencyStop(row.binding); }
     throw new Error("QUARANTINE");
   }
 
@@ -72,7 +88,17 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       const result = await bounded((async () => {
         // Fence prevents a late clone or execute from reviving a retired lease.
         const stopped = await driver.fenceAndDestroy(row.binding, row.resources);
+        requireValid(stopped.binding === row.binding && row.phase === "revoked", "FENCE");
+        if (stopped.observation) {
+          const last = observation(stopped.observation);
+          if (last.execution === "started" && row.observation?.exit_code == null && row.observation?.signal == null) {
+            row.observation = last;
+            save();
+          }
+        }
         const after = await driver.inventory();
+        const independent = await driver.auditInventory(row.binding);
+        requireValid(isDeepStrictEqual(independent, []), "INVENTORY");
         return { stopped, after };
       })(), remaining);
       const { stopped, after } = result;
@@ -81,10 +107,9 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         stopped.unregistered === true && stopped.layer_removed === true && stopped.media_removed === true &&
         isDeepStrictEqual(after, []) && now() <= row.revoked_at + limits.destroy, "RESIDUE");
       if (row.resources) requireValid(isDeepStrictEqual(stopped.removed, row.resources), "RESOURCES");
-      if (stopped.observation) {
-        const last = observation(stopped.observation);
-        if (last.execution === "started" && (!row.receipt || row.observation?.execution !== "started")) row.observation = last;
-      }
+      const left = row.revoked_at + limits.destroy - now();
+      requireValid(left > 0 && await bounded(driver.disarm(row.binding), left) === true &&
+        now() <= row.revoked_at + limits.destroy, "DEADLINE");
       row.cleanup = { stopped: true, unregistered: true, layer_removed: true, media_removed: true,
         no_residue: true, inventory_digest: digest([row.binding, row.resources, after]), verified_at: utc(now()) };
       row.phase = "closed";
@@ -101,40 +126,61 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
   }
   async function watchdog(recover = false) {
     const row = active();
-    if (!row || state.quarantine) return;
-    try { guard(row.token); } catch { return dispose(row, "REVOKED"); }
+    if (!row || state.quarantine || cleaning) return;
+    try {
+      requireValid(db.current(), "WITNESS");
+      if (driver.revoked(row.token)) return dispose(row, "CANCELLED");
+      guard(row.token);
+    } catch { return dispose(row, "REVOKED"); }
     const reason = expired(row);
     if (recover || reason || row.phase === "revoked") await dispose(row, reason ?? "MISSING");
   }
   try {
-    requireValid(state.schema === 1 && !state.quarantine && (!state.active || active()), "RECOVERY");
+    requireValid(state.schema === 2 && state.declined && (!state.active || active()), "RECOVERY");
     // A crash could have happened between starting a process and recording it.
     // Never restart, reattach or infer success.
-    await watchdog(true);
+    try { await watchdog(true); }
+    catch (error) {
+      if (!state.quarantine || !db.current() || active()?.phase !== "quarantined") throw error;
+    }
     for (const [task, row] of Object.entries(state.tasks)) {
       requireValid(row.token.task_id === task && row.binding === digest(row.token) &&
-        row.phase === "closed" && row.cleanup?.no_residue && hex(row.cleanup.inventory_digest), "RECOVERY");
+        ((row.phase === "closed" && row.cleanup?.no_residue && hex(row.cleanup.inventory_digest)) ||
+          (state.quarantine && row === active() && row.phase === "quarantined")), "RECOVERY");
     }
-    if (driver) requireValid(isDeepStrictEqual(await bounded(driver.inventory(), 1500), []), "RESIDUE");
+    if (driver && !state.quarantine) requireValid(isDeepStrictEqual(await bounded(driver.inventory(), 1500), []) &&
+      isDeepStrictEqual(await bounded(driver.auditInventory(null), 1500), []), "RESIDUE");
   } catch (error) { db.close(); throw error; }
 
   async function handle({ token, binding, operation, nonce, source }) {
-    requireValid(!busy && db.current() && !state.nonces[nonce], "REPLAY");
+    requireValid(db.current() && !state.nonces[nonce], "REPLAY");
+    if (operation === "read") {
+      const row = state.tasks[token.task_id];
+      requireValid(row?.binding === binding && ["closed", "quarantined", "revoked"].includes(row.phase), "UNKNOWN");
+      state.nonces[nonce] = true;
+      save();
+      return terminal(row);
+    }
+    if (operation === "status") {
+      state.nonces[nonce] = true;
+      save();
+      return { state: "status", active: active()?.binding ?? null, quarantine: state.quarantine,
+        cleaning: active()?.phase === "revoked" };
+    }
+    requireValid(!busy, "BUSY");
     busy = true;
     try {
-      if (operation === "status") {
-        state.nonces[nonce] = true;
-        save();
-        return { state: "status", active: active()?.binding ?? null, quarantine: state.quarantine };
-      }
       if (state.quarantine) {
         const row = active();
         requireValid(row?.binding === binding && ["poll", "destroy"].includes(operation), "QUARANTINE");
         state.nonces[nonce] = true;
         save();
-        return { state: "quarantined", observation: row.observation, receipt: row.receipt, isolation: row.proof };
+        return terminal(row);
       }
-      if (operation !== "destroy") guard(token);
+      if (operation !== "destroy") {
+        guard(token);
+        if (driver) requireValid(driver.revoked(token) === false, "REVOKED");
+      }
       const key = token.task_id;
       let row = state.tasks[key];
       requireValid(!row || row.binding === binding, "REPLACED");
@@ -149,18 +195,23 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
               no_residue: true, inventory_digest: digest([binding, "never_claimed"]), verified_at: utc(now()) } };
           save();
         }
-        await dispose(row, "CANCELLED");
-        return { state: "destroyed", cleanup: row.cleanup, observation: row.observation };
+        if (!row.cleanup) await dispose(row, driver?.revoked(token) ? "CANCELLED" : expired(row) ?? "WITHDRAWN");
+        return terminal(row);
       }
       if (operation === "prepare") {
-        requireValid(!row && !state.active && !cleaning &&
+        requireValid(!row && !state.declined[binding] && !state.active && !cleaning &&
           now() - time(token.issued_at) < limits.heartbeat, "CLAIM");
         const available = driver ? await bounded(driver.available(), 1500) : false;
         requireValid(typeof available === "boolean", "DRIVER");
         if (!available) {
+          // A subsequent queue attempt has its own lease. This one is spent.
+          state.declined[binding] = true;
+          save();
           return { state: "unavailable", allocated: false };
         }
-        requireValid(isDeepStrictEqual(await bounded(driver.inventory(), 1500), []), "RESIDUE");
+        requireValid(isDeepStrictEqual(await bounded(driver.inventory(), 1500), []) &&
+          isDeepStrictEqual(await bounded(driver.auditInventory(null), 1500), []), "RESIDUE");
+        requireValid(driver.revoked(token) === false, "REVOKED");
         guard(token);
         requireValid(now() - time(token.issued_at) < limits.heartbeat, "LATE");
         state.active = key;
@@ -168,6 +219,8 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
           observation: { execution: "not_started", exit_code: null, signal: null } };
         save();
         try {
+          requireValid(await bounded(driver.arm(binding, token), 1500) === true &&
+            row.phase === "preparing" && !driver.revoked(token), "FENCE");
           const prepared = await bounded(driver.clone(binding, token.image_digest), 25_000);
           requireValid(row.phase === "preparing" && !expired(row) && prepared.binding === binding, "REVOKED");
           row.resources = inventory(prepared.resources);
@@ -192,7 +245,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         save();
         const { task_id, command_id } = token;
         guard(token);
-        requireValid(!expired(row), "LATE");
+        requireValid(!expired(row) && !driver.revoked(token), "LATE");
         const ack = await bounded(driver.start(binding, { task_id, command_id }, source), 25_000);
         requireValid(ack.binding === binding && row.phase === "starting" && !expired(row), "REVOKED");
         row.observation = observation(ack.observation);
@@ -211,13 +264,22 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         return { state: "running", observation: row.observation };
       }
       requireValid(sample.state === "finished", "OBSERVATION");
-      row.receipt = receipt(row, sample);
       row.observation = observation(sample.observation);
+      row.reason = sample.timed_out ? "TIMEOUT" :
+        row.observation.exit_code !== 0 || row.observation.signal !== null ? "TEST" : "MISSING";
+      save();
+      try {
+        row.receipt = receipt(row, sample);
+        row.reason = row.receipt.timed_out ? "TIMEOUT" : row.receipt.reason;
+      } catch {
+        await dispose(row, row.reason);
+        return terminal(row);
+      }
       save();
       try {
         await dispose(row, row.receipt.timed_out ? "TIMEOUT" : row.receipt.reason);
       } catch {
-        return { state: "quarantined", observation: row.observation, receipt: row.receipt, isolation: row.proof };
+        return terminal(row);
       }
       return { state: "finished", receipt: row.receipt, isolation: row.proof, cleanup: row.cleanup };
     } finally { busy = false; }

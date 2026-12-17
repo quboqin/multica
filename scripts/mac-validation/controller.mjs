@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
-import { commands, configCheck, digest, exact, hex, limits, repoId, requireValid, scopes, task, time, utc } from "./policy.mjs";
+import { commands, configCheck, digest, exact, hex, limits, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
 import { inspect, receive, resolve, schedule } from "./intake.mjs";
 import { exchange, isolation, lease, observation, resultOf } from "./manager.mjs";
-import { signed } from "./trust.mjs";
+import { approval, signed } from "./trust.mjs";
 import { validateJob } from "./store.mjs";
 import { reconcile, verifyCandidate } from "./checks.mjs";
 
@@ -44,7 +44,7 @@ function authorize(state, request, now) {
   const entry = latest(job).find((item) => item.plan.task_id === request.subject);
   requireValid(entry?.plan.selected, "TASK");
   if (request.action === "cancel") {
-    requireValid(!entry.result);
+    requireValid(!entry.result, "CANCEL");
     entry.cancellation = grant;
     entry.cancel = true;
     return;
@@ -154,16 +154,42 @@ async function destroy(state, entry, services, save, reason) {
   let result;
   try {
     requireValid(manager && entry.lease, "LEASE");
-    const response = await exchange(manager, "destroy", entry.lease);
+    let response;
+    if (entry.recover) {
+      try { response = await exchange(manager, "read", entry.lease); }
+      catch { /* A crash may have preceded allocation. Tombstone it below. */ }
+    }
+    response ??= await exchange(manager, "destroy", entry.lease);
+    const observed = observation(response.observation);
+    if (observed.execution === "started" && entry.observation?.exit_code == null && entry.observation?.signal == null)
+      entry.observation = observed;
+    const first = response.first_reason;
+    if (first && ["TEST", "TIMEOUT", "CANCELLED", "ISOLATION", "REVOKED"].includes(first)) {
+      entry.first_reason ??= first === "REVOKED" ? "CANCELLED" : first;
+    }
+    if (typeof response.revoked_at === "number" && Number.isSafeInteger(response.revoked_at) && response.revoked_at <= now() &&
+      response.revoked_at >= time(entry.lease.issued_at) && response.revoked_at < time(entry.revoked.at)) {
+      entry.revoked.at = utc(response.revoked_at);
+    }
+    save();
+    if (response.state === "cleaning") throw new Error("PENDING");
+    if (response.cleanup) requireValid(time(response.cleanup.verified_at) <= time(entry.revoked.at) + limits.destroy, "CLEANUP");
     if (response.state === "quarantined") {
-      const observed = observation(response.observation);
-      if (observed.execution === "started" && entry.observation?.exit_code == null) entry.observation = observed;
       result = { reason: "CLEANUP" };
-    } else result = resultOf(entry.plan, entry.lease, response, now(), entry.revoked.reason);
+      if (first === "PASS") entry.first_reason ??= "CLEANUP";
+    }
+    else {
+      requireValid(response.state === "destroyed", "RECOVERY");
+      if (response.receipt && isDeepStrictEqual(response.isolation, entry.isolation)) {
+        const measured = resultOf(entry.plan, entry.lease, { ...response, state: "finished" }, now());
+        if (measured.reason !== "PASS") result = measured;
+      }
+      result ??= resultOf(entry.plan, entry.lease, response, now(), entry.first_reason ?? entry.revoked.reason);
+    }
   } catch {
     if (now() < time(entry.revoked.at) + limits.destroy) throw new Error("DESTROY_PENDING");
   }
-  if (!result || now() > time(entry.revoked.at) + limits.destroy) result = { reason: "CLEANUP" };
+  if (!result || now() > time(entry.revoked.at) + limits.destroy && !result.cleanup_digest) result = { reason: "CLEANUP" };
   finish(state, entry, result, now(), save);
 }
 
@@ -179,6 +205,7 @@ async function serviceSlot(state, entry, services, save) {
     : now() - time(heartbeat) >= limits.heartbeat ? "MISSING" : null;
   const initialFailure = expired();
   if (initialFailure) return revoke(initialFailure);
+  if (entry.recover) return revoke("MISSING");
   let reply;
   try {
     reply = await exchange(manager, "poll", token);
@@ -190,6 +217,10 @@ async function serviceSlot(state, entry, services, save) {
   const failure = expired();
   if (failure) return revoke(failure);
   try {
+    if (reply.state === "destroyed" || reply.state === "quarantined" && reply.first_reason) {
+      entry.recover = true;
+      return revoke("MISSING");
+    }
     if (reply.state === "running") {
       entry.heartbeat = utc(now());
       save();
@@ -298,6 +329,7 @@ export async function tick(state, save, services, heartbeatOnly = false) {
   }
   // Never enter potentially slow pagination, source extraction or reporting
   // while another task needs a heartbeat. The manager times out independently.
+  if (state.quarantine && heartbeatOnly) alert("QUARANTINE");
   if (state.slot || heartbeatOnly) return alerts;
   if (!services.caughtUp() || Object.keys(state.inbox).length) return [{ code: "DELIVERY_GAP" }];
   const deadline = now() + 30_000;
@@ -351,7 +383,13 @@ export async function tick(state, save, services, heartbeatOnly = false) {
           await current(job, services);
           await reconcile(services, entry, save);
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message === "REPORT_CONFLICT") {
+          job.conflict = entry.plan.task_id;
+          save();
+          alert("REPORT_CONFLICT", entry);
+          return alerts;
+        }
         alert("UNREPORTED", entry);
         if (state.slot) return alerts;
       }
@@ -395,38 +433,119 @@ export async function stage(state, save, services, item) {
   exact(record, "sequence deployment delivery event digest");
   const seq = record.sequence;
   requireValid(record.deployment === services.config.deployment && Number.isSafeInteger(seq) && seq > 0 &&
-    seq <= state.sequence + 1024 && hex(record.digest), "DELIVERY");
+    seq <= state.received + 1024 && hex(record.digest), "DELIVERY");
   const existing = state.deliveries[record.delivery];
-  if (seq <= state.sequence) {
+  if (existing || seq <= state.sequence) {
     requireValid(existing?.sequence === seq && existing.header === digest(record), "REPLAY");
     return;
   }
   requireValid(!state.inbox[seq] || state.inbox[seq].signature === signature, "CONFLICT");
-  state.inbox[seq] = { record, signature };
+  state.inbox[seq] ??= { record, signature };
   save();
 }
 
-export async function drain(state, save, services, highWater) {
-  requireValid(Number.isSafeInteger(highWater) && highWater >= state.sequence, "ROLLBACK");
-  const deadline = services.now() + 15_000;
-  for (let n = 0; n < 8 && state.sequence < highWater && services.now() < deadline; n++) {
-    const seq = state.sequence + 1;
-    const signal = AbortSignal.timeout(5000);
+// The transport prefix and applied prefix are distinct. Only persist decoded,
+// allow-listed facts. A predecessor can arrive at a higher delivery number.
+async function collect(state, save, services, highWater, deadline) {
+  requireValid(Number.isSafeInteger(highWater) && highWater >= state.received, "ROLLBACK");
+  for (let n = 0; n < 8 && state.received < highWater && services.now() < deadline; n++) {
+    const seq = state.received + 1;
+    const signal = AbortSignal.timeout(Math.min(5000, Math.max(1, deadline - services.now())));
     const item = await Promise.race([services.delivery(seq, signal), new Promise((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error("DELIVERY_TIMEOUT")), { once: true }))]);
     requireValid(item.record.sequence === seq, "GAP");
     await stage(state, save, services, item);
     const { record, envelope } = item;
     requireValid(record.delivery === envelope.delivery && record.event === envelope.event &&
-      record.digest === digest(envelope) && !state.deliveries[record.delivery], "DELIVERY");
-    // Commit receipt, cursor and inbox removal in the same checkpoint.
-    if (state.slot && (envelope.event !== "control" ||
-      !["cancel", "revoke"].includes(JSON.parse(Buffer.from(envelope.body, "base64").toString()).action))) break;
-    await accept(state, () => {}, services, envelope, item);
-    Object.assign(state.deliveries[record.delivery], { sequence: seq, header: digest(record), proof: state.inbox[seq] });
-    delete state.inbox[seq];
-    state.sequence = seq;
+      record.digest === digest(envelope) && !state.deliveries[record.delivery] &&
+      !Object.values(state.inbox).some((p) => p.record.delivery === record.delivery && p.record.sequence !== seq), "DELIVERY");
+    const now = services.now();
+    let request;
+    try { request = receive(envelope, services.config, services.keys, now, item); }
+    catch (error) {
+      if (!(error instanceof Error) || error.message !== "EXPIRED") throw error;
+      request = { rejection: "EXPIRED" };
+    }
+    Object.assign(state.inbox[seq], { request, received_at: utc(now), fingerprint: digest([envelope.event, envelope.body]) });
+    state.received = seq;
     save();
   }
+}
+
+function applied(state, save, item, key, rejection) {
+  const { record, signature, fingerprint, received_at } = item;
+  state.deliveries[record.delivery] = {
+    fingerprint, received_at, key, rejection, sequence: record.sequence,
+    header: digest(record), proof: { record, signature },
+  };
+  delete state.inbox[record.sequence];
+  while (state.sequence < state.received && !state.inbox[state.sequence + 1]) state.sequence++;
+  save();
+}
+
+export async function drain(state, save, services, highWater) {
+  const deadline = services.now() + 15_000;
+  await collect(state, save, services, highWater, deadline);
+  const pending = () => Object.values(state.inbox).filter((p) => p.request);
+  const stop = ({ request }) => Object.values(state.jobs).some((job) =>
+    request.action === "revoke" && job.key === request.subject ||
+    request.action === "cancel" && latest(job).some((e) => e.plan.task_id === request.subject));
+  for (let n = 0; n < 8 && services.now() < deadline; n++) {
+    const items = pending();
+    const item = items.find(stop) ?? (!state.slot && items.find(({ request: r }) =>
+      r.event !== "push" || r.before === state.cursor || Object.values(state.jobs).some((j) =>
+        j.request.event === "push" && j.request.before === r.before && j.request.tested_sha === r.tested_sha)));
+    if (!item) break;
+    const { request, record } = item;
+    let key;
+    let rejection = request.rejection;
+    if (!rejection) {
+      try {
+        if (request.authorization) approval(request, services.config, services.keys, services.now());
+        if (request.event === "pr") {
+          // Distinguish a proven supersession from unavailable merge metadata.
+          const pull = await services.github.get("/pulls/" + request.pr);
+          requireValid(pull.number === request.pr && pull.base.repo.id === repoId &&
+            ["open", "closed"].includes(pull.state) && typeof pull.base.ref === "string" &&
+            sha(pull.head.sha) && sha(pull.base.sha), "PULL");
+          if (pull.state === "closed" || pull.head.sha !== request.tested_sha ||
+            pull.base.ref !== "qqb_main" || pull.base.sha !== request.base_sha ||
+            pull.head.repo?.id !== request.source_repo_id || "refs/heads/" + pull.head.ref !== request.source_ref)
+            rejection = "SUPERSEDED";
+        }
+        if (!rejection) key = await enqueue(state, request, services, record.delivery);
+      } catch (error) {
+        if (!(error instanceof Error) || !["EXPIRED", "STALE", "STALE_REF", "SUBJECT", "TASK", "RETRY", "APPROVAL", "CANCEL"].includes(error.message))
+          throw error;
+        rejection = error.message;
+      }
+    }
+    applied(state, save, item, key, rejection);
+  }
   return state.sequence;
+}
+
+// Called by the independent clock even while the controller lock is busy.
+export async function captureSlot(db, services) {
+  const now = services.now();
+  const slot = utc(now).slice(0, 10) + "T03:23:00.000Z";
+  requireValid(now >= time(slot) && now < time(slot) + 60_000, "SLOT");
+  if (!db.state[slot]) {
+    const request = await schedule(services.github, now);
+    requireValid(services.now() < time(slot) + 60_000, "SLOT");
+    db.state[slot] = request;
+    db.save();
+  }
+  return db.state[slot];
+}
+
+export async function consumeSlots(state, save, services, slots) {
+  for (const [slot, request] of Object.entries(slots)) {
+    if (state.deliveries[slot]) continue;
+    requireValid(request.event === "schedule" && request.request === slot &&
+      slot.endsWith("T03:23:00.000Z") && time(slot) <= services.now(), "SLOT");
+    const key = await enqueue(state, request, services, slot);
+    state.deliveries[slot] = { key, fingerprint: digest(slot), received_at: slot };
+    save();
+  }
 }

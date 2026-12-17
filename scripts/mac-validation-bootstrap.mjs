@@ -17,8 +17,8 @@ const permissions = {
   mirror: ["fetch-public"],
   guest: ["observe"],
 };
-const required = ["checks", "controller", "guest", "intake", "journal", "manager", "objects",
-  "policy", "service", "store", "trust", "runtime"].map((name) => name + ".mjs").sort();
+const required = ["checks", "controller", "evidence", "guest", "intake", "journal", "manager", "objects",
+  "policy", "provider", "service", "store", "trust", "runtime"].map((name) => name + ".mjs").sort();
 
 function check(condition) {
   if (!condition) throw new Error("BOOT_DENIED");
@@ -90,9 +90,10 @@ export async function bootstrap(role, action, args, broker) {
   configCheck(config);
   check(policy === config.policy_digest && Date.now() < grant.expiry);
   const keys = Object.fromEntries(Object.entries(manifest.public_keys).map(([k, v]) => [k, createPublicKey(v)]));
-  const { provision } = await import(pathToFileURL(root + "/provider.mjs").href);
+  const { connect } = await import(pathToFileURL(root + "/provider.mjs").href);
+  const { provision } = await import(pathToFileURL(join(path, "provider.mjs")).href);
   const { run } = await import(pathToFileURL(join(path, "runtime.mjs")).href);
-  const capabilities = await provision(role, grant);
+  const capabilities = await provision(role, grant, connect);
   check(Date.now() < grant.expiry);
   return run(role, action, args, { config, keys, capabilities });
 }

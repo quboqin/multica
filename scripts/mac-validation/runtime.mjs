@@ -1,7 +1,7 @@
 // Loaded only by the separately installed bootstrap. Authority, witness,
 // driver and transport endpoints come from the pinned environment adapter.
 import { github, publish, reconcile, verifyPush } from "./checks.mjs";
-import { accept, audit, drain, statistics, tick } from "./controller.mjs";
+import { audit, captureSlot, consumeSlots, drain, statistics, tick } from "./controller.mjs";
 import { receive, resolve } from "./intake.mjs";
 import { journal } from "./journal.mjs";
 import { signed } from "./trust.mjs";
@@ -10,10 +10,10 @@ import { manager, slotStatus } from "./manager.mjs";
 import { openManager, listen } from "./service.mjs";
 import { objects, synchronize } from "./objects.mjs";
 import { supervise } from "./guest.mjs";
-import { branch, configCheck, digest, exact, id, requireValid, sha, time, utc } from "./policy.mjs";
+import { branch, configCheck, digest, exact, hex, id, requireValid, sha } from "./policy.mjs";
 
 const capabilitiesFor = {
-  intake: "directory witness webhook capture read valid",
+  intake: "directory witness webhook capture header read valid",
   mirror: "mirror source valid",
   guest: "input supervisor valid",
   manager: "directory witness driver socket managerKey group authorizePeer valid",
@@ -29,11 +29,18 @@ export async function run(role, action, args, { config, keys, capabilities: c })
   guard();
   if (role === "intake") {
     requireValid(["init", "accept"].includes(action), "ROLE");
-    const db = journal(c.directory, "intake", c.witness, action === "init" ? { headers: [] } : undefined);
+    const db = journal(c.directory, "intake", c.witness, action === "init" ? { headers: [], rejected: {} } : undefined);
     try {
       if (action === "init") return { initialized: true };
       const envelope = await c.read();
-      receive(envelope, config, { ...keys, webhook: c.webhook }, Date.now());
+      try { receive(envelope, config, { ...keys, webhook: c.webhook }, Date.now()); }
+      catch (error) {
+        if (!(error instanceof Error) || error.message !== "EXPIRED") throw error;
+        const fingerprint = digest(envelope);
+        db.state.rejected[fingerprint] ??= { reason: "EXPIRED", at: new Date().toISOString() };
+        db.save();
+        return { accepted: false, alerts: [{ code: "EXPIRED", fingerprint }] };
+      }
       guard();
       // An idempotent channel retains original bytes and signs ordered headers.
       // Crash before local ACK requires redelivery with the same sequence.
@@ -41,10 +48,23 @@ export async function run(role, action, args, { config, keys, capabilities: c })
       exact(record, "sequence deployment delivery event digest");
       signed(keys.channel, "delivery", record, signature);
       const headers = db.state.headers;
-      const prior = headers.find((h) => h.record.delivery === envelope.delivery);
       requireValid(id(record.sequence) && record.event === envelope.event && record.delivery === envelope.delivery &&
-        record.digest === digest(envelope) && record.deployment === config.deployment &&
-        (prior ? prior.signature === signature : record.sequence === headers.length + 1), "DELIVERY");
+        record.digest === digest(envelope) && record.deployment === config.deployment, "DELIVERY");
+      // An earlier capture could have committed before this process crashed.
+      // Restore signed headers, never re-issue the original approvals.
+      for (let i = 0; i < 8 && headers.length + 1 < record.sequence; i++) {
+        const n = headers.length + 1;
+        const prior = await c.header(n, AbortSignal.timeout(5000));
+        exact(prior.record, "sequence deployment delivery event digest");
+        signed(keys.channel, "delivery", prior.record, prior.signature);
+        requireValid(prior.record.sequence === n && prior.record.deployment === config.deployment &&
+          hex(prior.record.digest) && !headers.some((h) => h.record.delivery === prior.record.delivery), "DELIVERY");
+        guard();
+        headers.push({ record: prior.record, signature: prior.signature });
+        db.save();
+      }
+      const prior = headers.find((h) => h.record.delivery === envelope.delivery);
+      requireValid(prior ? prior.signature === signature : record.sequence === headers.length + 1, "DELIVERY");
       guard();
       if (!prior) {
         headers.push({ record, signature });
@@ -93,36 +113,62 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     } finally { db.close(); }
   }
   requireValid(role === "controller" && !client.write, "ROLE");
+  return control(action, args, c, services, manager(c.socket, c.managerKey));
+}
+
+export async function control(action, args, c, services, call) {
+  const { config, keys, guard, git, github: client } = services;
+  const clock = (init = false) => journal(c.directory, "clock", c.witness, init ? {} : undefined);
+  if (action === "schedule") {
+    const db = clock();
+    try { return await captureSlot(db, services); } finally { db.close(); }
+  }
   if (action === "init") {
     requireValid(sha(args[0]) === await resolve(client, branch) && c.highWater() === 0, "CHECKPOINT");
     git.checkMirror(args[0]);
+    clock(true).close();
   }
   return locked(c.directory, config, async (state, save, current) => {
     if (action === "init") return { cursor: state.cursor };
     if (action === "status") return { cursor: state.cursor, quarantine: state.quarantine,
-      sequence: state.sequence, attempts: statistics(state) };
-    const caughtUp = () => c.highWater() === state.sequence;
+      received: state.received, sequence: state.sequence,
+      rejected: Object.values(state.deliveries).filter((d) => d.rejection).map((d) =>
+        ({ sequence: d.sequence, header: d.header, reason: d.rejection })), attempts: statistics(state) };
+    const caughtUp = () => c.highWater() === state.sequence && Object.keys(state.inbox).length === 0;
     const live = () => {
       guard();
       requireValid(current() && caughtUp() && !state.quarantine, "FROZEN");
     };
-    const call = manager(c.socket, c.managerKey);
+
     const controller = { ...services, manager: call, guard: live, reporter: c.reporter, delivery: c.delivery, caughtUp };
 
     const entry = Object.values(state.jobs).flatMap((j) => Object.values(j.history).flat())
       .find((item) => item.plan.task_id === state.slot);
+    if (action === "drain") {
+      if (!state.slot) git.checkMirror(await resolve(client, branch));
+      const sequence = await drain(state, save, controller, c.highWater());
+      return { received: state.received, sequence, alerts: [
+        ...(!caughtUp() ? [{ code: "DELIVERY_GAP" }] : []),
+        ...(state.quarantine ? [{ code: "QUARANTINE" }] : []),
+      ] };
+    }
     if (state.quarantine) {
       // Only terminal failure readback is permitted after fencing this slot.
-      requireValid(action === "tick" && !entry && caughtUp() && current(), "QUARANTINE");
+      requireValid(action === "tick" && !entry && current(), "QUARANTINE");
+      const alerts = [{ code: "QUARANTINE" }];
       for (const job of Object.values(state.jobs)) {
         for (const attempt of Object.values(job.history).flat()) {
           if (attempt.result?.reason === "CLEANUP" && attempt.check_run_id && !attempt.report) {
             guard();
-            await reconcile(controller, attempt, save);
+            try { await reconcile(controller, attempt, save); }
+            catch {
+              if (attempt.conflict) { job.conflict = attempt.plan.task_id; save(); }
+              alerts.push({ code: "UNREPORTED" });
+            }
           }
         }
       }
-      return { alerts: [{ code: "QUARANTINE" }] };
+      return { alerts };
     }
     let status;
     try {
@@ -135,16 +181,10 @@ export async function run(role, action, args, { config, keys, capabilities: c })
       return { alerts: await tick(state, save, { ...controller, manager: disconnected }, true) };
     }
     requireValid((!status.quarantine || entry) && (!status.active || (entry && status.active === digest(entry.lease))), "RECOVERY");
-    if (state.slot && !status.active) {
+    if (state.slot && (!status.active || status.quarantine || status.cleaning)) {
       // Could be a crash before prepare, after completion, or during destroy.
       // Resolve only by authenticated, idempotent revocation.
-      const reason = entry.cancel ? "CANCELLED" : Date.now() >= time(entry.lease.expires_at) ? "TIMEOUT" : "MISSING";
-      entry.revoked ??= { reason, at: utc(Date.now()) };
-      save();
-    }
-    if (action === "drain") {
-      if (!state.slot) git.checkMirror(await resolve(client, branch));
-      return { sequence: await drain(state, save, controller, c.highWater()) };
+      entry.recover = true;
     }
     if (state.slot) {
       requireValid(action === "tick", "BUSY");
@@ -152,7 +192,12 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     }
     live();
     git.checkMirror(await resolve(client, branch));
-    if (action === "schedule") return { key: await accept(state, save, controller) };
+    if (action === "tick") {
+      const db = clock();
+      const slots = db.state;
+      db.close();
+      await consumeSlots(state, save, controller, slots);
+    }
     if (action === "audit") return audit(state.jobs[args[0]], controller);
     requireValid(action === "tick", "ROLE");
     return { alerts: await tick(state, save, controller) };

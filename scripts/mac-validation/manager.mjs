@@ -43,7 +43,7 @@ export function manager(socket, key) {
 /** @param {Plan} plan @param {Source} input @param {number} now */
 export function lease(plan, input, now) {
   return {
-    task_id: plan.task_id, generation: plan.generation, tested_sha: plan.tested_sha, tree: plan.tree,
+    task_id: plan.task_id, candidate_key: plan.candidate_key, generation: plan.generation, tested_sha: plan.tested_sha, tree: plan.tree,
     command_id: plan.command_id, image_digest: plan.image_digest, input_digest: input.input_digest,
     lease_digest: digest(randomBytes(32)), issued_at: utc(now), expires_at: utc(now + limits.run),
   };
@@ -137,18 +137,18 @@ export function decodeRequest(line, batch, key, image, now) {
       bytes === 0 && batch.length === 0, "STATUS");
     return { operation: "status", nonce: message.nonce, binding: digest(message) };
   }
-  exact(message, "schema operation nonce task_id generation tested_sha tree command_id image_digest input_digest lease_digest issued_at expires_at");
+  exact(message, "schema operation nonce task_id candidate_key generation tested_sha tree command_id image_digest input_digest lease_digest issued_at expires_at");
   const { schema, nonce, operation, ...token } = message;
   requireValid(schema === 1 && hex(nonce) && id(token.generation) && hex(token.task_id) &&
-    hex(token.lease_digest) && hex(token.image_digest) && hex(token.input_digest) &&
+    hex(token.candidate_key) && hex(token.lease_digest) && hex(token.image_digest) && hex(token.input_digest) &&
     ["install-v1", "processtree-v1"].includes(token.command_id) &&
-    ["prepare", "execute", "poll", "destroy"].includes(operation), "MESSAGE");
+    ["prepare", "execute", "poll", "destroy", "read"].includes(operation), "MESSAGE");
   sha(token.tested_sha);
   sha(token.tree);
   const issued = time(token.issued_at);
   const expires = time(token.expires_at);
   requireValid(issued <= now && expires - issued === limits.run && bytes === batch.length, "TIME");
-  if (operation !== "destroy") requireValid(now < expires && token.image_digest === image, "LEASE");
+  if (!["destroy", "read"].includes(operation)) requireValid(now < expires && token.image_digest === image, "LEASE");
   const execute = operation === "execute";
   exact(packet, execute ? "message bytes files" : "message bytes");
   if (execute) {

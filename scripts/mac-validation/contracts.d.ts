@@ -45,7 +45,7 @@ export type Observation = {
   execution: "not_started" | "started" | "unknown", exit_code: number | null, signal: number | null
 }
 export type Reply = {
-  observation?: Observation, active?: string | null, quarantine?: boolean
+  cleaning?: boolean, revoked_at?: number, first_reason?: string, observation?: Observation, active?: string | null, quarantine?: boolean
   schema: number, nonce: string, binding: string, state: string, allocated?: boolean
   isolation?: Isolation, cleanup?: Cleanup, receipt?: Receipt
 }
@@ -69,8 +69,8 @@ export type Summary = {
 export type Result = Summary & Partial<Pick<Receipt, "finished_at" | "duration_ms" | "exit_code" | "signal" | "go_version" | "bash_version">>
 export type Entry = {
   plan: Plan, queued_at: string, expires_at: string, lease?: Lease, heartbeat?: string, dispatched?: boolean
-  observation?: Observation, first_reason?: string, waiting?: boolean, cancellation?: Request, authorization?: Request
-  cancel?: boolean, revoked?: { reason: string, at: string }, isolation?: Isolation, result?: Result
+  recover?: boolean, observation?: Observation, first_reason?: string, waiting?: boolean, cancellation?: Request, authorization?: Request
+  conflict?: boolean, cancel?: boolean, revoked?: { reason: string, at: string }, isolation?: Isolation, result?: Result
   completed_at?: string, creating?: boolean, check_run_id?: number
   report?: {
     schema: number, task_id: string, generation: number, app_id: number, check_run_id: number
@@ -84,10 +84,10 @@ export type Job = {
   stale?: boolean, history: Record<Scope, Entry[]>
 }
 export type Ledger = {
-  schema: number, cursor: string, slot: string | null, identity: string, quarantine: boolean
+  schema: number, received: number, cursor: string, slot: string | null, identity: string, quarantine: boolean
   jobs: Record<string, Job>, sequence: number, origin: string
-  inbox: Record<number, { record: DeliveryHeader, signature: string }>
-  deliveries: Record<string, { fingerprint: string, received_at: string, key?: string, sequence?: number, header?: string }>
+  inbox: Record<number, { record: DeliveryHeader, signature: string, request?: Request, received_at?: string, fingerprint?: string }>
+  deliveries: Record<string, { fingerprint: string, received_at: string, key?: string, sequence?: number, header?: string, proof?: {record: DeliveryHeader, signature: string}, rejection?: string }>
 }
 export type Save = () => void
 
@@ -100,6 +100,11 @@ export type Sample = {
   timed_out: boolean, cases: Receipt["cases"], evidence_digest: string
 }
 export type Driver = {
+  arm(binding: string, token: Lease): Promise<boolean>
+  disarm(binding: string): Promise<boolean>
+  emergencyStop(binding: string): void
+  revoked(token: Lease): boolean
+  auditInventory(binding: string | null): Promise<Resources[]>
   available(): Promise<boolean>
   inventory(): Promise<Resources[]>
   clone(binding: string, image: string): Promise<{ binding: string, resources: Resources, isolation: Isolation }>
@@ -122,7 +127,7 @@ export type Checkpoint = Challenge & {
   deployment: string, head: string, sequence: number, cursor: string, expires_at: string
   active: boolean, revoked: boolean, complete: boolean, job: Job
   delivery: { id: string, key: string, fingerprint: string, before?: string, after?: string,
-    proof?: { record: DeliveryHeader, signature: string } }
+    semantics?: string, proof?: { record: DeliveryHeader, signature: string } }
   latest: Record<Scope, {
     task_id: string, generation: number, check_run_id: number | null, execution: Observation["execution"] | null
     receipt_digest: string | null, cleanup_digest: string | null, evidence_digest: string | null

@@ -6,7 +6,7 @@ import { approval, signed } from "./trust.mjs";
 export function initial(config, checkpoint) {
   configCheck(config);
   return {
-    schema: 2, identity: digest(config), origin: sha(checkpoint), cursor: checkpoint,
+    schema: 3, received: 0, identity: digest(config), origin: sha(checkpoint), cursor: checkpoint,
     deliveries: {}, jobs: {}, slot: null, quarantine: false, sequence: 0, inbox: {},
   };
 }
@@ -45,11 +45,12 @@ export function validateJob(job, config, keys) {
       if (entry.cancellation) check(entry.cancellation, "cancel", plan.task_id);
       if (entry.lease) {
         const l = entry.lease;
-        requireValid(entry.check_run_id && plan.selected && l.task_id === plan.task_id && l.generation === plan.generation &&
+        requireValid(entry.check_run_id && plan.selected && l.candidate_key === job.key && l.task_id === plan.task_id && l.generation === plan.generation &&
           l.tree === plan.tree && l.tested_sha === plan.tested_sha && l.command_id === plan.command_id &&
           l.image_digest === plan.image_digest && hex(l.lease_digest) && hex(l.input_digest) &&
           time(l.expires_at) === time(l.issued_at) + limits.run && time(entry.heartbeat) >= time(l.issued_at), "LEASE");
       }
+      if (entry.conflict) requireValid(job.conflict, "REPORT_CONFLICT");
       if (entry.revoked) time(entry.revoked.at);
       if (entry.cancellation) requireValid(entry.cancel === true, "CANCEL");
       if (entry.dispatched) requireValid(entry.lease && entry.isolation, "DISPATCH");
@@ -71,7 +72,7 @@ export function validateJob(job, config, keys) {
 
 export function validate(state, config, keys) {
   configCheck(config);
-  requireValid(state.schema === 2 && state.identity === digest(config) && typeof state.quarantine === "boolean", "LEDGER");
+  requireValid(state.schema === 3 && state.identity === digest(config) && typeof state.quarantine === "boolean", "LEDGER");
   const ids = new Set();
   let cursor = sha(state.origin);
   let slot = null;
@@ -96,6 +97,7 @@ export function validate(state, config, keys) {
   }
   requireValid(state.cursor === cursor && state.slot === slot, "RECOVERY");
   requireValid(Number.isSafeInteger(state.sequence) && state.sequence >= 0, "SEQUENCE");
+  requireValid(Number.isSafeInteger(state.received) && state.received >= state.sequence, "RECEIVED");
   const sequences = new Set();
   for (const [delivery, item] of Object.entries(state.deliveries)) {
     requireValid(hex(item.fingerprint) && (!item.key || state.jobs[item.key]), "DELIVERY");
@@ -106,16 +108,24 @@ export function validate(state, config, keys) {
     }
     const { record, signature } = item.proof;
     signed(keys.channel, "delivery", record, signature);
-    requireValid(id(record.sequence) && record.sequence === item.sequence && record.sequence <= state.sequence &&
+    requireValid(id(record.sequence) && record.sequence === item.sequence && record.sequence <= state.received &&
       !sequences.has(record.sequence) && record.delivery === delivery && digest(record) === item.header &&
       record.deployment === config.deployment && hex(record.digest), "SEQUENCE");
     sequences.add(record.sequence);
   }
-  requireValid(sequences.size === state.sequence, "GAP");
+
   for (const [seq, item] of Object.entries(state.inbox)) {
     requireValid(Number(seq) > state.sequence && item.record.sequence === Number(seq), "INBOX");
     signed(keys.channel, "delivery", item.record, item.signature);
+    const n = Number(seq);
+    requireValid(!sequences.has(n) && item.record.deployment === config.deployment, "INBOX");
+    if (n <= state.received) {
+      requireValid(item.request && item.received_at && item.fingerprint, "PENDING");
+      sequences.add(n);
+    }
   }
+  requireValid(sequences.size === state.received &&
+    (state.sequence === state.received || state.inbox[state.sequence + 1]), "GAP");
 }
 
 export async function locked(directory, config, work, checkpoint, witness, keys) {

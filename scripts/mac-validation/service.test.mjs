@@ -25,6 +25,8 @@ async function scenario(t, enabled = true) {
   const key = randomBytes(32);
   const witness = memoryWitness();
   const driver = {
+    arm: async () => true, emergencyStop: () => {}, disarm: async () => true,
+    auditInventory: async () => [], revoked: () => false,
     starts: 0, destroys: 0, available: async () => true, inventory: async () => [],
     async clone(binding) {
       return { binding, isolation: f.isolation, resources: {
@@ -149,7 +151,9 @@ test("residue after cancellation freezes the only slot through restart", async (
   await assert.rejects(s.call("destroy"));
   assert.equal(s.engine.state.quarantine, true);
   await s.close();
-  await assert.rejects(s.open(false), /RECOVERY/);
+  await s.open(false);
+  assert.equal((await s.call("read")).state, "quarantined");
+  await assert.rejects(s.call("prepare", { ...s.lease, task_id: digest("next") }));
 });
 
 test("incomplete, oversized, tampered and repeated frames cannot allocate a guest", async (t) => {
@@ -223,7 +227,7 @@ test("intake acknowledges only persisted signed contiguous headers, including a 
   let envelope = f.envelope();
   let sequence = 1;
   const capabilities = { directory, witness: memoryWitness(), valid: () => true, webhook: f.keys.webhook,
-    read: async () => envelope,
+    read: async () => envelope, header: () => { throw new Error("DELIVERY"); },
     capture: async ({ delivery, event }, digest, deployment) => {
       const record = { sequence, deployment, delivery, event, digest };
       return { record, signature: f.seal("channel", "delivery", record) };
@@ -258,4 +262,120 @@ test("manager rechecks the authorized lease before start and revokes independent
   assert.equal(s.driver.starts, 0);
   assert.equal(s.driver.destroys, 1);
   assert.equal(s.engine.state.active, null);
+});
+
+test("terminal read preserves the measured failure after losing a poll response, across RPC and cleanup limits", async (t) => {
+  for (const delay of [100, 40_000, 120_001]) {
+    const s = await scenario(t);
+    const observe = s.driver.observe;
+    s.driver.observe = async (binding) => {
+      const sample = await observe(binding);
+      sample.observation.exit_code = 7;
+      return sample;
+    };
+    const destroy = s.driver.fenceAndDestroy.bind(s.driver);
+    s.driver.fenceAndDestroy = (...args) => { s.f.advance(delay); return destroy(...args); };
+    await s.call("prepare");
+    await s.call("execute");
+    s.f.advance(1000);
+    await s.call("poll"); // Deliberately discard the reply.
+    await s.close();
+    await s.open(false);
+    const read = await s.call("read");
+    assert.equal(read.first_reason, "TEST");
+    assert.equal(read.observation.exit_code, 7);
+    assert.equal(read.state, delay > limits.destroy ? "quarantined" : "destroyed");
+    assert.equal(read.receipt.evidence_digest, digest(digest(s.lease)));
+    assert.equal((await s.call("read")).receipt.finished_at, read.receipt.finished_at);
+    await assert.rejects(s.call("read", { ...s.lease, generation: 2 }));
+    await assert.rejects(s.call("execute"));
+    assert.equal(s.driver.starts, 1);
+    assert.equal(s.driver.destroys, 1);
+    const entry = Object.values(s.f.state.jobs)[0].history.install[0];
+    entry.recover = true;
+    s.f.manager = manager(s.socket, s.key);
+    await s.f.step();
+    assert.equal(entry.result.exit_code, 7);
+    assert.equal(entry.result.first_reason, "TEST");
+    assert.equal(entry.result.reason, delay > limits.destroy ? "CLEANUP" : "TEST");
+    assert.equal(s.f.state.quarantine, delay > limits.destroy);
+  }
+});
+
+test("withdrawal reaches manager before controller, known wait survives independent inventory rejection", async (t) => {
+  const s = await scenario(t);
+  await s.call("prepare");
+  await s.call("execute");
+  const { approvals, channel } = s.f.sources;
+  const cancel = s.f.envelope("control", { action: "cancel", sha: s.lease.tested_sha, subject: s.lease.task_id });
+  channel.capture(cancel, digest(cancel), s.f.config.deployment);
+  s.driver.revoked = approvals.check;
+  const destroy = s.driver.fenceAndDestroy.bind(s.driver);
+  s.driver.fenceAndDestroy = async (...args) => ({ ...await destroy(...args),
+    observation: { execution: "started", signal: 9, exit_code: null } });
+  s.driver.auditInventory = async () => [digest("residue")];
+  await assert.rejects(s.engine.watchdog(), /QUARANTINE/);
+  const row = await s.call("read");
+  assert.equal(row.observation.signal, 9);
+  assert.equal(row.first_reason, "CANCELLED");
+  assert.equal(row.state, "quarantined");
+  const entry = Object.values(s.f.state.jobs)[0].history.install[0];
+  s.f.manager = manager(s.socket, s.key);
+  entry.recover = true;
+  await s.f.step();
+  assert.equal(entry.result.first_reason, "CANCELLED");
+  assert.equal(entry.result.reason, "CLEANUP");
+  assert.equal(entry.result.exit_code, null);
+  assert.equal(entry.result.signal, 9);
+  assert.equal(s.driver.starts, 1);
+});
+
+test("witness outage triggers independent stop rather than just closing the listener", async (t) => {
+  const s = await scenario(t);
+  await s.call("prepare");
+  await s.call("execute");
+  const stopped = [];
+  s.driver.emergencyStop = (key) => stopped.push(key);
+  s.options.witness.head = () => { throw new Error("unreachable"); };
+  await assert.rejects(s.engine.watchdog());
+  assert.deepEqual(stopped, [digest(s.lease)]);
+  assert.equal(s.engine.state.quarantine, true);
+  await assert.rejects(s.call("execute"));
+  assert.equal(s.driver.starts, 1);
+});
+
+test("an unavailable reply retires that binding across reopen, a fresh lease may still claim", async (t) => {
+  const s = await scenario(t);
+  s.driver.available = async () => false;
+  assert.equal((await s.call("prepare")).state, "unavailable");
+  await s.close();
+  s.driver.available = async () => true;
+  await s.open(false);
+  await assert.rejects(s.call("prepare"));
+  const fresh = { ...s.lease, lease_digest: digest("new-attempt") };
+  assert.equal((await s.call("prepare", fresh)).state, "ready");
+  await assert.rejects(s.call("destroy", s.lease));
+  assert.equal((await s.call("destroy", fresh)).observation.execution, "not_started");
+  assert.equal(s.driver.starts, 0);
+});
+
+test("intake recovers missing capture acknowledgement after expiry without renewing approval", async (t) => {
+  const f = fixture();
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "capture-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const channel = f.sources.channel;
+  let envelope = f.envelope("control", { action: "cancel", subject: digest("task") });
+  const capabilities = { directory, witness: memoryWitness(), valid: () => true, webhook: f.keys.webhook,
+    read: () => envelope, header: channel.header, capture: channel.capture };
+  const send = (action) => run("intake", action, [], { ...f, capabilities });
+  await send("init");
+  channel.capture(envelope, digest(envelope), f.config.deployment);
+  f.advance(61_000);
+  const first = f.sources.approvals.all()[0];
+  envelope = f.envelope();
+  assert.deepEqual(await send("accept"), { accepted: true, sequence: 2 });
+  assert.deepEqual(f.sources.approvals.all(), [first]);
+  const persisted = readFileSync(join(directory, "intake.json"), "utf8");
+  assert.equal(JSON.parse(persisted).state.headers.length, 2);
+  assert.ok(!persisted.includes(envelope.body));
 });

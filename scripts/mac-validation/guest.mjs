@@ -65,7 +65,7 @@ export function launch(input, observe) {
 
 // This entry point belongs only in the approved disposable guest image.
 // A privileged observer collects protected probes independently of stdio.
-export async function supervise(input, source, { uid, gid, monitor }) {
+export async function supervise(input, source, { uid, gid, monitor, events }) {
   requireValid(process.platform === "darwin" && process.arch === "arm64" && process.getuid?.() === 0 &&
     typeof process.setgroups === "function" && Number.isSafeInteger(uid) && uid > 0 &&
     Number.isSafeInteger(gid) && gid > 0, "GUEST");
@@ -110,25 +110,45 @@ export async function supervise(input, source, { uid, gid, monitor }) {
   return launch(input, async (file, argv, options) => {
     const started = Date.now();
     const child = spawn(file === "go" ? "/usr/local/go/bin/go" : "/bin/bash", argv, { ...options, uid, gid, stdio: "ignore", timeout: undefined });
-    const exited = new Promise((resolve, reject) => {
+    const sample = await observeChild(child, input, source.input_digest, probe, events, started, constants.signals);
+    events.finished({ task_id: input.task_id, input_digest: source.input_digest }, sample);
+    return sample;
+  });
+}
+
+// Only the protected channel sees process lifecycle events. The manager
+// supplies the binding out of band. The test account never sees the channel.
+export async function observeChild(child, input, inputDigest, probe, events, started, signals) {
+  let timed_out = false;
+  const timer = setTimeout(() => {
+    timed_out = true;
+    child.kill("SIGKILL");
+  }, limits.run);
+  const linked = { task_id: input.task_id, input_digest: inputDigest };
+  try {
+    const waited = new Promise((resolve, reject) => {
       child.once("error", reject);
+      child.once("spawn", () => {
+        try { events.started(linked, child.pid); }
+        catch (error) { child.kill("SIGKILL"); reject(error); }
+      });
       child.once("exit", (code, signal) => resolve({ code, signal, end: Date.now() }));
     });
-    let timed_out = false;
-    const timer = setTimeout(() => {
-      timed_out = true;
-      child.kill("SIGKILL");
-    }, limits.run);
+    const { code, signal, end } = await waited;
+    const exit = {
+      state: "finished", started_at: new Date(started).toISOString(), finished_at: new Date(end).toISOString(),
+      observation: { execution: "started", exit_code: code, signal: signal ? signals[signal] : null },
+      timed_out,
+    };
+    events.exited(linked, exit);
     try {
-      const { code, signal, end } = await exited;
       const samples = await probe.collectAndStopGroup(child.pid);
       requireValid(samples.group_stopped === true && samples.task_id === input.task_id &&
-        samples.input_digest === source.input_digest && hex(samples.evidence_digest), "PROBE");
-      return {
-        state: "finished", started_at: new Date(started).toISOString(), finished_at: new Date(end).toISOString(),
-        observation: { execution: "started", exit_code: code, signal: signal ? constants.signals[signal] : null },
-        timed_out, cases: samples.cases, evidence_digest: samples.evidence_digest,
-      };
-    } finally { clearTimeout(timer); }
-  });
+        samples.input_digest === inputDigest && hex(samples.evidence_digest), "PROBE");
+      return { ...exit, cases: samples.cases, evidence_digest: samples.evidence_digest };
+    } catch {
+      // A failed probe never supplies passing counts. Preserve wait(2).
+      return { ...exit, cases: {}, evidence_digest: digest([linked, exit, "PROBE_FAILED"]) };
+    }
+  } finally { clearTimeout(timer); }
 }
