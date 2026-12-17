@@ -10,7 +10,7 @@ export interface DocumentIntent {
   current: () => boolean;
   verify: () => Promise<void>;
   reject: (error: unknown) => void;
-  reconcile: (id: string, revision: number | null) => void;
+  reconcile: (id: string, revision: number | null, createdUnder?: string) => void;
 }
 
 // A row can be unrelated to the editor. Never use the editor's grant for it.
@@ -77,8 +77,8 @@ export function useDocumentVisit(workspaceId: string, activeId?: string) {
     return {
       current,
       reject,
-      reconcile: (id, revision) => {
-        if (actor) rememberDocumentResult(client, { actor, workspace: workspaceId, id, revision });
+      reconcile: (id, revision, createdUnder) => {
+        if (actor) rememberDocumentResult(client, { actor, workspace: workspaceId, id, revision, createdUnder });
       },
       verify: async () => {
         try {

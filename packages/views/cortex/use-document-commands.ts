@@ -64,7 +64,7 @@ export function useCreateDocument(wsId: string) {
     const doc = await command.mutateAsync({
       current: options.current,
       verify: options.verify,
-      reconcile: options.reconcile,
+      reconcile: (id, revision) => options.reconcile?.(id, revision, options.parent?.id),
       run: () => api.createIssue({
         kind: "doc",
         title: t(($) => $.cortex_docs.untitled),

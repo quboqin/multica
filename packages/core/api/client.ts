@@ -2376,8 +2376,14 @@ export class ApiClient {
     );
   }
 
-  async listChildIssues(id: string): Promise<{ issues: Issue[] }> {
-    const raw = await this.fetch<unknown>(`/api/issues/${id}/children`);
+  async listChildIssues(
+    id: string,
+    options?: { workspaceId: string; signal?: AbortSignal },
+  ): Promise<{ issues: Issue[] }> {
+    const raw = await this.fetch<unknown>(`/api/issues/${id}/children`, options && {
+      headers: { "X-Workspace-ID": options.workspaceId },
+      signal: options.signal,
+    });
     return parseWithFallback(raw, ChildIssuesResponseSchema, { issues: [] }, {
       endpoint: "GET /api/issues/:id/children",
     });

@@ -14,6 +14,7 @@ import { rememberDocumentResult } from "./document-reconciliation";
 
 const api = vi.hoisted(() => ({
   listDocuments: vi.fn(),
+  listChildIssues: vi.fn(),
   getMe: vi.fn(),
   getIssue: vi.fn(),
   getDocumentAccess: vi.fn(),
@@ -463,6 +464,58 @@ it.each([true, false])("bounds immediate rechecks across missing lists, refreshe
   expect(api.getIssue).toHaveBeenCalledTimes(published ? 2 : 3);
   api.getIssue.mockReset();
 });
+
+it.each(["fresh", "missing", "denied", "moved", "older", "newer tree", "deleted", "switched", "new grant"])(
+  "settles a twice superseded child creation from one parent list: %s",
+  async scenario => {
+    const client = new QueryClient();
+    const tree = ["documents", "ws-1", null];
+    const detail = ["issues", "ws-1", "detail", "new"];
+    const receipt = { actor: "user-1", workspace: "ws-1", id: "new", revision: 2, createdUnder: "root" };
+    const child = { ...doc("new", "Fresh child", "root"), kind: "doc", workspace_id: "ws-1", revision: 2 };
+    const view = mount(<DocumentNavigator activeDocumentId="root" />, client);
+    await screen.findByRole("link", { name: "Spec" });
+    const initial = client.getQueryData<Issue[]>(tree)!;
+    api.getIssue.mockReset().mockImplementation(async () => {
+      client.setQueryData(tree, initial.slice());
+      return { ...child, title: "Discarded" };
+    });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    api.listChildIssues.mockImplementationOnce(async () => {
+      await held;
+      if (scenario === "denied") throw { status: 403 };
+      if (scenario === "missing") return { issues: [] };
+      if (scenario === "older") return { issues: [{ ...child, revision: 1 }] };
+      if (scenario === "moved") return { issues: [{ ...child, parent_issue_id: "child" }] };
+      return { issues: [child] };
+    });
+    rememberDocumentResult(client, receipt);
+    await waitFor(() => expect(api.listChildIssues).toHaveBeenCalledTimes(1));
+    expect(api.listChildIssues).toHaveBeenCalledWith("root", expect.objectContaining({ workspaceId: "ws-1" }));
+    expect(client.getQueryData(tree)).toEqual(initial);
+    if (scenario === "newer tree") client.setQueryData(tree, initial.slice());
+    if (scenario === "deleted") rememberDocumentResult(client, { ...receipt, revision: null });
+    if (scenario === "switched") view.unmount();
+    if (scenario === "new grant") client.setQueryData(["documents", "ws-1", "access", "new"], { revision: 4 });
+    release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(client.getQueryData(tree)).toEqual(scenario === "fresh" ? [...initial, child] : initial);
+    expect(client.getQueryData(detail)).toBeUndefined();
+    expect(api.getDocumentAccess).toHaveBeenCalledTimes(2);
+    expect(api.getIssue).toHaveBeenCalledTimes(2);
+    if (scenario === "missing") {
+      // A later refresh may start a new pair of reads, but the parent
+      // lookup is spent even if those reads are superseded again.
+      client.setQueryData(tree, initial.slice());
+      await waitFor(() => expect(api.getIssue).toHaveBeenCalledTimes(4));
+      expect(client.getQueryData(tree)).toEqual(initial);
+    }
+    expect(api.listChildIssues).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
+    api.getIssue.mockReset();
+  },
+);
 
 it.each([true, false])("rechecks a missing create after a newer list, still allowed: %s", async allowed => {
   const client = new QueryClient();

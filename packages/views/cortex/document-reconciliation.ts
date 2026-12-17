@@ -14,6 +14,7 @@ type Receipt = {
   workspace: string;
   id: string;
   revision: number | null; // null is a confirmed delete
+  createdUnder?: string;
   reading?: AbortController;
   seen?: boolean;
 };
@@ -91,6 +92,24 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
         const tree = client.getQueryState<Issue[]>(key);
         if (!tree?.data || (tree.dataUpdateCount !== treeUpdates && !tree.data.some(row => row.id === id))) {
           recheck = true;
+          // Both details were superseded. For a new child only, the parent's
+          // permission-filtered list can supply a fresh row without another
+          // detail read. Never publish the discarded detail or refresh the tree.
+          const parent = item.createdUnder;
+          if (!allowRecheck && parent && tree?.fetchStatus === "idle" &&
+              tree.data?.some(row => row.id === parent)) {
+            item.createdUnder = undefined; // one parent lookup per creation receipt
+            const parentGrant = observeDocumentGrant(client, actor, workspace, parent);
+            // A parent lookup failure says nothing about the child's grant.
+            const result = await api.listChildIssues(parent, { workspaceId: workspace, signal }).catch(() => undefined);
+            const latest = client.getQueryState<Issue[]>(key);
+            if (!result || !current() || !parentGrant.current() || latest !== tree) return;
+            const child = result.issues.find(row => row.id === id);
+            if (!child || child.workspace_id !== workspace || child.kind !== "doc" ||
+                child.parent_issue_id !== parent || (child.revision ?? 0) < (doc.revision ?? 0)) return;
+            state.pending.delete(slot);
+            client.setQueryData(key, [...tree.data, child]);
+          }
           return;
         }
         state.pending.delete(slot);
