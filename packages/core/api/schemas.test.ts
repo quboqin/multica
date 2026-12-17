@@ -2501,6 +2501,14 @@ it("preserves old task/view defaults and rejects invalid document versions",()=>
  expect(IssueViewSchema.parse({id:"v1"}).collection_id).toBeNull();
 });
 
+it("keeps unknown document formats and treats malformed formats as read-only", () => {
+  for (const [field, expected] of [[undefined, 0], [1, 1], [42, 42], ["1", -1], [null, -1], [-2, -1]] as const) {
+    const issue = IssueSchema.parse({ ...baseIssue, document_format: field });
+    expect(issue.document_format).toBe(expected);
+    expect(issue.description).toBe(baseIssue.description);
+  }
+});
+
 describe("AgentActivityBucketListSchema duration", () => {
   const bucket = { agent_id: "a", bucket_at: "2026-09-24T00:00:00Z", task_count: 201,
     completed_count: 201, failed_count: 0, cancelled_count: 0 };

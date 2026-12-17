@@ -9,6 +9,19 @@ import {
 
 const probe = resolve("packages/views/zz-radius-probe.tsx");
 
+test("distinguishes typed diagram data from radius classes in the same file", () => {
+  const source = `
+    const model = { type: "rounded" };
+    const kinds: DiagramNode["type"][] = uml ? ["class"] : ["rectangle", "rounded"];
+    const radius = model.type === "rounded" ? "rounded-lg" : "rounded";
+    const svg = \`<rect rx="\${model.type === "rounded" ? 12 : 0}"/>\`;
+    const element = <div className={model.type === "rounded" ? "rounded" : "rounded-md"}/>;
+    const invalid = { className: "rounded" };
+    const classes = ["rounded", "border"];
+  `;
+  assert.deepEqual(radiusViolations(source, probe).map((f) => f.token), ["rounded", "rounded", "rounded", "rounded"]);
+});
+
 test("rejects bare radius utilities, including directions, variants, and templates", () => {
   const source = `
     const plain = "rounded border";

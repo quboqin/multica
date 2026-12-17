@@ -1,0 +1,30 @@
+.document-columns-layout { container-type: inline-size; }
+/* The editor's mention wrapper default is inline; column containers are blocks. */
+.rich-text-editor .document-columns-layout { display: block !important; }
+.document-columns-grid,
+.document-columns-grid > [data-node-view-content-react] {
+  display: grid;
+  grid-template-columns: inherit;
+  gap: 1rem;
+  align-items: start;
+}
+.document-columns-grid > [data-node-view-content-react] { grid-column: 1 / -1; }
+.document-column {
+  min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.document-column > [data-document-block-id] { min-width: 0; }
+@media (max-width: 640px) {
+  .document-columns-grid { grid-template-columns: minmax(0, 1fr) !important; }
+}
+@container (max-width: 30rem) {
+  .document-columns-grid { grid-template-columns: minmax(0, 1fr) !important; }
+}
+@media print {
+  .document-columns-grid,
+  .document-columns-grid > [data-node-view-content-react] { display: block !important; }
+  .document-column { border: 0; padding: 0; }
+}

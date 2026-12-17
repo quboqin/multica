@@ -179,7 +179,7 @@ export function CollectionFieldEditor({
 }: {
   record: CollectionRecord;
   field: CollectionField;
-  onChange: (value: unknown) => void;
+  onChange: (value: unknown, expectedValue?: unknown) => void;
   onSaveDate?: (value: string | null, reminder: CollectionDateReminder | null) => Promise<unknown>;
   /** Required for relation fields to be editable; without it they only display. */
   relation?: RelationActions;
@@ -267,7 +267,7 @@ export function CollectionFieldEditor({
       value={value}
       open={open}
       onOpenChange={onOpenChange}
-      onChange={(next) => onChange(next ?? null)}
+      onChange={(next, expectedValue) => onChange(next ?? null, expectedValue)}
       trigger={<CollectionValue field={field} value={value} multiline={multiline} />}
       triggerRender={
         <button

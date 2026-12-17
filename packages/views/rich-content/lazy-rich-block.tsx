@@ -65,6 +65,7 @@ function supportsIntersectionObserver(): boolean {
 export function LazyRichBlock({
   reservedHeightPx,
   sourceKey,
+  eager = false,
   children,
 }: {
   /** Expected height of the mounted block; reserved before and after mount. */
@@ -75,6 +76,8 @@ export function LazyRichBlock({
    * re-created does not pay the mount cost again.
    */
   sourceKey?: string;
+  /** Document print needs complete diagrams even inside folded chapters. */
+  eager?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -105,6 +108,7 @@ export function LazyRichBlock({
 
   useEffect(() => {
     if (mounted) return;
+    if (eager) { setMounted(true); return; }
 
     // No IntersectionObserver (jsdom, older webviews): fall back to mounting
     // eagerly. This runs in an effect rather than in the initial state so the
@@ -135,7 +139,7 @@ export function LazyRichBlock({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [mounted, scrollRoot]);
+  }, [mounted, scrollRoot, eager]);
 
   // Record the mount so a recycled row can skip straight to the built block.
   useEffect(() => {

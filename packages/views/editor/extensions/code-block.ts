@@ -34,9 +34,10 @@ export const CodeBlockExtension = CodeBlockLowlight.extend({
     };
   },
   parseMarkdown(token, helpers) {
-    // Same acceptance rule as @tiptap/extension-code-block: fenced or indented.
+    // Markdown permits up to three spaces before a fence, including tokens
+    // produced while parsing nested list content.
     const raw = token.raw ?? "";
-    if (!raw.startsWith("```") && !raw.startsWith("~~~") && token.codeBlockStyle !== "indented") {
+    if (!/^ {0,3}(?:`{3,}|~{3,})/.test(raw) && token.codeBlockStyle !== "indented") {
       return [];
     }
     return helpers.createNode(

@@ -82,6 +82,9 @@ func (h *Handler) GetAttachmentOfficePreview(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
 		return
 	}
+	if !att.verifyRetainedBytes(w, r, bytes.NewReader(body)) {
+		return
+	}
 	pdf, err := convertOfficePreview(ctx, h.cfg.OfficePreviewURL, ext, body)
 	if err != nil {
 		if ctx.Err() == nil {

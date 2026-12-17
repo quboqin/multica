@@ -144,6 +144,7 @@ export function CoreProvider({
   storage = defaultStorage,
   cookieAuth,
   onLogin,
+  onSessionRestored,
   onLogout,
   onSessionExpired,
   identity,
@@ -198,7 +199,7 @@ export function CoreProvider({
   const tree = (
     <QueryProvider>
       <AuthInitializer
-        onLogin={onLogin}
+        onLogin={onSessionRestored ?? onLogin}
         storage={storage}
         cookieAuth={cookieAuth}
         identity={identity}

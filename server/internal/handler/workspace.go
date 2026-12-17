@@ -1210,6 +1210,12 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Match document/attachment-owner deletion ordering so legacy resource
+	// backfill cannot insert rows after this workspace's inventory is swept.
+	if err := qtx.LockDocumentTree(r.Context(), uuidToString(requester.WorkspaceID)); err != nil {
+		failWorkspaceDelete(w, r, workspaceID, "lock document tree", err)
+		return
+	}
 	if _, err := qtx.LockWorkspaceForDelete(r.Context(), requester.WorkspaceID); err != nil {
 		failWorkspaceDelete(w, r, workspaceID, "lock workspace", err)
 		return
@@ -1235,6 +1241,16 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	if sourceContextIntentURLs, err = qtx.ListSourceContextObjectIntentURLsByWorkspace(r.Context(), requester.WorkspaceID); err != nil {
 		failWorkspaceDelete(w, r, workspaceID, "list source context pending objects", err)
 		return
+	}
+	resourceKeys, err := qtx.ListDocumentResourceKeysByWorkspace(r.Context(), requester.WorkspaceID)
+	if err != nil {
+		failWorkspaceDelete(w, r, workspaceID, "list document resources", err)
+		return
+	}
+	if h.Storage != nil {
+		for _, key := range resourceKeys {
+			sourceContextAttachmentURLs = append(sourceContextAttachmentURLs, h.Storage.ObjectURL(key))
+		}
 	}
 
 	// Keep the relationship graph in the application layer. Each step is a

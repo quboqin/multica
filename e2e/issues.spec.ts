@@ -86,7 +86,7 @@ test.describe("Issues", () => {
     await expect(page.getByText(oldTitle)).toBeVisible();
     await expect(page.getByText(updatedTodayTitle)).toBeVisible();
 
-    await page.getByRole("button", { name: /filter/i }).click();
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
     await page.getByRole("menuitem", { name: /^Date\b/ }).hover();
     await page.getByRole("menuitem", { name: "Today" }).click();
 
@@ -95,6 +95,10 @@ test.describe("Issues", () => {
     await expect(page.getByText(oldTitle)).toBeHidden({ timeout: 10000 });
     await expect(page.getByText(updatedTodayTitle)).toBeHidden({ timeout: 10000 });
 
+    await expect(page.getByRole("menuitem", { name: "Today", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menuitem", { name: "Today", exact: true })).toBeHidden();
     await page.getByRole("button", { name: /1 filter/i }).click();
     const dateFilterItem = page.getByRole("menuitem", { name: /^Date\b/ });
     await dateFilterItem.focus();
@@ -121,7 +125,7 @@ test.describe("Issues", () => {
     await expect(page.getByText(todayTitle)).toBeVisible();
     await expect(page.getByText(oldTitle)).toBeVisible();
 
-    await page.getByRole("button", { name: /filter/i }).click();
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
     await page.getByRole("menuitem", { name: /^Date\b/ }).hover();
     const customDateButton = page.getByRole("button", { name: "Custom date or range" });
     await expect(customDateButton).toBeVisible();

@@ -53,8 +53,8 @@ function collectCodeNodes(node: Root | RootContent, out: Code[]): void {
  * because a regex that only matched "a line of >=3 markers" reports that case
  * closed and would let a half-written diagram reach Mermaid.
  */
-function endsWithClosingFence(raw: string): boolean {
-  const lines = raw.split("\n");
+function endsWithClosingFence(raw: string, diagramBody?: string): boolean {
+  const lines = diagramBody === undefined ? raw.split("\n") : raw.split(/\r\n?|\n/);
   const openMatch = FENCE_OPEN_RE.exec(lines[0] ?? "");
   // No opener means an indented (4-space) code block. It has no fence to leave
   // dangling, and carries no info string, so it can never dispatch to a rich
@@ -68,6 +68,13 @@ function endsWithClosingFence(raw: string): boolean {
 
   // mdast may or may not include the trailing newline in the node span.
   const lastLine = (lines[lines.length - 1] === "" ? lines[lines.length - 2] : lines[lines.length - 1]) ?? "";
+  // In a document list or quote the raw closer still has its container
+  // prefixes. An apparent closer that CommonMark left in the body is data.
+  if (diagramBody !== undefined) {
+    const close = /^[ >\t]*(`{3,}|~{3,})[ \t]*$/.exec(lastLine)?.[1];
+    if (!close || close[0] !== marker || close.length < openFence.length) return false;
+    return !diagramBody || diagramBody.split(/\r\n?|\n/).length === lines.length - 2;
+  }
   const closeMatch = /^ {0,3}([`~]+)[ \t]*$/.exec(lastLine);
   if (!closeMatch?.[1]) return false;
 
@@ -99,7 +106,7 @@ export interface ClosedFence {
  * same string preprocess/highlight already rewrote. Offsets computed against
  * the raw pre-preprocess text would drift and mis-match the wrong node.
  */
-export function computeClosedFences(source: string): Map<number, ClosedFence> {
+export function computeClosedFences(source: string, inDocument = false): Map<number, ClosedFence> {
   const closed = new Map<number, ClosedFence>();
   if (!source) return closed;
 
@@ -119,7 +126,8 @@ export function computeClosedFences(source: string): Map<number, ClosedFence> {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start == null || end == null) continue;
-    if (endsWithClosingFence(source.slice(start, end))) {
+    const diagram = inDocument && (node.lang === "mermaid" || node.lang === "plantuml");
+    if (endsWithClosingFence(source.slice(start, end), diagram ? node.value : undefined)) {
       closed.set(start, { title: parseFenceTitle(node.meta) });
     }
   }

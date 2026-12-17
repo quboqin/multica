@@ -16,6 +16,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/documentcontent"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -26,21 +28,22 @@ import (
 )
 
 type CommentResponse struct {
-	ID             string  `json:"id"`
-	IssueID        string  `json:"issue_id"`
-	AuthorType     string  `json:"author_type"`
-	AuthorID       string  `json:"author_id"`
-	Content        string  `json:"content"`
-	Type           string  `json:"type"`
-	ParentID       *string `json:"parent_id"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
-	Revision       int64   `json:"revision"`
-	IssueRevision  int64   `json:"issue_revision,omitempty"`
-	ResolvedAt     *string `json:"resolved_at"`
-	ResolvedByType *string `json:"resolved_by_type"`
-	ResolvedByID   *string `json:"resolved_by_id"`
-	SourceTaskID   *string `json:"source_task_id,omitempty"`
+	DocumentAnchor *documentAnchorResponse `json:"document_anchor,omitempty"`
+	ID             string                  `json:"id"`
+	IssueID        string                  `json:"issue_id"`
+	AuthorType     string                  `json:"author_type"`
+	AuthorID       string                  `json:"author_id"`
+	Content        string                  `json:"content"`
+	Type           string                  `json:"type"`
+	ParentID       *string                 `json:"parent_id"`
+	CreatedAt      string                  `json:"created_at"`
+	UpdatedAt      string                  `json:"updated_at"`
+	Revision       int64                   `json:"revision"`
+	IssueRevision  int64                   `json:"issue_revision,omitempty"`
+	ResolvedAt     *string                 `json:"resolved_at"`
+	ResolvedByType *string                 `json:"resolved_by_type"`
+	ResolvedByID   *string                 `json:"resolved_by_id"`
+	SourceTaskID   *string                 `json:"source_task_id,omitempty"`
 	// DeletedAt marks a tombstone: a comment deleted while it still had
 	// replies (#8296). Its content is empty and it carries no attachments or
 	// reactions; it stays only so the replies keep their direct parent.
@@ -643,6 +646,9 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(HeaderCommentsTruncated, "true")
 	}
 
+	if !h.addDocumentAnchors(w, r, issue.WorkspaceID, issue.ID, resp) {
+		return
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1439,11 +1445,12 @@ func keepRootConnected(byID map[string]db.Comment) []db.Comment {
 }
 
 type CreateCommentRequest struct {
-	Content          string   `json:"content"`
-	Type             string   `json:"type"`
-	ParentID         *string  `json:"parent_id"`
-	AttachmentIDs    []string `json:"attachment_ids"`
-	SuppressAgentIDs []string `json:"suppress_agent_ids"`
+	DocumentAnchor   *documentcontent.Anchor `json:"document_anchor,omitempty"`
+	Content          string                  `json:"content"`
+	Type             string                  `json:"type"`
+	ParentID         *string                 `json:"parent_id"`
+	AttachmentIDs    []string                `json:"attachment_ids"`
+	SuppressAgentIDs []string                `json:"suppress_agent_ids"`
 	// AgentGrants is what the poster allows the runs this comment triggers to
 	// do on this document, when their runtime owner could not otherwise reach
 	// it (task_resource_access.go). Documents only; ignored elsewhere.
@@ -1753,6 +1760,12 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if req.DocumentAnchor != nil {
+		if issue.Kind != "doc" || req.ParentID != nil || req.DocumentAnchor.Validate() != nil {
+			writeErrorCode(w, 400, "invalid_document_anchor", "only document root comments accept a valid anchor")
+			return
+		}
+	}
 	agentGrants, ok := h.validateCommentAgentGrants(w, r, issue, req.AgentGrants)
 	if !ok {
 		return
@@ -1890,7 +1903,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	var created db.CreateCommentRow
 	var err error
-	if len(attachmentIDs) > 0 {
+	if len(attachmentIDs) > 0 || issue.Kind == "doc" {
 		// A comment and the attachments it was posted with are one visible
 		// change, and one database outcome. Committing the comment first leaves
 		// a window in which it can gain a reply and be deleted into a
@@ -1920,6 +1933,16 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		})
 		if err == nil {
 			created, err = qtx.CreateComment(r.Context(), createParams)
+		}
+		if err == nil && issue.Kind == "doc" {
+			if permissionRank[h.requestDocumentPermission(r, qtx, issue)] < permissionRank["edit"] {
+				writeError(w, http.StatusForbidden, "document edit permission required")
+				return
+			}
+			if req.DocumentAnchor != nil && !h.saveDocumentAnchor(w, r, qtx, created.Comment(), *req.DocumentAnchor) {
+				return
+			}
+			err = h.recordCommentAgentGrants(r, qtx, issue, created.Comment(), agentGrants)
 		}
 		if err == nil {
 			var missing pgtype.UUID
@@ -1960,6 +1983,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// Fetch linked attachments so the response includes them.
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
+	if !h.addDocumentAnchor(w, r, comment, &resp) {
+		return
+	}
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, map[string]any{
@@ -1978,13 +2004,18 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), rootComment, uuidToString(issue.WorkspaceID), authorType, authorID, h.wakeupSourceTaskID(r))
 
 	originatorUserID := h.invokeOriginatorFromRequest(r, authorType, authorID)
-	// Grants are recorded before the runs they apply to are enqueued, so a run
-	// claimed straight away already finds them.
-	h.recordCommentAgentGrants(r, issue, comment, agentGrants)
 	// The comment is already saved; a blocked mention must not fail the whole
 	// request. Surface the per-target outcomes so the client can show partial
 	// success instead of a silent no-op (MUL-4525 §2).
-	resp.TriggerOutcomes = h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	dispatchCtx := service.OriginalDocumentCommentDispatch(r.Context(), comment.ID)
+	resp.TriggerOutcomes = h.triggerTasksForComment(dispatchCtx, issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	if issue.Kind == "doc" {
+		if err := h.Queries.CloseUnboundCommentAgentGrants(r.Context(), db.CloseUnboundCommentAgentGrantsParams{
+			WorkspaceID: issue.WorkspaceID, CommentID: comment.ID,
+		}); err != nil {
+			slog.Warn("close undispatched document intents failed", "comment_id", uuidToString(comment.ID), "error", err)
+		}
+	}
 	if !steer.empty() {
 		applyCommentSupplements(&resp, h.listCommentSupplements(r.Context(), issue.WorkspaceID, []pgtype.UUID{comment.ID})[uuidToString(comment.ID)])
 	}
@@ -2212,7 +2243,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 			}
 			// No same-head QUEUED row to fold into (merge missed). The two paths
 			// resolve differently.
-			if !lostRace && !trigger.NonLeaderAgentReply {
+			if !lostRace && !trigger.NonLeaderAgentReply && issue.Kind != "doc" {
 				// (b) AlreadyPending path: this comment arrived AFTER its task, so
 				// it is newer than the task and completion reconcile covers it by
 				// timestamp; MUL-4195 leaves the claimed task untouched. Defer to
@@ -2339,6 +2370,9 @@ func commentBlockedTargetOutcomes(targets []commentMentionTarget) []CommentTrigg
 // infrastructure error that stays an unclassified internal error rather than
 // leaking the raw message.
 func commentEnqueueFailureReason(err error) DispatchReasonCode {
+	if errors.Is(err, service.ErrDocumentGrantDenied) {
+		return ReasonInvocationNotAllowed
+	}
 	if errors.Is(err, service.ErrAttributionFailClosed) {
 		return ReasonAttributionBlocked
 	}
@@ -2420,6 +2454,7 @@ const (
 	// the merge. The original task is kept and no fresh task is enqueued, but the
 	// re-attribution did NOT happen → outcome attribution_blocked, not success.
 	commentMergeAttributionBlocked
+	commentMergeInvocationBlocked
 	// commentMergeError: an unknown attribution/DB error. Fail closed (keep the
 	// task, no duplicate enqueue), but the merge did not complete → outcome
 	// internal_error, not success.
@@ -2436,6 +2471,8 @@ func commentMergeTerminalOutcome(result commentMergeResult) (status DispatchStat
 		return DispatchCoalesced, ReasonCoalesced, true
 	case commentMergeAttributionBlocked:
 		return DispatchBlocked, ReasonAttributionBlocked, true
+	case commentMergeInvocationBlocked:
+		return DispatchBlocked, ReasonInvocationNotAllowed, true
 	case commentMergeError:
 		return DispatchBlocked, ReasonInternalError, true
 	default: // commentMergeNoPendingTask
@@ -2481,7 +2518,20 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		return commentMergeError
 	}
 	overlay, connectedApps := h.TaskService.BuildRuntimeMCPOverlayForMerge(ctx, attr.UserID, trigger.Agent)
-	row, err := h.Queries.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
+	q := h.Queries
+	var tx pgx.Tx
+	if issue.Kind == "doc" {
+		tx, err = h.TaskService.TxStarter.Begin(ctx)
+		if err != nil {
+			return commentMergeError
+		}
+		defer tx.Rollback(ctx)
+		q = q.WithTx(tx)
+		if _, err = q.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+			return commentMergeError
+		}
+	}
+	row, err := q.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
 		IssueID:                 issue.ID,
 		AgentID:                 trigger.Agent.ID,
 		NewTriggerCommentID:     newTriggerCommentID,
@@ -2497,7 +2547,19 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		NewRuntimeConnectedApps: connectedApps,
 		HeadSha:                 headSha,
 	})
+	if err == nil && tx != nil {
+		err = service.BindDocumentCommentGrant(ctx, q, issue, row, true)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+	}
 	if err != nil {
+		if errors.Is(err, service.ErrDocumentGrantDenied) {
+			return commentMergeInvocationBlocked
+		}
+		if errors.Is(err, service.ErrAttributionFailClosed) {
+			return commentMergeAttributionBlocked
+		}
 		if isNotFound(err) {
 			// No pre-claim (queued/deferred) task to merge into. The caller
 			// defers to completion reconcile when an active task exists, or
@@ -2537,7 +2599,21 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 // decision. Delivered ids are untouched, so completion reconcile replays the
 // comment as a single bounded follow-up (#5914). See the query doc.
 func (h *Handler) registerPlannedCommentForActiveTask(ctx context.Context, issue db.Issue, agentID, commentID pgtype.UUID, headSha pgtype.Text) (bool, error) {
-	row, err := h.Queries.RegisterPlannedCommentForActiveTask(ctx, db.RegisterPlannedCommentForActiveTaskParams{
+	q := h.Queries
+	var tx pgx.Tx
+	if issue.Kind == "doc" {
+		var err error
+		tx, err = h.TaskService.TxStarter.Begin(ctx)
+		if err != nil {
+			return false, err
+		}
+		defer tx.Rollback(ctx)
+		q = q.WithTx(tx)
+		if _, err = q.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+			return false, err
+		}
+	}
+	row, err := q.RegisterPlannedCommentForActiveTask(ctx, db.RegisterPlannedCommentForActiveTaskParams{
 		CommentID: commentID,
 		IssueID:   issue.ID,
 		AgentID:   agentID,
@@ -2548,6 +2624,18 @@ func (h *Handler) registerPlannedCommentForActiveTask(ctx context.Context, issue
 			return false, nil
 		}
 		return false, err
+	}
+	if tx != nil {
+		task, err := q.GetAgentTask(ctx, row.ID)
+		if err != nil {
+			return false, err
+		}
+		if err := service.DeferDocumentCommentGrant(ctx, q, issue, task, commentID); err != nil {
+			return false, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return false, err
+		}
 	}
 	slog.Info("registered comment as planned follow-up input",
 		"task_id", uuidToString(row.ID),
@@ -3650,6 +3738,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	cid := uuidToString(comment.ID)
 	resp := commentToResponse(comment, grouped[cid], groupedAtt[cid])
+	if !h.addDocumentAnchor(w, r, comment, &resp) {
+		return
+	}
 	resp.IssueRevision = issueRevision
 	slog.Info("comment updated", append(logger.RequestAttrs(r), "comment_id", commentId)...)
 	eventPayload := map[string]any{"comment": resp}
@@ -3770,6 +3861,9 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	// through the ordinary update event; removed rows get one delete event each.
 	if deleted.Tombstone != nil {
 		resp := commentToResponse(*deleted.Tombstone, nil, nil)
+		if !h.addDocumentAnchor(w, r, *deleted.Tombstone, &resp) {
+			return
+		}
 		resp.IssueRevision = deleted.IssueRevision
 		eventPayload := map[string]any{"comment": resp}
 		if deleted.IssueRevision > 0 {
@@ -3877,6 +3971,11 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	// Legacy resource backfill must not recreate references after a document
+	// teardown. Take the shared deletion boundary before comment row locks.
+	if err := qtx.LockDocumentTree(ctx, uuidToString(workspaceID)); err != nil {
+		return out, err
+	}
 
 	target, err := qtx.LockCommentForDelete(ctx, db.LockCommentForDeleteParams{
 		ID:          commentID,
@@ -3914,6 +4013,13 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	})
 	if err != nil {
 		return out, err
+	}
+	resources, resourceErr := qtx.ListAttachmentsByComment(ctx, db.ListAttachmentsByCommentParams{WorkspaceID: target.WorkspaceID, CommentID: target.ID})
+	if resourceErr != nil {
+		return out, resourceErr
+	}
+	if resourceErr = documentresource.BackfillBeforeAttachmentDeletion(ctx, qtx, h.Storage, resources); resourceErr != nil {
+		return out, resourceErr
 	}
 	out.AttachmentURLs, err = qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{
 		CommentID:   target.ID,
@@ -3971,6 +4077,9 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		}
 	}
 
+	if err := qtx.DeleteCommentAnchors(ctx, db.DeleteCommentAnchorsParams{WorkspaceID: target.WorkspaceID, IssueID: target.IssueID, CommentIds: out.RemovedIDs}); err != nil {
+		return out, err
+	}
 	out.IssueRevision, err = qtx.TouchIssueForCommentDelete(ctx, db.TouchIssueForCommentDeleteParams{
 		IssueID:     target.IssueID,
 		WorkspaceID: target.WorkspaceID,
@@ -4197,6 +4306,9 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 		clearedReactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 		clearedAtt := h.groupAttachments(r, []pgtype.UUID{c.ID})
 		clearedResp := commentToResponse(c, clearedReactions[clearedID], clearedAtt[clearedID])
+		if !h.addDocumentAnchor(w, r, c, &clearedResp) {
+			return
+		}
 		slog.Info("comment unresolved (replaced)", append(logger.RequestAttrs(r), "comment_id", clearedID)...)
 		h.publish(protocol.EventCommentUnresolved, workspaceID, actorType, actorID, map[string]any{"comment": clearedResp})
 	}
@@ -4205,6 +4317,9 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{updated.ID})
 	cid := uuidToString(updated.ID)
 	resp := commentToResponse(updated, grouped[cid], groupedAtt[cid])
+	if !h.addDocumentAnchor(w, r, updated, &resp) {
+		return
+	}
 
 	// Suppress the target event on a re-resolve no-op so consumers do not
 	// re-process an unchanged thread (notifications, log spam). Cleared siblings
@@ -4237,6 +4352,9 @@ func (h *Handler) UnresolveComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{updated.ID})
 	cid := uuidToString(updated.ID)
 	resp := commentToResponse(updated, grouped[cid], groupedAtt[cid])
+	if !h.addDocumentAnchor(w, r, updated, &resp) {
+		return
+	}
 
 	if wasResolved {
 		slog.Info("comment unresolved", append(logger.RequestAttrs(r), "comment_id", cid)...)

@@ -50,6 +50,8 @@ fi
 # deploying upstream images. Keep application secrets in the existing .env.
 export MULTICA_BACKEND_IMAGE=ghcr.io/quboqin/multica-backend
 export MULTICA_WEB_IMAGE=ghcr.io/quboqin/multica-web
+export MULTICA_PLANTUML_IMAGE=ghcr.io/quboqin/multica-plantuml
+export MULTICA_MERMAID_IMAGE=ghcr.io/quboqin/multica-mermaid
 export MULTICA_IMAGE_TAG="$tag"
 dc() {
   docker compose --project-directory "$deploy_dir" --env-file "$env_file" -f "$release_dir/compose.yml" "$@"
@@ -62,7 +64,7 @@ dc config --quiet
   echo 'Automatic upgrades require running postgres and backend containers.' >&2
   exit 1
 }
-dc pull backend frontend office-preview
+dc pull backend frontend office-preview plantuml mermaid
 
 # Quiesce writers before taking a matching database/uploads snapshot. Failure
 # after this point deliberately leaves the deployment for operator recovery.
@@ -108,10 +110,12 @@ printf '%s\n' "$compatibility" > "$backup_dir/collection-compatibility.after.jso
 # Persist the successful image selection so an operator's later Compose command
 # cannot silently return to latest or an upstream image. Preserve secret bytes.
 awk -v tag="$tag" '
-  !/^(MULTICA_BACKEND_IMAGE|MULTICA_WEB_IMAGE|MULTICA_IMAGE_TAG)=/ { print }
+  !/^(MULTICA_BACKEND_IMAGE|MULTICA_WEB_IMAGE|MULTICA_PLANTUML_IMAGE|MULTICA_MERMAID_IMAGE|MULTICA_IMAGE_TAG|MULTICA_PLANTUML_SOURCE)=/ { print }
   END {
     print "MULTICA_BACKEND_IMAGE=ghcr.io/quboqin/multica-backend"
     print "MULTICA_WEB_IMAGE=ghcr.io/quboqin/multica-web"
+    print "MULTICA_PLANTUML_IMAGE=ghcr.io/quboqin/multica-plantuml"
+    print "MULTICA_MERMAID_IMAGE=ghcr.io/quboqin/multica-mermaid"
     print "MULTICA_IMAGE_TAG=" tag
   }
 ' "$env_file" > "$deploy_dir/.env.next"

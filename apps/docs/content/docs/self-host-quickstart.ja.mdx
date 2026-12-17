@@ -12,7 +12,7 @@ Multica のセルフホストは 2 つの部分に分かれます。
 
 | 構成要素 | 実行するもの | 置く場所 |
 |---|---|---|
-| **Multica サービス** | Web、API、PostgreSQL | Docker をインストールした 1 台のマシン |
+| **Multica サービス** | Web、API、PostgreSQL、プライベートプレビューサービス | Docker をインストールした 1 台のマシン |
 | **実行用コンピュータ** | Multica デーモンと AI コーディングツール | 開発者が実際に作業するコンピュータ |
 
 両者は同じマシンでも、別々のマシンでも構いません。セルフホストで置き換えるのは Multica Cloud の部分だけです。
@@ -38,6 +38,8 @@ Multica は Compose v2（`docker compose`）を使います。旧版の `docker-
 
 実行用コンピュータには、Claude Code、Codex、Cursor などの [AI コーディングツール](/providers)を最低 1 つインストールし、ログインしておく必要があります。Multica CLI はステップ 5 でインストールします。
 
+PlantUML 用に 512 MiB、Office 変換用に 1 GiB を追加で確保してください。サービスを公開せず、[プライベート描画の設定](https://github.com/quboqin/multica/blob/qqb_main/SELF_HOSTING.md#private-diagram-rendering)に従ってください。
+
 <Steps>
 <Step>
 
@@ -58,7 +60,7 @@ make selfhost
 
 1. `.env.example` から `.env` を作成する
 2. `JWT_SECRET`、PostgreSQL パスワード、`MULTICA_VCS_SECRET_KEY`（セルフホストの Git 連携用の暗号化キー）をランダム生成する
-3. PostgreSQL、Multica backend、Multica frontend のイメージを取得する
+3. PostgreSQL、Multica backend/frontend、Gotenberg、PlantUML のイメージを取得する
 4. 永続化ボリュームを作成し、3 つのコンテナを起動する
 5. backend がヘルスチェックに応答し始めるまで待機する
 

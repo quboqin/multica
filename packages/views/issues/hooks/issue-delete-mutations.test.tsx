@@ -204,6 +204,27 @@ describe("useDeleteIssue", () => {
     vi.clearAllMocks();
   });
 
+  it("rejects an expired document confirmation without a speculative removal", async () => {
+    const { qc, deleteIssue, wrapper } = setup();
+    qc.setQueryData(issueKeys.detail(WS_ID, ISSUE_ID), baseIssue);
+    const { result } = renderHook(() => useDeleteIssue(() => false), { wrapper });
+    await expect(result.current.mutateAsync(ISSUE_ID)).rejects.toMatchObject({ name: "AbortError" });
+    expect(deleteIssue).not.toHaveBeenCalled();
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, ISSUE_ID))).toEqual(baseIssue);
+  });
+
+  it("does not remove the next visit's detail when an earlier document delete succeeds", async () => {
+    let current = true;
+    const { qc, deleteIssue, wrapper } = setup(vi.fn(async () => { current = false; }));
+    const detail = issueKeys.detail(WS_ID, ISSUE_ID);
+    qc.setQueryData(detail, baseIssue);
+    const { result } = renderHook(() => useDeleteIssue(() => current), { wrapper });
+    await result.current.mutateAsync(ISSUE_ID);
+    expect(deleteIssue).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData(detail)).toEqual(baseIssue);
+    expectInvalidated(qc, detail);
+  });
+
   it("cleans list, my-list, issue-scoped, and dependent agent caches after a successful single delete", async () => {
     const { qc, deleteIssue, wrapper } = setup();
     const assignedFilter = { assignee_id: AGENT_ID };

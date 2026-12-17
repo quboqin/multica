@@ -94,3 +94,19 @@ export const issueAttachmentsOptions = (wsId: string | null, id: string) =>
     queryFn: ({ signal }) => api.listAttachments(id, { signal }),
     enabled: !!wsId && !!id,
   });
+
+// For an authenticated path in the list, the single-record endpoint
+// returns an inline URL that a native image loader can use without headers.
+export const documentImageOptions = (wsId: string, documentId: string, id: string) =>
+  queryOptions({
+    queryKey: [...issueKeys.attachments(wsId, documentId), "inline", id] as const,
+    queryFn: async ({ signal }) => {
+      const file = await api.getAttachment(id, { signal });
+      return file?.id === id && file.workspace_id === wsId && file.issue_id === documentId
+        ? file.download_url || null
+        : null;
+    },
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });

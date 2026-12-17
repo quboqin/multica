@@ -202,6 +202,13 @@ func (r *ChannelMediaReconciler) settle(ctx context.Context, row db.ChannelMedia
 		r.release(ctx, row, leaseToken, err)
 		return
 	}
+	if !referenced {
+		referenced, err = r.Queries.DocumentStorageKeyIsReferenced(ctx, row.StorageKey)
+		if err != nil {
+			r.release(ctx, row, leaseToken, err)
+			return
+		}
+	}
 	if referenced {
 		if row.State == tombstonedState {
 			// Unreachable by design — the object key is per (chat message,

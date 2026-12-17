@@ -4,6 +4,8 @@ import katex from "katex";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
+import { blockMathPattern } from "@multica/core/documents/block-math";
+import { paragraphMathStart } from "./paragraph-math";
 
 function renderMath(expression: string, displayMode: boolean): string {
   return katex.renderToString(expression, {
@@ -95,6 +97,11 @@ export const InlineMathExtension = Node.create({
   },
 });
 
+const paragraphStarts = new WeakMap<object, number>();
+function mathStart(this: { lexer: object }) {
+  return paragraphStarts.get(this.lexer) ?? -1;
+}
+
 export const BlockMathExtension = Node.create({
   name: "blockMath",
   group: "block",
@@ -135,22 +142,29 @@ export const BlockMathExtension = Node.create({
     ];
   },
 
-  markdownTokenizer: {
-    name: "blockMath",
-    level: "block" as const,
-    start(src: string) {
-      return src.search(/^\$\$/m);
-    },
-    tokenize(src: string) {
-      if (!src.startsWith("$$")) return undefined;
-      const match = src.match(/^\$\$[ \t]*\n?([\s\S]+?)\n?\$\$(?:\n|$)/);
-      if (!match) return undefined;
-      return {
-        type: "blockMath",
-        raw: match[0],
-        attributes: { expression: match[1] ?? "" },
-      };
-    },
+  onBeforeCreate() {
+    const marked = this.editor.storage.markdown?.manager.instance;
+    if (!marked || marked.defaults.extensions?.startBlock?.includes(mathStart)) return;
+    // Tiptap forwards the sliced start string but not the lexer to tokenize.
+    // Use marked's paired callbacks so the index stays local to this lexer.
+    marked.use({ extensions: [{
+      name: "blockMath",
+      level: "block",
+      start: mathStart,
+      tokenizer(src) {
+        const match = src.startsWith("$$") && blockMathPattern.exec(src);
+        if (match) return {
+          type: "blockMath",
+          raw: match[0],
+          attributes: { expression: match[1] ?? "" },
+          tokens: [],
+        };
+        const rules = marked.Lexer.rules;
+        const paragraph = rules.block.gfm.paragraph.exec(src)?.[0];
+        paragraphStarts.set(this.lexer, paragraph ? paragraphMathStart(paragraph, rules.inline.gfm) : -1);
+        return undefined;
+      },
+    }] });
   },
 
   parseMarkdown: (token: any, helpers: any) => {

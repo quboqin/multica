@@ -215,7 +215,7 @@ func TestDrainWaitsForTheResolversOwnNotice(t *testing.T) {
 	resolver := newTestResolver(storage, engine.NewDBMediaIntentLedger(queries), senders)
 	session := engine.NewChatSession(queries, pool, TypeWecom, engine.SessionTitles{
 		Group: "群聊", Direct: "单聊", Fallback: "会话",
-	})
+	}, nil, "", "")
 	tasks := &bindTestTasks{}
 	router := engine.NewRouter(bindTestIssues{}, tasks, queries, engine.RouterConfig{
 		MediaTimeout: 20 * time.Second,

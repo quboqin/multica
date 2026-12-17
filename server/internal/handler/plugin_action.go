@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -212,12 +213,8 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 	return caller, actor, true
 }
 
-// pluginIssueForUser is check 3. The workspace comes from the installation, not
-// from a client header, and membership in that workspace was already verified
-// by pluginCaller — so "the issue is in this workspace" plus "the caller is a
-// member of it" is exactly the reach the user already has. An issue outside it
-// is a 404 for the same reason it is on the ordinary endpoint: a plugin must
-// not be able to confirm that an id it cannot read exists.
+// pluginIssueForUser resolves the installation workspace and callback scope,
+// then applies the verified member’s current document permissions.
 func (h *Handler) pluginIssueForUser(w http.ResponseWriter, r *http.Request, caller service.PluginActionCaller, issueID string) (db.Issue, bool) {
 	if issueID == "" {
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
@@ -240,6 +237,22 @@ func (h *Handler) pluginIssueForUser(w http.ResponseWriter, r *http.Request, cal
 	if caller.IssueScope.Valid && uuidToString(issue.ID) != uuidToString(caller.IssueScope) {
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
 		return db.Issue{}, false
+	}
+	if issue.Kind == "doc" {
+		permission := h.documentPermission(r.Context(), h.Queries, issue, uuidToString(caller.UserID))
+		hidden, err := projectaccess.ForPrincipals(r.Context(), h.Queries, caller.WorkspaceID, caller.UserID)
+		if err != nil {
+			publicapiv1.WriteProblem(w, r, 500, "internal_error", "failed to check document access")
+			return db.Issue{}, false
+		}
+		if !caller.UserID.Valid || permission == "" || !hidden.CanSeeProject(issue.ProjectID) {
+			publicapiv1.WriteProblem(w, r, 404, "not_found", "issue not found")
+			return db.Issue{}, false
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && permission == "view" {
+			publicapiv1.WriteProblem(w, r, 403, "forbidden", "document is read-only")
+			return db.Issue{}, false
+		}
 	}
 	return issue, true
 }
@@ -358,6 +371,11 @@ func (h *Handler) PatchPluginIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if issue.Kind == "doc" {
+		publicapiv1.WriteProblem(w, r, 412, "document_format_required", "use the versioned document content endpoint")
+		return
+	}
+
 	var req publicapiv1.PatchIssueRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "invalid request body")
@@ -464,6 +482,16 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		uuidToString(task.IssueID) != uuidToString(caller.IssueScope)) {
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 		return
+	}
+
+	if service.IsDocumentTranslation(task) && (!caller.UserID.Valid || caller.UserID != task.OriginatorUserID) {
+		publicapiv1.WriteProblem(w, r, 404, "not_found", "task not found")
+		return
+	}
+	if task.IssueID.Valid {
+		if _, ok := h.pluginIssueForUser(w, r, caller, uuidToString(task.IssueID)); !ok {
+			return
+		}
 	}
 
 	var messages []db.TaskMessage

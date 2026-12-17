@@ -22,9 +22,11 @@ import { useT } from "../i18n";
 export function DeleteIssueConfirmModal({
   onClose,
   data,
+  current,
 }: {
   onClose: () => void;
   data: Record<string, unknown> | null;
+  current?: () => boolean;
 }) {
   const { t } = useT("modals");
   const issueId = (data?.issueId as string) || "";
@@ -32,7 +34,7 @@ export function DeleteIssueConfirmModal({
   // (the detail page). List surfaces leave it undefined and simply stay put.
   const fallbackPath = (data?.onDeletedFallbackPath as string | undefined) || undefined;
   const [deleting, setDeleting] = useState(false);
-  const deleteIssue = useDeleteIssue();
+  const deleteIssue = useDeleteIssue(current);
   // Table records that link to this task keep their link, which then reads as
   // deleted. Worth knowing before confirming, and only worth a line when true.
   const wsId = useCurrentWorkspace()?.id ?? "";
@@ -40,16 +42,18 @@ export function DeleteIssueConfirmModal({
   const backOrReplace = useBackOrReplace();
 
   const handleDelete = async () => {
-    if (!issueId) return;
+    if (!issueId || deleting || (current && !current())) return;
     setDeleting(true);
     try {
       await deleteIssue.mutateAsync(issueId);
+      if (current && !current()) return;
       toast.success(t(($) => $.delete_issue.toast_deleted));
       onClose();
       // Back to whichever list the user opened this issue from; `fallbackPath`
       // only kicks in when there is no in-app history to step back into.
       if (fallbackPath) backOrReplace(fallbackPath);
     } catch (err) {
+      if (current && !current()) return;
       toast.error(
         err instanceof Error && err.message
           ? err.message

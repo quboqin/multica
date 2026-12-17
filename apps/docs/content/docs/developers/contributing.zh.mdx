@@ -5,6 +5,12 @@ description: 配置 Multica 本地开发环境，运行测试，并按仓库约�
 
 import { Callout } from "fumadocs-ui/components/callout";
 
+## 固定候选的 Web 构建诊断
+
+默认 `diagnostic=web` 时，现有 `ci.yml` 手动入口支持可选 `target_sha`，必须是同仓库完整 40 位提交 SHA。留空仍运行原全量 CI；填写后仅运行独立的 `web-build-diagnostic`，使用标准 Ubuntu、Node 22 和候选锁定的 pnpm/锁文件。它串行执行包含类型检查的完整 Web 构建，不恢复任务或构建缓存。产物记录候选与 workflow 来源 SHA、工具版本、资源、日志和退出码，失败也保留。这不代表常规必需门禁或最终发布验证通过。命令与环境差异见仓库 `.github/WEB-BUILD-DIAGNOSTIC.md`。
+
+填写 `target_sha` 后，`diagnostic` 默认 `web`；选择 `go` 可单独运行 `go-test-diagnostic`。它在标准临时 runner 使用候选的受管环境、单一 Compose PostgreSQL、独立 Redis 和私有 Gotenberg，采集实际 pidfd/内核能力，再依次执行指定默认 agent 命令及原样 `make test`，分别保留结果和新生成的转换 PDF 证据。workflow 来源与候选 SHA 分开记录，详见 `.github/GO-TEST-DIAGNOSTIC.md`；两种诊断都不替代正常发布门禁。
+
 Multica 是 Go backend 与 pnpm monorepo。最简单的本地启动方式是 `make dev`；它会为当前 checkout 准备环境、数据库和 migration，再启动 Web 与 API。
 
 ## 环境要求

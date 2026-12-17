@@ -12,7 +12,7 @@ import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 
 | 部分 | 运行什么 | 放在哪里 |
 |---|---|---|
-| **Multica 服务** | Web、API 和 PostgreSQL | 一台安装了 Docker 的机器 |
+| **Multica 服务** | Web、API、PostgreSQL 和私有预览服务 | 一台安装了 Docker 的机器 |
 | **执行电脑** | Multica 守护进程和 AI 编程工具 | 开发者实际工作的电脑 |
 
 它们可以是同一台机器，也可以分开。自托管替换的只是 Multica Cloud 部分。
@@ -38,6 +38,8 @@ Multica 使用 Compose v2，也就是 `docker compose`。旧版的 `docker-compo
 
 执行电脑还需要至少一款已经安装并登录的 [AI 编程工具](/providers)，例如 Claude Code、Codex 或 Cursor。第 5 步再安装 Multica CLI。
 
+为 PlantUML 额外预留 512 MiB，为 Office 转换器预留 1 GiB。保持这些服务私有，详见[私有图形渲染配置](https://github.com/quboqin/multica/blob/qqb_main/SELF_HOSTING.md#private-diagram-rendering)。
+
 <Steps>
 <Step>
 
@@ -58,7 +60,7 @@ make selfhost
 
 1. 从 `.env.example` 创建 `.env`
 2. 随机生成 `JWT_SECRET`、PostgreSQL 密码和 `MULTICA_VCS_SECRET_KEY`（自托管 Git 集成的加密密钥）
-3. 拉取 PostgreSQL、Multica backend 和 Multica frontend 镜像
+3. 拉取 PostgreSQL、Multica backend/frontend、Gotenberg 和 PlantUML 镜像
 4. 创建持久化数据卷并启动三个容器
 5. 等待 backend 开始响应健康检查
 

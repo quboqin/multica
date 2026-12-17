@@ -12,7 +12,7 @@ Self-hosting Multica has two parts:
 
 | Part | What it runs | Where it lives |
 |---|---|---|
-| **Multica service** | Web, API, and PostgreSQL | One machine with Docker installed |
+| **Multica service** | Web, API, PostgreSQL, and private preview services | One machine with Docker installed |
 | **Computer** | The Multica daemon and AI coding tools | The computer developers actually work on |
 
 They can be the same machine or separate ones. Self-hosting replaces only the Multica Cloud part.
@@ -38,6 +38,8 @@ Multica uses Compose v2, invoked as `docker compose`. The legacy `docker-compose
 
 The computer also needs at least one [AI coding tool](/providers) installed and logged in, such as Claude Code, Codex, or Cursor. The Multica CLI is installed in step 5.
 
+Reserve an additional 512 MiB for PlantUML and 1 GiB for the Office converter. Keep these services private; see [private diagram rendering](https://github.com/quboqin/multica/blob/qqb_main/SELF_HOSTING.md#private-diagram-rendering).
+
 <Steps>
 <Step>
 
@@ -58,7 +60,7 @@ Running `make selfhost` again reuses the existing `.env` and volumes; it does no
 
 1. Create `.env` from `.env.example`
 2. Generate a random `JWT_SECRET`, PostgreSQL password, and `MULTICA_VCS_SECRET_KEY` (the encryption key for self-hosted Git integrations)
-3. Pull the PostgreSQL, Multica backend, and Multica frontend images
+3. Pull the PostgreSQL, Multica backend/frontend, Gotenberg, and PlantUML images
 4. Create persistent volumes and start the three containers
 5. Wait until the backend starts answering health checks
 

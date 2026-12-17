@@ -163,6 +163,10 @@
     "title_aria_label": "Titre"
   },
   "mermaid": {
+    "capacity_exceeded": "Ce diagramme dépasse 1 000 éléments. Réduisez-le avant de le prévisualiser ou de l’enregistrer ; la source complète est conservée.",
+    "count_unavailable": "Le nombre d’éléments ne peut pas être déterminé. La source complète est conservée.",
+    "source_limit": "La source du diagramme dépasse 2 MiB. Elle est conservée intégralement.",
+    "edge_limit": "L’analyseur a atteint sa limite de 1 000 liens avant le comptage complet. La source complète est conservée.",
     "diagram_label": "Diagramme Mermaid",
     "render_error": "Impossible d'afficher le diagramme Mermaid.",
     "rendering": "Rendu du diagramme…",

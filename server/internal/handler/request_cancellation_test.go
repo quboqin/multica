@@ -97,6 +97,14 @@ func TestCancellableReadEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	commentID := dbfx.Comment(t, issueID, "Attached file")
+	dbfx.Insert(t, "attachment", testutil.Cols{
+		"workspace_id": testWorkspaceID, "issue_id": issueID, "comment_id": commentID,
+		"uploader_type": "member", "uploader_id": testUserID,
+		"filename": "file.txt", "url": "https://files.example.test/file.txt",
+		"content_type": "text/plain", "size_bytes": 1,
+	})
+	attachmentRequest := withURLParam(newRequest(http.MethodGet, "/issues/"+issueID+"/attachments", nil), "id", issueID)
 	identifier := fmt.Sprintf("%s-%d", testHandler.getIssuePrefix(t.Context(), issue.WorkspaceID), issue.Number)
 	runtimeID := dbfx.Runtime(t, "Cancelled discovery", testutil.Cols{"status": "online", "owner_id": testUserID, "visibility": "public"})
 	agentID := dbfx.Agent(t, "Cancelled history", runtimeID)
@@ -110,6 +118,8 @@ func TestCancellableReadEndpoints(t *testing.T) {
 		{"identifier workspace", "GetWorkspace", 404, withURLParam(newRequest(http.MethodGet, "/issues/"+identifier, nil), "id", identifier), (*Handler).GetIssue},
 		{"identifier issue", "GetIssueByNumber", 404, withURLParam(newRequest(http.MethodGet, "/issues/"+identifier, nil), "id", identifier), (*Handler).GetIssue},
 		{"issue attachments", "ListAttachmentsByIssue", 200, withURLParam(newRequest(http.MethodGet, "/issues/"+issueID, nil), "id", issueID), (*Handler).GetIssue},
+		{"attachment list", "ListAttachmentsByIssue", 500, attachmentRequest, (*Handler).ListAttachments},
+		{"attachment origins", "ListCommentOriginsForIssue", 500, attachmentRequest, (*Handler).ListAttachments},
 		{"agent lookup", "GetAgentInWorkspace", 404, withURLParam(newRequest(http.MethodGet, "/agents/"+agentID+"/tasks", nil), "id", agentID), (*Handler).ListAgentTasks},
 		{"agent history", "ListAgentTasks", 500, withURLParam(newRequest(http.MethodGet, "/agents/"+agentID+"/tasks", nil), "id", agentID), (*Handler).ListAgentTasks},
 		{"runtime lookup", "GetAgentRuntime", 404, withURLParam(newRequest(http.MethodPost, "/runtimes/"+runtimeID+"/local-skills", nil), "runtimeId", runtimeID), (*Handler).InitiateListLocalSkills},
@@ -121,7 +131,7 @@ func TestCancellableReadEndpoints(t *testing.T) {
 				cases = append(cases, requestCancellationCase{"missing row after disconnect", pgx.ErrNoRows, true, false, 404})
 			}
 			for _, tc := range cases {
-				if endpoint.query == "ListAttachmentsByIssue" && (!tc.cancel || tc.err != nil && !errors.Is(tc.err, context.Canceled) && !tc.after) {
+				if endpoint.status == 200 && endpoint.query == "ListAttachmentsByIssue" && (!tc.cancel || tc.err != nil && !errors.Is(tc.err, context.Canceled) && !tc.after) {
 					continue
 				}
 				t.Run(tc.name, func(t *testing.T) {

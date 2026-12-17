@@ -12,7 +12,7 @@ L'auto-hébergement de Multica comporte deux parties :
 
 | Partie | Ce qu'elle exécute | Où elle se trouve |
 |---|---|---|
-| **Service Multica** | Web, API et PostgreSQL | Une machine sur laquelle Docker est installé |
+| **Service Multica** | Web, API, PostgreSQL et services privés d’aperçu | Une machine sur laquelle Docker est installé |
 | **Ordinateur** | Le daemon Multica et les outils de codage IA | L'ordinateur sur lequel les développeurs travaillent réellement |
 
 Il peut s'agir de la même machine ou de machines distinctes. L'auto-hébergement ne remplace que la partie Multica Cloud.
@@ -38,6 +38,8 @@ Multica utilise Compose v2, invoqué via `docker compose`. L'ancien `docker-comp
 
 L'ordinateur doit également disposer d'au moins un [outil de codage IA](/providers) installé et connecté, comme Claude Code, Codex ou Cursor. Le CLI Multica est installé à l'étape 5.
 
+Prévoyez 512 MiB supplémentaires pour PlantUML et 1 GiB pour le convertisseur Office. Gardez ces services privés ; consultez la [configuration du rendu privé](https://github.com/quboqin/multica/blob/qqb_main/SELF_HOSTING.md#private-diagram-rendering).
+
 <Steps>
 <Step>
 
@@ -58,7 +60,7 @@ Relancer `make selfhost` réutilise le `.env` et les volumes existants ; les sec
 
 1. Crée `.env` à partir de `.env.example`
 2. Génère un `JWT_SECRET` aléatoire, un mot de passe PostgreSQL et une `MULTICA_VCS_SECRET_KEY` (la clé de chiffrement des intégrations Git auto-hébergées)
-3. Télécharge les images PostgreSQL, backend Multica et frontend Multica
+3. Télécharge les images PostgreSQL, backend/frontend Multica, Gotenberg et PlantUML
 4. Crée des volumes persistants et démarre les trois conteneurs
 5. Attend que le backend commence à répondre aux vérifications d'état
 

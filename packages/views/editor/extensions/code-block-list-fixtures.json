@@ -1,0 +1,22 @@
+[
+  {
+    "name": "unclosed",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```"
+  },
+  {
+    "name": "outsideClose",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n\n$$"
+  },
+  {
+    "name": "adjacentClose",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n2. After\n   \n   $$"
+  },
+  {
+    "name": "nestedClose",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   1. After\n      \n      $$"
+  },
+  {
+    "name": "html",
+    "body": "1. Before\n   \n   <div>\n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$\n   </div>"
+  }
+]

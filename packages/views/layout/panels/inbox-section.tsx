@@ -26,6 +26,7 @@ import {
   useArchiveCompletedInbox,
   useMarkAllInboxRead,
   useMarkInboxRead,
+  useMarkInboxUnread,
 } from "@multica/core/inbox/mutations";
 import { snoozedInboxOptions, useInboxUnreadCount } from "@multica/core/inbox/queries";
 import { inboxRowTime, inboxSnoozeReturnedAt } from "@multica/core/inbox/snooze";
@@ -48,6 +49,9 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { InboxDetailLabel, useTypeLabels } from "../../inbox/components/inbox-detail-label";
 import { InboxFilterMenu } from "../../inbox/components/inbox-filter-menu";
 import { InboxSnoozeMenu } from "../../inbox/components/inbox-snooze-menu";
+import { InboxContextMenuProvider, useInboxContextMenu } from "../../inbox/components/inbox-context-menu";
+import { InboxDeleteDialog } from "../../inbox/components/inbox-delete-dialog";
+import { InboxRowMenu } from "../../inbox/components/inbox-row-menu";
 import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useBuiltinViewNavigation } from "../../issue-views/builtin-views";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
@@ -155,6 +159,9 @@ export function InboxSection({
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const { snooze } = useInboxSnooze();
+  const markRead = useMarkInboxRead();
+  const markUnread = useMarkInboxUnread();
+  const [deleteTarget, setDeleteTarget] = useState<InboxItem | null>(null);
   const { searchParams } = useNavigation();
   const isCompact = useIsCompact();
   const { list, rows: all, displayed, expanded, limit, setExpanded } = rows;
@@ -180,112 +187,146 @@ export function InboxSection({
   }, [list.notifications]);
 
   return (
-    <PanelSection
-      label={t(($) => $.nav.inbox)}
-      collapsed={collapsed}
-      onCollapsedChange={setCollapsed}
-      action={
-        <div className="relative flex items-center gap-1">
-          {showCount && <PanelCount value={unread} className={HEADER_COUNT_CLASS} />}
-          <InboxFilterMenu
-            wsId={wsId}
-            items={list.notifications}
-            priorityFilterSupport={list.priorityFilterSupport}
-            issueFieldsSupport={list.issueFieldsSupport}
-            activeIssueIds={list.activeIssueIds}
-            sectionTrigger={{
-              className: cn(TREE_ROW_BUTTON_CLASS, "text-muted-foreground", SECTION_SETTINGS_REVEAL_CLASS),
-              // A filtered list says so even while the section is not hovered.
-              activeClassName: "w-auto gap-0.5 px-1 text-brand opacity-100 hover:text-brand",
-            }}
-          />
-          <InboxSectionSettings className={SECTION_SETTINGS_REVEAL_CLASS} />
-          <InboxSectionActions
-            wsId={wsId}
-            rows={all}
-            openRowKey={openRowKey}
-            className={SECTION_SETTINGS_REVEAL_CLASS}
-          />
-        </div>
-      }
+    <InboxContextMenuProvider
+      view="inbox"
+      actions={{
+        onMarkRead: (id) => markRead.mutate(id),
+        onMarkUnread: (id) => markUnread.mutate(id),
+        onAction: (id) => {
+          const item = all.find((item) => item.id === id);
+          if (!item) return;
+          archive(id, inboxRowKey(item));
+          leaveIfOpen(item);
+        },
+        onDelete: (id) => setDeleteTarget(all.find((item) => item.id === id) ?? null),
+        canUnsubscribe: unsubscribable,
+        onUnsubscribeArchive: (id) => {
+          const item = all.find((item) => item.id === id);
+          if (!item?.issue_id) return;
+          unsubscribeArchive({ id, issueId: item.issue_id });
+          leaveIfOpen(item);
+        },
+      }}
     >
-      {displayed.length > 0 ? (
-        <PanelList data-sidebar-list={INBOX_LIST} className={compact ? undefined : "space-y-0.5"}>
-          {displayed.map((item) => (
-            <InboxRow
-              key={item.id}
-              item={item}
-              href={inboxRowHref(p, item)}
-              active={
-                (!!item.issue_id && item.issue_id === activeIssueId) ||
-                (!!openKey && (item.issue_id ?? item.id) === openKey)
-              }
-              compact={compact}
-              kept={list.kept?.item.id === item.id ? keptText.line(list.kept) : null}
-              settled={list.kept?.item.id === item.id && list.kept.reason !== "filtered"}
-              updatesWhileSnoozed={item.issue_id ? (updatesWhileSnoozed.get(item.issue_id) ?? 0) : 0}
-              onArchive={() => {
-                archive(item.id, inboxRowKey(item));
-                leaveIfOpen(item);
-              }}
-              onUnsubscribe={
-                item.issue_id && unsubscribable(item)
-                  ? () => {
-                      unsubscribeArchive({ id: item.id, issueId: item.issue_id! });
-                      leaveIfOpen(item);
-                    }
-                  : undefined
-              }
-              onSnooze={(until) => {
-                snooze(item, until);
-                leaveIfOpen(item);
+      <PanelSection
+        label={t(($) => $.nav.inbox)}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        action={
+          <div className="relative flex items-center gap-1">
+            {showCount && <PanelCount value={unread} className={HEADER_COUNT_CLASS} />}
+            <InboxFilterMenu
+              wsId={wsId}
+              items={list.notifications}
+              priorityFilterSupport={list.priorityFilterSupport}
+              issueFieldsSupport={list.issueFieldsSupport}
+              activeIssueIds={list.activeIssueIds}
+              sectionTrigger={{
+                className: cn(TREE_ROW_BUTTON_CLASS, "text-muted-foreground", SECTION_SETTINGS_REVEAL_CLASS),
+                // A filtered list says so even while the section is not hovered.
+                activeClassName: "w-auto gap-0.5 px-1 text-brand opacity-100 hover:text-brand",
               }}
             />
-          ))}
-        </PanelList>
-      ) : list.filtered ? (
-        <div className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
-          <span className="min-w-0 flex-1 truncate">{tInbox(($) => $.filters.empty)}</span>
+            <InboxSectionSettings className={SECTION_SETTINGS_REVEAL_CLASS} />
+            <InboxSectionActions
+              wsId={wsId}
+              rows={all}
+              openRowKey={openRowKey}
+              className={SECTION_SETTINGS_REVEAL_CLASS}
+            />
+          </div>
+        }
+      >
+        {displayed.length > 0 ? (
+          <PanelList data-sidebar-list={INBOX_LIST} className={compact ? undefined : "space-y-0.5"}>
+            {displayed.map((item) => (
+              <InboxRow
+                key={item.id}
+                item={item}
+                href={inboxRowHref(p, item)}
+                active={
+                  (!!item.issue_id && item.issue_id === activeIssueId) ||
+                  (!!openKey && (item.issue_id ?? item.id) === openKey)
+                }
+                compact={compact}
+                kept={list.kept?.item.id === item.id ? keptText.line(list.kept) : null}
+                settled={list.kept?.item.id === item.id && list.kept.reason !== "filtered"}
+                updatesWhileSnoozed={item.issue_id ? (updatesWhileSnoozed.get(item.issue_id) ?? 0) : 0}
+                onArchive={() => {
+                  archive(item.id, inboxRowKey(item));
+                  leaveIfOpen(item);
+                }}
+                onUnsubscribe={
+                  item.issue_id && unsubscribable(item)
+                    ? () => {
+                        unsubscribeArchive({ id: item.id, issueId: item.issue_id! });
+                        leaveIfOpen(item);
+                      }
+                    : undefined
+                }
+                onSnooze={(until) => {
+                  snooze(item, until);
+                  leaveIfOpen(item);
+                }}
+              />
+            ))}
+          </PanelList>
+        ) : list.filtered ? (
+          <div className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
+            <span className="min-w-0 flex-1 truncate">{tInbox(($) => $.filters.empty)}</span>
+            <button
+              type="button"
+              className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => clearFilters(wsId)}
+            >
+              {tInbox(($) => $.filters.clear)}
+            </button>
+          </div>
+        ) : (
+          <p className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
+            {t(($) => $.panels.work.inbox_empty)}
+          </p>
+        )}
+        {all.length > limit && (
           <button
             type="button"
-            className="shrink-0 rounded-md px-1 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            onClick={() => clearFilters(wsId)}
+            aria-expanded={expanded}
+            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+            onClick={() => setExpanded(!expanded)}
           >
-            {tInbox(($) => $.filters.clear)}
+            {expanded
+              ? t(($) => $.sidebar.show_fewer_pins)
+              : t(($) => $.sidebar.show_more_pins, { count: all.length - limit })}
           </button>
-        </div>
-      ) : (
-        <p className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
-          {t(($) => $.panels.work.inbox_empty)}
-        </p>
+        )}
+        {/* The sidebar sits behind a drawer on a phone, so the full list keeps its page there. */}
+        {isCompact && (
+          <PanelList>
+            <PanelLink
+              href={p.inbox()}
+              icon={<span className="size-4" aria-hidden />}
+              label={t(($) => $.panels.work.inbox_all)}
+              active={
+                pathname === p.inbox() && !openKey && searchParams.get("view") !== ARCHIVED_VIEW_PARAM
+              }
+              className="text-caption"
+            />
+          </PanelList>
+        )}
+      </PanelSection>
+      {deleteTarget && (
+        <InboxDeleteDialog
+          key={deleteTarget.id}
+          item={deleteTarget}
+          view="inbox"
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            leaveIfOpen(deleteTarget);
+            toast.success(tInbox(($) => $.toasts.deleted));
+          }}
+        />
       )}
-      {all.length > limit && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded
-            ? t(($) => $.sidebar.show_fewer_pins)
-            : t(($) => $.sidebar.show_more_pins, { count: all.length - limit })}
-        </button>
-      )}
-      {/* The sidebar sits behind a drawer on a phone, so the full list keeps its page there. */}
-      {isCompact && (
-        <PanelList>
-          <PanelLink
-            href={p.inbox()}
-            icon={<span className="size-4" aria-hidden />}
-            label={t(($) => $.panels.work.inbox_all)}
-            active={
-              pathname === p.inbox() && !openKey && searchParams.get("view") !== ARCHIVED_VIEW_PARAM
-            }
-            className="text-caption"
-          />
-        </PanelList>
-      )}
-    </PanelSection>
+    </InboxContextMenuProvider>
   );
 }
 
@@ -482,6 +523,7 @@ function InboxRow({
   const archiveLabel = t(($) => $.list.archive_tooltip);
   const snoozeLabel = t(($) => $.snooze.action);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const openContextMenu = useInboxContextMenu();
   // Back from a snooze, until it is read: the row says so in place of the actor line.
   const returned = unread && inboxSnoozeReturnedAt(item) !== null;
   const at = new Date(inboxRowTime(item)).toISOString();
@@ -529,7 +571,12 @@ function InboxRow({
   );
 
   return (
-    <li data-inbox-row data-read={unread ? "false" : "true"} className="group/inbox relative">
+    <li data-inbox-row data-read={unread ? "false" : "true"} className="group/inbox relative"
+      onContextMenu={settled ? undefined : (event) => {
+        dismissCard();
+        openContextMenu?.(item, event);
+      }}
+    >
       <HoverCard
         open={cardOpen && !snoozeOpen}
         onOpenChange={(open) => {
@@ -572,6 +619,7 @@ function InboxRow({
               compact ? "gap-2.5" : "flex-col items-stretch gap-0",
               // Room for the snooze button beside the archive one.
               item.issue_id && !settled && "group-focus-within/inbox:pr-5 group-hover/inbox:pr-5",
+              !settled && "[@media(hover:none)]:pr-8",
               snoozeOpen && "pr-5",
             )}
           >
@@ -677,6 +725,11 @@ function InboxRow({
         />
       )}
       {!settled && (
+        <div className={cn("absolute right-1.5 z-10", compact ? "top-1/2 -translate-y-1/2" : "top-1.5")}>
+          <InboxRowMenu item={item} view="inbox" />
+        </div>
+      )}
+      {!settled && (
         <TooltipHint label={archiveLabel}>
           <button
             type="button"
@@ -699,7 +752,7 @@ function InboxRow({
 /** A row's hover button. */
 function rowButtonClass(compact: boolean) {
   return cn(
-    "absolute z-10 hidden size-5 items-center justify-center rounded-md text-muted-foreground group-hover/inbox:flex group-focus-within/inbox:flex hover:bg-surface-selected hover:text-foreground",
+    "absolute z-10 hidden size-5 items-center justify-center rounded-md text-muted-foreground group-hover/inbox:flex group-focus-within/inbox:flex hover:bg-surface-selected hover:text-foreground [@media(hover:none)]:hidden",
     // On the title's line, where the time was.
     compact ? "top-1/2 -translate-y-1/2" : "top-1.5",
   );

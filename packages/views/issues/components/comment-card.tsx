@@ -1,5 +1,7 @@
 "use client";
 
+import { DocumentAnchorBadge } from "../../documents/document-anchor-badge";
+
 import { Fragment, memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckCircle2, ChevronRight, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -115,6 +117,7 @@ function StickyHeaderShell({
 // Types
 
 interface CommentCardProps {
+  documentComment?: boolean;
   issueId: string;
   replyScrollParent?: HTMLElement | null;
   runs?: CommentRun[];
@@ -1152,6 +1155,7 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
 // Provenance still lives on `quick_action_id`; it is data, not decoration.
 
 function CommentCardImpl({
+  documentComment,
   issueId,
   replyScrollParent,
   runs = EMPTY_COMMENT_RUNS,
@@ -1392,6 +1396,7 @@ function CommentCardImpl({
     // timeline's scroll parent instead of this card. See PR #3623.
     <Card data-mc="comment" data-author-type={entry.actor_type} ref={cardRef} {...annotation.captureProps} className="!py-0 !gap-0 overflow-clip transition-colors duration-700">
       {annotation.popup}
+      {entry.document_anchor && <DocumentAnchorBadge documentId={issueId} anchor={entry.document_anchor} />}
       {onCollapseResolved && (
         <button
           type="button"
@@ -1703,6 +1708,7 @@ function CommentCardImpl({
               {/* Reply input */}
               <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5">
                 <ReplyInput
+                  documentComment={documentComment}
                   handleRef={replyBoxRef}
                   issueId={issueId}
                   parentId={replyTargetId}

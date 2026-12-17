@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { previewDocumentRecipients } from "../hooks/use-comment-trigger-preview";
 import type {
   CommentAgentGrant,
   CommentTriggerPreviewAgent,
@@ -43,15 +46,41 @@ export function useAgentAccessGrantPrompt() {
   const [pending, setPending] = useState<PendingPrompt | null>(null);
   const pendingRef = useRef<PendingPrompt | null>(null);
 
-  const ask = useCallback((agents: CommentTriggerPreviewAgent[]): Promise<CommentAgentGrant[] | null> => {
-    const needing = agentsNeedingGrant(agents);
-    if (needing.length === 0) return Promise.resolve([]);
+  const client = useQueryClient();
+  const { t } = useT("issues");
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      pendingRef.current?.resolve(null);
+    };
+  }, []);
+
+  const ask = useCallback(async (
+    agents: CommentTriggerPreviewAgent[],
+    { suppressAgentIds, refresh }: {
+      suppressAgentIds: string[];
+      refresh?: { issueId: string; content: string; parentId?: string };
+    },
+  ): Promise<CommentAgentGrant[] | null> => {
+    if (refresh) {
+      try {
+        agents = await previewDocumentRecipients(client, refresh);
+      } catch {
+        if (mounted.current) toast.error(t(($) => $.comment.send_failed));
+        return null;
+      }
+      if (!mounted.current) return null;
+    }
+    const needing = agentsNeedingGrant(agents).filter((agent) => !suppressAgentIds.includes(agent.id));
+    if (needing.length === 0) return [];
     return new Promise((resolve) => {
       const prompt: PendingPrompt = { agents: needing, resolve };
       pendingRef.current = prompt;
       setPending(prompt);
     });
-  }, []);
+  }, [client, t]);
 
   const settle = useCallback((grants: CommentAgentGrant[] | null) => {
     const prompt = pendingRef.current;

@@ -153,7 +153,8 @@ test("a member waits for a condition the platform checks", async ({ page }) => {
     await expect(page.getByText("When this issue moves to In Review · woke Condition Grok")).toBeVisible({ timeout: 20_000 });
 
     await page.goto(`/${workspace.slug}/autopilots?tab=wakeups`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /^All/ }).click();
+    await page.getByRole("button", { name: "Waiting or executing", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: /^All wakeups/ }).click();
     const row = page.getByRole("row", { name: /Review the upload design/ });
     await expect(row).toContainText("When this issue moves to In Review");
     await expect(row).toContainText("1");

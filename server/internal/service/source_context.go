@@ -684,6 +684,13 @@ func (s *TaskService) CleanupSourceContextObjectIntents(ctx context.Context, lim
 			return cleaned, fmt.Errorf("check source context object reference: %w", err)
 		}
 		if !referenced {
+			referenced, err = s.Queries.DocumentStorageKeyIsReferenced(ctx, intent.StorageKey)
+			if err != nil {
+				s.releaseSourceContextObjectIntent(ctx, intent, leaseToken, err)
+				continue
+			}
+		}
+		if !referenced {
 			deleteCtx, cancel := context.WithTimeout(ctx, sourceContextObjectDeleteTimeout)
 			deleteErr := s.SourceContextStorage.DeleteObject(deleteCtx, intent.StorageKey)
 			cancel()
@@ -776,8 +783,15 @@ func (s *TaskService) CleanupAbandonedSourceContexts(ctx context.Context, limit 
 				return removed, nil
 			}
 			key := s.SourceContextStorage.KeyFromURL(attachment.Url)
+			retained, err := s.Queries.DocumentStorageKeyIsReferenced(ctx, key)
+			if err != nil {
+				return removed, err
+			}
+			if retained {
+				continue
+			}
 			deleteCtx, cancel := context.WithTimeout(ctx, sourceContextObjectDeleteTimeout)
-			err := s.SourceContextStorage.DeleteObject(deleteCtx, key)
+			err = s.SourceContextStorage.DeleteObject(deleteCtx, key)
 			cancel()
 			if err != nil {
 				deleteFailed = true

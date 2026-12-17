@@ -58,6 +58,7 @@ Si une logique apparaît dans les deux applications, elle DOIT être extraite da
 - Fichiers de migration : `NNN_descriptive_name.up.sql` + `.down.sql` — fournissez toujours les deux sens
 - Ne créez pas de clés étrangères en base de données et n'utilisez pas de suppressions ni de mises à jour en cascade ; garantissez les relations et le nettoyage dans la couche applicative.
 - Chaque index doit utiliser `CREATE INDEX CONCURRENTLY` ou `CREATE UNIQUE INDEX CONCURRENTLY`, chaque index concurrent étant placé dans son propre fichier de migration qui ne contient qu'une seule instruction.
+- Dans ce fork, rebasez les migrations sur le dernier `origin/qqb_main` avant de les pousser. Choisissez un préfixe supérieur au maximum des deux branches `origin/main` et `origin/qqb_main`, sans renommer les fichiers déjà déployés. Exécutez `go test ./cmd/migrate ./internal/migrations` depuis `server/`.
 
 ### Go
 
