@@ -59,7 +59,7 @@ export type Services = {
   gate: ReturnType<typeof import("./checks.mjs").reportGate>
   reporter: (task: string) => Promise<{ check_run_id: number, report?: Entry["report"] }>
   authority: (request: Challenge) => Promise<{ record: Checkpoint, signature: string }>
-  caughtUp: () => boolean, guard: () => void
+  sequence: () => number, caughtUp: () => boolean, guard: () => void
 }
 export type Check = {
   id: number, app: { id: number }, name: string, head_sha: string, external_id: string
@@ -71,7 +71,7 @@ export type Summary = {
 export type Result = Summary & Partial<Pick<Receipt, "finished_at" | "duration_ms" | "exit_code" | "signal" | "go_version" | "bash_version">>
 export type Entry = {
   plan: Plan, queued_at: string, expires_at: string, lease?: Lease, heartbeat?: string, dispatched?: boolean
-  recover?: boolean, observation?: Observation, first_reason?: string, waiting?: boolean, cancellation?: Request, authorization?: Request
+  recover?: boolean, failureProof?: "pending" | "verified", observation?: Observation, first_reason?: string, waiting?: boolean, cancellation?: Request, authorization?: Request
   conflict?: boolean, cancel?: boolean, revoked?: { reason: string, at: string }, isolation?: Isolation, result?: Result
   completed_at?: string, creating?: boolean, check_run_id?: number
   report?: {
@@ -109,7 +109,7 @@ export type Driver = {
   arm(binding: string, token: Lease): Promise<boolean>
   disarm(binding: string): Promise<boolean>
   emergencyStop(binding: string, cause?: string): void
-  fault?(binding: string): { cause: string, at: number } | undefined
+  fault(binding: string): { binding: string, cause: string, at: number } | undefined
   revoked(token: Lease): boolean
   auditInventory(binding: string | null): Promise<Resources[]>
   available(): Promise<boolean>

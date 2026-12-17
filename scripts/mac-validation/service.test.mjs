@@ -25,7 +25,7 @@ async function scenario(t, enabled = true) {
   const key = randomBytes(32);
   const witness = memoryWitness();
   const driver = {
-    arm: async () => true, emergencyStop: () => {}, disarm: async () => true,
+    fault: () => undefined, arm: async () => true, emergencyStop: () => {}, disarm: async () => true,
     auditInventory: async () => [], revoked: () => false,
     starts: 0, destroys: 0, available: async () => true, inventory: async () => [],
     async clone(binding) {
@@ -337,7 +337,7 @@ test("witness outage triggers independent stop rather than just closing the list
   const stopped = [];
   const witnessHead = s.options.witness.head;
   const faults = new Map();
-  s.driver.emergencyStop = (key, cause) => { stopped.push(key); faults.set(key, { cause, at: s.f.now() }); };
+  s.driver.emergencyStop = (key, cause) => { stopped.push(key); faults.set(key, { binding: key, cause, at: s.f.now() }); };
   s.driver.fault = (key) => faults.get(key);
   s.options.witness.head = () => { throw new Error("unreachable"); };
   await assert.rejects(s.engine.watchdog());

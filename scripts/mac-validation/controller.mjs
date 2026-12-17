@@ -4,7 +4,7 @@ import { inspect, resolve, schedule } from "./intake.mjs";
 import { exchange, isolation, lease, observation, resultOf, terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
 import { validateJob } from "./store.mjs";
-import { reconcile, verifyCandidate } from "./checks.mjs";
+import { conclusions, reconcile, verifyCandidate } from "./checks.mjs";
 
 /** @import { Scope, Request, Candidate, Services, Result, Entry, Job, Ledger, Save } from "./contracts.js" */
 
@@ -20,8 +20,8 @@ function latest(job) {
     return entry;
   });
 }
-/** @param {Ledger} state @param {Request} request @param {number} now */
-function authorize(state, request, now) {
+/** @param {Ledger} state @param {Request} request @param {number} now @param {Services} services */
+function authorize(state, request, now, services) {
   const job = Object.values(state.jobs).find((item) => item.key === request.subject ||
     latest(item).some((entry) => entry.plan.task_id === request.subject));
   requireValid(job && !job.stale && !job.conflict && !job.revocation && job.request.tested_sha === request.tested_sha, "SUBJECT");
@@ -51,6 +51,11 @@ function authorize(state, request, now) {
   }
   requireValid(request.action === "retry" && !state.quarantine && entry.report && entry.result &&
     entry.report.conclusion !== "success" && (entry.result.cleanup_digest || !entry.lease), "RETRY");
+  // Reject this request explicitly. Deferring it in the inbox would also
+  // prevent the old generation from completing its outstanding read.
+  const held = services.gate.status(job.key);
+  requireValid(!held?.conflict, "REPORT_CONFLICT");
+  requireValid(!held, "REPORT_PENDING");
   const { scope, generation } = entry.plan;
   job.history[scope].push({ ...attempt(job.candidate, scope, generation + 1, now), authorization: grant });
 }
@@ -59,7 +64,7 @@ function authorize(state, request, now) {
 export async function enqueue(state, request, services, delivery, accepted = services.now()) {
   const now = accepted;
   if (request.action) {
-    authorize(state, request, now);
+    authorize(state, request, now, services);
     return;
   }
   if (request.invalidate) {
@@ -156,8 +161,41 @@ async function destroy(state, entry, services, save, reason) {
   } catch {
     if (now() < time(entry.revoked.at) + limits.destroy) throw new Error("DESTROY_PENDING");
   }
-  if (!result) result = { reason: "CLEANUP" };
+  if (!result) {
+    entry.failureProof = "pending";
+    result = { reason: "CLEANUP" };
+  } else {
+    // A cleaning frame is provisional. Only the validated terminal frame
+    // includes the final wait evidence recovered during destruction.
+    entry.first_reason = result.first_reason;
+  }
   finish(state, entry, result, now(), save);
+}
+
+// The local deadline has already expired. A fresh read can supply missing
+// evidence, never free the slot, reissue work or recover a successful result.
+/** @param {Entry} entry @param {Services} services @param {Save} save */
+export async function completeFailure(entry, services, save) {
+  const { manager, now } = services;
+  requireValid(entry.failureProof === "pending" && entry.result?.reason === "CLEANUP" && !entry.report &&
+    entry.revoked && entry.lease && manager, "PENDING");
+  const reply = await exchange(manager, "read", entry.lease);
+  requireValid(reply.revoked_at !== undefined && ["quarantined", "destroyed"].includes(reply.state) &&
+    (!entry.isolation || isDeepStrictEqual(reply.isolation, entry.isolation)), "PENDING");
+  const proof = terminalResult(entry.plan, entry.lease, reply, now());
+  const prior = entry.observation;
+  requireValid(reply.first_reason !== "PASS" && proof.execution !== "unknown" &&
+    (!prior || prior.execution !== "started" || proof.execution === "started") &&
+    (prior?.exit_code == null || prior.exit_code === proof.exit_code) &&
+    (prior?.signal == null || prior.signal === proof.signal), "PENDING");
+  requireValid(conclusions[proof.reason] === "failure" && (!reply.cleanup ||
+    time(reply.cleanup.verified_at) <= time(entry.revoked.at) + limits.destroy), "PENDING");
+  entry.revoked.at = utc(Math.min(time(entry.revoked.at), reply.revoked_at));
+  entry.result = proof;
+  entry.observation = observation(reply.observation);
+  entry.first_reason = proof.first_reason;
+  entry.failureProof = "verified";
+  save();
 }
 
 /** @param {Ledger} state @param {Entry} entry @param {Services} services @param {Save} save */
@@ -333,7 +371,7 @@ export async function tick(state, save, services, heartbeatOnly = false) {
       if (error instanceof Error && ["STALE_PR", "STALE_REF", "STALE_BASE"].includes(error.message)) {
         const held = services.gate.status(job.key);
         const task = held?.task ?? pending[0].plan.task_id;
-        if (!held) services.gate.begin(job.key, task);
+        if (!held) services.gate.begin(job.key, task, state.sequence);
         services.gate.freeze(job.key, task);
         job.conflict = task;
       }
@@ -362,6 +400,7 @@ export async function tick(state, save, services, heartbeatOnly = false) {
         }
         if (entry.result) {
           if (!["PASS", "UNMATCHED"].includes(entry.result.reason)) alert(entry.result.reason, entry);
+          if (entry.failureProof === "pending") { alert("UNREPORTED", entry); return alerts; }
           await current(job, services);
           await reconcile(services, entry, save);
         }
@@ -519,7 +558,7 @@ export async function drain(state, save, services, highWater) {
         if (!rejection) key = await enqueue(state, request, services, record.delivery, accepted);
       } catch (error) {
         if (!(error instanceof Error) || !["EXPIRED", "STALE", "STALE_REF", "SUBJECT", "TASK", "RETRY",
-          "APPROVAL", "CANCEL", "FORK_ASSOCIATION"].includes(error.message)) {
+          "REPORT_PENDING", "REPORT_CONFLICT", "APPROVAL", "CANCEL", "FORK_ASSOCIATION"].includes(error.message)) {
           deferred.add(item);
           continue;
         }

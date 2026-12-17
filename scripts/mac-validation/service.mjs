@@ -1,3 +1,5 @@
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { chmodSync, lstatSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
@@ -82,10 +84,37 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
     if (row.cleanup) return row;
     if (cleaning) return cleaning;
     requireValid(active() === row && !state.quarantine, "SLOT");
+    // The first stop can precede the manager tombstone. Neither recovery
+    // nor a delayed sweep can grant another destruction window.
+    const hard = time(row.token.expires_at);
+    const lost = row.heartbeat + limits.heartbeat;
+    const deadline = Math.min(hard, lost);
+    const issued = time(row.token.issued_at);
+    let fault;
+    try {
+      requireValid(row.binding === digest(row.token) && Number.isSafeInteger(lost) &&
+        row.heartbeat >= issued && row.heartbeat <= now(), "BINDING");
+      if (row.phase === "revoked") requireValid(Number.isSafeInteger(row.revoked_at) &&
+        issued <= row.revoked_at && row.revoked_at <= now(), "TIME");
+      fault = driver.fault(row.binding);
+      if (fault !== undefined) requireValid(fault?.binding === row.binding &&
+        ["WITNESS", "MISSING", "TIMEOUT", "SUPERVISOR", "AUTHORITY_UNAVAILABLE", "WITHDRAWN", "CANCELLED"].includes(fault.cause) &&
+        Number.isSafeInteger(fault.at) && issued <= fault.at && fault.at <= now(), "FAULT");
+    } catch { return quarantine(row); }
+    const local = row.revoked_at ?? now();
+    const at = Math.min(local, deadline, fault?.at ?? Infinity);
+    const earlier = row.revoked_at === undefined || at < row.revoked_at;
+    if (earlier && fault && fault.at === at) {
+      row.fault = fault.cause;
+      reason = fault.cause;
+    } else if (earlier && at === deadline) {
+      reason = hard <= lost ? "TIMEOUT" : "MISSING";
+    }
+    if (!row.finished_at && earlier) row.reason = reason;
     row.phase = "revoked";
     row.reason ??= reason;
-    row.revoked_at ??= now();
-    save(); // The tombstone precedes any contact with the driver.
+    row.revoked_at = at;
+    save(); // Persist the original deadline before requesting destruction.
     cleaning = (async () => {
       const remaining = row.revoked_at + limits.destroy - now();
       requireValid(remaining > 0, "CLEANUP");
@@ -141,7 +170,11 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
     row.observation = obs;
     row.started_at = sample.started_at;
     row.finished_at = sample.finished_at;
-    if (!row.reason || ["MISSING", "SUPERVISOR", "WITHDRAWN"].includes(row.reason)) {
+    // A stop-induced wait status is evidence of exit, not the cause of
+    // revocation. Only an earlier failure can supersede the stop.
+    const earlier = row.revoked_at !== undefined && time(sample.finished_at) < row.revoked_at &&
+      (sample.timed_out || obs.exit_code !== 0 || obs.signal !== null);
+    if (!row.reason || (earlier && ["MISSING", "SUPERVISOR", "WITHDRAWN"].includes(row.reason))) {
       row.reason = sample.timed_out ? "TIMEOUT" : obs.exit_code !== 0 || obs.signal !== null ? "TEST" : "MISSING";
     }
   }
@@ -164,15 +197,6 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
     let cause;
     try { requireValid(db.current(), "WITNESS"); }
     catch { cause = "WITNESS"; }
-    if (!cause && recover) {
-      const fault = driver?.fault?.(row.binding);
-      if (fault?.cause === "WITNESS") {
-        requireValid(Number.isSafeInteger(fault.at) && time(row.token.issued_at) <= fault.at && fault.at <= now(), "WITNESS");
-        row.fault = "WITNESS";
-        row.revoked_at ??= fault.at;
-        return dispose(row, "WITNESS");
-      }
-    }
     if (!cause) cause = withdrawal(row.token);
     if (cause) {
       row.fault = cause;
@@ -183,7 +207,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
           driver.emergencyStop(row.binding, cause);
           throw new Error(cause);
         }
-        driver.emergencyStop(row.binding);
+        driver.emergencyStop(row.binding, cause);
       }
       return dispose(row, cause);
     }
@@ -326,7 +350,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       } catch {
         if (row.phase === "running") {
           row.fault = "SUPERVISOR";
-          driver.emergencyStop(binding);
+          driver.emergencyStop(binding, row.fault);
           await dispose(row, "SUPERVISOR");
         }
         return terminal(row);
@@ -335,7 +359,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         const stop = withdrawal(token);
         if (!stop) return false;
         row.fault = stop;
-        driver.emergencyStop(binding);
+        driver.emergencyStop(binding, row.fault);
         await dispose(row, stop);
         return true;
       }
@@ -353,13 +377,21 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         // A final probe is allowed only the remaining part of the fixed
         // window. Never send another running heartbeat after wait(2).
         if (sample.state === "exited") {
-          const left = time(row.finished_at) + sampleLimit - now();
-          requireValid(left > 0, "PROBE");
-          sample = await bounded(driver.observe(binding, true), left);
-          requireValid(row.phase === "running" && sample.started_at === row.started_at &&
-            sample.finished_at === row.finished_at && isDeepStrictEqual(sample.observation, row.observation) &&
-            now() <= time(row.finished_at) + sampleLimit, "PROBE");
-          if (await stopIfWithdrawn()) return terminal(row);
+          const until = Math.min(time(row.finished_at) + sampleLimit, time(token.expires_at),
+            row.heartbeat + limits.heartbeat);
+          // Snapshot adapters may return "exited" immediately. Poll under a
+          // single budget, with no heartbeat or new window on subsequent reads.
+          const wallEnd = performance.now() + Math.max(0, until - now());
+          do {
+            const left = Math.min(until - now(), wallEnd - performance.now());
+            requireValid(left > 0 && row.phase === "running", "PROBE");
+            sample = await bounded(driver.observe(binding, true), Math.ceil(left));
+            requireValid(row.phase === "running" && sample.binding === binding &&
+              sample.started_at === row.started_at && sample.finished_at === row.finished_at &&
+              isDeepStrictEqual(sample.observation, row.observation) && now() <= until, "PROBE");
+            if (await stopIfWithdrawn()) return terminal(row);
+            if (sample.state === "exited") await delay(Math.min(25, until - now()));
+          } while (sample.state === "exited");
         }
         // A protected sample can already be on disk when the next poll
         // arrives. Bound collection time, not the interval between polls.
@@ -371,7 +403,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       } catch {
         if (row.phase === "running") {
           row.fault = "SUPERVISOR";
-          driver.emergencyStop(binding);
+          driver.emergencyStop(binding, row.fault);
           await dispose(row, row.reason ?? "SUPERVISOR");
         }
         return terminal(row);

@@ -51,7 +51,7 @@ export function fixture(paths = both, realtime = false) {
   };
   const push = { before: base, after: head, ref: branch, deleted: false, forced: false };
   const f = {
-    state, seal, guard: () => {}, caughtUp: () => true, runs, calls, requests, pull, push, config, keys, tip: base, now: () => realtime ? Date.now() : clock,
+    state, seal, guard: () => {}, sequence: () => state.sequence, caughtUp: () => true, runs, calls, requests, pull, push, config, keys, tip: base, now: () => realtime ? Date.now() : clock,
     advance: (ms) => { clock += ms; },
     files: paths.map((filename) => ({ filename, status: "modified" })),
     git: {

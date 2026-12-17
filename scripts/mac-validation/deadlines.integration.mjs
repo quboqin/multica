@@ -61,6 +61,51 @@ test("wall-clock disconnects with one original lease per isolated fixture", { ti
     assert.equal(driver.destroys, 1);
     t.diagnostic(JSON.stringify({ ms, elapsed: Math.round(elapsed), result: result.reason, idMatched: true }));
   };
-  const outcomes = await Promise.allSettled([700, 33000, 121000].map(exercise));
+  // The controller can miss the terminal frame entirely. After the 30s
+  // poll timeout it sees only the provisional stop, then loses the socket
+  // until its own 120s recovery budget has expired.
+  const reconnect = async () => {
+    const s = await socketScenario(t, true);
+    const { lease, driver, run, view, f } = s;
+    const start = performance.now();
+    driver.observe = async () => {
+      await sleep(20);
+      throw new Error("PROBE");
+    };
+    const destroy = driver.fenceAndDestroy;
+    driver.fenceAndDestroy = async (binding, removed) => {
+      await sleep(33000);
+      return { ...await destroy(binding, removed), exit: { binding, started_at: lease.issued_at,
+        finished_at: lease.issued_at, observation: { execution: "started", exit_code: 7, signal: null }, timed_out: false } };
+    };
+    driver.auditInventory = async () => ["residue"];
+    assert.equal((await run("tick")).alerts[0]?.code, "MANAGER_PENDING");
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed >= 29500 && elapsed < 32000);
+    assert.equal((await run("tick")).alerts[0]?.code, "MANAGER_PENDING");
+    assert.equal(s.entry().first_reason, "SUPERVISOR");
+    const at = Date.parse(s.entry().revoked.at);
+    await new Promise((resolve) => s.server.close(resolve));
+    await sleep(Math.max(0, at + 121000 - Date.now()));
+    await run("tick");
+    assert.equal(view().quarantine, true);
+    assert.equal(s.entry().failureProof, "pending");
+    assert.equal(s.entry().report, undefined);
+    await s.reopen();
+    const end = await s.proof();
+    assert.equal(end.revoked_at, at);
+    assert.equal(end.state, "quarantined");
+    assert.equal(end.first_reason, "TEST");
+    await run("tick");
+    const { result, report } = s.entry();
+    assert.deepEqual([result.first_reason, result.exit_code, result.finished_at], ["TEST", 7, end.finished_at]);
+    assert.equal(report?.check_run_id, s.id);
+    assert.equal(report.conclusion, "failure");
+    assert.equal(view().quarantine, true);
+    assert.equal(f.runs.length, 1);
+    assert.equal(driver.starts, 1);
+    t.diagnostic(JSON.stringify({ reconnect: Date.now() - at, elapsed: Math.round(elapsed), result: result.reason, idMatched: true }));
+  };
+  const outcomes = await Promise.allSettled([exercise(700), exercise(33000), exercise(121000), reconnect()]);
   for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
 });

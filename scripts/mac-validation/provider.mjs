@@ -60,11 +60,17 @@ export function deadlineOwner(db, now, stop) {
     try { return !!row && !row.fenced && db.current() === true && now() < row.until && now() < row.hard; }
     catch { return false; }
   };
-  function fence(key, cause = undefined) {
+  function fence(key, cause = "WITHDRAWN") {
     const row = leases[key];
     if (!row || row.removed) return;
+    // Older or damaged tombstones without a timestamp stay unverifiable.
+    // Repeated sweeps may stop the VM again, never date the old fence anew.
+    if (row.fenced) { stop(key); return; }
     row.fenced = true;
-    if (cause) row.fault ??= { cause, at: now() };
+    const at = Math.min(now(), row.until, row.hard);
+    if (at === row.hard) cause = "TIMEOUT";
+    else if (at === row.until) cause = "MISSING";
+    row.fault ??= { binding: key, cause, at };
     try { db.save(); } finally { stop(key); }
   }
   return {
@@ -82,7 +88,9 @@ export function deadlineOwner(db, now, stop) {
     valid, fence,
     fault(key) {
       requireValid(db.current(), "WITNESS");
-      return structuredClone(leases[key]?.fault);
+      const row = leases[key];
+      requireValid(row && (!row.fenced || row.fault), "FENCE");
+      return structuredClone(row.fault);
     },
     disarm(key) {
       requireValid(leases[key]?.fenced, "FENCE");
@@ -94,7 +102,7 @@ export function deadlineOwner(db, now, stop) {
       let failed = false;
       for (const key of Object.keys(leases)) {
         if (!valid(key) && !leases[key].removed) {
-          try { fence(key); } catch { failed = true; }
+          try { fence(key, "WITNESS"); } catch { failed = true; }
         }
       }
       requireValid(!failed, "FENCE");
@@ -137,7 +145,7 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals) {
     },
     observe: async (key, final = false) => {
       live(key);
-      const result = await vm.observe(key);
+      const result = await vm.observe(key, final);
       live(key);
       if (!final && result.binding === key && result.state === "running") deadlines.renew(key);
       return result;

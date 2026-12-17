@@ -1,7 +1,7 @@
 // Loaded only by the separately installed bootstrap. Authority, witness,
 // driver and transport endpoints come from the pinned environment adapter.
 import { github, publish, reconcile, verifyPush } from "./checks.mjs";
-import { audit, captureSlot, consumeSlots, drain, statistics, tick } from "./controller.mjs";
+import { audit, captureSlot, completeFailure, consumeSlots, drain, statistics, tick } from "./controller.mjs";
 import { receive, resolve } from "./intake.mjs";
 import { journal } from "./journal.mjs";
 import { signed } from "./trust.mjs";
@@ -146,7 +146,8 @@ export async function control(action, args, c, services, call) {
       requireValid(current() && caughtUp() && !state.quarantine, "FROZEN");
     };
 
-    const controller = { ...services, manager: call, guard: live, reporter: c.reporter, delivery: c.delivery, settle: c.settle, caughtUp };
+    const controller = { ...services, sequence: () => state.sequence, manager: call, guard: live,
+      reporter: c.reporter, delivery: c.delivery, settle: c.settle, caughtUp };
 
     const entry = Object.values(state.jobs).flatMap((j) => Object.values(j.history).flat())
       .find((item) => item.plan.task_id === state.slot);
@@ -165,11 +166,17 @@ export async function control(action, args, c, services, call) {
       for (const job of Object.values(state.jobs)) {
         if (job.conflict) { alerts.push({ code: "REPORT_CONFLICT" }); continue; }
         for (const attempt of Object.values(job.history).flat()) {
-          if (attempt.result?.reason === "CLEANUP" && attempt.check_run_id &&
+          if ((attempt.result?.reason === "CLEANUP" || attempt.failureProof === "verified") && attempt.check_run_id &&
             (!attempt.report || controller.gate.status(job.key)?.task === attempt.plan.task_id)) {
             guard();
-            try { await reconcile(controller, attempt, save); }
-            catch {
+            try {
+              if (attempt.failureProof === "pending") await completeFailure(attempt, controller, save);
+              // Drain and settle before opening a write gate. A pending
+              // cancellation already stopped this lease at the manager.
+              requireValid(caughtUp() && current() && (attempt.result.first_reason !== "CANCELLED" ||
+                attempt.cancellation), "CONTROL_PENDING");
+              await reconcile(controller, attempt, save);
+            } catch {
               if (attempt.conflict) { job.conflict = attempt.plan.task_id; save(); }
               alerts.push({ code: attempt.conflict ? "REPORT_CONFLICT" : "UNREPORTED" });
             }

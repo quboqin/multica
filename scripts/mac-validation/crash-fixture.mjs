@@ -14,7 +14,7 @@ const task = job.history.install[0].plan.task_id;
 const external = witnessStore(witness, f.config.deployment, "reporter");
 const gate = journal(gates, "gate", witnessStore(gateWitness, f.config.deployment, "gate"), {});
 f.gate = reportGate(gate, f.now);
-f.gate.begin(job.key, task);
+f.gate.begin(job.key, task, f.sequence());
 const db = journal(data, "reporter", external, {});
 f.onApi = ({ method, value }) => {
   if (method !== "POST") return;

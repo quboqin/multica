@@ -273,7 +273,8 @@ export function issueCheckpoint(request, sources) {
       let measured;
       if (item.lease && result) {
         const evidence = measures.get(plan.task_id);
-        requireValid(evidence && digest(evidence.token) === digest(item.lease) &&
+        requireValid(evidence && item.failureProof !== "pending", "EVIDENCE_PENDING");
+        requireValid(digest(evidence.token) === digest(item.lease) &&
           evidence.reply.binding === digest(evidence.token) && (!item.isolation ||
           isDeepStrictEqual(item.isolation, evidence.reply.isolation)), "BINDING");
         measured = terminalResult(plan, evidence.token, evidence.reply, now());
@@ -297,8 +298,16 @@ export function issueCheckpoint(request, sources) {
       };
     }
   }
-  requireValid(channel.highWater() === facts.size && isDeepStrictEqual(approvals.all(), controls) &&
-    isDeepStrictEqual(gate, reports.status(job.key)), "DRIFT");
+  const currentControls = approvals.all();
+  const progress = channel.highWater();
+  requireValid(isDeepStrictEqual(gate, reports.status(job.key)), "DRIFT");
+  if (request.purpose === "report" && progress > facts.size) {
+    const relevantControls = (rows) => rows.filter(({ request: r }) =>
+      relevant.has(r.subject) && r.tested_sha === job.request.tested_sha);
+    requireValid(isDeepStrictEqual(relevantControls(currentControls), relevantControls(controls)), "DRIFT");
+    throw new Error("DELIVERY_GAP");
+  }
+  requireValid(progress === facts.size && isDeepStrictEqual(currentControls, controls), "DRIFT");
   const record = { ...request, deployment: config.deployment, sequence: facts.size,
     head: digest([origin, config.deployment, facts.cursor, controls, job.key, facts.delivery]),
     cursor: facts.cursor, delivery: facts.delivery, job, latest, active: true, revoked: false, complete: true,

@@ -159,7 +159,13 @@ export function terminalResult(plan, token, reply, now) {
     requireValid(first === measured, "REASON");
   } else {
     requireValid(first !== "PASS", "MISSING");
-    if (first === "TEST") requireValid(obs.signal || obs.exit_code, "OBSERVATION");
+    if (first === "TEST") requireValid((obs.signal || obs.exit_code) &&
+      (!reply.finished_at || time(reply.finished_at) <= revoked), "OBSERVATION");
+    if (reply.fault === "SUPERVISOR" && reply.finished_at && (obs.signal || obs.exit_code)) {
+      const end = time(reply.finished_at);
+      if (end < revoked) requireValid(first === "TEST" || first === "TIMEOUT", "REASON");
+      if (end > revoked) requireValid(first === "SUPERVISOR", "REASON");
+    }
   }
   if (reply.state === "quarantined") {
     requireValid(!reply.cleanup, "CLEANUP");

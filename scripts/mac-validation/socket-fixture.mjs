@@ -13,7 +13,7 @@ export function simulatedDriver(f) {
   const driver = {
     starts: 0, destroys: 0, stops: 0, available: async () => true, inventory: async () => [],
     auditInventory: async () => [], revoked: f.sources.approvals.check, emergencyStop: () => { driver.stops++; },
-    arm: async () => true, disarm: async () => true,
+    fault: () => undefined, arm: async () => true, disarm: async () => true,
     clone: async (binding) => ({ binding, isolation: f.isolation, resources: {
       guest: digest([binding, 1]), layer: digest([binding, 2]), media: digest([binding, 3]),
     } }),
@@ -37,8 +37,8 @@ export function simulatedDriver(f) {
 
 // No candidate command is executed. Only the Unix transport, journals,
 // clocks and verification logic run against real local resources.
-export async function socketScenario(t, both = false, childManager = false) {
-  const f = fixture(both ? undefined : ["scripts/install.sh"], true);
+export async function socketScenario(t, both = false, childManager = false, realtime = true) {
+  const f = fixture(both ? undefined : ["scripts/install.sh"], realtime);
   const s = {};
   t.after(close);
   const root = directory(t);
@@ -49,10 +49,10 @@ export async function socketScenario(t, both = false, childManager = false) {
   f.git.source = (tree) => ({ tree, files, batch, input_digest: digest([tree, files, digest(batch)]) });
   const client = (...args) => manager(socket, key)(...args);
   const driver = simulatedDriver(f);
-  const opts = { directory: root, witness: memoryWitness(), driver, guard: f.guard };
+  const opts = { directory: root, witness: memoryWitness(), driver, guard: f.guard, now: f.now };
   async function open(initialize) {
     s.engine = await openManager({ ...opts, initialize });
-    s.server = await listen({ socket, key, image: f.config.image_digest, engine: s.engine });
+    s.server = await listen({ socket, key, image: f.config.image_digest, engine: s.engine, now: f.now });
   }
   async function close() {
     if (s.server?.listening) await new Promise((resolve) => s.server.close(resolve));

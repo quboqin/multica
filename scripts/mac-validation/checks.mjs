@@ -158,9 +158,13 @@ async function unchanged(services, record, expectedId = undefined) {
     entry.check_run_id = expectedId;
   }
   services.guard();
-  requireValid(time(record.expires_at) > services.now() && record.head === fresh.head && record.sequence === fresh.sequence &&
-    record.cursor === fresh.cursor && isDeepStrictEqual(expected, fresh.latest) &&
+  requireValid(record.cursor === fresh.cursor && isDeepStrictEqual(expected, fresh.latest) &&
     isDeepStrictEqual(record.job, fresh.job) && isDeepStrictEqual(record.delivery, fresh.delivery), "DRIFT");
+  // Only report RPCs can resume after the controller drains a newer prefix.
+  // Audit/release still require one stable snapshot throughout verification.
+  if (record.purpose === "report" && fresh.sequence > record.sequence) throw new Error("DELIVERY_GAP");
+  requireValid(record.head === fresh.head && record.sequence === fresh.sequence, "DRIFT");
+  requireValid(time(record.expires_at) > services.now(), "DRIFT");
 }
 
 // Owned by a separate, witnessed single writer. A pending RPC permits
@@ -173,11 +177,17 @@ export function reportGate(db, now) {
   }
   return {
     status,
-    begin(key, task) {
+    /** @param {string} key @param {string} task @param {number} [sequence] */
+    begin(key, task, sequence) {
       const row = status(key);
       requireValid(hex(task) && !row?.conflict, "REPORT_CONFLICT");
-      if (row) { requireValid(row.task === task, "UNRESOLVED"); return; }
-      db.state[key] = { task, at: utc(now()) };
+      if (row) {
+        requireValid(row.task === task, "UNRESOLVED");
+        if (row.sequence === sequence) return;
+        requireValid(sequence !== undefined && sequence >= (row.sequence ?? 0), "ROLLBACK");
+      }
+      if (sequence !== undefined) requireValid(Number.isSafeInteger(sequence) && sequence >= 0, "SEQUENCE");
+      db.state[key] = { task, at: row?.at ?? utc(now()), sequence };
       db.save();
     },
     candidate(task) {
@@ -228,6 +238,8 @@ export async function publish(services, taskId, db) {
 
 async function publishIntent(services, taskId, db, intent, key) {
   const record = await trusted(services, "report", taskId, intent.id, intent.creating === true);
+  const applied = services.gate.status(key)?.sequence;
+  requireValid(record.sequence === applied, "DELIVERY_GAP");
   const { job } = record;
   const history = Object.values(job.history).find((items) => items.at(-1).plan.task_id === taskId);
   requireValid(history && key === job.key, "INTENT");
@@ -272,7 +284,7 @@ export async function reconcile(services, entry, save) {
   const { task_id: task, candidate_key: key } = entry.plan;
   const gate = services.gate;
   try {
-    gate.begin(key, task);
+    gate.begin(key, task, services.sequence());
     // A crash may have left a witnessed report and an outstanding gate.
     // Finish the second read only, without invoking the writer again.
     const { check_run_id, report } = entry.report ? entry : await services.reporter(task);
@@ -285,6 +297,7 @@ export async function reconcile(services, entry, save) {
     const record = await trusted(services, "report", task, check_run_id);
     requireValid(record.job.key === key && Object.values(record.latest).some((r) =>
       r.task_id === task && r.check_run_id === check_run_id), "CHECK_ID");
+    requireValid(services.caughtUp() && record.sequence === services.sequence(), "DELIVERY_GAP");
     entry.check_run_id = check_run_id;
     if (report) entry.report = report;
     save();
