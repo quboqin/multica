@@ -81,6 +81,7 @@ test("scheduled and manual runs select every scope without a path-filter result"
   for (const event of ["schedule", "workflow_dispatch"]) {
     const { quality_only, image_check, ...scopes } = decideScopes(event, {});
     assert.ok(Object.values(scopes).every((value) => value === "true"));
+    assert.equal(image_check, "false", "image_check is PR-only");
     assert.equal(quality_only, "false", "the full frontend build owns quality checks");
   }
 });
@@ -473,7 +474,11 @@ test("Mac command and coverage changes require a matching policy review", async 
   const names = [...tests.matchAll(/^func (Test\w+)\(/gm)].map((match) => match[1]);
   assert.equal(names.length, 2);
   assert.ok(tests.includes("i < 1000"));
-  assert.deepEqual(processtree.cases, { ...Object.fromEntries(names.map((name) => [name, 3])), drain_iterations: 3000 });
+  assert.deepEqual(processtree.cases, { ...Object.fromEntries(names.map((name) => [name, 3])), rounds: [
+    { round: 1, descendants_killed: true, drain_passed: true, drain_iterations: 1000 },
+    { round: 2, descendants_killed: true, drain_passed: true, drain_iterations: 1000 },
+    { round: 3, descendants_killed: true, drain_passed: true, drain_iterations: 1000 },
+  ] });
 });
 
 test("both aggregates still require every selected installer and the existing Mac dependencies", () => {

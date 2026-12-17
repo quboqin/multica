@@ -91,6 +91,7 @@ test("delivery and logical candidate dedupe survive redelivery, conflicting cont
   assert.equal(await f.receive({ ...first, delivery: randomUUID() }), key);
   await assert.rejects(f.receive(f.envelope("pull_request", { action: "reopened" }, first.delivery)), /REPLAY/);
   await f.step();
+  f.pull.state = "closed";
   await f.receive(f.envelope("pull_request", { action: "closed" }));
   await f.step();
   assert.deepEqual(f.calls, ["prepare", "execute", "destroy"]);
@@ -125,9 +126,11 @@ test("schedule is pinned to 03:23 UTC, manual requests resolve a ref and cannot 
   f.advance(60_000);
   await assert.rejects(f.receive(), /SLOT/);
   await f.step();
+  assert.equal(f.calls.filter((name) => name === "execute").length, 1);
+  for (let i = 0; i < 4; i++) await f.step();
   assert.deepEqual(f.runs.map((r) => r.name.replace(/-[0-9a-f]{20}$/, "")), ["mac-schedule-install-v1", "mac-schedule-processtree-v1",
     "mac-manual-install-v1", "mac-manual-processtree-v1"]);
-  assert.equal(f.calls.filter((name) => name === "execute").length, 1);
+  assert.equal(f.calls.filter((name) => name === "execute").length, 4);
 });
 
 test("push and PR scope match exact case and include removed paths", () => {
@@ -159,6 +162,6 @@ test("two manual requests on the same commit have independent report names", asy
   const f = fixture();
   await f.submit("control");
   await f.submit("control");
-  await f.step();
+  for (let i = 0; i < 5; i++) await f.step();
   assert.equal(new Set(f.runs.map((run) => run.name)).size, 4);
 });

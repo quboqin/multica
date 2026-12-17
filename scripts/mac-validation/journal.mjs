@@ -1,0 +1,57 @@
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { digest, requireValid } from "./policy.mjs";
+
+// The witness has a separate, monotonic head. An interrupted two-store
+// commit freezes recovery; neither side may adopt the other automatically.
+export function journal(directory, name, witness, initial) {
+  const stat = lstatSync(directory);
+  requireValid(directory === resolve(directory) && directory === realpathSync(directory) && stat.isDirectory() && stat.uid === process.getuid?.() &&
+    (stat.mode & 0o777) === 0o700 && /^[a-z]+$/.test(name), "PRIVATE_DIRECTORY");
+  const file = join(directory, name + ".json");
+  const lock = file + ".lock";
+  closeSync(openSync(lock, "wx", 0o600));
+  const close = () => unlinkSync(lock);
+  try {
+    let version = 0;
+    let previous = null;
+    let broken = false;
+    const head = () => witness.head(name);
+    function save() {
+      requireValid(!broken && head() === previous, "ROLLBACK");
+      broken = true;
+      const record = JSON.stringify({ version: ++version, previous, state });
+      const next = digest([name, record]);
+      const tmp = join(directory, randomUUID());
+      const fd = openSync(tmp, "wx", 0o600);
+      try {
+        writeFileSync(fd, record);
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+      renameSync(tmp, file);
+      const parent = openSync(directory, "r");
+      try { fsyncSync(parent); } finally { closeSync(parent); }
+      witness.commit(name, previous, next, record);
+      requireValid(head() === next, "WITNESS");
+      previous = next;
+      broken = false;
+    }
+    let state;
+    if (initial) {
+      requireValid(head() === null, "EXISTS");
+      closeSync(openSync(file, "wx", 0o600));
+      state = initial;
+      save();
+    } else {
+      const stat = lstatSync(file);
+      requireValid(stat.isFile() && stat.uid === process.getuid?.() && !(stat.mode & 0o077), "PRIVATE_FILE");
+      const record = readFileSync(file, "utf8");
+      previous = digest([name, record]);
+      requireValid(previous === head(), "ROLLBACK");
+      ({ state, version } = JSON.parse(record));
+      requireValid(Number.isSafeInteger(version) && version > 0, "VERSION");
+    }
+    return { state, save, close, current: () => !broken && previous === head() };
+  } catch (error) { close(); throw error; }
+}

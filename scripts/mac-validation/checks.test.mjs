@@ -1,10 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { github, listRuns, verifyPush } from "./checks.mjs";
-import { base, head, fixture, next } from "./fixture.mjs";
+import { head, fixture, next } from "./fixture.mjs";
 import { main } from "../mac-validation.mjs";
-
-const first = { install: 1, processtree: 1 };
 
 async function completed(paths) {
   const f = fixture(paths);
@@ -19,13 +17,17 @@ test("read-only verifier recomputes the exact push range and requires both froze
     [["scripts/install.ps1"], ["success", "skipped"]]]) {
     const f = await completed(paths);
     const count = f.requests.length;
-    assert.deepEqual((await verifyPush(f, base, head, first)).map((r) => r.conclusion), results);
+    assert.deepEqual((await verifyPush(f, head)).map((r) => r.conclusion), results);
     assert.ok(f.requests.slice(count).every((request) => request.method === "GET"));
     assert.deepEqual(f.runs.map((r) => r.name), ["mac-push-install-v1", "mac-push-processtree-v1"]);
-    await assert.rejects(verifyPush(f, next, head, first));
-    await assert.rejects(verifyPush(f, base, head, { ...first, install: 2 }));
+    await assert.rejects(verifyPush(f, next));
+    f.onSnapshot = (r) => { r.delivery.before = next; };
+    await assert.rejects(verifyPush(f, head));
+    f.onSnapshot = (r) => { r.job.history.install.push({ plan: { generation: 2 } }); };
+    await assert.rejects(verifyPush(f, head));
+    f.onSnapshot = undefined;
     f.git.diff = () => ["scripts/install.sh", "scripts/install.ps1"];
-    await assert.rejects(verifyPush(f, base, head, first));
+    await assert.rejects(verifyPush(f, head));
   }
 });
 
@@ -47,27 +49,27 @@ test("missing either push check or replacing it with a different execution can n
   ]) {
     const f = await completed();
     mutate(f.runs);
-    await assert.rejects(verifyPush(f, base, head, first));
+    await assert.rejects(verifyPush(f, head));
   }
 });
 
 test("a green icon without current policy, cleanup or matched evidence is insufficient", async () => {
   for (const change of [
-    { schema: 2 }, { event: "pr" }, { after: next }, { repo_id: 1234 }, { executed: false }, { cleaned: false },
+    { schema: 1 }, { schema: 3 }, { event: "pr" }, { after: next }, { repo_id: 1234 }, { executed: false }, { cleaned: false },
     { paths_digest: "x" }, { policy_digest: "x" }, { evidence_digest: null }, { cleanup_digest: null },
     { hits: 0 }, { generation: 7 }, { receipt_digest: null }, { reason: "UNMATCHED" },
   ]) {
     const f = await completed();
     const output = f.runs[0].output;
     output.summary = JSON.stringify({ ...JSON.parse(output.summary), ...change });
-    await assert.rejects(verifyPush(f, base, head, first));
+    await assert.rejects(verifyPush(f, head));
   }
 });
 
 test("list all check pages and fail on missing, duplicate or drifting counts", async () => {
   const f = await completed();
   f.runs.unshift(...Array.from({ length: 100 }, (_, i) => ({ id: i + 500, head_sha: head, name: "unrelated" })));
-  assert.equal((await verifyPush(f, base, head, first)).length, 2);
+  assert.equal((await verifyPush(f, head)).length, 2);
   for (const mutate of [
     (value) => value.check_runs.pop(),
     (value) => { value.total_count++; },

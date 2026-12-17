@@ -1,7 +1,7 @@
 // Test-only transport. All IDs, keys, objects, receipts and checks are synthetic.
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
-import { github } from "./checks.mjs";
+import { generateKeyPairSync, randomBytes, randomUUID, sign as edSign } from "node:crypto";
+import { github, publish } from "./checks.mjs";
 import { accept, tick } from "./controller.mjs";
 import { initial } from "./store.mjs";
 import { branch, commands, digest, policy, repo, repoId, sign, utc } from "./policy.mjs";
@@ -14,9 +14,25 @@ export const next = "5".repeat(40);
 export const both = ["scripts/install.sh", "server/internal/daemon/processtree/run.go"];
 const repository = { id: repoId, full_name: repo, default_branch: "qqb_main" };
 
+export function memoryWitness() {
+  const heads = new Map();
+  return {
+    head: (name) => heads.get(name) ?? null,
+    commit(name, previous, next, record) {
+      assert.equal(this.head(name), previous);
+      assert.equal(digest([name, record]), next);
+      heads.set(name, next);
+    },
+  };
+}
+
 export function fixture(paths = both) {
-  const config = { app_id: 321, installation_id: 654, image_digest: digest("image"), policy_digest: policy };
-  const keys = { control: randomBytes(32), webhook: randomBytes(32) };
+  const config = { deployment: digest("deployment"), app_id: 321, installation_id: 654, image_digest: digest("image"), policy_digest: policy };
+  const pairs = Object.fromEntries(["control", "channel", "witness"].map((role) => [role, generateKeyPairSync("ed25519")]));
+  const keys = { webhook: randomBytes(32), ...Object.fromEntries(Object.entries(pairs).map(([k, v]) => [k, v.publicKey])) };
+  function seal(role, domain, record) {
+    return edSign(null, Buffer.from(domain + "\n" + JSON.stringify(record)), pairs[role].privateKey).toString("hex");
+  }
   let clock = Date.parse("2026-10-01T03:23:00.000Z");
   const state = initial(config, base);
   const runs = [];
@@ -28,16 +44,16 @@ export function fixture(paths = both) {
   };
   const push = { before: base, after: head, ref: branch, deleted: false, forced: false };
   const f = {
-    state, runs, calls, requests, pull, push, config, keys, tip: base, now: () => clock,
+    state, seal, guard: () => {}, caughtUp: () => true, runs, calls, requests, pull, push, config, keys, tip: base, now: () => clock,
     advance: (ms) => { clock += ms; },
     files: paths.map((filename) => ({ filename, status: "modified" })),
     git: {
       commit: (hash) => ({ tree, parents: hash === merge ? [base, head] : [base] }),
-      ancestor: () => {}, pullRefs: () => {}, diff: () => [...paths].sort(),
+      checkTip: () => {}, ancestor: () => {}, pullRefs: () => {}, diff: () => [...paths].sort(),
       source: () => ({ tree, input_digest: digest("source") }),
     },
     isolation: {
-      image_digest: config.image_digest, host_arch: "arm64", os: "darwin", arch: "arm64", offline: true,
+      image_digest: config.image_digest, host_arch: "arm64", os_version: "15.0", no_clipboard: true, no_agent: true, network_devices: 0, clean_sentinel: true, os: "darwin", arch: "arm64", offline: true,
       private_user: true, no_shares: true, no_credentials: true, fresh: true, go_version: "1.27.4",
       bash_version: "3.2.57", bsd_tools: true,
     },
@@ -59,8 +75,8 @@ export function fixture(paths = both) {
     } else if (path === "") value = repository;
     else if (path.startsWith("/git/ref/")) {
       value = { ref: branch, object: { sha: f.tip, type: "commit" } };
-    } else if (path === "/pulls/1") value = pull;
-    else if (path.startsWith("/pulls/1/files?")) value = f.files.slice((page - 1) * 100, page * 100);
+    } else if (path === "/pulls/" + pull.number) value = pull;
+    else if (path.startsWith("/pulls/" + pull.number + "/files?")) value = f.files.slice((page - 1) * 100, page * 100);
     else if (path.startsWith("/commits/")) {
       const checks = runs.filter((run) => run.head_sha === path.split("/")[2]);
       value = { total_count: checks.length, check_runs: checks.slice((page - 1) * 100, page * 100) };
@@ -70,6 +86,27 @@ export function fixture(paths = both) {
     return { ok: true, json: async () => copy };
   };
   f.github = github(randomUUID(), randomUUID(), transport);
+  const intents = { state: {}, save: () => {}, current: () => true };
+  f.reporter = (taskId) => publish(f, taskId, intents);
+  f.authority = async (request) => {
+    const job = Object.values(state.jobs).find((job) => request.purpose === "release"
+      ? job.request.event === "push" && job.request.tested_sha === request.target
+      : request.purpose === "audit" ? job.key === request.target
+      : Object.values(job.history).some((entries) => entries.at(-1).plan.task_id === request.target));
+    assert.ok(job);
+    const record = { ...request, active: true, revoked: false, complete: true, expires_at: utc(clock + 10000),
+      deployment: config.deployment, head: digest(state), sequence: Math.max(1, state.sequence), cursor: state.cursor,
+      latest: Object.fromEntries(Object.entries(job.history).map(([scope, entries]) => {
+        const { plan, result, check_run_id } = entries.at(-1);
+        return [scope, { generation: plan.generation, task_id: plan.task_id, check_run_id: check_run_id ?? null,
+          execution: result?.execution ?? null, receipt_digest: result?.receipt_digest ?? null,
+          cleanup_digest: result?.cleanup_digest ?? null, evidence_digest: result?.evidence_digest ?? null }];
+      })),
+      job: structuredClone(job), delivery: { id: job.delivery, ...structuredClone(state.deliveries[job.delivery]),
+        before: job.request.before, after: job.request.tested_sha } };
+    f.onSnapshot?.(record);
+    return { record, signature: seal("witness", "checkpoint", record) };
+  };
   f.manager = async (message, source) => {
     const { operation, nonce, schema, ...token } = message;
     calls.push(operation);
@@ -78,10 +115,11 @@ export function fixture(paths = both) {
     if (operation === "execute") {
       assert.equal(source.input_digest, token.input_digest);
       reply.state = "running";
+      reply.observation = { execution: "started", exit_code: null, signal: null };
     }
     if (operation === "destroy" || operation === "poll") {
       reply.cleanup = { stopped: true, unregistered: true, layer_removed: true, media_removed: true,
-        no_residue: true, verified_at: utc(clock) };
+        no_residue: true, inventory_digest: digest(token), verified_at: utc(clock) };
       reply.state = operation === "destroy" ? "destroyed" : "finished";
     }
     if (operation === "poll") {
@@ -89,7 +127,7 @@ export function fixture(paths = both) {
       reply.receipt = {
         schema: 1, task_id: token.task_id, generation: token.generation, tested_sha: token.tested_sha,
         input_digest: token.input_digest, image_digest: token.image_digest, lease_digest: token.lease_digest,
-        os: "darwin", arch: "arm64", bash_version: "3.2.57", go_version: "1.27.4",
+        os: "darwin", os_version: "15.0", arch: "arm64", bash_version: "3.2.57", go_version: "1.27.4",
         ...structuredClone(commands[scope]), started_at: token.issued_at, finished_at: utc(clock),
         duration_ms: clock - Date.parse(token.issued_at), exit_code: 0, signal: null, timed_out: false,
         reason: "PASS", evidence_digest: digest(token),
@@ -100,14 +138,23 @@ export function fixture(paths = both) {
   };
   f.envelope = (event = "pull_request", patch = {}, delivery = randomUUID()) => {
     const control = event === "control";
-    const defaults = control ? { request_id: delivery, action: "manual", schema: 1, ref: branch, subject: null,
+    const defaults = control ? { request_id: delivery, action: "manual", schema: 2, deployment: config.deployment, ref: branch, subject: null,
       sha: f.tip, target_sha: "", expires_at: utc(clock + 60_000) }
       : { repository, installation: { id: config.installation_id }, ...(event === "push" ? push
         : { action: "opened", number: 1, pull_request: pull }) };
     const raw = Buffer.from(JSON.stringify({ ...defaults, ...patch }));
-    return { event, delivery, body: raw.toString("base64"), signature: "sha256=" + sign(control ? keys.control : keys.webhook, raw) };
+    return { event, delivery, body: raw.toString("base64"), signature: control ? seal("control", "control", JSON.parse(raw)) : "sha256=" + sign(keys.webhook, raw) };
   };
-  f.receive = (envelope) => accept(state, () => {}, f, envelope);
+  f.receive = async (envelope) => {
+    const key = await accept(state, () => {}, f, envelope);
+    if (envelope && !state.deliveries[envelope.delivery].sequence) {
+      const record = { sequence: ++state.sequence, deployment: config.deployment,
+        delivery: envelope.delivery, event: envelope.event, digest: digest(envelope) };
+      Object.assign(state.deliveries[envelope.delivery], { sequence: record.sequence,
+        header: digest(record), proof: { record, signature: seal("channel", "delivery", record) } });
+    }
+    return key;
+  };
   f.step = (ms = 1000) => {
     f.advance(ms);
     return tick(state, () => {}, f);

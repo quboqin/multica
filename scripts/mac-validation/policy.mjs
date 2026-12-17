@@ -81,13 +81,15 @@ export const commands = {
     cases: {
       TestCombinedOutputKillsDescendantsHoldingOutput: 3,
       TestCombinedOutputSucceedsWhileExitedDescendantsDrain: 3,
-      drain_iterations: 3000,
+      rounds: [1, 2, 3].map((round) => ({
+        round, descendants_killed: true, drain_passed: true, drain_iterations: 1000,
+      })),
     },
   },
 };
 
 // This module is distributed with the reviewed controller, never loaded from the input tree.
-export const policy = digest({ version: 1, paths, commands, go: "1.27.4", limits });
+export const policy = digest({ version: 2, paths, commands, go: "1.27.4", limits });
 /** @param {string} event @param {string[]} files */
 export function decide(event, files) {
   requireValid(["pr", "push", "schedule", "manual"].includes(event));
@@ -103,7 +105,7 @@ export function decide(event, files) {
 
 /** @param {Config} config */
 export function configCheck(config) {
-  requireValid(id(config.app_id) && config.app_id !== 15368 && id(config.installation_id) &&
+  requireValid(hex(config.deployment) && id(config.app_id) && config.app_id !== 15368 && id(config.installation_id) &&
     config.app_id !== config.installation_id && hex(config.image_digest) && config.policy_digest === policy, "IDENTITY");
 }
 

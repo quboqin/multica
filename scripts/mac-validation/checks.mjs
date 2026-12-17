@@ -1,12 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
-import { digest, hex, id, repo, requireValid, scopes, sha, task, utc } from "./policy.mjs";
-import { inspect } from "./intake.mjs";
+import { branch, digest, hex, id, repo, requireValid, scopes, sha, time, utc } from "./policy.mjs";
+import { validateJob } from "./store.mjs";
+import { signed, snapshot } from "./trust.mjs";
+import { inspect, resolve } from "./intake.mjs";
 
 /** @import { Candidate, Plan, Client, Services, Check, Summary, Entry, Save } from "./contracts.js" */
 
 /** @type {Record<string, string>} */
 const conclusions = {
-  PASS: "success", UNMATCHED: "skipped", NO_EXECUTOR: "action_required", CANCELLED: "cancelled",
+  QUEUE_EXPIRED: "action_required", PREPARATION: "failure", PASS: "success", UNMATCHED: "skipped", NO_EXECUTOR: "action_required", CANCELLED: "cancelled",
   TIMEOUT: "timed_out", TEST: "failure", MISSING: "failure", CLEANUP: "failure", ISOLATION: "failure",
 };
 
@@ -51,12 +53,12 @@ export async function listRuns(client, hash) {
 
 /** @param {Plan} p @param {Summary} result */
 function summary(p, result) {
-  const executed = Boolean(result.started_at);
+  const executed = result.execution === "unknown" ? null : result.execution === "started";
   return {
-    schema: 1, task_id: p.task_id, generation: p.generation, repo_id: p.repo_id, event: p.event, ref: p.ref,
+    schema: 2, deployment: p.deployment, task_id: p.task_id, generation: p.generation, repo_id: p.repo_id, event: p.event, ref: p.ref,
     before: p.before, after: p.after, tested_sha: p.tested_sha, tree: p.tree, scope: p.scope,
     hits: p.hits, selected: p.selected, policy_digest: p.policy_digest, paths_digest: p.paths_digest,
-    decision_digest: p.decision_digest, reason: result.reason, executed, cleaned: !!result.cleanup_digest,
+    first_reason: result.first_reason ?? result.reason, decision_digest: p.decision_digest, reason: result.reason, executed, cleaned: !!result.cleanup_digest,
     cleanup_digest: result.cleanup_digest ?? null, receipt_digest: result.receipt_digest ?? null,
     evidence_digest: result.evidence_digest ?? null,
   };
@@ -64,58 +66,151 @@ function summary(p, result) {
 
 /** @param {Check} run @param {Plan} plan */
 function checkIdentity(run, plan) {
-  requireValid(run.name === plan.name && run.app?.id === plan.app_id && run.head_sha === plan.tested_sha &&
+  requireValid(run && run.name === plan.name && run.app?.id === plan.app_id && run.head_sha === plan.tested_sha &&
     run.external_id === plan.task_id && id(run.id), "CHECK_IDENTITY");
 }
 
-/** @param {Check[]} runs @param {Candidate} candidate @param {Record<string,number>} generations */
-export function verify(runs, candidate, generations) {
+function confirmed(run, entry) {
+  const { plan, report, result } = entry;
+  checkIdentity(run, plan);
+  requireValid(report && result && run.id === entry.check_run_id && run.status === "completed" &&
+    run.conclusion === conclusions[result.reason] && report.conclusion === run.conclusion &&
+    report.check_run_id === run.id && report.summary_digest === digest(run.output.summary) &&
+    run.output.summary === JSON.stringify(summary(plan, result)), "READBACK");
+}
+
+export function verify(runs, job) {
   return scopes.map((scope) => {
-    const plan = task(candidate, scope, generations[scope]);
-    const matches = runs.filter((run) => run.name === plan.name).sort((a, b) => b.id - a.id);
-    requireValid(matches.length === plan.generation, "CHECK_HISTORY");
-    for (const [i, run] of matches.entries()) {
-      checkIdentity(run, task(candidate, scope, plan.generation - i));
-      requireValid(run.status === "completed", "INCOMPLETE");
-    }
-    const current = matches[0];
-    const proof = JSON.parse(current.output.summary);
-    const expected = plan.selected ? {
-      reason: "PASS", started_at: true, receipt_digest: proof.receipt_digest,
-      cleanup_digest: proof.cleanup_digest, evidence_digest: proof.evidence_digest,
-    } : { reason: "UNMATCHED" };
-    if (plan.selected) {
-      requireValid(hex(expected.cleanup_digest) && hex(expected.receipt_digest) && hex(expected.evidence_digest), "EVIDENCE");
-    }
-    requireValid(current.conclusion === conclusions[expected.reason] &&
-      isDeepStrictEqual(proof, summary(plan, expected)), "CHECK_RESULT");
-    return { scope, check_run_id: current.id, conclusion: current.conclusion, summary_digest: digest(current.output.summary) };
+    const history = job.history[scope];
+    const entry = structuredClone(history.at(-1));
+    const { plan, result } = entry;
+    const matches = runs.filter((r) => r.name === plan.name);
+    requireValid(matches.length === history.length, "CHECK_HISTORY");
+    for (const item of history) confirmed(matches.find((r) => r.id === item.check_run_id), item);
+    requireValid(!entry.cancel && !entry.revoked && (plan.selected ?
+      result.reason === "PASS" && result.execution === "started" && hex(result.cleanup_digest) &&
+      hex(result.receipt_digest) && hex(result.evidence_digest) :
+      result.reason === "UNMATCHED" && result.execution === "not_started" && !entry.lease &&
+      !result.receipt_digest && !result.cleanup_digest && !result.evidence_digest), "CHECK_RESULT");
+    return { scope, check_run_id: entry.check_run_id, conclusion: entry.report.conclusion,
+      summary_digest: entry.report.summary_digest };
   });
 }
 
-// A trusted push checkpoint supplies before, P and the last authorized generations.
-// Do not infer any of these from the check runs under examination.
-/** @param {Services} services @param {string} before @param {string} after @param {Record<string,number>} generations */
-export async function verifyPush(services, before, after, generations) {
-  requireValid(sha(before) !== sha(after), "PUSH");
-  const request = { event: "push", ref: "refs/heads/qqb_main", before, tested_sha: after };
-  const { candidate } = await inspect(request, services);
-  const runs = await listRuns(services.github, after);
-  return verify(runs, candidate, generations);
+async function trusted(services, purpose, target) {
+  const record = await snapshot(services, purpose, target);
+  const { job } = record;
+  validateJob(job, services.config, services.keys);
+  requireValid(!job.stale && !job.conflict && !job.revocation && (!job.review || job.approved) &&
+    record.delivery?.key === job.key && record.delivery.id === job.delivery && hex(record.delivery.fingerprint) &&
+    record.cursor === await resolve(services.github, branch), "UNTRUSTED");
+  if (job.request.event !== "schedule") {
+    const { record: header, signature } = record.delivery.proof;
+    signed(services.keys.channel, "delivery", header, signature);
+    const event = { pr: "pull_request", push: "push", manual: "control" }[job.request.event];
+    requireValid(event && header.event === event && header.delivery === job.delivery &&
+      header.deployment === services.config.deployment && hex(header.digest) &&
+      id(header.sequence) && header.sequence <= record.sequence, "DELIVERY");
+  }
+  // The witness obtains these high-water marks and measurements from
+  // independent grant, Check identity and manager records, even before POST.
+  for (const scope of scopes) {
+    const { plan, result, check_run_id } = job.history[scope].at(-1);
+    requireValid(isDeepStrictEqual(record.latest?.[scope], {
+      generation: plan.generation, task_id: plan.task_id, check_run_id: check_run_id ?? null,
+      execution: result?.execution ?? null, receipt_digest: result?.receipt_digest ?? null,
+      cleanup_digest: result?.cleanup_digest ?? null, evidence_digest: result?.evidence_digest ?? null,
+    }), "AUTHORITY");
+  }
+  const fresh = await inspect(job.request, services);
+  requireValid(fresh.key === job.key && fresh.review === job.review &&
+    isDeepStrictEqual(fresh.candidate, job.candidate), "STALE");
+  return record;
 }
 
-/** @param {Client} client @param {Entry} entry @param {Save} save @param {()=>number} now */
-export async function report(client, entry, save, now) {
+export async function verifyCandidate(services, job) {
+  const record = await trusted(services, "audit", job.key);
+  requireValid(digest(record.job) === digest(job), "DRIFT");
+  const reports = verify(await listRuns(services.github, job.candidate.tested_sha), job);
+  await unchanged(services, record);
+  return reports;
+}
+
+export async function verifyPush(services, after) {
+  const record = await trusted(services, "release", sha(after));
+  const { job } = record;
+  requireValid(job.request.event === "push" && job.candidate.after === after &&
+    record.delivery.before === job.candidate.before && record.delivery.after === after &&
+    sha(record.delivery.before) !== after, "PUSH");
+  const result = verify(await listRuns(services.github, after), job);
+  await unchanged(services, record);
+  return result;
+}
+
+async function unchanged(services, record) {
+  const fresh = await snapshot(services, record.purpose, record.target);
+  services.guard();
+  requireValid(time(record.expires_at) > services.now() && record.head === fresh.head && record.sequence === fresh.sequence &&
+    record.cursor === fresh.cursor && isDeepStrictEqual(record.latest, fresh.latest) &&
+    isDeepStrictEqual(record.job, fresh.job) && isDeepStrictEqual(record.delivery, fresh.delivery), "DRIFT");
+}
+
+// Reporter-side only. The caller supplies just the ID. The private reporter
+// journal owns create intents even if the controller never hears the reply.
+export async function publish(services, taskId, db) {
+  requireValid(hex(taskId) && db.current(), "INTENT");
+  const record = await trusted(services, "report", taskId);
+  const { job } = record;
+  const history = Object.values(job.history).find((items) => items.at(-1).plan.task_id === taskId);
+  requireValid(history, "TASK");
+  const entry = structuredClone(history.at(-1));
+  const intent = db.state[taskId] ??= {};
+  requireValid(!entry.report && (!entry.check_run_id || entry.check_run_id === intent.id) &&
+    (!intent.result || intent.result === digest(entry.result)), "INTENT");
+  if (entry.result) {
+    requireValid(entry.check_run_id, "PENDING");
+    intent.result = digest(entry.result);
+    db.save();
+  }
+  entry.creating = intent.creating;
+  entry.check_run_id = intent.id;
+  await report(services.github, entry, history, () => {
+    intent.id = entry.check_run_id;
+    intent.creating = entry.creating;
+    db.save();
+  }, services.now, () => unchanged(services, record));
+  return { check_run_id: entry.check_run_id, report: entry.report };
+}
+
+// Controller-side readback. No Checks token and no arbitrary write RPC.
+export async function reconcile(services, entry, save) {
+  const { check_run_id, report } = await services.reporter(entry.plan.task_id);
+  requireValid(id(check_run_id) && (!entry.check_run_id || entry.check_run_id === check_run_id), "CHECK_ID");
+  const run = await services.github.get("/check-runs/" + check_run_id);
+  checkIdentity(run, entry.plan);
+  requireValid(run.id === check_run_id, "CHECK_ID");
+  if (entry.result) confirmed(run, { ...entry, check_run_id, report });
+  else requireValid(!report && run.status === "in_progress" && run.conclusion === null, "PENDING");
+  entry.check_run_id = check_run_id;
+  if (report) entry.report = report;
+  save();
+}
+
+async function report(client, entry, history, save, now, guard) {
   const { plan, result } = entry;
   requireValid(client.write, "NO_REPORTER");
   const list = async () => (await listRuns(client, plan.tested_sha)).filter((run) => run.name === plan.name);
   let runs = await list();
+  for (const previous of history.slice(0, -1)) {
+    confirmed(runs.find((r) => r.id === previous.check_run_id), previous);
+  }
   const matching = () => runs.find((run) => run.external_id === plan.task_id);
   // On an ambiguous POST, subsequent invocations only reconcile. Never blindly
   // issue a second create or adopt an unrelated green run.
   if (!entry.creating && !entry.check_run_id) {
     requireValid(!result && runs.length === plan.generation - 1 &&
       runs.every((r) => r.app?.id === plan.app_id && r.status === "completed"), "CONFLICT");
+    await guard();
     entry.creating = true;
     save();
     try {
@@ -145,6 +240,7 @@ export async function report(client, entry, save, now) {
   requireValid(conclusion && (plan.selected ? conclusion !== "skipped" : conclusion === "skipped"), "CONCLUSION");
   const body = JSON.stringify(summary(plan, result));
   if (run.status === "in_progress") {
+    await guard();
     try {
       await client.write("/check-runs/" + run.id, "PATCH", {
         status: "completed", conclusion, output: { title: result.reason, summary: body },

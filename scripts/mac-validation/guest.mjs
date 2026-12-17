@@ -1,5 +1,6 @@
 // Installed in the trusted image. Only the guest supervisor creates a fresh
 // private directory and drops privileges to the disposable test account.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -59,5 +60,75 @@ export function launch(input, observe) {
   return observe(file, args, {
     cwd: join("/private/job/source", cwd), env, shell: false, detached: true,
     stdio: ["ignore", "pipe", "pipe"], timeout: timeout_ms, killSignal: "SIGKILL",
+  });
+}
+
+// This entry point belongs only in the approved disposable guest image.
+// A privileged observer collects protected probes independently of stdio.
+export async function supervise(input, source, { uid, gid, monitor }) {
+  requireValid(process.platform === "darwin" && process.arch === "arm64" && process.getuid?.() === 0 &&
+    typeof process.setgroups === "function" && Number.isSafeInteger(uid) && uid > 0 &&
+    Number.isSafeInteger(gid) && gid > 0, "GUEST");
+  const { chownSync, chmodSync, readdirSync } = await import("node:fs");
+  const { spawn } = await import("node:child_process");
+  const { constants } = await import("node:os");
+  process.setgroups([]);
+  requireValid(process.getgroups?.().every((group) => group === 0), "GROUPS");
+  const root = "/private/job";
+  mkdirSync(root, { mode: 0o700 });
+  const repo = join(root, "source");
+  unpack(repo, source);
+  function seal(dir) {
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, file.name);
+      if (file.isDirectory()) seal(path);
+      else {
+        const { mode } = sourceModes.get(path);
+        chmodSync(path, mode === "100755" ? 0o555 : 0o444);
+      }
+    }
+    chmodSync(dir, 0o555);
+  }
+  const sourceModes = new Map(source.files.map((file) => [join(repo, file.path), file]));
+  seal(repo);
+  for (const sub of ["home", "tmp", "cache", "go"]) {
+    const path = join(root, sub);
+    mkdirSync(path, { mode: 0o700 });
+    chownSync(path, uid, gid);
+  }
+  chmodSync(root, 0o555);
+  // Probe the fixed binaries as the disposable user, outside the source
+  // tree. The approved image owns the binary paths and all their ancestors.
+  const tools = { cwd: root, env: invocation(input).env, uid, gid, timeout: 5000,
+    maxBuffer: 1024, stdio: /** @type {const} */ ("pipe") };
+  const go = execFileSync("/usr/local/go/bin/go", ["version"], tools).toString().trim();
+  const bash = execFileSync("/bin/bash", ["--noprofile", "--norc", "-c",
+    'printf "%s.%s.%s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}" "${BASH_VERSINFO[2]}"'], tools).toString();
+  requireValid(go === "go version go1.27.4 darwin/arm64" && /^\d+\.\d+\.\d+$/.test(bash), "TOOLS");
+  const probe = await monitor.arm(input, source.input_digest, uid, { go, bash });
+  requireValid(probe.isolated === true && probe.read_only === true && probe.credentials_absent === true, "MONITOR");
+  return launch(input, async (file, argv, options) => {
+    const started = Date.now();
+    const child = spawn(file === "go" ? "/usr/local/go/bin/go" : "/bin/bash", argv, { ...options, uid, gid, stdio: "ignore", timeout: undefined });
+    const exited = new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code, signal) => resolve({ code, signal, end: Date.now() }));
+    });
+    let timed_out = false;
+    const timer = setTimeout(() => {
+      timed_out = true;
+      child.kill("SIGKILL");
+    }, limits.run);
+    try {
+      const { code, signal, end } = await exited;
+      const samples = await probe.collectAndStopGroup(child.pid);
+      requireValid(samples.group_stopped === true && samples.task_id === input.task_id &&
+        samples.input_digest === source.input_digest && hex(samples.evidence_digest), "PROBE");
+      return {
+        state: "finished", started_at: new Date(started).toISOString(), finished_at: new Date(end).toISOString(),
+        observation: { execution: "started", exit_code: code, signal: signal ? constants.signals[signal] : null },
+        timed_out, cases: samples.cases, evidence_digest: samples.evidence_digest,
+      };
+    } finally { clearTimeout(timer); }
   });
 }

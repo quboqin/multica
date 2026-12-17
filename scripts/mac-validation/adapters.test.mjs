@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,10 +12,10 @@ import { invocation, launch, unpack } from "./guest.mjs";
 import { exchange, manager } from "./manager.mjs";
 import { locked } from "./store.mjs";
 import { authenticate, digest, sign } from "./policy.mjs";
-import { base, fixture } from "./fixture.mjs";
+import { base, fixture, memoryWitness } from "./fixture.mjs";
 
 function temp(t) {
-  const directory = mkdtempSync(join(tmpdir(), "mac-"));
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "mac-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
@@ -82,14 +82,15 @@ test("the guest only accepts a fixed command ID with a clean environment", () =>
 test("controller ledger survives reopen, excludes concurrent writers and refuses reset or key drift", async (t) => {
   const dir = temp(t);
   const f = fixture();
+  const witness = memoryWitness();
   await locked(dir, f.config, async (state, save) => {
     state.quarantine = true;
     save();
     await assert.rejects(locked(dir, f.config, () => {}), /EEXIST/);
-  }, base);
-  await locked(dir, f.config, (state) => assert.equal(state.quarantine, true));
-  await assert.rejects(locked(dir, f.config, () => {}, base));
-  await assert.rejects(locked(dir, { ...f.config, app_id: 456 }, () => {}));
+  }, base, witness);
+  await locked(dir, f.config, (state) => assert.equal(state.quarantine, true), undefined, witness);
+  await assert.rejects(locked(dir, f.config, () => {}, base, witness));
+  await assert.rejects(locked(dir, { ...f.config, app_id: 456 }, () => {}, undefined, witness));
   chmodSync(dir, 0o755);
   await assert.rejects(locked(dir, f.config, () => {}), /PRIVATE/);
 });
@@ -138,7 +139,7 @@ test("manager validates the signed command, image, lifetime and exact source byt
   const token = job.history.install[0].lease;
   const key = randomBytes(32);
   const batch = Buffer.from("test");
-  const files = [{ path: "example" }];
+  const files = [{ path: "example", size: batch.length }];
   const message = { schema: 1, nonce: digest("nonce"), operation: "execute", ...token,
     input_digest: digest([token.tree, files, digest(batch)]) };
   const decode = (patch = {}, data = batch, now = f.now()) => {
@@ -150,4 +151,34 @@ test("manager validates the signed command, image, lifetime and exact source byt
     { image_digest: digest("wrong") }, { generation: 0 }, { schema: 2 }]) assert.throws(() => decode(patch));
   assert.throws(() => decode({}, Buffer.from("fake")), /INPUT/);
   assert.throws(() => decode({}, batch, Date.parse(token.expires_at)), /LEASE/);
+});
+
+test("full bare mirror validates the current tip, PR refs and object completeness", (t) => {
+  const dir = temp(t);
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8",
+    env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.invalid",
+      GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.invalid" } }).trim();
+  git("init", "-q", "-b", "qqb_main");
+  writeFileSync(join(dir, "safe"), "data");
+  git("add", "safe");
+  git("commit", "-q", "-m", "test");
+  const tip = git("rev-parse", "HEAD");
+  const blob = git("rev-parse", "HEAD:safe");
+  assert.throws(() => objects(dir).checkMirror(tip), /MIRROR/);
+  git("clone", "-q", "--bare", "--no-local", ".", "mirror");
+  const mirror = join(dir, "mirror");
+  const db = objects(mirror);
+  db.checkMirror(tip);
+  assert.throws(() => db.checkMirror(base), /MIRROR/);
+  assert.throws(() => db.pullRefs(1, tip, tip));
+  git("-C", "mirror", "update-ref", "refs/pull/1/head", tip);
+  git("-C", "mirror", "update-ref", "refs/pull/1/merge", tip);
+  db.pullRefs(1, tip, tip);
+  writeFileSync(join(mirror, "shallow"), tip + "\n");
+  assert.throws(() => db.checkMirror(tip), /MIRROR/);
+  rmSync(join(mirror, "shallow"));
+  git("clone", "-q", "--bare", "--no-hardlinks", ".", "loose");
+  rmSync(join(dir, "loose", "objects", blob.slice(0, 2), blob.slice(2)));
+  assert.throws(() => objects(join(dir, "loose")).checkMirror(tip), /OBJECTS/);
 });

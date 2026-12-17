@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { authenticate, branch, configCheck, decide, digest, id, repo, repoId, requireValid, sha, time, utc, exact } from "./policy.mjs";
+import { approval, signed } from "./trust.mjs";
 import { safePath } from "./objects.mjs";
 
-/** @import { Config, Envelope, Request, Pull, Git, Client, Services } from "./contracts.js" */
+/** @import { Config, Envelope, Request, Pull, Git, Client, Services, DeliveryHeader } from "./contracts.js" */
 
 /** @param {{id:number,full_name:string}} value */
 function repository(value) {
@@ -17,31 +18,45 @@ function refName(value) {
 }
 
 // The ingress forwards base64 of the original bytes, never reserialized JSON.
-/** @param {Envelope} envelope @param {Config} config @param {{control:Buffer,webhook:Buffer}} keys @param {number} now */
-export function receive(envelope, config, keys, now) {
+/** @param {Envelope} envelope @param {Config} config @param {Services["keys"]} keys @param {number} now
+ * @param {{record:DeliveryHeader,signature:string}} [authenticatedHeader] @returns {Request} */
+export function receive(envelope, config, keys, now, authenticatedHeader) {
   configCheck(config);
   exact(envelope, "delivery event body signature");
   const { delivery, event, body, signature } = envelope;
   requireValid(typeof delivery === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(delivery) &&
     typeof body === "string" && body.length <= 36_000_000 && typeof signature === "string" &&
-    signature.startsWith("sha256="), "DELIVERY");
+    (event === "control" || signature.startsWith("sha256=")), "DELIVERY");
   const raw = Buffer.from(body, "base64");
   requireValid(raw.toString("base64") === body);
   const control = event === "control";
-  authenticate(control ? keys.control : keys.webhook, raw, signature.slice(7));
+  if (!control) {
+    if (authenticatedHeader) {
+      const { record, signature: headerSignature } = authenticatedHeader;
+      signed(keys.channel, "delivery", record, headerSignature);
+      requireValid(record.deployment === config.deployment && record.digest === digest(envelope) &&
+        record.delivery === delivery && record.event === event, "DELIVERY");
+    } else {
+      requireValid(keys.webhook, "WEBHOOK");
+      authenticate(keys.webhook, raw, signature.slice(7));
+    }
+  }
   const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
   if (control) {
-    exact(data, "schema request_id action ref sha target_sha expires_at subject");
-    requireValid(data.schema === 1 && data.request_id === delivery && time(data.expires_at) > now &&
-      time(data.expires_at) <= now + 300_000 && data.target_sha === "", "AUTHORIZATION");
-    const hash = sha(data.sha);
+    exact(data, "schema deployment request_id action ref sha target_sha expires_at subject");
+    requireValid(data.request_id === delivery, "AUTHORIZATION");
+    const request = { ref: refName(data.ref), tested_sha: sha(data.sha), request: delivery,
+      authorization: { record: data, signature } };
     if (data.action === "manual") {
       requireValid(data.subject === null);
-      return { event: "manual", ref: refName(data.ref), tested_sha: hash, request: delivery };
+      Object.assign(request, { event: "manual" });
+    } else {
+      requireValid(["approve", "retry", "cancel", "revoke"].includes(data.action) && data.ref === branch &&
+        typeof data.subject === "string" && /^[a-f0-9]{64}$/.test(data.subject), "ACTION");
+      Object.assign(request, { action: data.action, subject: data.subject });
     }
-    requireValid(["approve", "retry", "cancel"].includes(data.action) && data.ref === branch &&
-      typeof data.subject === "string" && /^[a-f0-9]{64}$/.test(data.subject), "ACTION");
-    return { action: data.action, subject: data.subject, tested_sha: hash };
+    approval(request, config, keys, now);
+    return request;
   }
 
   repository(data.repository);
@@ -60,7 +75,9 @@ export function receive(envelope, config, keys, now) {
   }
   if (data.action === "closed" || base.ref !== "qqb_main") {
     requireValid(["closed", "edited"].includes(data.action), "TARGET");
-    return { invalidate: data.number };
+    requireValid(id(head.repo?.id), "SOURCE");
+    return { invalidate: data.number, tested_sha: sha(head.sha), source_repo_id: head.repo.id,
+      source_ref: refName("refs/heads/" + head.ref), target: base.ref };
   }
   requireValid(id(head.repo?.id), "SOURCE");
   return { event: "pr", ref: branch, pr: data.number, source_repo_id: head.repo.id,
@@ -135,6 +152,7 @@ export async function inspect(request, { github, git, config }) {
   const { tested_sha: hash, event, ref } = request;
   requireValid(hash && event && ref, "REQUEST");
   const tip = await resolve(github, branch);
+  git.checkTip(tip);
   const { tree } = git.commit(sha(hash));
   sha(tree);
   /** @type {string[]} */
@@ -153,7 +171,7 @@ export async function inspect(request, { github, git, config }) {
     git.ancestor(hash, tip);
   }
   const candidate = {
-    schema: 1, repo_id: repoId, installation_id: config.installation_id, app_id: config.app_id,
+    schema: 1, deployment: config.deployment, repo_id: repoId, installation_id: config.installation_id, app_id: config.app_id,
     event, ref, pr: request.pr ?? null, source_repo_id: request.source_repo_id ?? null,
     source_ref: request.source_ref ?? null, base_sha: request.base_sha ?? null,
     head_sha: event === "pr" ? hash : null, merge_sha: merge,

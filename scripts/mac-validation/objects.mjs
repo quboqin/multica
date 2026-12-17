@@ -15,9 +15,10 @@ export function safePath(path) {
 export function objects(directory) {
   /** @param {string[]} args @param {string} [input] */
   function git(args, input) {
-    const result = spawnSync("git", ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", ...args], {
+    const result = spawnSync("git", ["--no-replace-objects", "-c", "core.hooksPath=/dev/null",
+      "-c", "safe.directory=" + directory, ...args], {
       cwd: directory, input, timeout: 60_000, maxBuffer: 256 * 1024 ** 2,
-      env: { PATH: "/usr/bin:/bin:/opt/homebrew/bin", GIT_CONFIG_NOSYSTEM: "1",
+      env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "" },
     });
     requireValid(result.status === 0 && !result.error, "OBJECTS");
@@ -84,5 +85,41 @@ export function objects(directory) {
       requireValid(actual === hash, "PULL_REF");
     }
   }
-  return { commit, ancestor, diff, manifest, source, pullRefs };
+  function checkTip(tip) {
+    requireValid(git(["rev-parse", "--is-bare-repository"]).toString().trim() === "true" &&
+      git(["rev-parse", "--is-shallow-repository"]).toString().trim() === "false" &&
+      git(["rev-parse", "--verify", "refs/heads/qqb_main"]).toString().trim() === sha(tip), "MIRROR");
+  }
+  function checkMirror(tip) {
+    checkTip(tip);
+    git(["fsck", "--full", "--strict", "--no-dangling"]);
+    const missing = git(["rev-list", "--objects", "--all", "--missing=print", "--no-object-names"]).toString();
+    requireValid(!missing.includes("?"), "PARTIAL");
+    checkTip(tip);
+  }
+  return { commit, ancestor, diff, manifest, source, pullRefs, checkTip, checkMirror };
+}
+
+// Run by the mirror owner on a dedicated bare repository. The reader sees
+// only a verified, immutable generation after the supervisor publishes it.
+export function synchronize(directory, tip, pulls) {
+  const refs = ["refs/heads/qqb_main"];
+  for (const { number, head, merge } of pulls) {
+    requireValid(Number.isSafeInteger(number) && number > 0, "PR");
+    sha(head);
+    sha(merge);
+    refs.push("refs/pull/" + number + "/head", "refs/pull/" + number + "/merge");
+  }
+  const result = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true",
+    "-c", "http.followRedirects=false", "fetch", "--atomic", "--no-recurse-submodules",
+    "--no-tags", "--no-auto-maintenance", "https://github.com/quboqin/multica.git",
+    ...refs.map((ref) => (ref.startsWith("refs/pull/") ? "+" : "") + ref + ":" + ref)], {
+    cwd: directory, timeout: 120_000, stdio: "ignore", env: { PATH: "/usr/bin:/bin",
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "https", GIT_TERMINAL_PROMPT: "0" },
+  });
+  requireValid(result.status === 0 && !result.error, "SYNC");
+  const mirror = objects(directory);
+  mirror.checkMirror(tip);
+  for (const { number, head, merge } of pulls) mirror.pullRefs(number, head, merge);
+  return digest([tip, pulls]);
 }
