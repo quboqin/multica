@@ -74,7 +74,13 @@ export function useDocumentReconciliation(client: QueryClient, actor: string | u
         // Failure of /me says nothing about the existence of this target.
         const me = await api.getMe().catch(() => undefined);
         if (!current() || me?.id !== actor) return;
-        // Lists published during the identity check predate both target reads.
+        // A refresh started during the identity check may already settle this
+        // receipt. A list failure is not a denial of the target.
+        const list = client.getQueryCache().find({ queryKey: key, exact: true });
+        if (list?.state.fetchStatus === "fetching") {
+          await list.promise?.catch(() => undefined);
+          if (!current()) return;
+        }
         const treeUpdates = client.getQueryState(key)?.dataUpdateCount;
         await api.getDocumentAccess(id, { workspaceId: workspace, signal });
         if (!current() || revision === null) return;

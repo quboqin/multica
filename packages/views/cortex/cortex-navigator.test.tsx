@@ -402,6 +402,33 @@ it("uses the latest tree when target verification starts after the identity chec
   expect(api.getIssue).toHaveBeenCalledTimes(1);
 });
 
+it.each([true, false])("waits for a list started during identity verification, contains target: %s", async published => {
+  const client = new QueryClient();
+  const tree = ["documents", "ws-1", null];
+  const target = { ...doc("new", "Created"), workspace_id: "ws-1", revision: 1 };
+  api.getIssue.mockReset().mockResolvedValue(target);
+  mount(<DocumentNavigator activeDocumentId="root" />, client);
+  await screen.findByRole("link", { name: "Spec" });
+  const initial = client.getQueryData<Issue[]>(tree)!;
+  let release!: () => void;
+  rememberDocumentResult(client, { actor: "user-1", workspace: "ws-1", id: "new", revision: 1 });
+  const request = client.fetchQuery({
+    queryKey: tree,
+    queryFn: () => new Promise<Issue[]>(resolve => {
+      release = () => resolve(published ? [...initial, target] : initial.slice());
+    }),
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(api.getDocumentAccess).not.toHaveBeenCalled();
+  release();
+  await request;
+  await screen.findByRole("link", { name: "Created" });
+  expect(api.getMe).toHaveBeenCalledTimes(1);
+  expect(api.getDocumentAccess).toHaveBeenCalledTimes(published ? 0 : 1);
+  expect(api.getIssue).toHaveBeenCalledTimes(published ? 0 : 1);
+  expect(client.getQueryData(tree)).toEqual([...initial, target]);
+});
+
 it.each([true, false])("bounds immediate rechecks across missing lists, refreshed row: %s", async published => {
   const client = new QueryClient();
   const tree = ["documents", "ws-1", null];
