@@ -4,46 +4,18 @@ import { mkdtempSync, realpathSync, readdirSync, rmSync, readFileSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
-import { control } from "./runtime.mjs";
 import { journal } from "./journal.mjs";
 import { verifyPush } from "./checks.mjs";
 import { observeChild } from "./guest.mjs";
 import { coverage, deadlineOwner, guestChannel, guardedDriver, peerGate, provision } from "./provider.mjs";
 import { witnessStore } from "./evidence.mjs";
 import { digest, commands, limits } from "./policy.mjs";
-import { base, fixture, head, next } from "./fixture.mjs";
+import { base, entrypoint, fixture, head, next } from "./fixture.mjs";
 
 function directory(t) {
   const path = mkdtempSync(join(realpathSync(tmpdir()), "ledger-"));
   t.after(() => rmSync(path, { recursive: true, force: true }));
   return path;
-}
-
-async function entrypoint(t) {
-  const f = fixture(["scripts/install.sh"]);
-  const { channel } = f.sources;
-  f.git.checkMirror = () => {};
-  const c = { directory: directory(t), witness: witnessStore(directory(t), f.config.deployment, "controller"),
-    delivery: channel.delivery, highWater: channel.highWater, reporter: f.reporter };
-  // Signing authorities read proposals from persisted controller versions,
-  // never from the controller object under test.
-  function view() {
-    return JSON.parse(readFileSync(join(c.directory, "controller.json"), "utf8")).state;
-  }
-  let binding = null;
-  const run = (action) => control(action, [base], c, f, async (msg, input) => {
-    if (msg.operation === "status") return { state: "status", nonce: msg.nonce, schema: 1,
-      binding: digest(msg), quarantine: false, active: binding };
-    const reply = await f.manager(msg, input);
-    binding = ["execute", "prepare"].includes(msg.operation) ? reply.binding : null;
-    return reply;
-  });
-  f.sources.proposal = ({ target }) => Object.values(view().jobs).find((job) =>
-    Object.values(job.history).some((list) => list.at(-1).plan.task_id === target));
-  f.sources.schedule = (slot) => JSON.parse(readFileSync(join(c.directory, "clock.json"), "utf8")).state[slot];
-  await run("init");
-  const deliver = (env) => channel.capture(env, digest(env), f.config.deployment);
-  return { f, run, c, view, deliver };
 }
 
 test("runtime recovers a late predecessor across restarts and never signs through a gap", async (t) => {
@@ -153,6 +125,7 @@ test("guest reports spawn and actual exit separately before probe failure, never
   const reply = await result;
   assert.equal(reply.observation.exit_code, 7);
   assert.deepEqual(reply.cases, {});
+  assert.equal(reply.evidence_digest, undefined);
 });
 
 test("protected counters verify individual iterations, distinct rounds and the install marker", () => {
@@ -218,12 +191,12 @@ test("independent sources reject a signed but unrelated push interval, omitted w
     const entry = job.history.install[0];
     if (fault === "range") {
       const env = f.envelope("push", { before: next }, job.delivery);
-      const item = channel.delivery(1);
+      const item = channel.original(1);
       item.envelope = env;
       item.record.digest = digest(env);
       item.signature = f.seal("channel", "delivery", item.record);
       item.request.before = next;
-      channel.delivery = () => item;
+      channel.original = () => item;
     }
     if (fault === "omitted" || fault === "missingGrant") {
       const env = f.envelope("control", { action: "revoke", sha: head, subject: job.key });
@@ -259,7 +232,8 @@ test("POST, PATCH and both readbacks recheck revocation and candidate drift, fre
     assert.ok(changed, fault);
     assert.equal(alerts[0].code, "REPORT_CONFLICT", fault);
     assert.equal(job.conflict, job.history.install[0].plan.task_id);
-    if (fault !== "controllerRead") assert.ok(f.intents.state.frozen, fault);
+    assert.equal(f.gate.status(job.key)?.conflict, true, fault);
+    if (fault !== "controllerRead") assert.ok(f.intents.state[job.conflict].conflict, fault);
     assert.equal(job.history.install[0].report, undefined);
     const writes = () => f.requests.filter((r) => r.method !== "GET").length;
     const before = writes();
@@ -279,21 +253,21 @@ test("protected guest journal binds the real start, exit and individual samples 
     stopAndRead: async (pid) => ({ binding, pid, group_stopped: true, evidence_digest: digest(binding),
       events: Object.keys(commands.install.cases).map((name) => ({ name, round: 1, passed: true })) }),
   }) };
-  const c = guestChannel(token, journal, probe);
+  const c = guestChannel(token, journal, probe, f.now);
   const observer = await c.monitor.arm({ task_id, command_id }, input_digest, 7, {});
   assert.throws(c.ack, /NOT_STARTED/);
   assert.throws(() => c.events.started({ task_id: digest("other"), input_digest }, 81), /BINDING/);
   c.events.started(token, 81);
   assert.equal(c.ack().binding, digest(token));
   assert.throws(() => c.events.started(token, 82), /START/);
-  const exit = { state: "finished", observation: { execution: "started", exit_code: 7, signal: null } };
+  const exit = { state: "finished", finished_at: token.issued_at, observation: { execution: "started", exit_code: 7, signal: null } };
   c.events.exited(token, exit);
-  assert.equal(c.sample().state, "running");
+  assert.equal(c.sample().state, "exited");
   assert.equal(c.lastObservation().exit_code, 7);
   await assert.rejects(observer.collectAndStopGroup(82), /PROBE/);
   const { cases, evidence_digest } = await observer.collectAndStopGroup(81);
   c.events.finished(token, { ...exit, cases, evidence_digest });
-  const reopened = guestChannel(token, journal, probe);
+  const reopened = guestChannel(token, journal, probe, f.now);
   assert.deepEqual(reopened.sample().cases, commands.install.cases);
   assert.equal(reopened.sample().observation.exit_code, 7);
   assert.throws(guestChannel({ ...token, generation: 2 }, journal, probe).sample, /BINDING/);

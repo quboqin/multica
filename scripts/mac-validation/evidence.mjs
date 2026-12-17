@@ -5,7 +5,7 @@ import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, readdirSync, r
 import { join } from "node:path";
 import { digest, hex, id, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
 import { receive } from "./intake.mjs";
-import { isolation, resultOf } from "./manager.mjs";
+import { terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
 import { conclusions, summary } from "./checks.mjs";
 import { validateJob } from "./store.mjs";
@@ -54,46 +54,58 @@ export function witnessStore(directory, deployment, role) {
 // The protected archive owns original bytes. Re-fetch and verify on every
 // replay. A failed capture cannot produce a durable ACK. The authorization
 // owner receives withdrawals here, before any controller cursor advances.
-export function deliverySource({ config, keys, now, journal, archive, seal, authorize }) {
+export function deliverySource({ config, keys, now, journal, archive, seal, approvals }) {
   const rows = journal.state;
-  function delivery(n, signal) {
+  function original(n, signal) {
     signal?.throwIfAborted();
     const row = rows[n - 1];
     requireValid(journal.current() && row && row.record.sequence === n, "GAP");
-    const envelope = archive.get(row.record.delivery);
-    signed(keys.channel, "delivery", row.record, row.signature);
-    requireValid(envelope && digest(envelope) === row.record.digest && row.record.event === envelope.event &&
-      row.record.delivery === envelope.delivery && row.record.deployment === config.deployment, "ORIGINAL");
-    const request = receive(envelope, config, keys, time(row.at));
-    return structuredClone({ ...row, request, envelope });
+    const { record, signature } = row;
+    const envelope = archive.get(record.delivery);
+    signed(keys.channel, "delivery", record, signature);
+    requireValid(envelope && digest(envelope) === record.digest && record.event === envelope.event &&
+      record.delivery === envelope.delivery && record.deployment === config.deployment, "ORIGINAL");
+    const request = receive(envelope, config, keys, time(record.captured_at));
+    requireValid(record.semantics === digest([record.digest, request]), "SEMANTICS");
+    return structuredClone({ record, signature, request, envelope });
   }
+  // Only the independent signer may access original(). The controller's
+  // endpoint has no option, callback or return field for raw deliveries.
   return {
     highWater() {
       requireValid(journal.current(), "WITNESS");
       return rows.length;
     },
-    delivery,
+    original,
+    delivery(n, signal) {
+      const { record, signature, request } = original(n, signal);
+      return { record, signature, request };
+    },
     header(n, signal) {
-      const { record, signature } = delivery(n, signal);
+      const { record, signature } = original(n, signal);
       return { record, signature };
     },
-    capture(envelope, fingerprint, deployment) {
-      const at = now();
+    capture(envelope, fingerprint, deployment, replayOnly = false) {
       requireValid(journal.current() && deployment === config.deployment && fingerprint === digest(envelope), "CHANNEL");
       const prior = rows.find((row) => row.record.delivery === envelope.delivery);
       if (prior) {
         requireValid(prior.record.digest === fingerprint, "REPLAY");
-        const { request } = delivery(prior.record.sequence);
-        if (request.action) authorize(request, time(prior.at));
+        original(prior.record.sequence);
         return structuredClone(prior);
       }
+      // An authorization intent may have survived a crash before the
+      // delivery commit. Recover exactly those bytes and the original time.
+      const intent = approvals.lookup(envelope.delivery);
+      if (intent) requireValid(intent.fingerprint === fingerprint, "REPLAY");
+      if (!intent && replayOnly) return null;
+      const at = intent?.at ?? now();
       const request = receive(envelope, config, keys, at);
       const record = { sequence: rows.length + 1, deployment, delivery: envelope.delivery,
-        event: envelope.event, digest: fingerprint };
-      const row = { record, signature: seal("delivery", record), at: utc(at) };
-      archive.put(envelope.delivery, envelope);
+        event: envelope.event, digest: fingerprint, captured_at: utc(at), semantics: digest([fingerprint, request]) };
+      const row = { record, signature: seal("delivery", record) };
+      if (!intent) archive.put(envelope.delivery, envelope);
       requireValid(digest(archive.get(envelope.delivery)) === fingerprint, "ARCHIVE");
-      if (request.action) authorize(request, at);
+      if (request.action) approvals.record(request, at, fingerprint);
       rows.push(row);
       journal.save();
       return structuredClone(row);
@@ -101,25 +113,54 @@ export function deliverySource({ config, keys, now, journal, archive, seal, auth
   };
 }
 
-// Independent authorization ledger. Deduplicate only exact signed requests.
-// A cancellation is scoped to the task. Revoke affects one candidate.
 export function authorizations(db, config, keys) {
   function all() {
     requireValid(db.current(), "WITNESS");
-    return Object.values(db.state);
+    return structuredClone(Object.values(db.state));
+  }
+  function lookup(key) {
+    requireValid(db.current(), "WITNESS");
+    return structuredClone(db.state[key]);
   }
   return {
-    record(request, at) {
+    lookup,
+    record(request, at, fingerprint) {
       approval(request, config, keys, at);
-      const saved = db.state[request.request];
-      if (saved) { requireValid(digest(saved.request) === digest(request), "REPLAY"); return; }
-      db.state[request.request] = { request: structuredClone(request), at };
+      const saved = lookup(request.request);
+      if (saved) {
+        requireValid(saved.fingerprint === fingerprint && digest(saved.request) === digest(request) && saved.at === at, "REPLAY");
+        return;
+      }
+      db.state[request.request] = { request: structuredClone(request), at, fingerprint, status: "pending" };
+      db.save();
+    },
+    // Called only with a witnessed, committed controller decision. Stops
+    // take effect at capture, even if the controller is still offline.
+    settle(decision) {
+      const { record, signature, rejected, decided_at } = decision;
+      signed(keys.channel, "delivery", record, signature);
+      const row = lookup(record.delivery);
+      requireValid(row && record.deployment === config.deployment && row.fingerprint === record.digest &&
+        record.semantics === digest([record.digest, row.request]) && row.at === time(record.captured_at) &&
+        time(decided_at) >= row.at, "INTENT");
+      const outcome = digest({ record, signature, rejected, decided_at });
+      if (row.status !== "pending") {
+        requireValid(row.outcome === outcome, "CONFLICT");
+        return;
+      }
+      const stop = ["cancel", "revoke"].includes(row.request.action);
+      if (!rejected && !stop) approval(row.request, config, keys, time(decided_at));
+      db.state[record.delivery] = { ...row, status: rejected ? "rejected" : "effective",
+        rejected, decided_at, outcome };
       db.save();
     },
     check(token) {
-      return all().some(({ request: r }) => r.tested_sha === token.tested_sha &&
-        (r.action === "cancel" && r.subject === token.task_id ||
-          r.action === "revoke" && r.subject === token.candidate_key));
+      return all().some(({ request: r, at }) => {
+        approval(r, config, keys, at);
+        return r.tested_sha === token.tested_sha &&
+          (r.action === "cancel" && r.subject === token.task_id ||
+           r.action === "revoke" && r.subject === token.candidate_key);
+      });
     },
     all,
   };
@@ -132,18 +173,19 @@ function sourceFacts(source, origin, job, config, keys) {
   /** @type {import("./contracts.js").Checkpoint["delivery"] | undefined} */
   let delivery;
   for (let n = 1; n <= size; n++) {
-    const { record, signature, envelope, at } = source.delivery(n);
+    const { record, signature, envelope } = source.original(n);
     signed(keys.channel, "delivery", record, signature);
     requireValid(record.sequence === n && record.delivery === envelope.delivery &&
       record.deployment === config.deployment && record.event === envelope.event &&
       record.digest === digest(envelope), "ORIGINAL");
-    const request = receive(envelope, config, keys, time(at));
+    const request = receive(envelope, config, keys, time(record.captured_at));
+    requireValid(record.semantics === digest([record.digest, request]), "SEMANTICS");
     if (request.event === "push") {
       const after = request.tested_sha;
       requireValid(!chain.has(request.before) || chain.get(request.before) === after, "FORK");
       chain.set(request.before, after);
     }
-    if (request.action) controls.push(request);
+    if (request.action) controls.push({ request, record, signature });
     if (record.delivery === job.delivery) {
       requireValid(isDeepStrictEqual(request, job.request), "SEMANTICS");
       delivery = { id: job.delivery, key: job.key, fingerprint: digest([record.event, envelope.body]),
@@ -172,15 +214,34 @@ export function issueCheckpoint(request, sources) {
     requireValid(isDeepStrictEqual(schedule(job.delivery), job.request), "CLOCK");
     facts.delivery = { id: job.delivery, key: job.key, fingerprint: digest(job.delivery) };
   }
-  requireValid(facts.delivery && !job.revocation && !reports.frozen(job.key), "FROZEN");
+  const gate = reports.status(job.key);
+  requireValid(facts.delivery && !job.revocation && !job.conflict && !gate?.conflict, "FROZEN");
+  requireValid(!gate || request.purpose === "report" && gate.task === request.target, "UNRESOLVED");
   const controls = approvals.all();
   for (const { request: req, at } of controls) approval(req, config, keys, at);
-  const requests = new Map(controls.map(({ request: req }) => [req.request, req]));
-  for (const control of facts.controls) requireValid(digest(requests.get(control.request) ?? null) === digest(control), "GRANT_GAP");
+  const requests = new Map(controls.map((row) => [row.request.request, row]));
+  const relevant = new Set([job.key, ...Object.values(job.history).flat().map((e) => e.plan.task_id)]);
+  for (const { request: control, record } of facts.controls) {
+    const row = requests.get(control.request);
+    requireValid(row && row.at === time(record.captured_at) && row.fingerprint === record.digest &&
+      digest(row.request) === digest(control), "GRANT_GAP");
+  }
+  for (const row of controls) {
+    if (!relevant.has(row.request.subject) || row.request.tested_sha !== job.request.tested_sha) continue;
+    requireValid(row.request.action !== "revoke", "REVOKED");
+    if (row.request.action === "cancel" && row.status === "pending" && gate) throw new Error("REVOKED");
+    const source = facts.controls.find((c) => c.record.delivery === row.request.request);
+    requireValid(source && ["effective", "rejected"].includes(row.status) &&
+      row.status === (row.rejected ? "rejected" : "effective") && time(row.decided_at) >= row.at &&
+      row.outcome === digest({ record: source.record, signature: source.signature, rejected: row.rejected,
+        decided_at: row.decided_at }), "CONTROL_PENDING");
+  }
   function authorized(grant) {
     if (!grant) return;
     const { accepted_at, ...req } = grant;
-    requireValid(accepted_at && digest(requests.get(req.request) ?? null) === digest(req), "GRANT_GAP");
+    const row = requests.get(req.request);
+    requireValid(row?.status === "effective" && digest(row.request) === digest(req) &&
+      accepted_at === (req.action === "cancel" ? utc(row.at) : row.decided_at), "GRANT_GAP");
   }
   authorized(job.grant);
   const latest = {};
@@ -190,14 +251,14 @@ export function issueCheckpoint(request, sources) {
       const plan = task(job.candidate, scope, index + 1);
       authorized(item.authorization);
       authorized(item.cancellation);
-      const retry = controls.some(({ request: r }) => r.action === "retry" &&
+      const retry = controls.some(({ request: r, status }) => status === "effective" && r.action === "retry" &&
         r.subject === plan.task_id && r.tested_sha === plan.tested_sha);
       requireValid(retry === (index + 1 < history.length), "GENERATION");
       const revoked = controls.some(({ request: r }) => r.action === "revoke" &&
         r.subject === job.key && r.tested_sha === plan.tested_sha);
       const cancelled = controls.some(({ request: r }) => r.action === "cancel" &&
         r.subject === plan.task_id && r.tested_sha === plan.tested_sha);
-      requireValid(!revoked && (!cancelled || item.cancel && item.result?.reason !== "PASS"), "REVOKED");
+      requireValid(!revoked && (!cancelled || item.cancel && item.cancellation && item.result?.reason !== "PASS"), "REVOKED");
       const run = reports.get(plan.task_id);
       if (run) requireValid(id(run.id) && run.app === plan.app_id && run.sha === plan.tested_sha &&
         run.name === plan.name && run.task_id === plan.task_id, "CHECK_ID");
@@ -210,26 +271,34 @@ export function issueCheckpoint(request, sources) {
           run.summary === digest(JSON.stringify(summary(plan, result))), "READBACK");
       } else if (run) requireValid(run.status === "in_progress" && run.conclusion === null, "PENDING");
       let measured;
-      if (result?.reason === "PASS" || result?.receipt_digest) {
+      if (item.lease && result) {
         const evidence = measures.get(plan.task_id);
         requireValid(evidence && digest(evidence.token) === digest(item.lease) &&
-          evidence.reply.binding === digest(evidence.token), "BINDING");
-        isolation(evidence.reply.isolation, config.image_digest);
-        measured = resultOf(plan, evidence.token, evidence.reply, now());
-        for (const field of ["execution", "exit_code", "signal", "cleanup_digest", "receipt_digest", "evidence_digest", "reason"])
+          evidence.reply.binding === digest(evidence.token) && (!item.isolation ||
+          isDeepStrictEqual(item.isolation, evidence.reply.isolation)), "BINDING");
+        measured = terminalResult(plan, evidence.token, evidence.reply, now());
+        requireValid(measured.first_reason !== "CANCELLED" || cancelled, "UNSIGNED_CANCEL");
+        for (const field of ["execution", "exit_code", "signal", "cleanup_digest", "receipt_digest",
+          "evidence_digest", "reason", "first_reason", "started_at", "finished_at", "duration_ms"])
           requireValid(measured[field] === result[field], "MEASUREMENT");
+      } else if (result) {
+        requireValid(!measures.get(plan.task_id) &&
+          ["CANCELLED", "QUEUE_EXPIRED", "NO_EXECUTOR", "UNMATCHED"].includes(result.reason) &&
+          (result.reason !== "CANCELLED" || cancelled) && result.first_reason === result.reason &&
+          result.execution === "not_started" && result.exit_code === null && result.signal === null &&
+          !result.cleanup_digest && !result.receipt_digest && !result.evidence_digest && result.reason !== "PASS", "MEASUREMENT");
       }
       if (result?.reason === "UNMATCHED") requireValid(!plan.selected && !measures.get(plan.task_id), "UNMATCHED");
       if (index + 1 === history.length) latest[scope] = {
         generation: plan.generation, task_id: plan.task_id, check_run_id: run?.id ?? null,
         execution: measured?.execution ?? result?.execution ?? null, receipt_digest: measured?.receipt_digest ?? null,
-        cleanup_digest: measured?.cleanup_digest ?? result?.cleanup_digest ?? null,
+        cleanup_digest: measured?.cleanup_digest ?? null,
         evidence_digest: measured?.evidence_digest ?? null,
       };
     }
   }
   requireValid(channel.highWater() === facts.size && isDeepStrictEqual(approvals.all(), controls) &&
-    !reports.frozen(job.key), "DRIFT");
+    isDeepStrictEqual(gate, reports.status(job.key)), "DRIFT");
   const record = { ...request, deployment: config.deployment, sequence: facts.size,
     head: digest([origin, config.deployment, facts.cursor, controls, job.key, facts.delivery]),
     cursor: facts.cursor, delivery: facts.delivery, job, latest, active: true, revoked: false, complete: true,

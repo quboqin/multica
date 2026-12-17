@@ -1,9 +1,15 @@
 // Test-only transport. All IDs, keys, objects, receipts and checks are synthetic.
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, randomUUID, sign as edSign } from "node:crypto";
-import { github, publish } from "./checks.mjs";
-import { authorizations, deliverySource, issueCheckpoint } from "./evidence.mjs";
-import { accept, tick } from "./controller.mjs";
+import { github, publish, reportGate } from "./checks.mjs";
+import { control } from "./runtime.mjs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { authorizations, deliverySource, issueCheckpoint, witnessStore } from "./evidence.mjs";
+import { isolation } from "./manager.mjs";
+import { receive, schedule } from "./intake.mjs";
+import { enqueue, tick } from "./controller.mjs";
 import { initial } from "./store.mjs";
 import { branch, commands, digest, policy, repo, repoId, sign, utc } from "./policy.mjs";
 
@@ -27,14 +33,14 @@ export function memoryWitness() {
   };
 }
 
-export function fixture(paths = both) {
+export function fixture(paths = both, realtime = false) {
   const config = { deployment: digest("deployment"), app_id: 321, installation_id: 654, image_digest: digest("image"), policy_digest: policy };
   const pairs = Object.fromEntries(["control", "channel", "witness"].map((role) => [role, generateKeyPairSync("ed25519")]));
   const keys = { webhook: randomBytes(32), ...Object.fromEntries(Object.entries(pairs).map(([k, v]) => [k, v.publicKey])) };
   function seal(role, domain, record) {
     return edSign(null, Buffer.from(domain + "\n" + JSON.stringify(record)), pairs[role].privateKey).toString("hex");
   }
-  let clock = Date.parse("2026-10-01T03:23:00.000Z");
+  let clock = realtime ? Date.now() : Date.parse("2026-10-01T03:23:00.000Z");
   const state = initial(config, base);
   const runs = [];
   const calls = [];
@@ -45,7 +51,7 @@ export function fixture(paths = both) {
   };
   const push = { before: base, after: head, ref: branch, deleted: false, forced: false };
   const f = {
-    state, seal, guard: () => {}, caughtUp: () => true, runs, calls, requests, pull, push, config, keys, tip: base, now: () => clock,
+    state, seal, guard: () => {}, caughtUp: () => true, runs, calls, requests, pull, push, config, keys, tip: base, now: () => realtime ? Date.now() : clock,
     advance: (ms) => { clock += ms; },
     files: paths.map((filename) => ({ filename, status: "modified" })),
     git: {
@@ -64,10 +70,18 @@ export function fixture(paths = both) {
   const grants = authorizations(store({}), config, keys);
   const source = deliverySource({ config, keys, now: f.now, journal: store([]),
     archive: { put: (key, raw) => originals.set(key, structuredClone(raw)), get: (key) => originals.get(key) },
-    seal: (domain, record) => seal("channel", domain, record), authorize: grants.record });
+    seal: (domain, record) => seal("channel", domain, record), approvals: grants });
   const measures = new Map();
   const reports = new Map();
   const slots = new Map();
+  function observeRun(value) {
+    reports.set(value.external_id, {
+      app: value.app.id, id: value.id, name: value.name, sha: value.head_sha, task_id: value.external_id,
+      status: value.status, conclusion: value.conclusion,
+      summary: value.output ? digest(value.output.summary) : undefined,
+    });
+  }
+  f.observeRun = observeRun;
   const transport = async (url, options) => {
     const root = "https://api.github.com/repos/" + repo;
     assert.ok(url.startsWith(root));
@@ -91,22 +105,19 @@ export function fixture(paths = both) {
       const checks = runs.filter((run) => run.head_sha === path.split("/")[2]);
       value = { total_count: checks.length, check_runs: checks.slice((page - 1) * 100, page * 100) };
     } else throw new Error("Unexpected API path");
-    if (method !== "GET") reports.set(value.external_id, {
-      app: value.app.id, id: value.id, name: value.name, sha: value.head_sha, task_id: value.external_id,
-      status: value.status, conclusion: value.conclusion,
-      summary: value.output ? digest(value.output.summary) : undefined,
-    });
+    if (method !== "GET") observeRun(value);
     const copy = structuredClone(value);
     f.onApi?.({ method, path, value: copy });
     return { ok: true, json: async () => copy };
   };
   f.github = github(randomUUID(), randomUUID(), transport);
   const intents = { state: {}, save: () => {}, current: () => true };
+  f.gate = reportGate(store({}), f.now);
   f.reporter = (taskId) => publish(f, taskId, intents);
   f.intents = intents;
   f.sources = {
     config, keys, now: f.now, origin: base, channel: source, approvals: grants, measures,
-    reports: { frozen: () => Boolean(intents.state.frozen), get: (task) => reports.get(task) },
+    reports: { status: (key) => f.gate.status(key), get: (task) => reports.get(task) },
     schedule: (slot) => slots.get(slot),
     proposal: (request) => Object.values(state.jobs).find((job) => request.purpose === "release"
       ? job.request.event === "push" && job.request.tested_sha === request.target
@@ -119,19 +130,31 @@ export function fixture(paths = both) {
     f.onSnapshot?.(record);
     return { record, signature: seal("witness", "checkpoint", record) };
   };
+  const starts = new Map();
   f.manager = async (message, source) => {
     const { operation, nonce, schema, ...token } = message;
     calls.push(operation);
     const reply = { nonce, schema, binding: digest(token), isolation: f.isolation };
     if (operation === "prepare") reply.state = "ready";
+    if (operation === "read") {
+      const latest = measures.get(token.task_id);
+      if (!latest) throw new Error("UNKNOWN");
+      return { ...latest.reply, nonce, state: latest.reply.state === "finished" ? "destroyed" : latest.reply.state };
+    }
     if (operation === "execute") {
       assert.equal(source.input_digest, token.input_digest);
       reply.state = "running";
       reply.observation = { execution: "started", exit_code: null, signal: null };
     }
     if (operation === "destroy" || operation === "poll") {
+      const resources = { guest: digest([token, 1]), layer: digest([token, 2]), media: digest([token, 3]) };
+      reply.inventory = { resources, removed: resources, driver: [], independent: [], fenced: true,
+        powered_off: true, group_stopped: true, disarmed: true };
+      reply.revoked_at = clock;
+      reply.observation = { execution: starts.get(token.task_id) ?? "not_started", exit_code: null, signal: null };
+      reply.first_reason = grants.check(token) ? "CANCELLED" : clock >= Date.parse(token.expires_at) ? "TIMEOUT" : "MISSING";
       reply.cleanup = { stopped: true, unregistered: true, layer_removed: true, media_removed: true,
-        no_residue: true, inventory_digest: digest(token), verified_at: utc(clock) };
+        no_residue: true, inventory_digest: digest([reply.binding, reply.inventory]), verified_at: utc(clock) };
       reply.state = operation === "destroy" ? "destroyed" : "finished";
     }
     if (operation === "poll") {
@@ -145,24 +168,55 @@ export function fixture(paths = both) {
         reason: "PASS", evidence_digest: digest(token),
       };
     }
+    if (operation === "execute") starts.set(token.task_id, "unknown");
+    if (operation === "destroy") {
+      try { isolation(reply.isolation, token.image_digest); }
+      catch { delete reply.isolation; reply.first_reason = "ISOLATION"; }
+    }
     f.onManager?.(operation, reply);
-    if (operation === "poll" && reply.receipt)
+    if (operation === "execute") starts.set(token.task_id, "started");
+    if (operation === "poll" && reply.receipt) {
+      const r = reply.receipt;
+      reply.first_reason = r.timed_out ? "TIMEOUT" : r.exit_code !== 0 || r.signal !== null ||
+        digest(r.cases) !== digest(commands[token.command_id.slice(0, -3)].cases) ? "TEST" : r.reason;
+      if (reply.first_reason !== "PASS") r.reason = "TEST";
+      reply.started_at = r.started_at;
+      reply.finished_at = r.finished_at;
+      reply.observation = { execution: "started", exit_code: r.exit_code, signal: r.signal };
+    }
+    if (operation === "poll" || operation === "destroy") {
+      if (operation === "destroy" && measures.get(token.task_id)?.reply.state === "quarantined")
+        return { ...measures.get(token.task_id).reply, nonce };
+      if (!reply.cleanup?.no_residue) {
+        reply.state = "quarantined";
+        delete reply.cleanup;
+      }
       measures.set(token.task_id, structuredClone({ token, reply }));
+    }
     return reply;
   };
   f.envelope = (event = "pull_request", patch = {}, delivery = randomUUID()) => {
     const control = event === "control";
     const defaults = control ? { request_id: delivery, action: "manual", schema: 2, deployment: config.deployment, ref: branch, subject: null,
-      sha: f.tip, target_sha: "", expires_at: utc(clock + 60_000) }
+      sha: f.tip, target_sha: "", expires_at: utc(f.now() + 60_000) }
       : { repository, installation: { id: config.installation_id }, ...(event === "push" ? push
         : { action: "opened", number: 1, pull_request: pull }) };
     const raw = Buffer.from(JSON.stringify({ ...defaults, ...patch }));
     return { event, delivery, body: raw.toString("base64"), signature: control ? seal("control", "control", JSON.parse(raw)) : "sha256=" + sign(keys.webhook, raw) };
   };
   f.receive = async (envelope) => {
-    const key = await accept(state, () => {}, f, envelope);
+    const request = envelope !== undefined ? receive(envelope, config, keys, clock) : await schedule(f.github, clock);
+    const id = envelope?.delivery ?? request.request;
+    const fingerprint = envelope ? digest(envelope) : digest(id);
+    if (state.deliveries[id]) {
+      if (state.deliveries[id].fingerprint !== fingerprint) throw new Error("REPLAY");
+      return state.deliveries[id].key;
+    }
+    const key = await enqueue(state, request, f, id);
+    state.deliveries[id] = { fingerprint, key, received_at: utc(clock) };
     if (envelope && !state.deliveries[envelope.delivery].sequence) {
       const { record, signature } = source.capture(envelope, digest(envelope), config.deployment);
+      if (request.action) grants.settle({ record, signature, decided_at: utc(clock), rejected: null });
       state.sequence = record.sequence;
       state.received = state.sequence;
       Object.assign(state.deliveries[envelope.delivery], { sequence: record.sequence,
@@ -182,4 +236,36 @@ export function fixture(paths = both) {
   };
   f.control = (action, subject, sha = head) => f.receive(f.envelope("control", { action, subject, sha }));
   return f;
+}
+
+export function directory(t) {
+  const path = mkdtempSync(join(realpathSync(tmpdir()), "ledger-"));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  return path;
+}
+
+export async function entrypoint(t, f = fixture(["scripts/install.sh"]), external = undefined) {
+  const { channel } = f.sources;
+  f.git.checkMirror = () => {};
+  const c = { directory: directory(t), witness: witnessStore(directory(t), f.config.deployment, "controller"),
+    delivery: channel.delivery, settle: f.sources.approvals.settle, highWater: channel.highWater, reporter: f.reporter };
+  // Signing authorities read proposals from persisted controller versions,
+  // never from the controller object under test.
+  function view() {
+    return JSON.parse(readFileSync(join(c.directory, "controller.json"), "utf8")).state;
+  }
+  let binding = null;
+  const run = (action) => control(action, [base], c, f, external ?? (async (msg, input) => {
+    if (msg.operation === "status") return { state: "status", nonce: msg.nonce, schema: 1,
+      binding: digest(msg), quarantine: false, active: binding };
+    const reply = await f.manager(msg, input);
+    binding = ["execute", "prepare"].includes(msg.operation) ? reply.binding : null;
+    return reply;
+  }));
+  f.sources.proposal = ({ target }) => Object.values(view().jobs).find((job) =>
+    Object.values(job.history).some((list) => list.at(-1).plan.task_id === target));
+  f.sources.schedule = (slot) => JSON.parse(readFileSync(join(c.directory, "clock.json"), "utf8")).state[slot];
+  await run("init");
+  const deliver = (env) => channel.capture(env, digest(env), f.config.deployment);
+  return { f, run, c, view, deliver };
 }

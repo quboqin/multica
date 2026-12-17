@@ -1,15 +1,15 @@
 // The installed connector authenticates the actual process. This adapter
 // projects its role-specific endpoints, never the whole connection.
-import { observation } from "./manager.mjs";
-import { requireValid, digest, hex, id, time, commands, limits } from "./policy.mjs";
+import { observation, sampleLimit } from "./manager.mjs";
+import { requireValid, digest, hex, id, time, utc, commands, limits } from "./policy.mjs";
 
 const fields = {
   intake: "directory witness webhook capture header read valid",
   mirror: "mirror source valid",
   guest: "input supervisor valid",
   manager: "directory witness driver socket managerKey group authorizePeer valid",
-  controller: "directory witness managerKey socket mirror reader delivery highWater reporter authority valid",
-  reporter: "directory witness reader writer mirror authority valid",
+  controller: "directory witness managerKey socket mirror reader delivery highWater settle reporter gate authority valid",
+  reporter: "directory witness reader writer mirror gate authority valid",
   verifier: "reader mirror authority valid",
 };
 
@@ -60,10 +60,11 @@ export function deadlineOwner(db, now, stop) {
     try { return !!row && !row.fenced && db.current() === true && now() < row.until && now() < row.hard; }
     catch { return false; }
   };
-  function fence(key) {
+  function fence(key, cause = undefined) {
     const row = leases[key];
     if (!row || row.removed) return;
     row.fenced = true;
+    if (cause) row.fault ??= { cause, at: now() };
     try { db.save(); } finally { stop(key); }
   }
   return {
@@ -79,6 +80,10 @@ export function deadlineOwner(db, now, stop) {
       db.save();
     },
     valid, fence,
+    fault(key) {
+      requireValid(db.current(), "WITNESS");
+      return structuredClone(leases[key]?.fault);
+    },
     disarm(key) {
       requireValid(leases[key]?.fenced, "FENCE");
       leases[key].removed = true;
@@ -99,7 +104,7 @@ export function deadlineOwner(db, now, stop) {
 
 export function guardedDriver(vm, deadlines, inventory, withdrawals) {
   for (const [service, methods] of [[vm, "available inventory clone start observe fenceAndDestroy"],
-    [deadlines, "arm renew valid fence disarm"], [inventory, "list"], [withdrawals, "check"]]) {
+    [deadlines, "arm renew valid fence disarm fault"], [inventory, "list"], [withdrawals, "check"]]) {
     for (const name of methods.split(" ")) requireValid(typeof service?.[name] === "function", "DRIVER");
   }
   requireValid(inventory !== vm, "INVENTORY");
@@ -107,9 +112,14 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals) {
   return {
     available: () => vm.available(), inventory: () => vm.inventory(),
     auditInventory: (key) => inventory.list(key),
-    revoked: (token) => withdrawals.check(token) !== false,
+    revoked(token) {
+      const value = withdrawals.check(token);
+      requireValid(typeof value === "boolean", "AUTHORITY_UNAVAILABLE");
+      return value;
+    },
     arm: async (key, token) => deadlines.arm(key, token),
-    emergencyStop: (key) => deadlines.fence(key),
+    emergencyStop: (key, cause) => deadlines.fence(key, cause),
+    fault: (key) => deadlines.fault(key),
     disarm: async (key) => deadlines.disarm(key),
     clone: async (key, image) => {
       live(key);
@@ -125,11 +135,11 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals) {
       live(key);
       return started;
     },
-    observe: async (key) => {
+    observe: async (key, final = false) => {
       live(key);
       const result = await vm.observe(key);
       live(key);
-      deadlines.renew(key);
+      if (!final && result.binding === key && result.state === "running") deadlines.renew(key);
       return result;
     },
     fenceAndDestroy: async (key, resources) => {
@@ -177,7 +187,7 @@ export function coverage(commandId) {
 
 // The journal and probe endpoint belong to the protected supervisor. VM
 // start waits for ack() only. Poll reads sample() over a separate channel.
-export function guestChannel(token, db, probe) {
+export function guestChannel(token, db, probe, now = Date.now) {
   requireValid(hex(token?.task_id) && hex(token.input_digest) && hex(token.lease_digest) &&
     typeof db?.current === "function" && typeof db.save === "function" &&
     typeof probe?.arm === "function", "MONITOR");
@@ -198,13 +208,15 @@ export function guestChannel(token, db, probe) {
       requireValid(row.pid && !row.exit && obs.execution === "started" &&
         (obs.exit_code === null) !== (obs.signal === null), "EXIT");
       row.exit = structuredClone(exit);
+      row.sampleUntil = Math.min(now() + sampleLimit, time(exit.finished_at) + sampleLimit, time(token.expires_at));
       db.save();
     },
     finished(data, sample) {
       linked(data);
       const { cases, evidence_digest, ...exit } = sample;
-      requireValid(row.exit && !row.sample && digest(row.exit) === digest(exit) && hex(evidence_digest), "PROBE");
-      row.sample = { ...row.exit, binding, cases: structuredClone(cases), evidence_digest };
+      const collected = now();
+      requireValid(row.exit && !row.sample && collected <= row.sampleUntil && digest(row.exit) === digest(exit) && hex(evidence_digest), "PROBE");
+      row.sample = { ...row.exit, binding, collected_at: utc(collected), cases: structuredClone(cases), evidence_digest };
       db.save();
     },
   };
@@ -246,7 +258,8 @@ export function guestChannel(token, db, probe) {
     sample() {
       linked(token);
       requireValid(row.pid, "NOT_STARTED");
-      return structuredClone(row.sample ?? { binding, state: "running" });
+      return structuredClone(row.sample ?? (row.exit
+        ? { ...row.exit, state: "exited", binding } : { binding, state: "running" }));
     },
   };
 }

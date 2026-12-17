@@ -8,6 +8,7 @@ import { inspect, resolve } from "./intake.mjs";
 
 /** @type {Record<string, string>} */
 export const conclusions = {
+  WITNESS: "failure", AUTHORITY_UNAVAILABLE: "failure", SUPERVISOR: "failure",
   QUEUE_EXPIRED: "action_required", PREPARATION: "failure", PASS: "success", UNMATCHED: "skipped", NO_EXECUTOR: "action_required", CANCELLED: "cancelled",
   TIMEOUT: "timed_out", TEST: "failure", MISSING: "failure", CLEANUP: "failure", ISOLATION: "failure",
 };
@@ -75,7 +76,7 @@ function confirmed(run, entry) {
   checkIdentity(run, plan);
   requireValid(report && result && run.id === entry.check_run_id && run.status === "completed" &&
     run.conclusion === conclusions[result.reason] && report.conclusion === run.conclusion &&
-    report.check_run_id === run.id && report.summary_digest === digest(run.output.summary) &&
+    report.check_run_id === run.id && typeof run.output?.summary === "string" && report.summary_digest === digest(run.output.summary) &&
     run.output.summary === JSON.stringify(summary(plan, result)), "READBACK");
 }
 
@@ -97,7 +98,7 @@ export function verify(runs, job) {
   });
 }
 
-async function trusted(services, purpose, target, expectedId = undefined) {
+async function trusted(services, purpose, target, expectedId = undefined, recovering = false) {
   const record = await snapshot(services, purpose, target);
   const { job } = record;
   validateJob(job, services.config, services.keys);
@@ -108,7 +109,7 @@ async function trusted(services, purpose, target, expectedId = undefined) {
     const { record: header, signature } = record.delivery.proof;
     signed(services.keys.channel, "delivery", header, signature);
     const event = { pr: "pull_request", push: "push", manual: "control" }[job.request.event];
-    requireValid(record.delivery.semantics === digest([header.digest, job.request]), "SEMANTICS");
+    requireValid(header.semantics === record.delivery.semantics && record.delivery.semantics === digest([header.digest, job.request]), "SEMANTICS");
     requireValid(event && header.event === event && header.delivery === job.delivery &&
       header.deployment === services.config.deployment && hex(header.digest) &&
       id(header.sequence) && header.sequence <= record.sequence, "DELIVERY");
@@ -118,7 +119,7 @@ async function trusted(services, purpose, target, expectedId = undefined) {
   for (const scope of scopes) {
     const { plan, result, check_run_id } = job.history[scope].at(-1);
     requireValid(isDeepStrictEqual(record.latest?.[scope], {
-      generation: plan.generation, task_id: plan.task_id, check_run_id: check_run_id ?? (plan.task_id === target ? expectedId ?? null : null),
+      generation: plan.generation, task_id: plan.task_id, check_run_id: check_run_id ?? (plan.task_id === target ? (recovering ? record.latest[scope].check_run_id : expectedId ?? null) : null),
       execution: result?.execution ?? null, receipt_digest: result?.receipt_digest ?? null,
       cleanup_digest: result?.cleanup_digest ?? null, evidence_digest: result?.evidence_digest ?? null,
     }), "AUTHORITY");
@@ -162,74 +163,140 @@ async function unchanged(services, record, expectedId = undefined) {
     isDeepStrictEqual(record.job, fresh.job) && isDeepStrictEqual(record.delivery, fresh.delivery), "DRIFT");
 }
 
-// Reporter-side only. The caller supplies just the ID. The private reporter
-// journal owns create intents even if the controller never hears the reply.
+// Owned by a separate, witnessed single writer. A pending RPC permits
+// reconciliation by that task alone. A conflict is permanent for this
+// candidate. Clients never clear it by retrying the other scope.
+export function reportGate(db, now) {
+  function status(key) {
+    requireValid(hex(key) && db.current(), "GATE");
+    return structuredClone(db.state[key] ?? null);
+  }
+  return {
+    status,
+    begin(key, task) {
+      const row = status(key);
+      requireValid(hex(task) && !row?.conflict, "REPORT_CONFLICT");
+      if (row) { requireValid(row.task === task, "UNRESOLVED"); return; }
+      db.state[key] = { task, at: utc(now()) };
+      db.save();
+    },
+    candidate(task) {
+      requireValid(hex(task) && db.current(), "GATE");
+      const rows = Object.entries(db.state).filter(([, row]) => row.task === task);
+      requireValid(rows.length === 1, "UNRESOLVED");
+      return rows[0][0];
+    },
+    freeze(key, task) {
+      const row = status(key);
+      if (row?.conflict) return;
+      requireValid(row?.task === task, "UNRESOLVED");
+      db.state[key] = { ...row, conflict: true, frozen_at: utc(now()) };
+      db.save();
+    },
+    complete(key, task) {
+      const row = status(key);
+      requireValid(!row?.conflict && row?.task === task, "REPORT_CONFLICT");
+      delete db.state[key];
+      db.save();
+    },
+  };
+}
+
+function definite(error) {
+  return error instanceof Error && /^(CHECK_|CONFLICT|REPORT_CONFLICT|INTENT|AUTHORITY$|UNTRUSTED|DRIFT|FROZEN|REVOKED|STALE|READBACK|NOT_PENDING|SIGNATURE|SEMANTICS|MEASUREMENT|BINDING|CLEANUP|GENERATION|UNSIGNED_CANCEL)/.test(error.message);
+}
+
+// Reporter receives only the task ID. Recover the candidate from the
+// independent pending record even when the first checkpoint is refused.
 export async function publish(services, taskId, db) {
-  requireValid(hex(taskId) && db.current(), "INTENT");
+  const gate = services.gate;
+  const key = gate.candidate(taskId);
   const intent = db.state[taskId] ??= {};
-  requireValid(!intent.conflict && !db.state.frozen, "FROZEN");
-  const record = await trusted(services, "report", taskId, intent.id);
+  try {
+    requireValid(db.current() && !intent.conflict && !gate.status(key)?.conflict, "REPORT_CONFLICT");
+    return await publishIntent(services, taskId, db, intent, key);
+  } catch (error) {
+    if (definite(error)) {
+      gate.freeze(key, taskId);
+      intent.conflict = { candidate: key, task: taskId, at: utc(services.now()), expected: intent.id ?? null };
+      db.save();
+      throw new Error("REPORT_CONFLICT");
+    }
+    throw error;
+  }
+}
+
+async function publishIntent(services, taskId, db, intent, key) {
+  const record = await trusted(services, "report", taskId, intent.id, intent.creating === true);
   const { job } = record;
   const history = Object.values(job.history).find((items) => items.at(-1).plan.task_id === taskId);
-  requireValid(history, "TASK");
+  requireValid(history && key === job.key, "INTENT");
   const entry = structuredClone(history.at(-1));
+  const identity = digest([job.key, entry.plan]);
+  if (intent.creating || intent.id) requireValid(identity === intent.identity, "INTENT");
   requireValid(!entry.report && (!entry.check_run_id || entry.check_run_id === intent.id) &&
     (!intent.result || intent.result === digest(entry.result)), "INTENT");
   if (entry.result) {
-    requireValid(entry.check_run_id, "PENDING");
+    requireValid(entry.check_run_id, "INTENT");
     intent.result = digest(entry.result);
     db.save();
   }
   entry.creating = intent.creating;
   entry.check_run_id = intent.id;
+  if (intent.creating) {
+    const independent = record.latest[entry.plan.scope].check_run_id;
+    requireValid(id(independent), "UNRESOLVED");
+    entry.check_run_id = independent;
+  }
   const persist = () => {
+    intent.identity = identity;
     intent.creating = entry.creating;
     db.save();
   };
   const recheck = async (afterWrite = false) => {
-    requireValid(db.current(), "ROLLBACK");
+    const held = services.gate.status(key);
+    requireValid(db.current() && held?.task === taskId && !held.conflict, "REPORT_CONFLICT");
     await unchanged(services, record, afterWrite ? entry.check_run_id : intent.id);
   };
-  try {
-    await report(services.github, entry, history, persist, services.now, recheck);
-    await recheck(true);
-    intent.id = entry.check_run_id;
-    entry.creating = false;
-    persist();
-  } catch (error) {
-    if (entry.writing || intent.creating && entry.check_run_id) {
-      intent.conflict = { candidate: job.key, task: taskId, at: utc(services.now()), expected: entry.check_run_id ?? null };
-      db.state.frozen = intent.conflict;
-      persist();
-      throw new Error("REPORT_CONFLICT");
-    }
-    throw error;
-  }
+  await report(services.github, entry, history, persist, services.now, recheck);
+  await recheck(true);
+  intent.id = entry.check_run_id;
+  entry.creating = false;
+  persist();
   return { check_run_id: entry.check_run_id, report: entry.report };
 }
 
-// Controller-side readback. No Checks token and no arbitrary write RPC.
+// The shared gate also survives a generic BOOT_DENIED, a failed response,
+// and a controller process dying after the reporter returned.
 export async function reconcile(services, entry, save) {
-  const taskId = entry.plan.task_id;
-  const { check_run_id, report } = await services.reporter(taskId);
-  requireValid(id(check_run_id) && (!entry.check_run_id || entry.check_run_id === check_run_id), "CHECK_ID");
-  // The controller's own readback is a second race window.
+  const { task_id: task, candidate_key: key } = entry.plan;
+  const gate = services.gate;
   try {
+    gate.begin(key, task);
+    // A crash may have left a witnessed report and an outstanding gate.
+    // Finish the second read only, without invoking the writer again.
+    const { check_run_id, report } = entry.report ? entry : await services.reporter(task);
+    requireValid(check_run_id && id(check_run_id) && (!entry.check_run_id || entry.check_run_id === check_run_id), "CHECK_ID");
     const run = await services.github.get("/check-runs/" + check_run_id);
     checkIdentity(run, entry.plan);
     requireValid(run.id === check_run_id, "CHECK_ID");
     if (entry.result) confirmed(run, { ...entry, check_run_id, report });
-    else requireValid(!report && run.status === "in_progress" && run.conclusion === null, "PENDING");
-    const record = await trusted(services, "report", taskId, check_run_id);
-    requireValid(record.job.key && Object.values(record.latest).some((r) =>
-      r.task_id === taskId && r.check_run_id === check_run_id), "CHECK_ID");
-  } catch {
-    entry.conflict = true;
-    throw new Error("REPORT_CONFLICT");
+    else requireValid(!report && run.status === "in_progress" && run.conclusion === null, "NOT_PENDING");
+    const record = await trusted(services, "report", task, check_run_id);
+    requireValid(record.job.key === key && Object.values(record.latest).some((r) =>
+      r.task_id === task && r.check_run_id === check_run_id), "CHECK_ID");
+    entry.check_run_id = check_run_id;
+    if (report) entry.report = report;
+    save();
+    gate.complete(key, task);
+  } catch (error) {
+    if (gate.status(key)?.conflict || definite(error)) {
+      gate.freeze(key, task);
+      entry.conflict = true;
+      throw new Error("REPORT_CONFLICT");
+    }
+    throw error;
   }
-  entry.check_run_id = check_run_id;
-  if (report) entry.report = report;
-  save();
 }
 
 async function report(client, entry, history, save, now, guard) {
@@ -273,6 +340,7 @@ async function report(client, entry, history, save, now, guard) {
     }
   }
   const run = matching();
+  if (!run && entry.creating && runs.length === plan.generation - 1) throw new Error("UNRESOLVED");
   requireValid(run && runs.length === plan.generation && runs.every((r) => r.app?.id === plan.app_id &&
     (r.id === run.id || (r.id < run.id && r.external_id !== plan.task_id && r.status === "completed"))), "CONFLICT");
   checkIdentity(run, plan);
@@ -290,10 +358,13 @@ async function report(client, entry, history, save, now, guard) {
     await guard();
     entry.writing = true;
     try {
-      await client.write("/check-runs/" + run.id, "PATCH", {
+      const updated = await client.write("/check-runs/" + run.id, "PATCH", {
         status: "completed", conclusion, output: { title: result.reason, summary: body },
       });
-    } catch {
+      checkIdentity(updated, plan);
+      requireValid(updated.id === run.id, "CHECK_ID");
+    } catch (error) {
+      if (definite(error)) throw error;
       // Read back before retrying the same immutable result against this ID.
     }
     await guard(true);

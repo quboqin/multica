@@ -45,6 +45,7 @@ export type Observation = {
   execution: "not_started" | "started" | "unknown", exit_code: number | null, signal: number | null
 }
 export type Reply = {
+  inventory?: InventoryProof, fault?: string, started_at?: string, finished_at?: string
   cleaning?: boolean, revoked_at?: number, first_reason?: string, observation?: Observation, active?: string | null, quarantine?: boolean
   schema: number, nonce: string, binding: string, state: string, allocated?: boolean
   isolation?: Isolation, cleanup?: Cleanup, receipt?: Receipt
@@ -55,6 +56,7 @@ export type Services = {
   git: Git, config: Config, github: Client, now: () => number, manager?: Manager
   keys: { control: import("node:crypto").KeyObject, channel: import("node:crypto").KeyObject,
     witness: import("node:crypto").KeyObject, webhook?: Buffer }
+  gate: ReturnType<typeof import("./checks.mjs").reportGate>
   reporter: (task: string) => Promise<{ check_run_id: number, report?: Entry["report"] }>
   authority: (request: Challenge) => Promise<{ record: Checkpoint, signature: string }>
   caughtUp: () => boolean, guard: () => void
@@ -85,24 +87,29 @@ export type Job = {
 }
 export type Ledger = {
   schema: number, received: number, cursor: string, slot: string | null, identity: string, quarantine: boolean
-  jobs: Record<string, Job>, sequence: number, origin: string
+  outcomes: Record<string, object>, jobs: Record<string, Job>, sequence: number, origin: string
   inbox: Record<number, { record: DeliveryHeader, signature: string, request?: Request, received_at?: string, fingerprint?: string }>
   deliveries: Record<string, { fingerprint: string, received_at: string, key?: string, sequence?: number, header?: string, proof?: {record: DeliveryHeader, signature: string}, rejection?: string }>
 }
 export type Save = () => void
 
 export type DeliveryHeader = {
-  sequence: number, deployment: string, delivery: string, event: string, digest: string
+  sequence: number, deployment: string, delivery: string, event: string, digest: string, captured_at: string, semantics: string
 }
 export type Resources = { guest: string, layer: string, media: string }
+export type InventoryProof = {
+  resources: Resources, removed: Resources, driver: Resources[], independent: Resources[], fenced: boolean,
+  powered_off: boolean, group_stopped: boolean, disarmed: boolean
+} | { never_claimed: true }
 export type Sample = {
-  state: "finished", binding: string, observation: Observation, started_at: string, finished_at: string,
+  state: "finished", binding: string, collected_at?: string, observation: Observation, started_at: string, finished_at: string,
   timed_out: boolean, cases: Receipt["cases"], evidence_digest: string
 }
 export type Driver = {
   arm(binding: string, token: Lease): Promise<boolean>
   disarm(binding: string): Promise<boolean>
-  emergencyStop(binding: string): void
+  emergencyStop(binding: string, cause?: string): void
+  fault?(binding: string): { cause: string, at: number } | undefined
   revoked(token: Lease): boolean
   auditInventory(binding: string | null): Promise<Resources[]>
   available(): Promise<boolean>
@@ -110,13 +117,14 @@ export type Driver = {
   clone(binding: string, image: string): Promise<{ binding: string, resources: Resources, isolation: Isolation }>
   start(binding: string, input: Pick<Lease, "task_id" | "command_id">, source: Source):
     Promise<{ binding: string, observation: Observation }>
-  observe(binding: string): Promise<Sample | { state: "running", binding: string }>
+  observe(binding: string, final?: boolean): Promise<Sample | (Omit<Sample, "state" | "cases" | "evidence_digest"> & { state: "exited" }) | { state: "running", binding: string }>
   fenceAndDestroy(binding: string, resources?: Resources): Promise<{
-    binding: string, removed?: Resources, observation?: Observation, fenced: boolean, group_stopped: boolean,
+    binding: string, removed?: Resources, observation?: Observation, exit?: Omit<Sample, "cases" | "evidence_digest">, fenced: boolean, group_stopped: boolean,
     powered_off: boolean, unregistered: boolean, layer_removed: boolean, media_removed: boolean
   }>
 }
 export type Witness = {
+  retired?(name: string, owner: { id: string, pid: number }, head: string): boolean
   head(name: string): string | null
   commit(name: string, previous: string | null, next: string, record: string): void
 }

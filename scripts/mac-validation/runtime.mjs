@@ -17,8 +17,8 @@ const capabilitiesFor = {
   mirror: "mirror source valid",
   guest: "input supervisor valid",
   manager: "directory witness driver socket managerKey group authorizePeer valid",
-  controller: "directory witness managerKey socket mirror reader delivery highWater reporter authority valid",
-  reporter: "directory witness reader writer mirror authority valid",
+  controller: "directory witness managerKey socket mirror reader delivery highWater settle reporter gate authority valid",
+  reporter: "directory witness reader writer mirror gate authority valid",
   verifier: "reader mirror authority valid",
 };
 
@@ -33,10 +33,16 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     try {
       if (action === "init") return { initialized: true };
       const envelope = await c.read();
+      const fingerprint = digest(envelope);
+      let replayOnly = false;
       try { receive(envelope, config, { ...keys, webhook: c.webhook }, Date.now()); }
       catch (error) {
         if (!(error instanceof Error) || error.message !== "EXPIRED") throw error;
-        const fingerprint = digest(envelope);
+        replayOnly = true;
+      }
+      guard();
+      const captured = await c.capture(envelope, fingerprint, config.deployment, replayOnly);
+      if (replayOnly && !captured) {
         db.state.rejected[fingerprint] ??= { reason: "EXPIRED", at: new Date().toISOString() };
         db.save();
         return { accepted: false, alerts: [{ code: "EXPIRED", fingerprint }] };
@@ -44,8 +50,8 @@ export async function run(role, action, args, { config, keys, capabilities: c })
       guard();
       // An idempotent channel retains original bytes and signs ordered headers.
       // Crash before local ACK requires redelivery with the same sequence.
-      const { record, signature } = await c.capture(envelope, digest(envelope), config.deployment);
-      exact(record, "sequence deployment delivery event digest");
+      const { record, signature } = captured;
+      exact(record, "sequence deployment delivery event digest captured_at semantics");
       signed(keys.channel, "delivery", record, signature);
       const headers = db.state.headers;
       requireValid(id(record.sequence) && record.event === envelope.event && record.delivery === envelope.delivery &&
@@ -55,7 +61,7 @@ export async function run(role, action, args, { config, keys, capabilities: c })
       for (let i = 0; i < 8 && headers.length + 1 < record.sequence; i++) {
         const n = headers.length + 1;
         const prior = await c.header(n, AbortSignal.timeout(5000));
-        exact(prior.record, "sequence deployment delivery event digest");
+        exact(prior.record, "sequence deployment delivery event digest captured_at semantics");
         signed(keys.channel, "delivery", prior.record, prior.signature);
         requireValid(prior.record.sequence === n && prior.record.deployment === config.deployment &&
           hex(prior.record.digest) && !headers.some((h) => h.record.delivery === prior.record.delivery), "DELIVERY");
@@ -98,7 +104,7 @@ export async function run(role, action, args, { config, keys, capabilities: c })
 
   const git = objects(c.mirror);
   const client = github(c.reader, role === "reporter" ? c.writer : undefined);
-  const services = { config, keys, github: client, git, now: Date.now, authority: c.authority, guard };
+  const services = { config, keys, github: client, git, now: Date.now, authority: c.authority, gate: c.gate, guard };
   if (role === "reporter" || role === "verifier") {
     git.checkMirror(await resolve(client, branch));
     guard();
@@ -134,13 +140,13 @@ export async function control(action, args, c, services, call) {
       received: state.received, sequence: state.sequence,
       rejected: Object.values(state.deliveries).filter((d) => d.rejection).map((d) =>
         ({ sequence: d.sequence, header: d.header, reason: d.rejection })), attempts: statistics(state) };
-    const caughtUp = () => c.highWater() === state.sequence && Object.keys(state.inbox).length === 0;
+    const caughtUp = () => !Object.keys(state.outcomes).length && c.highWater() === state.sequence && Object.keys(state.inbox).length === 0;
     const live = () => {
       guard();
       requireValid(current() && caughtUp() && !state.quarantine, "FROZEN");
     };
 
-    const controller = { ...services, manager: call, guard: live, reporter: c.reporter, delivery: c.delivery, caughtUp };
+    const controller = { ...services, manager: call, guard: live, reporter: c.reporter, delivery: c.delivery, settle: c.settle, caughtUp };
 
     const entry = Object.values(state.jobs).flatMap((j) => Object.values(j.history).flat())
       .find((item) => item.plan.task_id === state.slot);
@@ -157,13 +163,15 @@ export async function control(action, args, c, services, call) {
       requireValid(action === "tick" && !entry && current(), "QUARANTINE");
       const alerts = [{ code: "QUARANTINE" }];
       for (const job of Object.values(state.jobs)) {
+        if (job.conflict) { alerts.push({ code: "REPORT_CONFLICT" }); continue; }
         for (const attempt of Object.values(job.history).flat()) {
-          if (attempt.result?.reason === "CLEANUP" && attempt.check_run_id && !attempt.report) {
+          if (attempt.result?.reason === "CLEANUP" && attempt.check_run_id &&
+            (!attempt.report || controller.gate.status(job.key)?.task === attempt.plan.task_id)) {
             guard();
             try { await reconcile(controller, attempt, save); }
             catch {
               if (attempt.conflict) { job.conflict = attempt.plan.task_id; save(); }
-              alerts.push({ code: "UNREPORTED" });
+              alerts.push({ code: attempt.conflict ? "REPORT_CONFLICT" : "UNREPORTED" });
             }
           }
         }

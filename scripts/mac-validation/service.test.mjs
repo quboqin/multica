@@ -229,7 +229,7 @@ test("intake acknowledges only persisted signed contiguous headers, including a 
   const capabilities = { directory, witness: memoryWitness(), valid: () => true, webhook: f.keys.webhook,
     read: async () => envelope, header: () => { throw new Error("DELIVERY"); },
     capture: async ({ delivery, event }, digest, deployment) => {
-      const record = { sequence, deployment, delivery, event, digest };
+      const record = { sequence, deployment, delivery, event, digest, captured_at: utc(f.now()), semantics: digest };
       return { record, signature: f.seal("channel", "delivery", record) };
     } };
   const send = (action) => run("intake", action, [], { ...f, capabilities });
@@ -335,12 +335,19 @@ test("witness outage triggers independent stop rather than just closing the list
   await s.call("prepare");
   await s.call("execute");
   const stopped = [];
-  s.driver.emergencyStop = (key) => stopped.push(key);
+  const witnessHead = s.options.witness.head;
+  const faults = new Map();
+  s.driver.emergencyStop = (key, cause) => { stopped.push(key); faults.set(key, { cause, at: s.f.now() }); };
+  s.driver.fault = (key) => faults.get(key);
   s.options.witness.head = () => { throw new Error("unreachable"); };
   await assert.rejects(s.engine.watchdog());
   assert.deepEqual(stopped, [digest(s.lease)]);
   assert.equal(s.engine.state.quarantine, true);
   await assert.rejects(s.call("execute"));
+  s.options.witness.head = witnessHead;
+  await s.close();
+  await s.open(false);
+  assert.equal((await s.call("read")).first_reason, "WITNESS");
   assert.equal(s.driver.starts, 1);
 });
 
@@ -378,4 +385,20 @@ test("intake recovers missing capture acknowledgement after expiry without renew
   const persisted = readFileSync(join(directory, "intake.json"), "utf8");
   assert.equal(JSON.parse(persisted).state.headers.length, 2);
   assert.ok(!persisted.includes(envelope.body));
+});
+
+test("on-time protected sample survives the normal 15 second poll interval, late collection cannot pass", async (t) => {
+  for (const delay of [4999, 5001]) {
+    const s = await scenario(t);
+    await s.call("prepare");
+    await s.call("execute");
+    const finished = await s.driver.observe(digest(s.lease));
+    finished.collected_at = utc(s.f.now() + delay);
+    s.driver.observe = async () => finished;
+    s.f.advance(15000);
+    const response = await s.call("poll");
+    assert.equal(response.first_reason, delay < 5000 ? "PASS" : "MISSING");
+    assert.equal(response.observation.exit_code, 0);
+    assert.equal(s.driver.starts, 1);
+  }
 });

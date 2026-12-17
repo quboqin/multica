@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { commands, configCheck, digest, exact, hex, limits, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
-import { inspect, receive, resolve, schedule } from "./intake.mjs";
-import { exchange, isolation, lease, observation, resultOf } from "./manager.mjs";
+import { inspect, resolve, schedule } from "./intake.mjs";
+import { exchange, isolation, lease, observation, resultOf, terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
 import { validateJob } from "./store.mjs";
 import { reconcile, verifyCandidate } from "./checks.mjs";
 
-/** @import { Scope, Envelope, Request, Candidate, Services, Result, Entry, Job, Ledger, Save } from "./contracts.js" */
+/** @import { Scope, Request, Candidate, Services, Result, Entry, Job, Ledger, Save } from "./contracts.js" */
 
 /** @param {Candidate} candidate @param {Scope} scope @param {number} generation @param {number} now */
 function attempt(candidate, scope, generation, now) {
@@ -44,8 +44,8 @@ function authorize(state, request, now) {
   const entry = latest(job).find((item) => item.plan.task_id === request.subject);
   requireValid(entry?.plan.selected, "TASK");
   if (request.action === "cancel") {
-    requireValid(!entry.result, "CANCEL");
-    entry.cancellation = grant;
+    requireValid(entry.result?.reason !== "PASS", "CANCEL");
+    entry.cancellation ??= grant;
     entry.cancel = true;
     return;
   }
@@ -56,8 +56,8 @@ function authorize(state, request, now) {
 }
 
 /** @param {Ledger} state @param {Request} request @param {Services} services */
-async function enqueue(state, request, services, delivery) {
-  const now = services.now();
+export async function enqueue(state, request, services, delivery, accepted = services.now()) {
+  const now = accepted;
   if (request.action) {
     authorize(state, request, now);
     return;
@@ -100,29 +100,6 @@ async function enqueue(state, request, services, delivery) {
   return key;
 }
 
-/** @param {Ledger} state @param {Save} save @param {Services} services @param {Envelope} [envelope] @param {{record: import("./contracts.js").DeliveryHeader,signature:string}} [header] */
-export async function accept(state, save, services, envelope, header) {
-  const now = services.now();
-  let request;
-  if (envelope !== undefined) {
-    requireValid(services.keys, "KEYS");
-    request = receive(envelope, services.config, services.keys, now, header);
-  } else request = await schedule(services.github, now);
-  const delivery = envelope?.delivery ?? request.request;
-  const fingerprint = digest(envelope ? [envelope.event, envelope.body] : delivery);
-  requireValid(delivery, "DELIVERY");
-  const prior = state.deliveries[delivery];
-  if (prior) {
-    requireValid(prior.fingerprint === fingerprint, "REPLAY");
-    return prior.key;
-  }
-  try {
-    const key = await enqueue(state, request, services, delivery);
-    state.deliveries[delivery] = { fingerprint, key, received_at: utc(now) };
-    return key;
-  } finally { save(); }
-}
-
 /** @param {Job} job @param {Services} services */
 async function current(job, services) {
   validateJob(job, services.config, services.keys);
@@ -135,7 +112,7 @@ async function current(job, services) {
 function finish(state, entry, result, now, save) {
   requireValid(!entry.result);
   const observed = entry.observation ?? { execution: entry.lease ? "unknown" : "not_started", exit_code: null, signal: null };
-  entry.result = { ...observed, ...result, first_reason: entry.first_reason ?? entry.revoked?.reason ?? result.reason };
+  entry.result = { ...observed, ...result, first_reason: entry.first_reason ?? result.first_reason ?? entry.revoked?.reason ?? result.reason };
   if (result.execution === "unknown" && observed.execution !== "unknown") Object.assign(entry.result, observed);
   entry.completed_at = utc(now);
   if (result.reason === "CLEANUP") {
@@ -164,9 +141,8 @@ async function destroy(state, entry, services, save, reason) {
     if (observed.execution === "started" && entry.observation?.exit_code == null && entry.observation?.signal == null)
       entry.observation = observed;
     const first = response.first_reason;
-    if (first && ["TEST", "TIMEOUT", "CANCELLED", "ISOLATION", "REVOKED"].includes(first)) {
-      entry.first_reason ??= first === "REVOKED" ? "CANCELLED" : first;
-    }
+    if (first && ["TEST", "TIMEOUT", "CANCELLED", "ISOLATION", "AUTHORITY_UNAVAILABLE", "WITNESS", "SUPERVISOR"].includes(first))
+      entry.first_reason ??= first;
     if (typeof response.revoked_at === "number" && Number.isSafeInteger(response.revoked_at) && response.revoked_at <= now() &&
       response.revoked_at >= time(entry.lease.issued_at) && response.revoked_at < time(entry.revoked.at)) {
       entry.revoked.at = utc(response.revoked_at);
@@ -174,22 +150,13 @@ async function destroy(state, entry, services, save, reason) {
     save();
     if (response.state === "cleaning") throw new Error("PENDING");
     if (response.cleanup) requireValid(time(response.cleanup.verified_at) <= time(entry.revoked.at) + limits.destroy, "CLEANUP");
-    if (response.state === "quarantined") {
-      result = { reason: "CLEANUP" };
-      if (first === "PASS") entry.first_reason ??= "CLEANUP";
-    }
-    else {
-      requireValid(response.state === "destroyed", "RECOVERY");
-      if (response.receipt && isDeepStrictEqual(response.isolation, entry.isolation)) {
-        const measured = resultOf(entry.plan, entry.lease, { ...response, state: "finished" }, now());
-        if (measured.reason !== "PASS") result = measured;
-      }
-      result ??= resultOf(entry.plan, entry.lease, response, now(), entry.first_reason ?? entry.revoked.reason);
-    }
+    requireValid(["destroyed", "quarantined"].includes(response.state) &&
+      (!entry.isolation || isDeepStrictEqual(response.isolation, entry.isolation)), "RECOVERY");
+    result = terminalResult(entry.plan, entry.lease, response, now());
   } catch {
     if (now() < time(entry.revoked.at) + limits.destroy) throw new Error("DESTROY_PENDING");
   }
-  if (!result || now() > time(entry.revoked.at) + limits.destroy && !result.cleanup_digest) result = { reason: "CLEANUP" };
+  if (!result) result = { reason: "CLEANUP" };
   finish(state, entry, result, now(), save);
 }
 
@@ -345,7 +312,15 @@ export async function tick(state, save, services, heartbeatOnly = false) {
   for (const job of jobs) {
     if (now() >= deadline) { alert("BUDGET"); break; }
     if (job.conflict || job.revocation) { alert(job.conflict ? "AMBIGUOUS_HEAD" : "REVOKED"); continue; }
-    const pending = latest(job).filter((e) => !e.report);
+    const gate = services.gate.status(job.key);
+    if (gate?.conflict) {
+      job.conflict = gate.task;
+      save();
+      alert("REPORT_CONFLICT");
+      continue;
+    }
+    const pending = latest(job).filter((e) => !e.report || e.plan.task_id === gate?.task);
+    if (gate) pending.sort((a, b) => Number(b.plan.task_id === gate.task) - Number(a.plan.task_id === gate.task));
     if (!pending.length) continue;
     if (job.stale) continue;
     if (job.review && !job.approved) {
@@ -354,10 +329,17 @@ export async function tick(state, save, services, heartbeatOnly = false) {
     }
     try {
       await current(job, services);
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && ["STALE_PR", "STALE_REF", "STALE_BASE"].includes(error.message)) {
+        const held = services.gate.status(job.key);
+        const task = held?.task ?? pending[0].plan.task_id;
+        if (!held) services.gate.begin(job.key, task);
+        services.gate.freeze(job.key, task);
+        job.conflict = task;
+      }
       for (const e of pending) if (e.lease && !e.result) e.cancel = true;
       save();
-      alert("RECHECK", pending[0]);
+      alert(job.conflict ? "REPORT_CONFLICT" : "RECHECK", pending[0]);
       continue;
     }
     for (const entry of pending) {
@@ -392,6 +374,7 @@ export async function tick(state, save, services, heartbeatOnly = false) {
         }
         alert("UNREPORTED", entry);
         if (state.slot) return alerts;
+        break;
       }
     }
   }
@@ -430,7 +413,7 @@ export function statistics(state) {
 export async function stage(state, save, services, item) {
   const { record, signature } = item;
   signed(services.keys.channel, "delivery", record, signature);
-  exact(record, "sequence deployment delivery event digest");
+  exact(record, "sequence deployment delivery event digest captured_at semantics");
   const seq = record.sequence;
   requireValid(record.deployment === services.config.deployment && Number.isSafeInteger(seq) && seq > 0 &&
     seq <= state.received + 1024 && hex(record.digest), "DELIVERY");
@@ -454,29 +437,36 @@ async function collect(state, save, services, highWater, deadline) {
     const item = await Promise.race([services.delivery(seq, signal), new Promise((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error("DELIVERY_TIMEOUT")), { once: true }))]);
     requireValid(item.record.sequence === seq, "GAP");
-    await stage(state, save, services, item);
-    const { record, envelope } = item;
-    requireValid(record.delivery === envelope.delivery && record.event === envelope.event &&
-      record.digest === digest(envelope) && !state.deliveries[record.delivery] &&
+    const { record, request } = item;
+    requireValid(!item.envelope && request && record.semantics === digest([record.digest, request]) &&
+      time(record.captured_at) <= services.now() && !state.deliveries[record.delivery] &&
       !Object.values(state.inbox).some((p) => p.record.delivery === record.delivery && p.record.sequence !== seq), "DELIVERY");
-    const now = services.now();
-    let request;
-    try { request = receive(envelope, services.config, services.keys, now, item); }
-    catch (error) {
-      if (!(error instanceof Error) || error.message !== "EXPIRED") throw error;
-      request = { rejection: "EXPIRED" };
+    exact(item, "record request signature");
+    exact(request, request.action ? "action subject ref tested_sha request authorization" : request.invalidate ?
+      "invalidate tested_sha source_repo_id source_ref target" : ({
+        pr: "event ref pr source_repo_id source_ref tested_sha base_sha", push: "event ref before tested_sha",
+        manual: "event ref tested_sha request authorization",
+      })[request.event]);
+    if (request.authorization) {
+      exact(request.authorization, "record signature");
+      exact(request.authorization.record, "schema deployment request_id action ref sha target_sha expires_at subject");
+      approval(request, services.config, services.keys, time(record.captured_at));
     }
-    Object.assign(state.inbox[seq], { request, received_at: utc(now), fingerprint: digest([envelope.event, envelope.body]) });
+    await stage(state, save, services, item);
+    Object.assign(state.inbox[seq], { request, received_at: utc(services.now()), fingerprint: record.digest });
     state.received = seq;
     save();
   }
 }
 
-function applied(state, save, item, key, rejection) {
+function applied(state, save, item, key, rejection, at) {
   const { record, signature, fingerprint, received_at } = item;
   state.deliveries[record.delivery] = {
     fingerprint, received_at, key, rejection, sequence: record.sequence,
     header: digest(record), proof: { record, signature },
+  };
+  if (item.request.action) state.outcomes[record.delivery] = {
+    record, signature, rejected: rejection ?? null, decided_at: utc(at),
   };
   delete state.inbox[record.sequence];
   while (state.sequence < state.received && !state.inbox[state.sequence + 1]) state.sequence++;
@@ -485,8 +475,17 @@ function applied(state, save, item, key, rejection) {
 
 export async function drain(state, save, services, highWater) {
   const deadline = services.now() + 15_000;
+  async function settle() {
+    for (const [id, outcome] of Object.entries(state.outcomes)) {
+      await services.settle(outcome);
+      delete state.outcomes[id];
+      save();
+    }
+  }
+  await settle();
   await collect(state, save, services, highWater, deadline);
-  const pending = () => Object.values(state.inbox).filter((p) => p.request);
+  const deferred = new Set();
+  const pending = () => Object.values(state.inbox).filter((p) => p.request && !deferred.has(p));
   const stop = ({ request }) => Object.values(state.jobs).some((job) =>
     request.action === "revoke" && job.key === request.subject ||
     request.action === "cancel" && latest(job).some((e) => e.plan.task_id === request.subject));
@@ -498,11 +497,15 @@ export async function drain(state, save, services, highWater) {
     if (!item) break;
     const { request, record } = item;
     let key;
-    let rejection = request.rejection;
-    if (!rejection) {
+    let rejection;
+    const at = services.now();
+    // A withdrawal was already effective at the signed capture time.
+    const accepted = ["cancel", "revoke"].includes(request.action) ? time(record.captured_at) : at;
+    {
       try {
-        if (request.authorization) approval(request, services.config, services.keys, services.now());
+        if (request.authorization) approval(request, services.config, services.keys, accepted);
         if (request.event === "pr") {
+          requireValid(request.source_repo_id === repoId || services.config.fork_association === true, "FORK_ASSOCIATION");
           // Distinguish a proven supersession from unavailable merge metadata.
           const pull = await services.github.get("/pulls/" + request.pr);
           requireValid(pull.number === request.pr && pull.base.repo.id === repoId &&
@@ -513,14 +516,18 @@ export async function drain(state, save, services, highWater) {
             pull.head.repo?.id !== request.source_repo_id || "refs/heads/" + pull.head.ref !== request.source_ref)
             rejection = "SUPERSEDED";
         }
-        if (!rejection) key = await enqueue(state, request, services, record.delivery);
+        if (!rejection) key = await enqueue(state, request, services, record.delivery, accepted);
       } catch (error) {
-        if (!(error instanceof Error) || !["EXPIRED", "STALE", "STALE_REF", "SUBJECT", "TASK", "RETRY", "APPROVAL", "CANCEL"].includes(error.message))
-          throw error;
+        if (!(error instanceof Error) || !["EXPIRED", "STALE", "STALE_REF", "SUBJECT", "TASK", "RETRY",
+          "APPROVAL", "CANCEL", "FORK_ASSOCIATION"].includes(error.message)) {
+          deferred.add(item);
+          continue;
+        }
         rejection = error.message;
       }
     }
-    applied(state, save, item, key, rejection);
+    applied(state, save, item, key, rejection, at);
+    await settle();
   }
   return state.sequence;
 }

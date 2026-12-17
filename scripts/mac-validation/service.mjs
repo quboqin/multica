@@ -4,10 +4,10 @@ import { dirname } from "node:path";
 import { once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import { authenticate, commands, digest, exact, hex, limits, requireValid, sign, time, utc } from "./policy.mjs";
-import { decodeRequest, isolation, observation } from "./manager.mjs";
+import { decodeRequest, isolation, observation, inventoryDigest, sampleLimit, terminalResult } from "./manager.mjs";
 import { journal } from "./journal.mjs";
 
-export const emptySlot = () => ({ schema: 2, active: null, tasks: {}, declined: {}, nonces: {}, quarantine: false });
+export const emptySlot = () => ({ schema: 3, active: null, tasks: {}, declined: {}, nonces: {}, quarantine: false });
 
 function bounded(operation, ms) {
   let timer;
@@ -55,13 +55,15 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       const row = active();
       // Independent fencing is armed before allocation and survives manager
       // failure. Expedite it even when the journal cannot record revocation.
-      if (row) driver?.emergencyStop(row.binding);
+      if (row) driver?.emergencyStop(row.binding, "WITNESS");
       throw error;
     }
   }
   const active = () => state.tasks[state.active];
   function terminal(row) {
-    return { state: row.cleanup ? "destroyed" : row.phase === "quarantined" ? "quarantined" : "cleaning",
+    return { binding: row.binding, fault: row.fault, inventory: row.inventory,
+      started_at: row.started_at, finished_at: row.finished_at,
+      state: row.cleanup ? "destroyed" : row.phase === "quarantined" ? "quarantined" : "cleaning",
       first_reason: row.reason, observation: row.observation, receipt: row.receipt, isolation: row.proof,
       cleanup: row.cleanup, revoked_at: row.revoked_at };
   }
@@ -70,6 +72,8 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
   function quarantine(row) {
     state.quarantine = true;
     row.phase = "quarantined";
+    state.active = row.token.task_id;
+    delete row.cleanup;
     try { save(); } finally { driver?.emergencyStop(row.binding); }
     throw new Error("QUARANTINE");
   }
@@ -96,12 +100,16 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
             save();
           }
         }
+        if (stopped.exit && !row.finished_at) {
+          recordExit(row, stopped.exit);
+          save();
+        }
         const after = await driver.inventory();
         const independent = await driver.auditInventory(row.binding);
         requireValid(isDeepStrictEqual(independent, []), "INVENTORY");
-        return { stopped, after };
+        return { stopped, after, independent };
       })(), remaining);
-      const { stopped, after } = result;
+      const { stopped, after, independent } = result;
       requireValid(stopped.binding === row.binding && stopped.fenced === true &&
         stopped.group_stopped === true && stopped.powered_off === true &&
         stopped.unregistered === true && stopped.layer_removed === true && stopped.media_removed === true &&
@@ -110,16 +118,42 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       const left = row.revoked_at + limits.destroy - now();
       requireValid(left > 0 && await bounded(driver.disarm(row.binding), left) === true &&
         now() <= row.revoked_at + limits.destroy, "DEADLINE");
+      row.inventory = { resources: row.resources, removed: stopped.removed, driver: after, independent,
+        fenced: stopped.fenced, powered_off: stopped.powered_off, group_stopped: stopped.group_stopped, disarmed: true };
       row.cleanup = { stopped: true, unregistered: true, layer_removed: true, media_removed: true,
-        no_residue: true, inventory_digest: digest([row.binding, row.resources, after]), verified_at: utc(now()) };
+        no_residue: true, inventory_digest: inventoryDigest(row.binding, row.inventory), verified_at: utc(now()) };
+      terminalResult({ ...row.token, scope: row.token.command_id.split("-")[0] }, row.token, terminal(row), now());
       row.phase = "closed";
       state.active = null;
       save();
+      requireValid(now() <= row.revoked_at + limits.destroy, "DEADLINE");
       return row;
     })().catch(() => quarantine(row)).finally(() => { cleaning = undefined; });
     return cleaning;
   }
 
+  function recordExit(row, sample) {
+    const obs = observation(sample.observation);
+    requireValid(sample.binding === row.binding && obs.execution === "started" &&
+      (obs.exit_code !== null || obs.signal !== null) && typeof sample.timed_out === "boolean" &&
+      time(row.token.issued_at) <= time(sample.started_at) &&
+      time(sample.started_at) <= time(sample.finished_at) && time(sample.finished_at) <= now(), "WAIT");
+    row.observation = obs;
+    row.started_at = sample.started_at;
+    row.finished_at = sample.finished_at;
+    if (!row.reason || ["MISSING", "SUPERVISOR", "WITHDRAWN"].includes(row.reason)) {
+      row.reason = sample.timed_out ? "TIMEOUT" : obs.exit_code !== 0 || obs.signal !== null ? "TEST" : "MISSING";
+    }
+  }
+  function withdrawal(token) {
+    try {
+      const revoked = driver.revoked(token);
+      if (revoked === true) return "CANCELLED";
+      requireValid(revoked === false);
+      guard(token);
+      return null;
+    } catch { return "AUTHORITY_UNAVAILABLE"; }
+  }
   function expired(row) {
     return now() >= time(row.token.expires_at) ? "TIMEOUT" :
       now() - row.heartbeat >= limits.heartbeat ? "MISSING" : null;
@@ -127,16 +161,37 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
   async function watchdog(recover = false) {
     const row = active();
     if (!row || state.quarantine || cleaning) return;
-    try {
-      requireValid(db.current(), "WITNESS");
-      if (driver.revoked(row.token)) return dispose(row, "CANCELLED");
-      guard(row.token);
-    } catch { return dispose(row, "REVOKED"); }
+    let cause;
+    try { requireValid(db.current(), "WITNESS"); }
+    catch { cause = "WITNESS"; }
+    if (!cause && recover) {
+      const fault = driver?.fault?.(row.binding);
+      if (fault?.cause === "WITNESS") {
+        requireValid(Number.isSafeInteger(fault.at) && time(row.token.issued_at) <= fault.at && fault.at <= now(), "WITNESS");
+        row.fault = "WITNESS";
+        row.revoked_at ??= fault.at;
+        return dispose(row, "WITNESS");
+      }
+    }
+    if (!cause) cause = withdrawal(row.token);
+    if (cause) {
+      row.fault = cause;
+      if (cause !== "CANCELLED") {
+        row.reason ??= cause;
+        if (cause === "WITNESS") {
+          state.quarantine = true;
+          driver.emergencyStop(row.binding, cause);
+          throw new Error(cause);
+        }
+        driver.emergencyStop(row.binding);
+      }
+      return dispose(row, cause);
+    }
     const reason = expired(row);
     if (recover || reason || row.phase === "revoked") await dispose(row, reason ?? "MISSING");
   }
   try {
-    requireValid(state.schema === 2 && state.declined && (!state.active || active()), "RECOVERY");
+    requireValid(state.schema === 3 && state.declined && (!state.active || active()), "RECOVERY");
     // A crash could have happened between starting a process and recording it.
     // Never restart, reattach or infer success.
     try { await watchdog(true); }
@@ -153,7 +208,13 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
   } catch (error) { db.close(); throw error; }
 
   async function handle({ token, binding, operation, nonce, source }) {
-    requireValid(db.current() && !state.nonces[nonce], "REPLAY");
+    try { requireValid(db.current(), "WITNESS"); }
+    catch {
+      state.quarantine = true;
+      if (active()) driver?.emergencyStop(active().binding, "WITNESS");
+      throw new Error("WITNESS");
+    }
+    requireValid(!state.nonces[nonce], "REPLAY");
     if (operation === "read") {
       const row = state.tasks[token.task_id];
       requireValid(row?.binding === binding && ["closed", "quarantined", "revoked"].includes(row.phase), "UNKNOWN");
@@ -178,6 +239,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         return terminal(row);
       }
       if (operation !== "destroy") {
+        if (driver && active()?.binding === binding) await watchdog();
         guard(token);
         if (driver) requireValid(driver.revoked(token) === false, "REVOKED");
       }
@@ -189,13 +251,14 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       if (operation === "destroy") {
         if (!row) {
           // No allocation, including a destroy racing ahead of prepare.
-          row = state.tasks[key] = { binding, token, phase: "closed",
+          row = state.tasks[key] = { binding, token, phase: "closed", revoked_at: now(), reason: "PREPARATION",
+            inventory: { never_claimed: true },
             observation: { execution: "not_started", exit_code: null, signal: null },
             cleanup: { stopped: true, unregistered: true, layer_removed: true, media_removed: true,
-              no_residue: true, inventory_digest: digest([binding, "never_claimed"]), verified_at: utc(now()) } };
+              no_residue: true, inventory_digest: inventoryDigest(binding, { never_claimed: true }), verified_at: utc(now()) } };
           save();
         }
-        if (!row.cleanup) await dispose(row, driver?.revoked(token) ? "CANCELLED" : expired(row) ?? "WITHDRAWN");
+        if (!row.cleanup) await dispose(row, withdrawal(token) ?? expired(row) ?? "WITHDRAWN");
         return terminal(row);
       }
       if (operation === "prepare") {
@@ -256,23 +319,61 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         return { state: "running", observation: row.observation };
       }
       requireValid(operation === "poll" && row.phase === "running", "ORDER");
-      const sample = await bounded(driver.observe(binding), 25_000);
-      requireValid(row.phase === "running" && !expired(row) && sample.binding === binding, "LATE");
-      row.heartbeat = now();
+      let sample;
+      try {
+        sample = await bounded(driver.observe(binding), 25_000);
+        requireValid(row.phase === "running" && !expired(row) && sample.binding === binding, "LATE");
+      } catch {
+        if (row.phase === "running") {
+          row.fault = "SUPERVISOR";
+          driver.emergencyStop(binding);
+          await dispose(row, "SUPERVISOR");
+        }
+        return terminal(row);
+      }
+      async function stopIfWithdrawn() {
+        const stop = withdrawal(token);
+        if (!stop) return false;
+        row.fault = stop;
+        driver.emergencyStop(binding);
+        await dispose(row, stop);
+        return true;
+      }
       if (sample.state === "running") {
+        if (await stopIfWithdrawn()) return terminal(row);
+        row.heartbeat = now();
         save();
         return { state: "running", observation: row.observation };
       }
-      requireValid(sample.state === "finished", "OBSERVATION");
-      row.observation = observation(sample.observation);
-      row.reason = sample.timed_out ? "TIMEOUT" :
-        row.observation.exit_code !== 0 || row.observation.signal !== null ? "TEST" : "MISSING";
-      save();
       try {
+        requireValid(["exited", "finished"].includes(sample.state), "OBSERVATION");
+        recordExit(row, sample);
+        save();
+        if (await stopIfWithdrawn()) return terminal(row);
+        // A final probe is allowed only the remaining part of the fixed
+        // window. Never send another running heartbeat after wait(2).
+        if (sample.state === "exited") {
+          const left = time(row.finished_at) + sampleLimit - now();
+          requireValid(left > 0, "PROBE");
+          sample = await bounded(driver.observe(binding, true), left);
+          requireValid(row.phase === "running" && sample.started_at === row.started_at &&
+            sample.finished_at === row.finished_at && isDeepStrictEqual(sample.observation, row.observation) &&
+            now() <= time(row.finished_at) + sampleLimit, "PROBE");
+          if (await stopIfWithdrawn()) return terminal(row);
+        }
+        // A protected sample can already be on disk when the next poll
+        // arrives. Bound collection time, not the interval between polls.
+        const collected = sample.collected_at ? time(sample.collected_at) : now();
+        requireValid(sample.state === "finished" && !expired(row) && collected <= now() &&
+          collected >= time(row.finished_at) && collected <= time(row.finished_at) + sampleLimit, "PROBE");
         row.receipt = receipt(row, sample);
         row.reason = row.receipt.timed_out ? "TIMEOUT" : row.receipt.reason;
       } catch {
-        await dispose(row, row.reason);
+        if (row.phase === "running") {
+          row.fault = "SUPERVISOR";
+          driver.emergencyStop(binding);
+          await dispose(row, row.reason ?? "SUPERVISOR");
+        }
         return terminal(row);
       }
       save();
@@ -281,7 +382,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       } catch {
         return terminal(row);
       }
-      return { state: "finished", receipt: row.receipt, isolation: row.proof, cleanup: row.cleanup };
+      return { ...terminal(row), state: "finished" };
     } finally { busy = false; }
   }
   return { handle, watchdog, close: db.close, state };

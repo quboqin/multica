@@ -6,7 +6,7 @@ import { approval, signed } from "./trust.mjs";
 export function initial(config, checkpoint) {
   configCheck(config);
   return {
-    schema: 3, received: 0, identity: digest(config), origin: sha(checkpoint), cursor: checkpoint,
+    schema: 4, outcomes: {}, received: 0, identity: digest(config), origin: sha(checkpoint), cursor: checkpoint,
     deliveries: {}, jobs: {}, slot: null, quarantine: false, sequence: 0, inbox: {},
   };
 }
@@ -36,7 +36,8 @@ export function validateJob(job, config, keys) {
         time(entry.expires_at) === time(entry.queued_at) + limits.queue, "PLAN");
       if (i) {
         check(entry.authorization, "retry", entries[i - 1].plan.task_id);
-        requireValid(entries[i - 1].report && entries[i - 1].report.conclusion !== "success", "RETRY");
+        requireValid(entries[i - 1].report && entries[i - 1].report.conclusion !== "success" &&
+          (!entries[i - 1].lease || hex(entries[i - 1].result?.cleanup_digest)), "RETRY");
       }
       if (entry.check_run_id !== undefined) {
         requireValid(id(entry.check_run_id) && !checkIds.has(entry.check_run_id), "CHECK_ID");
@@ -72,7 +73,7 @@ export function validateJob(job, config, keys) {
 
 export function validate(state, config, keys) {
   configCheck(config);
-  requireValid(state.schema === 3 && state.identity === digest(config) && typeof state.quarantine === "boolean", "LEDGER");
+  requireValid(state.schema === 4 && state.outcomes && state.identity === digest(config) && typeof state.quarantine === "boolean", "LEDGER");
   const ids = new Set();
   let cursor = sha(state.origin);
   let slot = null;
@@ -120,7 +121,7 @@ export function validate(state, config, keys) {
     const n = Number(seq);
     requireValid(!sequences.has(n) && item.record.deployment === config.deployment, "INBOX");
     if (n <= state.received) {
-      requireValid(item.request && item.received_at && item.fingerprint, "PENDING");
+      requireValid(item.request && item.received_at && item.fingerprint && item.record.semantics === digest([item.record.digest, item.request]), "PENDING");
       sequences.add(n);
     }
   }

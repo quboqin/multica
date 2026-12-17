@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { authenticate, branch, configCheck, decide, digest, id, repo, repoId, requireValid, sha, time, utc, exact } from "./policy.mjs";
-import { approval, signed } from "./trust.mjs";
+import { approval } from "./trust.mjs";
 import { safePath } from "./objects.mjs";
 
-/** @import { Config, Envelope, Request, Pull, Git, Client, Services, DeliveryHeader } from "./contracts.js" */
+/** @import { Config, Envelope, Request, Pull, Git, Client, Services } from "./contracts.js" */
 
 /** @param {{id:number,full_name:string}} value */
 function repository(value) {
@@ -19,8 +19,8 @@ function refName(value) {
 
 // The ingress forwards base64 of the original bytes, never reserialized JSON.
 /** @param {Envelope} envelope @param {Config} config @param {Services["keys"]} keys @param {number} now
- * @param {{record:DeliveryHeader,signature:string}} [authenticatedHeader] @returns {Request} */
-export function receive(envelope, config, keys, now, authenticatedHeader) {
+ * @returns {Request} */
+export function receive(envelope, config, keys, now) {
   configCheck(config);
   exact(envelope, "delivery event body signature");
   const { delivery, event, body, signature } = envelope;
@@ -31,15 +31,8 @@ export function receive(envelope, config, keys, now, authenticatedHeader) {
   requireValid(raw.toString("base64") === body);
   const control = event === "control";
   if (!control) {
-    if (authenticatedHeader) {
-      const { record, signature: headerSignature } = authenticatedHeader;
-      signed(keys.channel, "delivery", record, headerSignature);
-      requireValid(record.deployment === config.deployment && record.digest === digest(envelope) &&
-        record.delivery === delivery && record.event === event, "DELIVERY");
-    } else {
-      requireValid(keys.webhook, "WEBHOOK");
-      authenticate(keys.webhook, raw, signature.slice(7));
-    }
+    requireValid(keys.webhook, "WEBHOOK");
+    authenticate(keys.webhook, raw, signature.slice(7));
   }
   const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
   if (control) {
@@ -126,10 +119,13 @@ async function verifyPull(request, github, git, tip, tree) {
   /** @param {Pull} value */
   function verify(value) {
     repository(value.base.repo);
-    requireValid(value.number === pr && value.state === "open" && value.mergeable === true &&
+    requireValid(value.number === pr && ["open", "closed"].includes(value.state) &&
+      sha(value.head.sha) && sha(value.base.sha) && value.head.repo?.id && value.head.ref, "PULL");
+    requireValid(value.state === "open" &&
       value.base.ref === "qqb_main" && value.base.sha === tip && base === tip && value.head.sha === head &&
-      value.head.repo?.id === request.source_repo_id && "refs/heads/" + value.head.ref === request.source_ref &&
-      value.merge_commit_sha === pull.merge_commit_sha && value.changed_files === pull.changed_files, "STALE_PR");
+      value.head.repo.id === request.source_repo_id && "refs/heads/" + value.head.ref === request.source_ref, "STALE_PR");
+    requireValid(value.mergeable === true && value.merge_commit_sha === pull.merge_commit_sha &&
+      value.changed_files === pull.changed_files, "MERGE");
   }
   verify(pull);
   const merge = sha(pull.merge_commit_sha);

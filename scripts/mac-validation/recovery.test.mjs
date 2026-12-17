@@ -50,9 +50,8 @@ test("signed staging survives a missing sequence, binds headers, drains in order
   const f = fixture([]);
   f.tip = next;
   const items = [f.envelope("push"), f.envelope("push", { before: head, after: next })].map((envelope, i) => {
-    const record = { sequence: i + 1, digest: digest(envelope), event: envelope.event,
-      delivery: envelope.delivery, deployment: f.config.deployment };
-    return { record, signature: f.seal("channel", "delivery", record), envelope };
+    f.sources.channel.capture(envelope, digest(envelope), f.config.deployment);
+    return f.sources.channel.delivery(i + 1);
   });
   await stage(f.state, () => {}, f, items[1]);
   assert.equal((await f.step())[0].code, "DELIVERY_GAP");

@@ -11,8 +11,32 @@ export function journal(directory, name, witness, initial) {
     (stat.mode & 0o777) === 0o700 && /^[a-z]+$/.test(name), "PRIVATE_DIRECTORY");
   const file = join(directory, name + ".json");
   const lock = file + ".lock";
-  closeSync(openSync(lock, "wx", 0o600));
-  const close = () => unlinkSync(lock);
+  // Never infer death from a PID, timeout or missing response. Only the
+  // external supervisor can attest to the exact retired writer incarnation.
+  const owner = { id: randomUUID(), pid: process.pid };
+  const claim = () => {
+    const fd = openSync(lock, "wx", 0o600);
+    try { writeFileSync(fd, JSON.stringify(owner)); fsyncSync(fd); }
+    finally { closeSync(fd); }
+  };
+  try { claim(); }
+  catch (error) {
+    if (!(error instanceof Error && "code" in error) || error.code !== "EEXIST" || typeof witness?.retired !== "function" || initial) throw error;
+    const recovery = lock + ".recovery";
+    closeSync(openSync(recovery, "wx", 0o600));
+    try {
+      const previous = JSON.parse(readFileSync(lock, "utf8"));
+      const head = witness.head(name);
+      requireValid(previous.id && previous.pid && head && digest([name, readFileSync(file, "utf8")]) === head &&
+        witness.retired(name, previous, head) === true, "LOCKED");
+      renameSync(lock, lock + "." + digest(previous));
+      claim();
+    } finally { unlinkSync(recovery); }
+  }
+  const close = () => {
+    requireValid(JSON.parse(readFileSync(lock, "utf8")).id === owner.id, "OWNER");
+    unlinkSync(lock);
+  };
   try {
     let version = 0;
     let previous = null;

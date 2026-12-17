@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { commands, digest, exact, hex, limits, requireValid, sha } from "./policy.mjs";
+import { sampleLimit } from "./manager.mjs";
 import { safePath } from "./objects.mjs";
 
 /** @import { Source } from "./contracts.js" */
@@ -111,7 +112,7 @@ export async function supervise(input, source, { uid, gid, monitor, events }) {
     const started = Date.now();
     const child = spawn(file === "go" ? "/usr/local/go/bin/go" : "/bin/bash", argv, { ...options, uid, gid, stdio: "ignore", timeout: undefined });
     const sample = await observeChild(child, input, source.input_digest, probe, events, started, constants.signals);
-    events.finished({ task_id: input.task_id, input_digest: source.input_digest }, sample);
+    if (sample.evidence_digest) events.finished({ task_id: input.task_id, input_digest: source.input_digest }, sample);
     return sample;
   });
 }
@@ -140,15 +141,19 @@ export async function observeChild(child, input, inputDigest, probe, events, sta
       observation: { execution: "started", exit_code: code, signal: signal ? signals[signal] : null },
       timed_out,
     };
+    clearTimeout(timer);
     events.exited(linked, exit);
+    let deadline;
     try {
-      const samples = await probe.collectAndStopGroup(child.pid);
+      const samples = await Promise.race([probe.collectAndStopGroup(child.pid), new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error("PROBE_TIMEOUT")), sampleLimit);
+      })]);
       requireValid(samples.group_stopped === true && samples.task_id === input.task_id &&
         samples.input_digest === inputDigest && hex(samples.evidence_digest), "PROBE");
       return { ...exit, cases: samples.cases, evidence_digest: samples.evidence_digest };
     } catch {
       // A failed probe never supplies passing counts. Preserve wait(2).
-      return { ...exit, cases: {}, evidence_digest: digest([linked, exit, "PROBE_FAILED"]) };
-    }
+      return { ...exit, cases: {}, evidence_digest: undefined };
+    } finally { clearTimeout(deadline); }
   } finally { clearTimeout(timer); }
 }
