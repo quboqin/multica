@@ -168,7 +168,7 @@ test("deadline owner fences execution after loss of manager, rejects late starts
   const token = job.history.install[0].lease;
   const key = digest(token);
   const stopped = [];
-  const deadlines = deadlineOwner({ state: {}, current: () => true, save: () => {} }, f.now, (binding) => stopped.push(binding));
+  const deadlines = deadlineOwner({ state: {}, current: () => true, saveFence: (stop) => stop(), save: () => {} }, f.now, (binding) => stopped.push(binding));
   const vm = { available: async () => true, inventory: async () => [], clone: async () => ({ resources: {} }),
     start: () => assert.fail(), observe: () => assert.fail(), fenceAndDestroy: () => assert.fail() };
   const driver = guardedDriver(vm, deadlines, { list: async () => [] }, f.sources.approvals);

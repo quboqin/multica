@@ -279,7 +279,7 @@ async function publishIntent(services, taskId, db, intent, key) {
   requireValid(history && key === job.key, "INTENT");
   const entry = structuredClone(history.at(-1));
   const identity = digest([job.key, entry.plan]);
-  if (intent.creating || intent.id) requireValid(identity === intent.identity, "INTENT");
+  if (intent.identity || intent.creating || intent.id) requireValid(identity === intent.identity, "INTENT");
   requireValid(!entry.report && (!entry.check_run_id || entry.check_run_id === intent.id) &&
     (!intent.result || intent.result === digest(entry.result)), "INTENT");
   if (entry.result) {
@@ -367,9 +367,17 @@ async function report(client, entry, history, save, now, guard) {
   if (!entry.creating && !entry.check_run_id) {
     requireValid(!result && runs.length === plan.generation - 1 &&
       runs.every((r) => r.app?.id === plan.app_id && r.status === "completed"), "CONFLICT");
-    await guard();
     entry.creating = true;
     save();
+    // The journal fsync and witness commit may outlive the checked prefix.
+    // Only a failed preflight proves no request was sent. A crash or a
+    // transport failure leaves creating set for read-only reconciliation.
+    try { await guard(); }
+    catch (error) {
+      entry.creating = false;
+      save();
+      throw error;
+    }
     let response;
     entry.writing = true;
     try {

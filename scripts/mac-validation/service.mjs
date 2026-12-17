@@ -382,6 +382,8 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       }
       try {
         requireValid(["exited", "finished"].includes(sample.state), "OBSERVATION");
+        const observedAt = performance.now();
+        const observedUtc = now();
         recordExit(row, sample);
         save();
         if (await stopIfWithdrawn()) return terminal(row);
@@ -390,23 +392,26 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         if (sample.state === "exited") {
           const until = time(row.finished_at) + sampleLimit;
           const leaseEnd = Math.min(time(token.expires_at), row.heartbeat + limits.heartbeat);
-          const wallEnd = performance.now() + Math.max(0, until - now());
+          const monotonicEnd = observedAt + (until - observedUtc);
           // The producer stops at 'until'. Allow at most one extra snapshot
           // read (one poll interval), never new collection or a heartbeat.
           const interval = 25;
+          const readEnd = Math.min(leaseEnd, until + interval);
+          const monotonicReadEnd = observedAt + (readEnd - observedUtc);
+          const remaining = () => Math.min(readEnd - now(), monotonicReadEnd - performance.now());
           for (;;) {
-            const left = Math.min(until - now(), wallEnd - performance.now());
+            const left = Math.min(until - now(), monotonicEnd - performance.now());
             const last = left <= 0;
-            const budget = Math.min(leaseEnd - now(), Math.max(0, left) + interval);
-            requireValid(budget > 0 && row.phase === "running", "PROBE");
+            const budget = remaining();
+            requireValid(!sample.sample_closed && budget > 0 && row.phase === "running", "PROBE");
             sample = await bounded(driver.observe(binding, true), Math.ceil(budget));
-            requireValid(row.phase === "running" && sample.binding === binding && !expired(row) &&
+            requireValid(remaining() >= 0 && row.phase === "running" && sample.binding === binding && !expired(row) &&
               sample.started_at === row.started_at && sample.finished_at === row.finished_at &&
               isDeepStrictEqual(sample.observation, row.observation), "PROBE");
             if (await stopIfWithdrawn()) return terminal(row);
             if (sample.state !== "exited") break;
-            requireValid(!last && now() < until && performance.now() < wallEnd, "PROBE");
-            const sleep = Math.min(interval, until - now(), wallEnd - performance.now(), leaseEnd - now());
+            requireValid(!last && !sample.sample_closed, "PROBE");
+            const sleep = Math.min(interval, until - now(), monotonicEnd - performance.now(), remaining());
             if (sleep > 0) await delay(sleep);
           }
         }

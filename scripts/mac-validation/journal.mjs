@@ -42,11 +42,7 @@ export function journal(directory, name, witness, initial) {
     let previous = null;
     let broken = false;
     const head = () => witness.head(name);
-    function save() {
-      requireValid(!broken && head() === previous, "ROLLBACK");
-      broken = true;
-      const record = JSON.stringify({ version: ++version, previous, state });
-      const next = digest([name, record]);
+    function replace(record) {
       const tmp = join(directory, randomUUID());
       const fd = openSync(tmp, "wx", 0o600);
       try {
@@ -56,6 +52,21 @@ export function journal(directory, name, witness, initial) {
       renameSync(tmp, file);
       const parent = openSync(directory, "r");
       try { fsyncSync(parent); } finally { closeSync(parent); }
+    }
+    // Only the deadline owner can stop before consulting the witness.
+    // A lost commit then leaves a mismatched head, never a live old lease.
+    function persist(stop) {
+      let record;
+      try {
+        requireValid(!broken && (stop || head() === previous), "ROLLBACK");
+        broken = true;
+        record = JSON.stringify({ version: ++version, previous, state });
+        replace(record);
+      } finally {
+        stop?.();
+      }
+      if (stop) requireValid(head() === previous, "ROLLBACK");
+      const next = digest([name, record]);
       witness.commit(name, previous, next, record);
       requireValid(head() === next, "WITNESS");
       previous = next;
@@ -66,7 +77,7 @@ export function journal(directory, name, witness, initial) {
       requireValid(head() === null, "EXISTS");
       closeSync(openSync(file, "wx", 0o600));
       state = initial;
-      save();
+      persist(undefined);
     } else {
       const stat = lstatSync(file);
       requireValid(stat.isFile() && stat.uid === process.getuid?.() && !(stat.mode & 0o077), "PRIVATE_FILE");
@@ -76,6 +87,7 @@ export function journal(directory, name, witness, initial) {
       ({ state, version } = JSON.parse(record));
       requireValid(Number.isSafeInteger(version) && version > 0, "VERSION");
     }
-    return { state, save, close, current: () => !broken && previous === head() };
+    return { state, save: () => persist(undefined), saveFence: (stop) => persist(stop),
+      close, current: () => !broken && previous === head() };
   } catch (error) { close(); throw error; }
 }

@@ -54,6 +54,7 @@ export async function provision(role, grant, connect) {
 // Runs on the independent deadline owner. An external watchdog calls sweep
 // even if the socket process or its witness fails. Renew only on a real poll.
 export function deadlineOwner(db, now, stop) {
+  requireValid(typeof db.saveFence === "function", "FENCE");
   const leases = db.state;
   const valid = (key) => {
     const row = leases[key];
@@ -71,7 +72,7 @@ export function deadlineOwner(db, now, stop) {
     if (at === row.hard) cause = "TIMEOUT";
     else if (at === row.until) cause = "MISSING";
     row.fault ??= { binding: key, cause, at };
-    try { db.save(); } finally { stop(key); }
+    db.saveFence(() => stop(key));
   }
   return {
     arm(key, token) {
@@ -269,8 +270,11 @@ export function guestChannel(token, db, probe, now = Date.now) {
     sample() {
       linked(token);
       requireValid(row.pid, "NOT_STARTED");
+      // A copy made before the cutoff can be stale by the time it arrives.
+      // Only the producer can attest that no more samples can be sealed.
       return structuredClone(row.sample ?? (row.exit
-        ? { ...row.exit, state: "exited", binding } : { binding, state: "running" }));
+        ? { ...row.exit, state: "exited", binding, sample_closed: now() > row.sampleUntil }
+        : { binding, state: "running" }));
     },
   };
 }

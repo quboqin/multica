@@ -340,9 +340,13 @@ export function issueCheckpoint(request, sources) {
   const progress = channel.highWater();
   requireValid(isDeepStrictEqual(gate, reports.status(job.key)), "DRIFT");
   if (request.purpose === "report" && (progress > facts.size || !isDeepStrictEqual(currentControls, controls))) {
-    const relevantControls = (rows) => rows.filter(({ request: r }) =>
-      relevant.has(r.subject) && r.tested_sha === job.request.tested_sha);
-    requireValid(isDeepStrictEqual(relevantControls(currentControls), relevantControls(controls)), "DRIFT");
+    // A new pending retry has no revocation effect. Like a pending retry
+    // seen on the first read, it blocks signing until drain settles it.
+    // Never ignore changes to existing rows, cancellations or revocations.
+    const local = ({ request: r }) => relevant.has(r.subject) && r.tested_sha === job.request.tested_sha;
+    const prior = currentControls.filter(local).filter(({ request: r, status }) =>
+      !(status === "pending" && r.action === "retry" && r.subject === request.target && !requests.has(r.request)));
+    requireValid(isDeepStrictEqual(prior, controls.filter(local)), "DRIFT");
     throw new Error("DELIVERY_GAP");
   }
   requireValid(progress === facts.size && isDeepStrictEqual(currentControls, controls), "DRIFT");

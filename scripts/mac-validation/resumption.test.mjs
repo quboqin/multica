@@ -118,7 +118,7 @@ test("B1: guarded snapshots at 1s wait only for the original sample window", asy
     const s = await socketScenario(t, false, false, false);
     const { f, lease, driver } = s;
     const binding = digest(lease);
-    const db = () => ({ state: {}, current: () => true, save() {} });
+    const db = () => ({ state: {}, current: () => true, saveFence: (stop) => stop(), save() {} });
     const store = db();
     const clock = db();
     const deadlines = deadlineOwner(clock, f.now, () => {});
@@ -161,7 +161,7 @@ test("B2: independent sweep before the manager tombstone cannot restart cleanup"
   const s = await socketScenario(t, true, false, false);
   const { f, lease, driver, run } = s;
   const key = digest(lease);
-  const db = { state: {}, current: () => true, save() {} };
+  const db = { state: {}, current: () => true, saveFence: (stop) => stop(), save() {} };
   const stops = [];
   const owner = () => deadlineOwner(db, f.now, (binding) => stops.push(binding));
   owner().arm(key, lease);
@@ -395,7 +395,7 @@ test("B2: a hard limit before the next heartbeat wins, even on a delayed sweep",
   const s = await socketScenario(t, false, false, false);
   const { lease, f } = s;
   const key = digest(lease);
-  const db = { state: {}, current: () => true, save() {} };
+  const db = { state: {}, current: () => true, saveFence: (stop) => stop(), save() {} };
   const owner = deadlineOwner(db, f.now, () => {});
   owner.arm(key, lease);
   const hard = Date.parse(lease.expires_at);
@@ -452,7 +452,7 @@ test("C1: definite candidate changes freeze both scopes across reopen at each wr
 
 test("B2: repeated independent sweep cannot assign a new time to a damaged fence", () => {
   const key = digest("old");
-  const db = { state: { [key]: { until: 10, hard: 20, fenced: true } }, current: () => true, save() {} };
+  const db = { state: { [key]: { until: 10, hard: 20, fenced: true } }, current: () => true, saveFence: (stop) => stop(), save() {} };
   let stops = 0;
   const owner = deadlineOwner(db, () => 30, () => { stops++; });
   owner.sweep();

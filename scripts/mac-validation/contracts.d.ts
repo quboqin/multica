@@ -117,7 +117,7 @@ export type Driver = {
   clone(binding: string, image: string): Promise<{ binding: string, resources: Resources, isolation: Isolation }>
   start(binding: string, input: Pick<Lease, "task_id" | "command_id">, source: Source):
     Promise<{ binding: string, observation: Observation }>
-  observe(binding: string, final?: boolean): Promise<Sample | (Omit<Sample, "state" | "cases" | "evidence_digest" | "collected_at"> & { state: "exited" }) | { state: "running", binding: string }>
+  observe(binding: string, final?: boolean): Promise<Sample | (Omit<Sample, "state" | "cases" | "evidence_digest" | "collected_at"> & { state: "exited", sample_closed?: boolean }) | { state: "running", binding: string }>
   fenceAndDestroy(binding: string, resources?: Resources): Promise<{
     binding: string, removed?: Resources, observation?: Observation, exit?: Omit<Sample, "cases" | "evidence_digest" | "collected_at">, fenced: boolean, group_stopped: boolean,
     powered_off: boolean, unregistered: boolean, layer_removed: boolean, media_removed: boolean

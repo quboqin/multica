@@ -108,7 +108,7 @@ for (const mode of ["sleep", "inflight", "late", "no-time", "wrong-binding", "ex
       const s = await socketScenario(t, false, false, false);
       const { f, driver, lease } = s;
       const binding = digest(lease);
-      const clock = { state: {}, current: () => true, save() {} };
+      const clock = { state: {}, current: () => true, saveFence: (stop) => stop(), save() {} };
       const owner = deadlineOwner(clock, f.now, () => {});
       owner.arm(binding, lease);
       const until = clock.state[binding].until;
