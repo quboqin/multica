@@ -65,8 +65,11 @@ export function journal(directory, name, witness, initial) {
         // Keep both versions intact. Even an incomplete exclusive marker
         // blocks reopening. It is never a witnessed source of evidence.
         if (broken && stop) replace(JSON.stringify({ version, previous, state }), true);
-        requireValid(!broken && (stop || head() === previous), "ROLLBACK");
+        requireValid(!broken, "ROLLBACK");
+        // Callers already mutated state. Even a failed predecessor read
+        // must invalidate this writer until the journal is reopened.
         broken = true;
+        if (!stop) requireValid(head() === previous, "ROLLBACK");
         record = JSON.stringify({ version: ++version, previous, state });
         replace(record);
       } finally {

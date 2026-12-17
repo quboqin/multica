@@ -40,6 +40,7 @@ pnpm test:scripts
 | `resumption.test.mjs` | 旧报告与补验、封停与待决取消、串接来宾通道与受控驱动、撤销落盘前 SIGKILL、清理时序、跨投递读回 | 假时钟控制边界，使用真实 Unix 套接字和独立文件。来宾、强停、探针、审批和 App 均为替身 |
 | `boundaries.test.mjs` | 首次扫描前后重开、末次等待期间独立落盘、失败补证、控制意图与入渠之间中断、跨批读回。可用 `node --test scripts/mac-validation/boundaries.test.mjs` 单跑 | 时钟可控。实际重开文件和套接字。采集方在另一轮事件循环写入，控制意图写入内存后注入异常。独立止动、补证归档、库存与 App 由替身提供 |
 | `interleaving.test.mjs` | 截止端首次止动时见证故障、正常重开和截止端子进程 SIGKILL、末次旧快照跨线、创建意图刷盘及批准表两次读取间来件。可用 `node --test scripts/mac-validation/interleaving.test.mjs` 单跑 | 文件、见证提交、套接字及阻塞事件循环的等待真实。UTC 时序受控。强停回调写标记，来宾、批准、库存和 App 均为替身 |
+| `gate-save.test.mjs` | 关门及首次登记的普通保存前读头失败、原件重投及同毫秒新授权。可用 `node --test scripts/mac-validation/gate-save.test.mjs` 单跑 | 在原失败报告上用 begin 设置待核占用。单写者，文件、见证、重开和子进程关门真实。故障、渠道、时钟、派工和 Checks 用替身 |
 | `ordering.test.mjs` | 续期提交后读头失败、控制账本保存期间补验、生产端自退出起计时。可用 `node --test scripts/mac-validation/ordering.test.mjs` 单跑 | 独立子进程重开或中断，文件、见证、套接字和空子进程等待真实。UTC、停机、采集、审批和 App 数据受控 |
 | `deadlines.integration.mjs` | 另起沙箱预留至少 150 秒。五套单槽账本并行，清理延迟 0.7、33、121 秒，另核退出 7 和退出 0 后库存异常，30 秒通信超时断开至撤销后 121 秒再补读，核新挑战和单次启动 | 连接、时钟、刷盘和签名真实，退出、资源、销毁、远端 ID 用替身。长测独立于通配符套件 |
 | `handoff.test.mjs` | 经实际 control 入口重开文件账本、见证 CAS、缺页恢复、撤销、定时、报送冲突和签名交叉校验 | 投递、批准、管理和报送分源构造，时钟、驱动、对端 UID 和 HTTP 为替身，未证明跨身份独立性 |
@@ -72,6 +73,8 @@ pnpm test:scripts
 | `verifier verify-push <P>` | reader、只读 mirror 和 authority。仅收拟发布提交的完整 SHA，无任意区间、代次或写入入口。尚未接入真实发布 |
 
 控制账本 schema 4、管理槽 schema 3。管理 RPC 仍为 schema 1，租约含 candidate_key，终态要求下文的新字段。旧清单、旧槽、旧控制账本不兼容。阶段 A 未部署，禁止用历史映射直接签批。接入前核清存量租约与销毁证据，经独立审批在新部署分区建立基线，保留旧证据。每个 init 只执行一次。各方目录必须独占、0700、使用规范绝对路径，账本文件 0600。环境方需实现独立且单调的 `witness.head(name)` 和 `commit(name,previous,next,record)`，按旧摘要条件持久写入并核新摘要。按仓库、部署与角色隔离，不能由本地副本回填。应用写排他锁、临时文件、刷盘、原子替换再确认见证。残锁、回退、见证提交中断、审批签名或代次历史不全、活动槽与管理端不符时冻结。管理员先核清在途及销毁，再按可信记录恢复，禁止重建空账本。
+
+普通 `save()` 从核前驱起到核完新头期间，`current()` 均为 false。即使只有前置读头失败一次，也须停用该实例，关闭后按原文件和见证重开。双方不符则保全两侧并停写。关门或首次登记失败时，禁止沿用内存占用或首判确认补验。恢复后仍有占用时重投原件，按原 ID 核清，提前补验仍为 REPORT_PENDING。截止端的 `saveFence(stop)` 仍先保留首停或待核标记并执行强停，不等待见证恢复。
 
 残锁恢复需要独立监督端以 `witness.retired(name,{id,pid},head)` 核已登记的进程实例 UUID、PID、见证头和实际退出。程序还会核文件摘要、互斥恢复锁并保留原锁，超时、PID 缺失、见证不明或客户端自述均不能解锁。缺此接口时拒绝残锁恢复。
 
