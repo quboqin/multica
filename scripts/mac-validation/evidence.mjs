@@ -8,7 +8,7 @@ import { digest, hex, id, repoId, requireValid, scopes, sha, task, time, utc } f
 import { receive } from "./intake.mjs";
 import { checkFence, terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
-import { conclusions, readClosed, reconcile, reportGate, summary, verifyFailure } from "./checks.mjs";
+import { closedFailure, conclusions, readCheck, readClosed, reconcile, reportGate, summary, verifyFailure } from "./checks.mjs";
 import { locked, validate, validateJob } from "./store.mjs";
 import { drain } from "./controller.mjs";
 import { writerSession } from "./journal.mjs";
@@ -324,16 +324,31 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
   class LedgerInvalid extends Error {
     constructor(cause) { super("LEDGER_INVALID", { cause }); }
   }
+  class AuditInvalid extends Error {
+    constructor(cause, proof) {
+      super("AUDIT_INVALID", { cause });
+      this.audit = Object.freeze({ candidateKey: proof.candidateKey });
+      this.readback = Object.freeze({ taskId: proof.taskId, checkId: proof.checkId, status: "matched" });
+    }
+  }
+  class RegisteredConflict extends Error {
+    constructor(cause, taskId, checkId) {
+      super("CONFLICT_UNVERIFIED", { cause });
+      this.registration = Object.freeze({ source: "controller", taskId, checkId });
+    }
+  }
   const session = writerSession(config.deployment, alert);
   const ownerId = digest([config.deployment, randomUUID()]);
   const participants = ["gate", "approvals", "channel", "controller", "reporter", "intake"];
   const acquired = new Map();
   const frozen = new Set();
+  let resuming = false;
   const close = (results = []) => {
     // In-flight supervisor callbacks may still use these leases. Retire
     // ingress first, but keep every lock until that session can close.
     try {
       session.close();
+      requireValid(!resuming, "IN_FLIGHT");
       results.push(Object.freeze({ role: "supervisor", ownerId, status: "closed" }));
     } catch (error) {
       results.push(Object.freeze({ role: "supervisor", ownerId, status: "unknown", cause: error }));
@@ -386,7 +401,8 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     }
     // Keep evidence and rollback acknowledgements separate. A refusal or
     // lost reply cannot erase a conflict already read at the original ID.
-    if (primary instanceof ReadbackConflict || primary instanceof LedgerInvalid) {
+    if (primary instanceof ReadbackConflict || primary instanceof LedgerInvalid || primary instanceof AuditInvalid ||
+      primary instanceof RegisteredConflict) {
       Object.defineProperty(primary, "rollback", { value: Object.freeze({ ownerId,
         handles: Object.freeze(handles), withdrawals: Object.freeze(withdrawals) }) });
       throw primary;
@@ -531,6 +547,50 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       }),
     });
 
+    function freezeConflict(proof, job, state) {
+      const conflict = new ReadbackConflict(proof.taskId, proof.checkId);
+      /** @type {{status: string, cause?: unknown}} */
+      let freeze = { status: "confirmed" };
+      try {
+        if (!gate.status(job.key)) gate.begin(job.key, target.taskId, state.sequence);
+        gate.freeze(job.key, target.taskId);
+      } catch (cause) { freeze = { status: "unknown", cause }; }
+      Object.defineProperty(conflict, "freeze", { value: Object.freeze(freeze) });
+      return conflict;
+    }
+
+    // A controller's durable registration is a reason to diagnose, never
+    // authority to commit. Even a matching GET here always ends in failure.
+    async function registeredConflict(services, original) {
+      requireValid(digest(config) === digest(services.config), "GRANT");
+      const state = structuredClone(applied());
+      try { validate(state, config, keys); }
+      catch (error) { throw new LedgerInvalid(error); }
+      const job = Object.values(state.jobs).find((job) => job.conflict === target.taskId);
+      const entry = job && Object.values(job.history).map((rows) => rows.at(-1))
+        .find((entry) => entry.plan.task_id === target.taskId && entry.check_run_id === target.checkId);
+      if (!entry?.conflict || !entry.plan.selected || !entry.report || entry.report.conclusion === "success" ||
+        entry.lease && !entry.result?.cleanup_digest || state.slot || state.quarantine) return null;
+      const rejected = new RegisteredConflict(original, target.taskId, target.checkId);
+      try {
+        const versions = new Map([...acquired.values()].map((lease) => [lease, lease.version()]));
+        const stable = () => {
+          guard();
+          services.guard();
+          requireValid(isDeepStrictEqual(applied(), state), "DELIVERY_GAP");
+          for (const [lease, version] of versions) requireValid(lease.version() === version, "VERSION");
+        };
+        await readCheck({ github: { get: services.github.get }, guard: stable }, entry);
+        Object.defineProperty(rejected, "verification", { value: Object.freeze({ status: "matched" }) });
+      } catch (error) {
+        const proof = closedFailure(error);
+        if (proof?.source === "check" && proof.taskId === target.taskId && proof.checkId === target.checkId &&
+          proof.candidateKey === job.key) return freezeConflict(proof, job, state);
+        Object.defineProperty(rejected, "verification", { value: Object.freeze({ status: "unknown", cause: error }) });
+      }
+      return rejected;
+    }
+
     // Independent, witnessed control readback and fresh Check/audit facts.
     // Neither the controller result nor its ability to call verify is proof.
     async function confirm(services) {
@@ -560,10 +620,10 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           github: { get: services.github.get, write: null }, authority: services.authority,
           sequence: () => state.sequence }, entry);
       } catch (error) {
-        if (entry.conflict) {
-          if (!gate.status(job.key)) gate.begin(job.key, target.taskId, state.sequence);
-          gate.freeze(job.key, target.taskId);
-          throw new ReadbackConflict(target.taskId, target.checkId);
+        const proof = closedFailure(error);
+        if (proof?.taskId === target.taskId && proof.checkId === target.checkId && proof.candidateKey === job.key) {
+          if (proof.source === "audit") throw new AuditInvalid(error instanceof Error ? error.cause : error, proof);
+          throw freezeConflict(proof, job, state);
         }
         throw error;
       }
@@ -584,20 +644,37 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       if (phase === "active" && sameTarget(taskId, checkId)) { guard(); return structuredClone(outcome); }
       requireValid(phase === "idle", ["running", "committed"].includes(phase) ? "IN_FLIGHT" : "RETIRED");
       phase = "running";
+      resuming = true;
       target = { taskId, checkId };
       let executionError;
       try {
         try { await invoke(); }
         catch (error) {
-          if (!(error instanceof TransportUnknown)) throw error;
+          if (!(error instanceof TransportUnknown)) {
+            if (error instanceof Error && error.message === "REPORT_CONFLICT") {
+              const failure = await registeredConflict(services, error);
+              if (failure) {
+                if (failure instanceof ReadbackConflict) Object.defineProperty(failure, "cause", { value: error });
+                throw failure;
+              }
+            }
+            throw error;
+          }
           executionError = error;
         }
         let confirmed;
-        try { confirmed = await confirm(services); }
+        try {
+          if (executionError) {
+            const failure = await registeredConflict(services, executionError);
+            if (failure) throw failure;
+          }
+          confirmed = await confirm(services);
+        }
         catch (error) {
-          if (error instanceof ReadbackConflict || error instanceof LedgerInvalid) {
+          if (error instanceof ReadbackConflict || error instanceof LedgerInvalid || error instanceof AuditInvalid ||
+            error instanceof RegisteredConflict) {
             if (executionError) Object.defineProperty(error,
-              error instanceof ReadbackConflict ? "cause" : "transport", { value: executionError });
+              error instanceof ReadbackConflict || error instanceof RegisteredConflict ? "cause" : "transport", { value: executionError });
             throw error;
           }
           throw executionError ?? error;
@@ -620,8 +697,11 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       } catch (error) {
         outcome = undefined;
         phase = "aborted";
+        // The owning resume has finished its work before its own rollback.
+        // Public close during any preceding await still retains all leases.
+        resuming = false;
         abort(error);
-      }
+      } finally { resuming = false; }
     }
     return {
       close, signer, resume,

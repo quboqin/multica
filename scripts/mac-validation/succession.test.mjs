@@ -340,13 +340,19 @@ test("handoff: incoming original during controller save pauses before close", as
   s.unchanged();
 });
 
-test("handoff: changed independent Check after durable close freezes the candidate", async (t) => {
+test("handoff: changed independent Check after durable close freezes the candidate with audit provenance", async (t) => {
   const s = await scenario(t);
   s.hold();
   await s.resume();
   const run = s.f.sources.reports.get(s.taskId);
   run.id++;
-  await assert.rejects(s.resume(), /REPORT_CONFLICT/);
+  await assert.rejects(s.resume(), (error) => {
+    assert.equal(error.message, "AUDIT_INVALID");
+    assert.equal(error.cause.message, "CHECK_ID");
+    assert.deepEqual(error.audit, { candidateKey: s.key });
+    assert.deepEqual(error.readback, { taskId: s.taskId, checkId: s.checkId, status: "matched" });
+    return true;
+  });
   assert.equal(s.view().jobs[s.key].conflict, s.taskId);
   assert.equal(s.books.gate.read()[s.key], undefined);
   s.unchanged();

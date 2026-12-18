@@ -117,6 +117,14 @@ handoff.resume 在监督端先取得本次接续所有权，调用原受保护 c
 
 确定冲突由本次监督端的原任务、原检查独立读回分支标识，Error.readback 为冻结的 `{taskId,checkId}`。整账 validate 失败单独报 LEDGER_INVALID，cause 保留账本原异常，若先前回包未知则 transport 保留原 TransportUnknown。其他条目即使报同名 REPORT_CONFLICT，也不能生成目标 readback 或触发目标已核冲突判定。两种结果均终止本次、无成功缓存。确定目标冲突及账本异常的 Error.rollback 分别记录本次 ownerId、逆序句柄关闭 handles 和逐端撤回 withdrawals。关闭回执为 closed 或 unknown，监督会话仍在办时保留其余锁并记 retained，待在办核清后才能关闭。撤回明确 true 为 confirmed、明确 false 为 refused，抛错或其他返回为 unknown，异常保留在对应 cause。继续尝试本次其余句柄和全部已冻结端，撤回异常不覆盖主结果和原传输原因。unknown 不表示远端已撤回，close 回执也不代替远端核销。现场传输须分别保留并认证这些结果及所有权，仅输出脱敏摘要，不能靠错误名称重建检查证据。
 
+readClosed 将 GET 应答字段比较和后续审计分开取证，仅字段比较不符生成 source=check 的私有来源记录及目标冲突结果。GET 抛错即使同名也无字段比较证据。字段匹配后，审计或签发端的确定异常报 AUDIT_INVALID，cause 保留审计原因，audit 为 `{candidateKey}`，readback 为 `{taskId,checkId,status:"matched"}`，只说明本次 GET 字段匹配，不表示审计通过。若先前传输未知，transport 单独保留原错误。整账预检仍用 LEDGER_INVALID，审计暂时缺证继续按原逻辑停止。控制端遇确定审计异常仍持久阻断候选，不能从通用 conflict 标志推断目标 GET 不符。三类失败的 rollback 均按本次 ownerId 保真投影，不靠错误名称或跨调用缓存重建来源。
+
+目标字段冲突一经核实即保留 readback，随后门的 begin/freeze 保存及见证读回独立记录在 freeze。全部返回记 `{status:"confirmed"}`，任一步失败记 `{status:"unknown",cause}`。未知不抹掉已取得的目标读证或原传输 cause，仍零启用、无成功缓存并尝试本次逐端撤回。冻结未知须在原分区、原所有者和原任务上独立核清，不能把本地已写入或撤回确认当作冻结持久确认。
+
+控制端已在原控制账登记本任务的 conflict 且原检查、报告与清理记录相符时，监督端对原 ID 做只读诊断。原传输未知或明确 REPORT_CONFLICT 拒绝均可进入此诊断，监督端只按独立 GET 的真实字段不符建立目标 readback，再单独核冻结及撤回。控制端的错误名称和登记本身不能成为目标读证。独立读回匹配或证据不可用仍报 CONFLICT_UNVERIFIED，registration 保留来源和原任务、检查，verification 单列 matched 或 unknown 及原因，cause 保留原传输或拒绝，rollback 保留本次逐端状态。此诊断始终失败，零启用且不缓存成功，不签新审计或授权，不解除原控制账阻断。其他明确拒绝仍立即终止。
+
+普通 handoff.resume 从取得接续所有权到原调用结束均计入本次在办状态，包含 controller 回包和监督端独立 GET、审计等待。等待期间公开 close 先退役入口再报 IN_FLIGHT，三账锁继续保留。原调用恢复后无法通过退役守卫，由它结束自己的在办状态并按同一 ownerId 撤回及关闭。其他显式绑定回调仍在办时继续保锁，核清后才可再次关闭或接续，重复调用不能清除所属调用的在办状态。
+
 applied 每次从独立见证核回原控制版本，archive.pending 每次给完整有序 `[{delivery,fingerprint}]`，未知时抛错。渠道端发送前只投影 lookup、record，渠道持有端 open 在取锁前核普通或空原型对象、全部自有键（含非枚举与 Symbol）、两项数据属性均为可调用方法，拒绝额外键、继承能力、访问器和不可调用值。通过后重新构造并冻结两个方法，渠道内部使用新投影，不保留原输入作为能力对象。all、check、settle 不交渠道，跨身份鉴权由现场独立核验。参与端名称不增加引导角色或权限。
 
 控制端仍经独立引导、原 provision 和 run，以 `controller resume <原 taskId> <原 checkId>` 调用。仅该端打开原控制账，监督端的 recovery 回调只返回核对结果。原件、占用、首判、批准、决定、序号和清单须全相符。缺失尾段只沿 capture 重投，禁止补序、手填或清占用。控制和授权两端须同为 REPORT_PENDING，或在原签名、原捕获时间、首判 true、决定时已到期及两端决定摘要都核实时，同为 EXPIRED。到期无意图不可补授。仍占用走 reconcile，持久关门走 readClosed，均只读原检查 ID，不写 Checks、不增代或派工。仅审计凭证自然到期报 CHECKPOINT_EXPIRED，本次接续失败，换新会话及新挑战重核。真实 ID、App、结论、头或授权分歧仍冻结两项。

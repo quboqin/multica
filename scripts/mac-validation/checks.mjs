@@ -272,20 +272,55 @@ function definite(error) {
 
 // A close may have committed before losing the reply. Do not reopen the
 // gate to recheck a known ID. No reporter or Checks write is available here.
-export async function readClosed(services, entry) {
+const closedFailures = new WeakMap();
+export function closedFailure(error) { return closedFailures.get(error); }
+
+// Diagnostic field evidence alone cannot authorize a handoff or replace audit.
+export async function readCheck(services, entry) {
   const { plan, check_run_id } = entry;
+  const target = { taskId: plan.task_id, checkId: check_run_id, candidateKey: plan.candidate_key };
+  let run;
+  services.guard();
+  try { run = await services.github.get("/check-runs/" + check_run_id); }
+  catch (cause) {
+    // A transport error, including a replayed branded error, is not a
+    // comparison of this response's fields. Keep its cause, not its brand.
+    throw new Error(cause instanceof Error ? cause.message : "CHECK_READ_UNAVAILABLE", { cause });
+  }
+  services.guard();
   try {
-    confirmed(await services.github.get("/check-runs/" + check_run_id), entry);
+    confirmed(run, entry);
+  } catch (cause) {
+    entry.conflict = true;
+    const error = new Error("REPORT_CONFLICT", { cause });
+    closedFailures.set(error, Object.freeze({ ...target, source: "check" }));
+    throw error;
+  }
+}
+
+export async function readClosed(services, entry) {
+  await readCheck(services, entry);
+  const { plan, check_run_id } = entry;
+  const target = { taskId: plan.task_id, checkId: check_run_id, candidateKey: plan.candidate_key };
+  try {
     const record = await trusted(services, "audit", plan.candidate_key);
     requireValid(record.job.key === plan.candidate_key && record.sequence === services.sequence() &&
       isDeepStrictEqual(record.job.history[plan.scope].at(-1), entry), "DRIFT");
     await unchanged(services, record);
-  } catch (error) {
-    if (definite(error)) {
+  } catch (cause) {
+    if (definite(cause)) {
+      // Preserve the controller's conservative candidate stop. This flag
+      // does not identify the source of the failed readback.
       entry.conflict = true;
-      throw new Error("REPORT_CONFLICT");
+      const error = new Error("AUDIT_INVALID", { cause });
+      Object.defineProperties(error, {
+        audit: { value: Object.freeze({ candidateKey: plan.candidate_key }) },
+        readback: { value: Object.freeze({ taskId: plan.task_id, checkId: check_run_id, status: "matched" }) },
+      });
+      closedFailures.set(error, Object.freeze({ ...target, source: "audit" }));
+      throw error;
     }
-    throw error;
+    throw cause;
   }
 }
 
