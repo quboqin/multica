@@ -19,8 +19,8 @@ for (const mode of ["normal", "audit-failure", "duplicate"]) test(`authorization
     const events = [];
     const tracked = (name, fn) => (...args) => { events.push(name); return fn(...args); };
     const ports = { ...c, witness: { ...c.witness, recovery: { ...c.witness.recovery,
-      // The fourth argument queries immutable admission metadata only.
-      // Count actual recovery starts alongside the other business operations.
+      // Fourth-argument admission/classification is metadata coordination.
+      // Keep actual recovery starts in the business operation count.
       begin: (...args) => args[3] ? c.witness.recovery.begin(...args) : tracked("begin", c.witness.recovery.begin)(...args)
     }, commit: tracked("save", c.witness.commit) },
     highWater: tracked("highWater", c.highWater), delivery: tracked("delivery", c.delivery),

@@ -115,13 +115,13 @@ export async function bootstrap(role, action, args, broker) {
   return invoke();
 }
 
-// The CLI and protected adapters share this final output boundary. Rejections
-// are projected by controllerReply before reaching this generic error handler.
+// The CLI and protected adapters share this final output boundary. Refusals
+// and in-flight replies are projected before the generic error handler.
 export async function commandResult(invoke, output, diagnostic) {
   try {
     const value = await invoke();
     output(JSON.stringify(value));
-    return value?.status === "rejected" || value?.alerts?.length ? 1 : 0;
+    return ["rejected", "in_flight"].includes(value?.status) || value?.alerts?.length ? 1 : 0;
   } catch {
     diagnostic("BOOT_DENIED");
     return 1;

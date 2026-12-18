@@ -49,7 +49,7 @@ test("independent controller provision/run", async (t) => {
   const witness = { ...s.c.witness, role: "controller", deployment: s.f.config.deployment,
     head: (...args) => s.c.witness.head(...args), commit: (...args) => s.c.witness.commit(...args),
     ordinary: (fn) => fn, failed() {},
-    recovery: { begin: (...args) => args[3] ? undefined : true, guard() {}, matches: () => true, verify() {} } };
+    recovery: { begin: () => true, guard() {}, matches: () => true, verify() {} } };
   const endpoint = { ...s.c, witness, ...s.f.sources.channel, gate: s.f.gate,
     settle: s.c.settle ?? s.f.sources.approvals.settle, role: "controller", uid: 61298, deployment: s.f.config.deployment,
     mirror: directory(t), reader: "synthetic-reader", socket: join(directory(t), "socket"), managerKey: randomBytes(32),

@@ -84,8 +84,8 @@ for (const negative of [false, true]) test(`signed retry: original controller ho
       if (negative) {
         for (const patch of wrongTargets(s)) await assert.rejects(invoke(patch), /BINDING|GRANT/);
       } else {
-        let reason;
-        try { await invoke({ nonce: digest("concurrent") }); } catch (error) { reason = error.message; }
+        const response = await invoke({ nonce: digest("concurrent") });
+        const reason = response.code;
         t.diagnostic(JSON.stringify({ phase: "locked", result: reason, ownerRetained: readFileSync(lock, "utf8") === owner }));
         assert.equal(reason, "IN_FLIGHT");
       }

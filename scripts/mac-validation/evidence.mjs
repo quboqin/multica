@@ -18,12 +18,13 @@ import { writerSession } from "./journal.mjs";
 const controllerCalls = new AsyncLocalStorage();
 const controllerRefusals = new WeakMap();
 const controllerExports = new AsyncLocalStorage();
+const controllerWaits = new WeakMap();
 const replyReasons = new Set(["CHECKPOINT_BINDING", "CHECK_ID", "CHECK_IDENTITY", "READBACK", "UNTRUSTED", "DRIFT",
   "REVOKED", "FROZEN", "INTENT", "AUTHORITY", "SIGNATURE", "SEMANTICS", "MEASUREMENT", "BINDING", "CLEANUP",
   "GENERATION", "UNSIGNED_CANCEL"]);
 
 // The installed bootstrap calls this only after authenticating the signed
-// invocation. The response conveys a refusal, never independent read proof.
+// invocation. Refusal and in-flight responses never convey independent proof.
 export async function controllerReply(binding, invoke) {
   const { deployment, nonce, ownerId, taskId, checkId, candidateKey } = binding;
   requireValid([deployment, nonce, ownerId, taskId, candidateKey].every(hex) && id(checkId), "BINDING");
@@ -32,6 +33,8 @@ export async function controllerReply(binding, invoke) {
   return controllerExports.run(call, async () => {
     try { return await invoke(); }
     catch (error) {
+      if (error instanceof Error && controllerWaits.get(error) === call) return { schema: 1, status: "in_flight", code: "IN_FLIGHT",
+        source: "controller", ...call.binding };
       // Only the current controller reader can set this private call result.
       // Matching public properties, an old error or a transport name cannot.
       if (!(error instanceof Error) || !call.failure || call.failure.error !== error) throw error;
@@ -649,12 +652,25 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         if (request !== undefined) {
           requireValid(request.deployment === config.deployment && request.ownerId === ownerId &&
             request.taskId === taskId && request.checkId === checkId && hex(request.candidateKey), "BINDING");
-          // A query never starts work. The first call still needs the
-          // witnessed controller book; later calls use this owner's binding.
-          if (controllerCandidate === undefined) return undefined;
+          // Reserve only a target independently read from the witnessed book.
+          // This precedes taking its lock, so a repeat cannot race that lock.
+          if (controllerCandidate === undefined) {
+            const state = applied();
+            validate(state, config, keys);
+            const entry = Object.values(state.jobs).flatMap((job) => scopes.map((scope) => job.history[scope].at(-1)))
+              .find((row) => row.plan.task_id === taskId);
+            const job = state.jobs[entry?.plan.candidate_key];
+            requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict && !job.revocation &&
+              entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
+              (!entry.lease || entry.result.cleanup_digest) && entry.check_run_id === checkId && job.key === request.candidateKey, "BINDING");
+            controllerCandidate = job.key;
+          }
           requireValid(request.candidateKey === controllerCandidate, "BINDING");
-          requireValid(phase === "active", "IN_FLIGHT");
-          return false;
+          if (phase === "active") return false;
+          if (controllerStarted) return "IN_FLIGHT";
+          requireValid(phase === "running", "IN_FLIGHT");
+          controllerStarted = true;
+          return true;
         }
         if (phase === "active") return false;
         requireValid(phase === "running" && !controllerStarted, "IN_FLIGHT");
@@ -757,7 +773,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         requireValid(!status(job.key), "UNRESOLVED");
       };
       verified();
-      return { verified, versions };
+      return { verified, versions, candidateKey: job.key };
     }
 
     async function resume({ taskId, checkId, services, invoke }) {
@@ -795,6 +811,9 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
             throw error;
           }
           executionError = error;
+          // Independent reconciliation owns this unknown delivery. A late
+          // controller retry must not start another operation alongside it.
+          controllerStarted = true;
         }
         let confirmed;
         try {
@@ -816,6 +835,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         // Each real holder rejects writes before checking its expected head.
         // Keep all three sealed through the group decision, including the
         // last sequential read. Release only after that decision is fixed.
+        requireValid(controllerCandidate === undefined || controllerCandidate === confirmed.candidateKey, "BINDING");
         const release = [];
         for (const [lease, version] of confirmed.versions) release.push(lease.seal(version));
         for (const role of participants) {
@@ -824,6 +844,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         }
         confirmed.verified();
         phase = "committed";
+        controllerCandidate = confirmed.candidateKey;
         for (const unseal of release.reverse()) unseal();
         outcome = { reconciled: true, taskId, checkId };
         phase = "active";
@@ -865,17 +886,21 @@ export async function resumeControl({ directory, witness, services, taskId, chec
   if (binding) {
     const repeated = recovery.begin(config, taskId, checkId, binding);
     if (repeated === false) return { reconciled: true, taskId, checkId };
-    requireValid(repeated === undefined, "BINDING");
+    if (repeated === "IN_FLIGHT") {
+      const error = new Error("IN_FLIGHT");
+      controllerWaits.set(error, controllerExports.getStore());
+      throw error;
+    }
+    requireValid(repeated === true, "BINDING");
   } else if (!recovery.begin(config, taskId, checkId)) return { reconciled: true, taskId, checkId };
   await locked(directory, config, async (state, save, current) => {
     const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
       .find((item) => item.plan.task_id === taskId);
     const job = state.jobs[entry?.plan.candidate_key];
-    // A first signed invocation still binds the witnessed target before
-    // starting recovery. Repeats were classified before taking this lock.
+    // Recheck the signed reservation against the witnessed controller book
+    // before business work. Repeats were classified before taking this lock.
     if (binding) {
       requireValid(job && binding.candidateKey === job.key, "BINDING");
-      if (!recovery.begin(config, taskId, checkId)) return;
     }
     requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict &&
       !job.revocation && entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
