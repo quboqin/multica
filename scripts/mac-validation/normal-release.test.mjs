@@ -73,7 +73,7 @@ test(`normal release: command release proof, ${mode}`, async (t) => {
     } finally {
       chmodSync(c.directory, 0o700); assert.equal(readFileSync(lock, "utf8"), owner); unlinkSync(lock);
       assert.equal(existsSync(lock), false);
-      ended(...receipt.slice(0, 4), { release: { status: "confirmed", writer: digest(JSON.parse(owner).id) } });
+      ended(...receipt.slice(0, 4), { release: { status: "confirmed", writer: digest(JSON.parse(owner).id), locks: receipt.at(-1).release.locks.map((row) => ({ ...row, status: "confirmed" })) } });
       await operation;
     }
     const result = await operation;
@@ -144,7 +144,7 @@ for (const fault of ["witness", "retirement"]) test(`normal release: recovery-lo
       chmodSync(c.directory, 0o700); assert.equal(readFileSync(recovery, "utf8"), bytes); unlinkSync(recovery);
       assert.equal(existsSync(recovery), false);
       if (receipt.at(-1).release.status === "unknown") ended(...receipt.slice(0, 4), {
-        release: { status: "confirmed", writer: receipt.at(-1).release.writer },
+        release: { status: "confirmed", writer: receipt.at(-1).release.writer, locks: receipt.at(-1).release.locks.map((row) => ({ ...row, status: "confirmed" })) },
       });
       await operation; assert.equal(readFileSync(lock, "utf8"), foreign); unlinkSync(lock);
     }

@@ -3,6 +3,14 @@ import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { digest, hex, repoId, requireValid } from "./policy.mjs";
 
+class JournalReleaseFailure extends Error {
+  constructor(first, cleanup, release) {
+    super("JOURNAL_RELEASE_UNKNOWN", { cause: first });
+    this.cleanup = cleanup;
+    this.release = release;
+  }
+}
+
 // The witness has a separate, monotonic head. An interrupted two-store
 // commit freezes recovery; neither side may adopt the other automatically.
 export function journal(directory, name, witness, initial, lifecycle = /** @type {{acquired: (writer: string, resource?: string) => void, released: (writer: string, resource?: string) => void, failed: (cause: unknown) => void} | undefined} */ (undefined)) {
@@ -16,20 +24,27 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
   // Never infer death from a PID, timeout or missing response. Only the
   // external supervisor can attest to the exact retired writer incarnation.
   const owner = { id: randomUUID(), pid: process.pid };
+  const resources = new Map();
+  let cleanupCause;
+  const acquired = (resource) => { resources.set(resource, "unknown"); lifecycle?.acquired(digest(owner.id), resource); };
+  const failed = (cause) => { cleanupCause ??= cause; lifecycle?.failed(cause); };
+  const failure = (first, cleanup) => new JournalReleaseFailure(first, cleanup, Object.freeze({
+    status: "unknown", writer: digest(owner.id), cause: cleanupCause,
+    locks: Object.freeze([...resources].map(([resource, status]) => Object.freeze({ resource, status }))),
+  }));
   const clearOwned = (path, resource) => {
     const held = JSON.parse(readFileSync(path, "utf8"));
     requireValid(held.id === owner.id && (resource !== "recovery" || held.kind === "recovery"), "OWNER");
     unlinkSync(path);
-    if (lifecycle) {
-      const parent = openSync(directory, "r");
-      try { fsyncSync(parent); } finally { closeSync(parent); }
-      requireValid(!lstatSync(path, { throwIfNoEntry: false }), "RELEASE_UNKNOWN");
-      lifecycle.released(digest(owner.id), resource);
-    }
+    const parent = openSync(directory, "r");
+    try { fsyncSync(parent); } finally { closeSync(parent); }
+    requireValid(!lstatSync(path, { throwIfNoEntry: false }), "RELEASE_UNKNOWN");
+    resources.set(resource, "confirmed");
+    lifecycle?.released(digest(owner.id), resource);
   };
   const claim = () => {
     const fd = openSync(lock, "wx", 0o600);
-    lifecycle?.acquired(digest(owner.id), "main");
+    acquired("main");
     try { writeFileSync(fd, JSON.stringify(owner)); fsyncSync(fd); }
     finally { closeSync(fd); }
   };
@@ -37,7 +52,7 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
   catch (error) {
     if (!(error instanceof Error && "code" in error) || error.code !== "EEXIST" || typeof witness?.retired !== "function" || initial) throw error;
     const fd = openSync(recovery, "wx", 0o600);
-    lifecycle?.acquired(digest(owner.id), "recovery");
+    acquired("recovery");
     let rejected = false;
     let first;
     try {
@@ -52,7 +67,8 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
     } catch (error) { rejected = true; first = error; }
     try { clearOwned(recovery, "recovery"); }
     catch (error) {
-      lifecycle?.failed(error);
+      failed(error);
+      if (!lifecycle) { first = failure(rejected ? first : undefined, error); rejected = true; }
       if (!rejected) { rejected = true; first = error; }
     }
     if (rejected) throw first;
@@ -60,7 +76,8 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
   let closed = false;
   const close = () => {
     closed = true;
-    clearOwned(lock, "main");
+    try { clearOwned(lock, "main"); }
+    catch (error) { failed(error); throw lifecycle ? error : failure(undefined, error); }
   };
   try {
     // A previous writer stopped with an uncertain commit. Even matching
@@ -140,7 +157,10 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
       close, current: () => !closed && !broken && previous === head() };
   } catch (error) {
     try { close(); }
-    catch (release) { if (!lifecycle) throw release; lifecycle.failed(release); }
+    catch (release) {
+      if (!lifecycle) throw failure(error, release instanceof JournalReleaseFailure ? release.cleanup : release);
+      failed(release);
+    }
     throw error;
   }
 }

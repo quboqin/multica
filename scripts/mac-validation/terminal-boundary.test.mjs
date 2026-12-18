@@ -93,14 +93,14 @@ for (const refused of [true, false]) test(`terminal boundary: release unknown pr
       assert.equal(receipt.at(-1).status, refused ? "rejected" : "completed");
       assert.equal(receipt.at(-1).release.status, "unknown");
       assert.equal(receipt.at(-1).release.writer, digest(JSON.parse(owner).id));
-      assert.throws(() => ended(...receipt.slice(0, 4), { release: { status: "confirmed", writer: digest("wrong writer") } }), /BINDING/);
+      assert.throws(() => ended(...receipt.slice(0, 4), { release: { status: "confirmed", writer: digest("wrong writer"), locks: receipt.at(-1).release.locks.map((row) => ({ ...row, status: "confirmed" })) } }), /BINDING/);
       assert.deepEqual(events, []); assert.equal(settled, false);
       assert.equal(readFileSync(lock, "utf8"), owner);
       assert.ok([...states.values()].every((row) => row.action === "freeze"));
     } finally {
       chmodSync(c.directory, 0o700);
       assert.equal(readFileSync(lock, "utf8"), owner); unlinkSync(lock); assert.equal(existsSync(lock), false);
-      if (receipt?.length === 5) ended(...receipt.slice(0, 4), { release: { status: "confirmed", writer: digest(JSON.parse(owner).id) } });
+      if (receipt?.length === 5) ended(...receipt.slice(0, 4), { release: { status: "confirmed", writer: digest(JSON.parse(owner).id), locks: receipt.at(-1).release.locks.map((row) => ({ ...row, status: "confirmed" })) } });
       await operation;
     }
     const result = await operation;

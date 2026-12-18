@@ -22,6 +22,7 @@ const controllerWaits = new WeakMap();
 const waitingReplies = new WeakMap();
 const releaseErrors = new WeakMap();
 const releaseReplies = new WeakMap();
+const commandFailures = new WeakMap();
 const replyReasons = new Set(["CHECKPOINT_BINDING", "CHECK_ID", "CHECK_IDENTITY", "READBACK", "UNTRUSTED", "DRIFT",
   "REVOKED", "FROZEN", "INTENT", "AUTHORITY", "SIGNATURE", "SEMANTICS", "MEASUREMENT", "BINDING", "CLEANUP",
   "GENERATION", "UNSIGNED_CANCEL"]);
@@ -120,6 +121,18 @@ export function controllerReleasePending(reply, expected) {
     ...binding, business: Object.freeze({ status: "completed" }), release: Object.freeze({ status: "unknown", writer: reply.release.writer }) });
   releaseReplies.set(result, { ...binding, writer: reply.release.writer });
   return result;
+}
+
+// The installed transport authenticates the process, connection and current
+// signed invocation before mapping this exact generic command failure.
+export function controllerCommandFailure(result, expected) {
+  const names = ["deployment", "nonce", "ownerId", "taskId", "checkId", "candidateKey"];
+  requireValid(result?.exit === 1 && Array.isArray(result.stdout) && result.stdout.length === 0 &&
+    Array.isArray(result.stderr) && result.stderr.length === 1 && result.stderr[0] === "BOOT_DENIED" &&
+    names.filter((name) => name !== "checkId").every((name) => hex(expected?.[name])) && id(expected?.checkId), "BINDING");
+  const error = new Error("BOOT_DENIED");
+  commandFailures.set(error, Object.freeze(Object.fromEntries(names.map((name) => [name, expected[name]]))));
+  return error;
 }
 
 // Append-only CAS. The independently owned directory is not mounted in the
@@ -685,13 +698,13 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     let controllerCandidate;
     /** @type {any} */
     let controllerCompletion;
-    const startController = (connection) => {
+    const startController = (connection, request = /** @type {any} */ (undefined)) => {
       peers.push(connection.live);
       controllerStarted = true;
       let resolve;
       const promise = new Promise((done) => { resolve = done; });
       const permit = digest(randomUUID());
-      controllerCompletion = { promise, resolve, finished: false, connection, permit };
+      controllerCompletion = { promise, resolve, finished: false, connection, permit, binding: request && Object.freeze({ ...request }) };
       return Object.freeze({ permit });
     };
     let outcome;
@@ -732,7 +745,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           if (phase === "active") return false;
           if (controllerStarted) return "IN_FLIGHT";
           requireValid(phase === "running", "IN_FLIGHT");
-          return startController(connection);
+          return startController(connection, request);
         }
         if (phase === "active") return false;
         requireValid(phase === "running" && !controllerStarted, "IN_FLIGHT");
@@ -747,19 +760,38 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         const release = terminal.release;
         requireValid(["confirmed", "not_acquired", "unknown"].includes(release?.status), "BINDING");
         requireValid(release.status === "not_acquired" || hex(release.writer), "BINDING");
+        requireValid(Array.isArray(release.locks) && release.locks.length <= 2 &&
+          release.locks.every((row) => row && [Object.prototype, null].includes(Object.getPrototypeOf(row)) &&
+            Reflect.ownKeys(row).length === 2 && ["resource", "status"].every((key) =>
+              Object.hasOwn(Object.getOwnPropertyDescriptor(row, key) ?? {}, "value")) &&
+            ["main", "recovery"].includes(row.resource) && ["unknown", "confirmed"].includes(row.status)) &&
+          new Set(release.locks.map((row) => row.resource)).size === release.locks.length, "BINDING");
+        const summary = release.locks.length ? (release.locks.some((row) => row.status === "unknown") ? "unknown" : "confirmed") : "not_acquired";
+        requireValid(release.status === summary, "BINDING");
+        const snapshot = Object.freeze({ ...release, locks: Object.freeze(release.locks.map((row) => Object.freeze({ ...row }))) });
         if (!controllerCompletion.terminal) {
           requireValid(["completed", "rejected"].includes(terminal.status), "BINDING");
           controllerCompletion.terminal = Object.freeze({ status: terminal.status, error: terminal.error });
           if (terminal.status === "rejected" && terminal.error instanceof Error && !closedFailure(terminal.error))
             terminalErrors.add(terminal.error);
-        } else requireValid(Reflect.ownKeys(terminal).length === 1 && Object.hasOwn(terminal, "release") &&
-          controllerCompletion.release.status === "unknown" && release.status === "confirmed", "BINDING");
-        if (controllerCompletion.release) requireValid(release.writer === controllerCompletion.release.writer, "BINDING");
-        controllerCompletion.release = Object.freeze({ ...release });
+          controllerCompletion.firstRelease = snapshot;
+          controllerCompletion.releaseHistory = Object.freeze([]);
+        } else {
+          requireValid(Reflect.ownKeys(terminal).length === 1 && Object.hasOwn(terminal, "release") &&
+            controllerCompletion.release.status === "unknown" && release.writer === controllerCompletion.release.writer &&
+            release.locks.length === controllerCompletion.firstRelease.locks.length &&
+            controllerCompletion.release.locks.every((before) => release.locks.some((row) => row.resource === before.resource &&
+              (before.status === "unknown" || row.status === "confirmed"))) &&
+            release.locks.some((row) => row.status === "confirmed" && controllerCompletion.release.locks.some((before) =>
+              before.resource === row.resource && before.status === "unknown")), "BINDING");
+        }
+        controllerCompletion.release = snapshot;
+        controllerCompletion.releaseHistory = Object.freeze([...controllerCompletion.releaseHistory, snapshot]);
         if (release.status !== "unknown") {
           controllerCompletion.finished = true;
           controllerCompletion.resolve(Object.freeze({ ...controllerCompletion.terminal, release: controllerCompletion.release }));
         }
+        return Object.freeze({ first: controllerCompletion.firstRelease, current: snapshot, history: controllerCompletion.releaseHistory });
       },
     });
 
@@ -869,6 +901,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       resuming = true;
       target = { taskId, checkId };
       let executionError;
+      let commandFailure;
       let observedRunning = false;
       const invocation = Object.freeze({ ownerId, taskId, checkId });
       async function reject(error) {
@@ -913,6 +946,13 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
             releasing.taskId === taskId && releasing.checkId === checkId && releasing.candidateKey === controllerCandidate &&
             terminal?.status === "completed" && terminal.release.status === "confirmed" && releasing.writer === terminal.release.writer, "BINDING");
           else requireValid(response?.status !== "release_pending", "BINDING");
+          const failedCommand = deliveryError instanceof Error ? commandFailures.get(deliveryError) : undefined;
+          if (failedCommand && terminal) {
+            requireValid(controllerCompletion.binding && ["deployment", "nonce", "ownerId", "taskId", "checkId", "candidateKey"]
+              .every((name) => failedCommand[name] === controllerCompletion.binding[name]), "BINDING");
+            commandFailure = deliveryError;
+            if (terminal.status === "rejected") throw terminal.error;
+          }
           if (rejected && !(deliveryError instanceof TransportUnknown)) throw deliveryError;
           if (terminal?.status === "rejected" && !(deliveryError instanceof TransportUnknown)) throw terminal.error;
           if (rejected) throw deliveryError;
@@ -967,6 +1007,12 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         phase = "active";
         return structuredClone(outcome);
       } catch (error) {
+        if (error instanceof Error && commandFailure && !Object.hasOwn(error, "commandFailure"))
+          Object.defineProperty(error, "commandFailure", { value: commandFailure });
+        if (error instanceof Error && controllerCompletion?.firstRelease && !Object.hasOwn(error, "termination"))
+          Object.defineProperty(error, "termination", { value: Object.freeze({ status: controllerCompletion.terminal.status,
+            firstRelease: controllerCompletion.firstRelease, release: controllerCompletion.release,
+            releaseHistory: controllerCompletion.releaseHistory }) });
         if (executionError && error instanceof Error && error !== executionError && !Object.hasOwn(error, "transport"))
           Object.defineProperty(error, "transport", { value: executionError });
         if (executionError && controllerCompletion?.terminal?.status === "rejected" && error instanceof Error &&
