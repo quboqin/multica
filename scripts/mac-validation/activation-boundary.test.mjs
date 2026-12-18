@@ -28,10 +28,10 @@ test("activation boundary: reopening the gate during activation prevents intake 
       if (role === "controller") c.gate.begin(s.key, s.taskId, s.view().sequence);
       return activate(role, owner);
     };
-    await assert.rejects(resume(), /VERSION|GATE|DELIVERY_GAP/);
+    await assert.rejects(resume(), /VERSION|GATE|DELIVERY_GAP|HANDOFF_SEALED/);
     assert.ok(!activated.includes("intake"));
     assert.deepEqual([...states.values()].map((row) => row.action), Array(6).fill("abort"));
-    assert.equal(s.books.gate.read()[s.key].task, s.taskId);
+    assert.equal(s.books.gate.read()[s.key], undefined);
     s.unchanged();
   });
 });
@@ -48,7 +48,7 @@ test("activation boundary: even restoring a closed gate cannot restore the verif
       }
       return activate(role, owner);
     };
-    await assert.rejects(resume(), /VERSION/);
+    await assert.rejects(resume(), /VERSION|HANDOFF_SEALED/);
     assert.ok(!activated.includes("intake"));
     assert.equal(s.books.gate.read()[s.key], undefined);
     s.unchanged();

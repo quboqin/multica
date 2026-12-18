@@ -18,6 +18,11 @@ export async function withHandoff(t, check, { closed = false } = {}) {
   }
   const options = s.options;
   const owners = options.owners;
+  const leases = {};
+  for (const [name, owner] of Object.entries(owners)) {
+    const open = owner.open;
+    owner.open = (...args) => { const lease = open(...args); leases[name] = lease; return lease; };
+  }
   const h = reopenDelivery({ ...options, owners });
   const session = writerSession(s.f.config.deployment, () => {});
   const c = { ...s.c, ...h.controller(session.watch("controller", originalWitness)) };
@@ -28,6 +33,6 @@ export async function withHandoff(t, check, { closed = false } = {}) {
   const resume = (call = invoke, services = s.f) => h.resume({
     taskId: s.taskId, checkId: s.checkId, services, invoke: call,
   });
-  try { await check({ s, h, c, states, invoke, resume, owners, options }); }
+  try { await check({ s, h, c, states, invoke, resume, owners, options, leases }); }
   finally { h.close(); session.close(); }
 }

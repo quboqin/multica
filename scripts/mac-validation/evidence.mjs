@@ -264,23 +264,46 @@ export function deliveryOwner(name, { config, keys, now, book, archive, seal, al
         const db = session.reopen(name, book);
         opened = true;
         const guard = () => { session.guard(); requireValid(db.current(), "WITNESS"); };
-        const lifecycle = { ownerId, guard, close: session.close,
-          version() { guard(); const head = book.witness.head(name); requireValid(hex(head), "WITNESS"); return head; } };
+        let sealed = false;
+        let writing = 0;
+        const version = () => {
+          guard();
+          const head = book.witness.head(name);
+          requireValid(hex(head), "WITNESS");
+          return head;
+        };
+        const lifecycle = { ownerId, guard, close: session.close, version,
+          seal(expected) {
+            session.guard();
+            requireValid(!sealed && writing === 0, "HANDOFF_SEALED");
+            sealed = true;
+            requireValid(version() === expected, "VERSION");
+            return () => { guard(); requireValid(sealed, "HANDOFF_SEALED"); sealed = false; };
+          },
+        };
+        const expose = (ports, writes) => Object.fromEntries(Object.entries(ports).map(([key, fn]) =>
+          [key, writes.includes(key) ? session.bind((...args) => {
+            requireValid(!sealed, "HANDOFF_SEALED");
+            writing++;
+            try { return fn(...args); } finally { writing--; }
+          }) : fn]));
+
         if (name === "gate") {
           const gate = reportGate(db, now);
-          return { ...lifecycle, ...gate, inspect: session.bind(() => {
+          return { ...lifecycle, ...expose(gate, ["begin", "complete", "freeze", "registerRetry"]), inspect: session.bind(() => {
             guard();
             return structuredClone(db.state);
           }) };
         }
         if (name === "approvals") {
           const grants = authorizations(db, config, keys, session.bind(dependencies.registerRetry));
-          return { ...lifecycle, ...grants, settle: session.bind((decision) => {
+          const ports = { ...grants, settle: session.bind((decision) => {
             requireValid(isDeepStrictEqual(applied().outcomes[decision.record.delivery], decision), "INTENT");
             grants.settle(decision);
           }) };
+          return { ...lifecycle, ...expose(ports, ["record", "settle"]) };
         }
-        return { ...lifecycle, ...deliverySource({ config, keys, now, archive, seal, journal: db, approvals: capture }) };
+        return { ...lifecycle, ...expose(deliverySource({ config, keys, now, archive, seal, journal: db, approvals: capture }), ["capture"]) };
       } catch (error) { session.close(); throw error; }
     },
   };
@@ -506,14 +529,14 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         requireValid(!status(job.key), "UNRESOLVED");
       };
       verified();
-      return verified;
+      return { verified, versions };
     }
 
     async function resume({ taskId, checkId, services, invoke }) {
       // Rejected duplicates never own rollback, including during activation.
       requireValid(hex(taskId) && id(checkId), "UNRESOLVED");
       if (phase === "active" && sameTarget(taskId, checkId)) { guard(); return structuredClone(outcome); }
-      requireValid(phase === "idle", phase === "running" ? "IN_FLIGHT" : "RETIRED");
+      requireValid(phase === "idle", ["running", "committed"].includes(phase) ? "IN_FLIGHT" : "RETIRED");
       phase = "running";
       target = { taskId, checkId };
       let executionError;
@@ -523,18 +546,32 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           if (!(error instanceof TransportUnknown)) throw error;
           executionError = error;
         }
-        let stable;
-        try { stable = await confirm(services); }
-        catch (error) { throw executionError ?? error; }
+        let confirmed;
+        try { confirmed = await confirm(services); }
+        catch (error) {
+          if (executionError && error instanceof Error && error.message === "REPORT_CONFLICT") {
+            Object.defineProperty(error, "cause", { value: executionError, configurable: true });
+            throw error;
+          }
+          throw executionError ?? error;
+        }
+        // Each real holder rejects writes before checking its expected head.
+        // Keep all three sealed through the group decision, including the
+        // last sequential read. Release only after that decision is fixed.
+        const release = [];
+        for (const [lease, version] of confirmed.versions) release.push(lease.seal(version));
         for (const role of participants) {
-          stable();
+          confirmed.verified();
           requireValid(supervision.activate(role, ownerId) === true, "IN_FLIGHT");
         }
-        stable();
+        confirmed.verified();
+        phase = "committed";
+        for (const unseal of release.reverse()) unseal();
         outcome = { reconciled: true, taskId, checkId };
         phase = "active";
         return structuredClone(outcome);
       } catch (error) {
+        outcome = undefined;
         phase = "aborted";
         abort();
         throw error;
