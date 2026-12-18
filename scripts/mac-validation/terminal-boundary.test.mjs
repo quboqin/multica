@@ -89,7 +89,7 @@ for (const refused of [true, false]) test(`terminal boundary: release unknown pr
       const result = await original; await turn();
       t.diagnostic(JSON.stringify({ business: receipt.at(-1).status, release: receipt.at(-1).release.status, supervisorSettled: settled, events: events.length, held: existsSync(lock) }));
       if (refused) { assert.equal(result.error.message, refusal.message); assert.equal(result.error.cause, refusal); }
-      else assert.equal(result.error.code, "EACCES");
+      else { assert.equal(result.error, undefined); assert.equal(result.value.status, "release_pending"); }
       assert.equal(receipt.at(-1).status, refused ? "rejected" : "completed");
       assert.equal(receipt.at(-1).release.status, "unknown");
       assert.equal(receipt.at(-1).release.writer, digest(JSON.parse(owner).id));

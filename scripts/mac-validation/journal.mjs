@@ -5,7 +5,7 @@ import { digest, hex, repoId, requireValid } from "./policy.mjs";
 
 // The witness has a separate, monotonic head. An interrupted two-store
 // commit freezes recovery; neither side may adopt the other automatically.
-export function journal(directory, name, witness, initial, lifecycle = /** @type {{acquired: (writer: string) => void, released: (writer: string) => void, failed: (cause: unknown) => void} | undefined} */ (undefined)) {
+export function journal(directory, name, witness, initial, lifecycle = /** @type {{acquired: (writer: string, resource?: string) => void, released: (writer: string, resource?: string) => void, failed: (cause: unknown) => void} | undefined} */ (undefined)) {
   const stat = lstatSync(directory);
   requireValid(directory === resolve(directory) && directory === realpathSync(directory) && stat.isDirectory() && stat.uid === process.getuid?.() &&
     (stat.mode & 0o777) === 0o700 && /^[a-z]+$/.test(name), "PRIVATE_DIRECTORY");
@@ -16,36 +16,51 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
   // Never infer death from a PID, timeout or missing response. Only the
   // external supervisor can attest to the exact retired writer incarnation.
   const owner = { id: randomUUID(), pid: process.pid };
+  const clearOwned = (path, resource) => {
+    const held = JSON.parse(readFileSync(path, "utf8"));
+    requireValid(held.id === owner.id && (resource !== "recovery" || held.kind === "recovery"), "OWNER");
+    unlinkSync(path);
+    if (lifecycle) {
+      const parent = openSync(directory, "r");
+      try { fsyncSync(parent); } finally { closeSync(parent); }
+      requireValid(!lstatSync(path, { throwIfNoEntry: false }), "RELEASE_UNKNOWN");
+      lifecycle.released(digest(owner.id), resource);
+    }
+  };
   const claim = () => {
     const fd = openSync(lock, "wx", 0o600);
-    lifecycle?.acquired(digest(owner.id));
+    lifecycle?.acquired(digest(owner.id), "main");
     try { writeFileSync(fd, JSON.stringify(owner)); fsyncSync(fd); }
     finally { closeSync(fd); }
   };
   try { claim(); }
   catch (error) {
     if (!(error instanceof Error && "code" in error) || error.code !== "EEXIST" || typeof witness?.retired !== "function" || initial) throw error;
-    closeSync(openSync(recovery, "wx", 0o600));
+    const fd = openSync(recovery, "wx", 0o600);
+    lifecycle?.acquired(digest(owner.id), "recovery");
+    let rejected = false;
+    let first;
     try {
+      try { writeFileSync(fd, JSON.stringify({ ...owner, kind: "recovery" })); fsyncSync(fd); }
+      finally { closeSync(fd); }
       const previous = JSON.parse(readFileSync(lock, "utf8"));
       const head = witness.head(name);
       requireValid(previous.id && previous.pid && head && digest([name, readFileSync(file, "utf8")]) === head &&
         witness.retired(name, previous, head) === true, "LOCKED");
       renameSync(lock, lock + "." + digest(previous));
       claim();
-    } finally { unlinkSync(recovery); }
+    } catch (error) { rejected = true; first = error; }
+    try { clearOwned(recovery, "recovery"); }
+    catch (error) {
+      lifecycle?.failed(error);
+      if (!rejected) { rejected = true; first = error; }
+    }
+    if (rejected) throw first;
   }
   let closed = false;
   const close = () => {
     closed = true;
-    requireValid(JSON.parse(readFileSync(lock, "utf8")).id === owner.id, "OWNER");
-    unlinkSync(lock);
-    if (lifecycle) {
-      const parent = openSync(directory, "r");
-      try { fsyncSync(parent); } finally { closeSync(parent); }
-      requireValid(!lstatSync(lock, { throwIfNoEntry: false }), "RELEASE_UNKNOWN");
-      lifecycle.released(digest(owner.id));
-    }
+    clearOwned(lock, "main");
   };
   try {
     // A previous writer stopped with an uncertain commit. Even matching

@@ -20,6 +20,8 @@ const controllerRefusals = new WeakMap();
 const controllerExports = new AsyncLocalStorage();
 const controllerWaits = new WeakMap();
 const waitingReplies = new WeakMap();
+const releaseErrors = new WeakMap();
+const releaseReplies = new WeakMap();
 const replyReasons = new Set(["CHECKPOINT_BINDING", "CHECK_ID", "CHECK_IDENTITY", "READBACK", "UNTRUSTED", "DRIFT",
   "REVOKED", "FROZEN", "INTENT", "AUTHORITY", "SIGNATURE", "SEMANTICS", "MEASUREMENT", "BINDING", "CLEANUP",
   "GENERATION", "UNSIGNED_CANCEL"]);
@@ -34,6 +36,14 @@ export async function controllerReply(binding, invoke) {
   return controllerExports.run(call, async () => {
     try { return await invoke(); }
     catch (error) {
+      const releasing = error instanceof Error ? releaseErrors.get(error) : undefined;
+      if (releasing?.call === call) {
+        const reply = Object.freeze({ schema: 1, status: "release_pending", code: "RELEASE_PENDING", source: "controller",
+          ...call.binding, business: Object.freeze({ status: "completed" }),
+          release: Object.freeze({ status: "unknown", writer: releasing.writer }) });
+        releaseReplies.set(reply, { ...call.binding, writer: releasing.writer });
+        return reply;
+      }
       if (error instanceof Error && controllerWaits.get(error) === call) {
         const reply = Object.freeze({ schema: 1, status: "in_flight", code: "IN_FLIGHT", source: "controller", ...call.binding });
         waitingReplies.set(reply, call.binding);
@@ -90,6 +100,25 @@ export function controllerInFlight(reply, expected) {
   const binding = Object.freeze(Object.fromEntries(names.map((key) => [key, reply[key]])));
   const result = Object.freeze({ schema: 1, status: "in_flight", code: "IN_FLIGHT", source: "controller", ...binding });
   waitingReplies.set(result, binding);
+  return result;
+}
+
+// Authentication and routing to this invocation precede this wire decoder.
+export function controllerReleasePending(reply, expected) {
+  const names = ["deployment", "nonce", "ownerId", "taskId", "checkId", "candidateKey"];
+  const data = (value, keys) => value && [Object.prototype, null].includes(Object.getPrototypeOf(value)) &&
+    Reflect.ownKeys(value).length === keys.length && keys.every((key) =>
+      Object.hasOwn(Object.getOwnPropertyDescriptor(value, key) ?? {}, "value"));
+  requireValid(data(reply, ["schema", "status", "code", "source", ...names, "business", "release"]), "BINDING");
+  requireValid(reply.schema === 1 && reply.status === "release_pending" && reply.code === "RELEASE_PENDING" &&
+    reply.source === "controller" && names.every((key) => reply[key] === expected?.[key]) &&
+    names.filter((key) => key !== "checkId").every((key) => hex(reply[key])) && id(reply.checkId) &&
+    data(reply.business, ["status"]) && reply.business.status === "completed" &&
+    data(reply.release, ["status", "writer"]) && reply.release.status === "unknown" && hex(reply.release.writer), "BINDING");
+  const binding = Object.fromEntries(names.map((key) => [key, reply[key]]));
+  const result = Object.freeze({ schema: 1, status: "release_pending", code: "RELEASE_PENDING", source: "controller",
+    ...binding, business: Object.freeze({ status: "completed" }), release: Object.freeze({ status: "unknown", writer: reply.release.writer }) });
+  releaseReplies.set(result, { ...binding, writer: reply.release.writer });
   return result;
 }
 
@@ -657,6 +686,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     /** @type {any} */
     let controllerCompletion;
     const startController = (connection) => {
+      peers.push(connection.live);
       controllerStarted = true;
       let resolve;
       const promise = new Promise((done) => { resolve = done; });
@@ -870,6 +900,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           try { response = await controllerCalls.run(invocation, invoke); }
           catch (error) { rejected = true; deliveryError = error; }
           const waiting = response && typeof response === "object" ? waitingReplies.get(response) : undefined;
+          const releasing = response && typeof response === "object" ? releaseReplies.get(response) : undefined;
           // Even an invalid reply cannot withdraw a still-running original.
           // Only ended from the admitted controller, after its lock closes,
           // can settle this promise. No timer or Check read implies exit.
@@ -878,6 +909,10 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           if (waiting) requireValid(waiting.deployment === config.deployment && waiting.ownerId === ownerId &&
             waiting.taskId === taskId && waiting.checkId === checkId && waiting.candidateKey === controllerCandidate && terminal, "BINDING");
           else requireValid(response?.status !== "in_flight", "BINDING");
+          if (releasing) requireValid(releasing.deployment === config.deployment && releasing.ownerId === ownerId &&
+            releasing.taskId === taskId && releasing.checkId === checkId && releasing.candidateKey === controllerCandidate &&
+            terminal?.status === "completed" && terminal.release.status === "confirmed" && releasing.writer === terminal.release.writer, "BINDING");
+          else requireValid(response?.status !== "release_pending", "BINDING");
           if (rejected && !(deliveryError instanceof TransportUnknown)) throw deliveryError;
           if (terminal?.status === "rejected" && !(deliveryError instanceof TransportUnknown)) throw terminal.error;
           if (rejected) throw deliveryError;
@@ -950,15 +985,25 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       controller(witness) {
         requireValid(witness.role === "controller" && witness.deployment === config.deployment &&
           typeof witness.ordinary === "function", "SESSION");
-        peers.push(witness.ordinary(() => {}));
-        const connection = Object.freeze({});
+        const live = witness.ordinary(() => {});
+        const ordinary = (fn) => bind((...args) => {
+          live();
+          const value = fn(...args);
+          if (typeof value?.then === "function") return Promise.resolve(value).then((result) => { live(); return result; });
+          live(); return value;
+        });
+        const connection = Object.freeze({ live });
         const connectedRecovery = Object.freeze({ ...recovery,
-          begin: (expected, taskId, checkId, request = undefined) => recovery.begin(connection, expected, taskId, checkId, request),
+          guard: ordinary(guard), matches: ordinary(recovery.matches), verify: ordinary(recovery.verify),
+          begin: ordinary((expected, taskId, checkId, request = undefined) => recovery.begin(connection, expected, taskId, checkId, request)),
           ended: (expected, taskId, checkId, permit, terminal) => recovery.ended(connection, expected, taskId, checkId, permit, terminal),
         });
-        return { ...controller, witness: { role: witness.role, deployment: witness.deployment, failed: witness.failed,
-          retired: witness.retired, ordinary: bind,
-          head: bind(witness.head), commit: bind(witness.commit), recovery: connectedRecovery } };
+        return { ...Object.fromEntries(Object.entries(controller).filter(([name]) => name !== "gate")
+          .map(([name, fn]) => [name, ordinary(fn)])),
+          gate: Object.freeze(Object.fromEntries(Object.entries(controller.gate).map(([name, fn]) => [name, ordinary(fn)]))),
+          witness: { role: witness.role, deployment: witness.deployment, failed: witness.failed,
+            retired: witness.retired, ordinary,
+            head: ordinary(witness.head), commit: ordinary(witness.commit), recovery: connectedRecovery } };
       },
       reporter: { gate: project(gate, "candidate status freeze") },
       withdrawals: Object.freeze({ check: grants.check }),
@@ -990,6 +1035,7 @@ export async function resumeControl({ directory, witness, services, taskId, chec
     if (admission === false) return { reconciled: true, taskId, checkId };
   }
   requireValid(hex(admission?.permit), "BINDING");
+  /** @type {{status: string, error: unknown, release: {status: string, writer?: string}} | undefined} */
   let terminal;
   try {
     await locked(directory, config, async (state, save, current) => {
@@ -1058,6 +1104,11 @@ export async function resumeControl({ directory, witness, services, taskId, chec
       recovery.verify(job, entry, true);
       requireValid(!ports.gate.status(job.key) && entry.check_run_id === checkId, "UNRESOLVED");
     }, undefined, witness, services.keys, (observed) => { terminal = observed; });
+  } catch (error) {
+    const call = controllerExports.getStore();
+    if (error instanceof Error && call && terminal?.status === "completed" && terminal.release.status === "unknown" &&
+      hex(terminal.release.writer)) releaseErrors.set(error, { call, writer: terminal.release.writer });
+    throw error;
   } finally { recovery.ended(config, taskId, checkId, admission.permit, terminal); }
   return { reconciled: true, taskId, checkId };
 }

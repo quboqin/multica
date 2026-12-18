@@ -135,10 +135,15 @@ export async function locked(directory, config, work, checkpoint, witness, keys,
     let value;
     let business = { status: "completed", error: /** @type {unknown} */ (undefined) };
     let release = /** @type {any} */ ({ status: "not_acquired" });
+    const resources = new Map();
     try {
       db = journal(directory, "controller", witness, checkpoint ? initial(config, checkpoint) : undefined, {
-        acquired: (writer) => { release = { status: "unknown", writer }; },
-        released: (writer) => { release = { status: "confirmed", writer }; },
+        acquired: (writer, resource = "main") => {
+          release = { ...release, status: "unknown", writer }; resources.set(resource, "unknown");
+        },
+        released: (writer, resource = "main") => {
+          release = { ...release, writer }; resources.set(resource, "confirmed");
+        },
         failed: (cause) => { release = { ...release, status: "unknown", cause }; },
       });
       validate(db.state, config, keys);
@@ -146,6 +151,8 @@ export async function locked(directory, config, work, checkpoint, witness, keys,
     } catch (error) { business = { status: "rejected", error }; }
     finally {
       if (db) try { db.close(); } catch (cause) { release = { ...release, status: "unknown", cause }; }
+      release.status = resources.size ? ([...resources.values()].includes("unknown") ? "unknown" : "confirmed") : "not_acquired";
+      release.locks = Object.freeze([...resources].map(([resource, status]) => Object.freeze({ resource, status })));
       observe(Object.freeze({ ...business, release: Object.freeze(release) }));
     }
     if (business.status === "rejected") throw business.error;

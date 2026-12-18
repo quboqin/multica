@@ -121,7 +121,7 @@ export async function commandResult(invoke, output, diagnostic) {
   try {
     const value = await invoke();
     output(JSON.stringify(value));
-    return ["rejected", "in_flight"].includes(value?.status) || value?.alerts?.length ? 1 : 0;
+    return ["rejected", "in_flight", "release_pending"].includes(value?.status) || value?.alerts?.length ? 1 : 0;
   } catch {
     diagnostic("BOOT_DENIED");
     return 1;
