@@ -2,16 +2,21 @@
 // signing authorities, never in the candidate or inside the controller.
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { digest, hex, id, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
 import { receive } from "./intake.mjs";
 import { checkFence, terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
-import { closedFailure, conclusions, readCheck, readClosed, reconcile, reportGate, summary, verifyFailure } from "./checks.mjs";
+import { closedBy, closedFailure, conclusions, readCheck, readClosed, reconcile, reportGate, summary, verifyFailure } from "./checks.mjs";
 import { locked, validate, validateJob } from "./store.mjs";
 import { drain } from "./controller.mjs";
 import { writerSession } from "./journal.mjs";
+
+// Local calls retain their own unexported invocation identity through awaits.
+const controllerCalls = new AsyncLocalStorage();
+const controllerRefusals = new WeakMap();
 
 // Append-only CAS. The independently owned directory is not mounted in the
 // client. A partial record or removed predecessor fails closed.
@@ -351,9 +356,11 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     constructor(rejection, proof) {
       super("AUDIT_INVALID", { cause: rejection.cause });
       this.source = "controller";
+      this.stage = proof.stage ?? "audit";
       this.rejection = rejection;
       this.audit = Object.freeze({ candidateKey: proof.candidateKey });
       this.readback = Object.freeze({ taskId: proof.taskId, checkId: proof.checkId, status: "matched" });
+      if (rejection.freeze) Object.defineProperty(this, "freeze", { value: rejection.freeze });
     }
   }
   class ControlWitnessUnavailable extends Error {
@@ -676,11 +683,13 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       resuming = true;
       target = { taskId, checkId };
       let executionError;
+      const invocation = Object.freeze({ ownerId, taskId, checkId });
       try {
-        try { await invoke(); }
+        try { await controllerCalls.run(invocation, invoke); }
         catch (error) {
           if (!(error instanceof TransportUnknown)) {
-            let proof = closedFailure(error);
+            const local = error instanceof Error ? controllerRefusals.get(error) : undefined;
+            let proof = local?.invocation === invocation ? local.proof : undefined;
             if (error instanceof ControllerAuditRefusal) {
               requireValid(error.controller.deployment === config.deployment && error.controller.ownerId === ownerId &&
                 error.controller.taskId === taskId && error.controller.checkId === checkId, "BINDING");
@@ -797,6 +806,10 @@ export async function resumeControl({ directory, witness, services, taskId, chec
       else await readClosed(reader, entry);
     } catch (error) {
       if (entry.conflict) { job.conflict = taskId; save(); }
+      const proof = closedFailure(error);
+      const invocation = controllerCalls.getStore();
+      if (error instanceof Error && invocation && closedBy(error, reader) && proof?.source === "audit" && proof.taskId === taskId && proof.checkId === checkId &&
+        proof.candidateKey === job.key) controllerRefusals.set(error, { invocation, proof });
       throw error;
     }
     guard();

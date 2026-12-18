@@ -273,7 +273,22 @@ function definite(error) {
 // A close may have committed before losing the reply. Do not reopen the
 // gate to recheck a known ID. No reporter or Checks write is available here.
 const closedFailures = new WeakMap();
+const auditReaders = new WeakMap();
 export function closedFailure(error) { return closedFailures.get(error); }
+export function closedBy(error, services) { return auditReaders.get(error) === services; }
+
+function auditFailure(cause, entry, stage, services) {
+  const { plan, check_run_id: checkId } = entry;
+  const error = new Error("AUDIT_INVALID", { cause });
+  Object.defineProperties(error, {
+    audit: { value: Object.freeze({ candidateKey: plan.candidate_key }) },
+    readback: { value: Object.freeze({ taskId: plan.task_id, checkId, status: "matched" }) },
+  });
+  closedFailures.set(error, Object.freeze({ taskId: plan.task_id, checkId,
+    candidateKey: plan.candidate_key, source: "audit", stage }));
+  auditReaders.set(error, services);
+  return error;
+}
 
 // Diagnostic field evidence alone cannot authorize a handoff or replace audit.
 export async function readCheck(services, entry) {
@@ -300,8 +315,7 @@ export async function readCheck(services, entry) {
 
 export async function readClosed(services, entry) {
   await readCheck(services, entry);
-  const { plan, check_run_id } = entry;
-  const target = { taskId: plan.task_id, checkId: check_run_id, candidateKey: plan.candidate_key };
+  const { plan } = entry;
   try {
     const record = await trusted(services, "audit", plan.candidate_key);
     requireValid(record.job.key === plan.candidate_key && record.sequence === services.sequence() &&
@@ -312,13 +326,7 @@ export async function readClosed(services, entry) {
       // Preserve the controller's conservative candidate stop. This flag
       // does not identify the source of the failed readback.
       entry.conflict = true;
-      const error = new Error("AUDIT_INVALID", { cause });
-      Object.defineProperties(error, {
-        audit: { value: Object.freeze({ candidateKey: plan.candidate_key }) },
-        readback: { value: Object.freeze({ taskId: plan.task_id, checkId: check_run_id, status: "matched" }) },
-      });
-      closedFailures.set(error, Object.freeze({ ...target, source: "audit" }));
-      throw error;
+      throw auditFailure(cause, entry, "audit", services);
     }
     throw cause;
   }
@@ -391,6 +399,7 @@ async function publishIntent(services, taskId, db, intent, key) {
 export async function reconcile(services, entry, save) {
   const { task_id: task, candidate_key: key } = entry.plan;
   const gate = services.gate;
+  let reportAudit;
   try {
     // A cancellation can be pending even before its channel append.
     // Do not turn it into an in-flight revocation by opening a new gate.
@@ -408,15 +417,31 @@ export async function reconcile(services, entry, save) {
     requireValid(run.id === check_run_id, "CHECK_ID");
     if (entry.result) confirmed(run, { ...entry, check_run_id, report });
     else requireValid(!report && run.status === "in_progress" && run.conclusion === null, "NOT_PENDING");
-    const record = await trusted(services, "report", task, check_run_id);
-    requireValid(record.job.key === key && Object.values(record.latest).some((r) =>
-      r.task_id === task && r.check_run_id === check_run_id), "CHECK_ID");
-    requireValid(services.caughtUp() && record.sequence === services.sequence(), "DELIVERY_GAP");
+    try {
+      const record = await trusted(services, "report", task, check_run_id);
+      requireValid(record.job.key === key && Object.values(record.latest).some((r) =>
+        r.task_id === task && r.check_run_id === check_run_id), "CHECK_ID");
+      requireValid(services.caughtUp() && record.sequence === services.sequence(), "DELIVERY_GAP");
+    } catch (cause) {
+      if (entry.result && definite(cause)) reportAudit = auditFailure(cause, { ...entry, check_run_id }, "report", services);
+      throw reportAudit ?? cause;
+    }
     entry.check_run_id = check_run_id;
     if (report) entry.report = report;
     save();
     gate.complete(key, task);
   } catch (error) {
+    if (reportAudit) {
+      entry.conflict = true;
+      /** @type {{status: string, cause?: unknown}} */
+      let freeze = { status: "confirmed" };
+      try {
+        if (!gate.status(key)) gate.begin(key, task, services.sequence());
+        gate.freeze(key, task);
+      } catch (cause) { freeze = { status: "unknown", cause }; }
+      Object.defineProperty(reportAudit, "freeze", { value: Object.freeze(freeze) });
+      throw reportAudit;
+    }
     if (gate.status(key)?.conflict || definite(error)) {
       if (!gate.status(key)) gate.begin(key, task, services.sequence());
       gate.freeze(key, task);
