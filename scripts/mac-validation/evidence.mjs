@@ -51,13 +51,22 @@ export async function controllerReply(binding, invoke) {
 // The caller must authenticate the actual replying process and connection
 // before passing its response here. Equality checks alone grant no identity.
 export function controllerRefusal(reply, expected) {
-  requireValid(reply?.schema === 1 && reply.status === "rejected" && reply.code === "AUDIT_INVALID" &&
+  requireValid(hex(expected?.nonce) && hex(reply?.nonce) &&
+    reply.schema === 1 && reply.status === "rejected" && reply.code === "AUDIT_INVALID" &&
     reply.source === "controller" && reply.readback?.status === "matched" &&
-    ["audit", "report"].includes(reply.stage) && ["confirmed", "unknown"].includes(reply.registration?.status) &&
+    ["audit", "report"].includes(reply.stage) &&
     ["deployment", "nonce", "ownerId", "taskId", "checkId", "candidateKey"].every((key) => reply[key] === expected[key]) &&
     (replyReasons.has(reply.reason) || reply.reason === "AUDIT_INVALID"), "BINDING");
+  const state = (value) => {
+    requireValid(value && [Object.prototype, null].includes(Object.getPrototypeOf(value)) &&
+      Reflect.ownKeys(value).length === 1 && Object.hasOwn(value, "status"), "BINDING");
+    const status = Object.getOwnPropertyDescriptor(value, "status")?.value;
+    requireValid(["confirmed", "unknown"].includes(status), "BINDING");
+    return { status };
+  };
+  requireValid(reply.stage === "report" || reply.freeze === undefined, "BINDING");
   return new ControllerAuditRefusal({ ...expected, cause: new Error(reply.reason), stage: reply.stage,
-    freeze: reply.freeze, registration: reply.registration });
+    freeze: reply.stage === "report" ? state(reply.freeze) : undefined, registration: state(reply.registration) });
 }
 
 // Append-only CAS. The independently owned directory is not mounted in the
@@ -835,11 +844,19 @@ export async function resumeControl({ directory, witness, services, taskId, chec
   const { config } = services;
   const recovery = witness.recovery;
   requireValid(recovery && hex(taskId) && id(checkId), "UNRESOLVED");
-  if (!recovery.begin(config, taskId, checkId)) return { reconciled: true, taskId, checkId };
+  const binding = controllerExports.getStore()?.binding;
+  requireValid(!binding || binding.deployment === config.deployment && binding.taskId === taskId && binding.checkId === checkId, "BINDING");
+  if (!binding && !recovery.begin(config, taskId, checkId)) return { reconciled: true, taskId, checkId };
   await locked(directory, config, async (state, save, current) => {
     const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
       .find((item) => item.plan.task_id === taskId);
     const job = state.jobs[entry?.plan.candidate_key];
+    // Signed invocations must match the witnessed target before beginning
+    // recovery, including the fast return for an already active handoff.
+    if (binding) {
+      requireValid(job && binding.candidateKey === job.key, "BINDING");
+      if (!recovery.begin(config, taskId, checkId)) return;
+    }
     requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict &&
       !job.revocation && entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
       (!entry.lease || entry.result.cleanup_digest) && id(checkId) && entry.check_run_id === checkId, "UNRESOLVED");
