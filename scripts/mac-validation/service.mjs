@@ -202,7 +202,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
     return now() >= time(row.token.expires_at) ? "TIMEOUT" :
       now() - row.heartbeat >= limits.heartbeat ? "MISSING" : null;
   }
-  async function watchdog(recover = false) {
+  async function checkWatchdog(recover = false) {
     const row = active();
     if (!row || state.quarantine || cleaning) return;
     let cause;
@@ -225,6 +225,8 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
     const reason = expired(row);
     if (recover || reason || row.phase === "revoked") await dispose(row, reason ?? "MISSING");
   }
+  const safety = witness.safety ?? ((_code, fn) => fn);
+  const watchdog = safety("CLEANUP", checkWatchdog);
   try {
     requireValid(state.schema === 3 && state.declined && (!state.active || active()), "RECOVERY");
     // A crash could have happened between starting a process and recording it.
@@ -249,6 +251,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       if (active()) driver?.emergencyStop(active().binding, "WITNESS");
       throw new Error("WITNESS");
     }
+    if (!["destroy", "read"].includes(operation)) guard(token);
     requireValid(!state.nonces[nonce], "REPLAY");
     if (operation === "read") {
       const row = state.tasks[token.task_id];
@@ -439,7 +442,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       return { ...terminal(row), state: "finished" };
     } finally { busy = false; }
   }
-  return { handle, watchdog, close: db.close, state };
+  return { handle, watchdog, stop: async () => { if (cleaning) await cleaning; await watchdog(true); }, close: db.close, state };
 }
 
 export async function listen({ socket, key, image, engine, now = Date.now, group, authorizePeer }) {

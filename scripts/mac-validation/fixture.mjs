@@ -33,8 +33,8 @@ export function memoryWitness() {
   };
 }
 
-export function fixture(paths = both, realtime = false) {
-  const config = { deployment: digest("deployment"), app_id: 321, installation_id: 654, image_digest: digest("image"), policy_digest: policy };
+export function fixture(paths = both, realtime = false, deployment = digest("deployment")) {
+  const config = { deployment, app_id: 321, installation_id: 654, image_digest: digest("image"), policy_digest: policy };
   const pairs = Object.fromEntries(["control", "channel", "witness"].map((role) => [role, generateKeyPairSync("ed25519")]));
   const keys = { webhook: randomBytes(32), ...Object.fromEntries(Object.entries(pairs).map(([k, v]) => [k, v.publicKey])) };
   function seal(role, domain, record) {

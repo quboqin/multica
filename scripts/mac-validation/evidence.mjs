@@ -228,44 +228,93 @@ function checkPrefix(facts, gate, applied) {
   }
 }
 
-// Protected endpoints only. The supervisor keeps admission closed during
-// handoff and supplies the complete ordered list of disputed originals.
-// Keep the archive, registration and signer reads out of controller RPCs.
-export function reopenDelivery({ config, keys, now, archive, seal, books, alert, applied }) {
+// Each owner runs here under its own UID, with only its own private book.
+// Protected peer calls remain at their holders. No directory is sent over RPC.
+export function deliveryOwner(name, { config, keys, now, book, archive, seal, alert, applied }) {
+  requireValid(["gate", "approvals", "channel"].includes(name), "PARTITION");
   const session = writerSession(config.deployment, alert);
-  const { bind, reopen, close } = session;
+  let db;
+  return {
+    close: session.close,
+    guard() { session.guard(); requireValid(db?.current(), "WITNESS"); },
+    open(dependencies = {}) {
+      requireValid(!db, "LOCKED");
+      db = session.reopen(name, book);
+      if (name === "gate") {
+        const gate = reportGate(db, now);
+        return { ...gate, inspect: session.bind(() => {
+          requireValid(db.current(), "WITNESS");
+          return structuredClone(db.state);
+        }) };
+      }
+      if (name === "approvals") {
+        const grants = authorizations(db, config, keys, session.bind(dependencies.registerRetry));
+        return { ...grants, settle: session.bind((decision) => {
+          requireValid(isDeepStrictEqual(applied().outcomes[decision.record.delivery], decision), "INTENT");
+          grants.settle(decision);
+        }) };
+      }
+      return deliverySource({ config, keys, now, archive, seal, journal: db, approvals: dependencies.approvals });
+    },
+  };
+}
+
+// Only the protected supervisor owns this coordinator and the archive.
+// freeze/activate confirm external identity retirement and in-flight accounting.
+// Its result is projected separately for each authenticated role by provision.
+export function reopenDelivery({ config, keys, now, archive, owners, supervision, alert, applied }) {
+  const session = writerSession(config.deployment, alert);
+  const participants = ["gate", "approvals", "channel", "controller", "reporter", "intake"];
+  const close = () => {
+    session.close();
+    let failed;
+    for (const name of ["channel", "approvals", "gate"]) {
+      try { owners[name].close(); } catch (error) { failed ??= error; }
+    }
+    if (failed) throw failed;
+  };
+  const peers = [];
+  const guard = () => {
+    session.guard();
+    for (const owner of Object.values(owners)) owner.guard();
+    for (const live of peers) live();
+  };
+  const bind = (fn) => session.bind((...args) => {
+    guard();
+    const result = fn(...args);
+    if (typeof result?.then === "function") return Promise.resolve(result).then((value) => { guard(); return value; });
+    guard();
+    return result;
+  });
   const project = (object, names) => Object.freeze(Object.fromEntries(
     names.split(" ").map((name) => [name, bind(object[name])])));
+  const abort = () => {
+    let failed;
+    try { close(); } catch (error) { failed = error; }
+    for (const role of participants) {
+      try { requireValid(supervision.abort(role) === true, "HANDOFF_UNCERTAIN"); }
+      catch (error) { failed ??= error; }
+    }
+    if (failed) throw failed;
+  };
   try {
-    const db = reopen("gate", books.gate);
-    const intents = reopen("approvals", books.approvals);
-    const rows = reopen("channel", books.channel);
-    requireValid(db.state?.constructor === Object && intents.state?.constructor === Object &&
-      Array.isArray(rows.state), "PARTITION");
-    const gate = reportGate(db, now);
-    const grants = authorizations(intents, config, keys, bind(gate.registerRetry));
-    const channel = deliverySource({ config, keys, now, archive, seal, journal: rows, approvals: grants });
+    for (const role of participants) requireValid(supervision.freeze(role) === true, "IN_FLIGHT");
+    const gate = owners.gate.open();
+    const grants = owners.approvals.open({ registerRetry: gate.registerRetry });
+    const channel = owners.channel.open({ approvals: grants });
     const status = bind(gate.status);
-    const settle = bind((decision) => {
-      const key = decision.record.delivery;
-      requireValid(isDeepStrictEqual(applied().outcomes[key], decision), "INTENT");
-      grants.settle(decision);
-    });
-    const controller = {
-      gate: project(gate, "status candidate begin complete freeze retryPending"),
-      ...project(channel, "delivery highWater"), settle,
-    };
+    const controller = { gate: project(gate, "status candidate begin complete freeze retryPending"),
+      ...project(channel, "delivery highWater"), settle: bind(grants.settle) };
     const signer = { channel: project(channel, "highWater original"),
       approvals: project(grants, "all"), status };
-
     function checkOrder(request, sequence, held) {
       const key = request.request;
       const index = digest(key);
-      if (!Object.hasOwn(db.state.retries ?? {}, index)) {
+      if (!Object.hasOwn(gate.inspect().retries ?? {}, index)) {
         requireValid(held && !sequence && !grants.lookup(key), "RETRY_ORDER");
         return;
       }
-      const saved = db.state.retries[index];
+      const saved = gate.inspect().retries[index];
       requireValid(gate.retryPending(key, digest(request)) === true &&
         Number.isSafeInteger(saved.sequence) && saved.sequence >= 0 &&
         saved.sequence < (sequence ?? channel.highWater() + 1) &&
@@ -279,7 +328,7 @@ export function reopenDelivery({ config, keys, now, archive, seal, books, alert,
       const held = status(job.key);
       const target = entry.plan.task_id;
       const state = applied();
-      requireValid(Object.keys(db.state).every((key) => key === "retries" || key === job.key && held) &&
+      requireValid(Object.keys(gate.inspect()).every((key) => key === "retries" || key === job.key && held) &&
         (!held || !held.conflict && held.task === target && gate.candidate(target) === job.key &&
         Number.isSafeInteger(held.sequence) && held.sequence >= 0 && held.sequence <= state.sequence), "UNRESOLVED");
       const facts = sourceFacts(channel, state.origin, job, config, keys);
@@ -300,7 +349,7 @@ export function reopenDelivery({ config, keys, now, archive, seal, books, alert,
         requireValid(ids.has(key) || facts.controls.has(key) && intent.status !== "pending", "GRANT_GAP");
         if (intent.request.action === "retry") decisions.add(digest(key));
       }
-      requireValid(Object.keys(db.state.retries ?? {}).every((key) => decisions.has(key)), "RETRY_ORDER");
+      requireValid(Object.keys(gate.inspect().retries ?? {}).every((key) => decisions.has(key)), "RETRY_ORDER");
       for (const [key, { request, record }] of facts.controls) {
         const intent = grants.lookup(key);
         requireValid(intent && intent.at === time(record.captured_at) && intent.fingerprint === record.digest &&
@@ -323,7 +372,8 @@ export function reopenDelivery({ config, keys, now, archive, seal, books, alert,
         checkOrder(request, prior?.sequence, held);
         if (intent) requireValid(intent.reportPending === true && intent.fingerprint === fingerprint &&
           digest(intent.request) === digest(request) && (intent.status === "pending" ||
-          prior && intent.status === "rejected" && intent.rejected === "REPORT_PENDING"), "GRANT_GAP");
+          prior && intent.status === "rejected" && (intent.rejected === "REPORT_PENDING" || intent.rejected === "EXPIRED" &&
+            time(intent.request.authorization.record.expires_at) <= time(intent.decided_at))), "GRANT_GAP");
         if (!prior) {
           requireValid(!settled, "GAP");
           missing.push({ envelope, fingerprint });
@@ -334,7 +384,8 @@ export function reopenDelivery({ config, keys, now, archive, seal, books, alert,
         if (settled) {
           const { record, signature } = facts.controls.get(delivery);
           const { rejected, decided_at, outcome } = intent;
-          requireValid(intent.status === "rejected" && rejected === "REPORT_PENDING" &&
+          requireValid(intent.status === "rejected" && (rejected === "REPORT_PENDING" || rejected === "EXPIRED" &&
+            time(intent.request.authorization.record.expires_at) <= time(decided_at)) &&
             state.deliveries[delivery]?.rejection === rejected && time(decided_at) >= intent.at &&
             outcome === digest({ record, signature, rejected, decided_at }), "INTENT");
         }
@@ -343,65 +394,93 @@ export function reopenDelivery({ config, keys, now, archive, seal, books, alert,
       if (settled) checkPrefix(facts, null, state);
     }
 
+    const pending = structuredClone(archive.pending());
+    requireValid(Array.isArray(pending), "UNRESOLVED");
     let started = false;
-    return {
-      close, signer,
-      async resume({ directory, witness, services, taskId, checkId }) {
-        session.guard();
+    const recovery = {
+      guard,
+      matches: bind((job) => isDeepStrictEqual(applied().jobs[job.key], job)),
+      verify: bind((job, entry, settled) => {
+        requireValid(isDeepStrictEqual(archive.pending(), pending), "DELIVERY_GAP");
+        replay(job, entry, pending, settled);
+      }),
+      begin: bind((expected) => {
+        requireValid(digest(config) === digest(expected), "GRANT");
         requireValid(!started, "RETIRED");
         started = true;
-        try {
-          const pending = structuredClone(archive.pending());
-          requireValid(Array.isArray(pending) && digest(config) === digest(services.config), "UNRESOLVED");
-          const verify = bind((job, entry, settled) => {
-            requireValid(isDeepStrictEqual(archive.pending(), pending), "DELIVERY_GAP");
-            replay(job, entry, pending, settled);
-          });
-          const controlWitness = session.watch("controller", witness);
-          await bind(locked)(directory, config, async (state, save, current) => {
-            const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
-              .find((item) => item.plan.task_id === taskId);
-            const job = state.jobs[entry?.plan.candidate_key];
-            requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict &&
-              !job.revocation && entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
-              (!entry.lease || entry.result.cleanup_digest) && id(checkId) && entry.check_run_id === checkId, "UNRESOLVED");
-            const guard = () => {
-              session.guard();
-              services.guard();
-              requireValid(current() && isDeepStrictEqual(applied().jobs[job.key], job), "ROLLBACK");
-            };
-            const reader = { ...controller, config, keys: services.keys, now, guard, git: services.git,
-              github: { get: services.github.get, write: null }, authority: services.authority,
-              sequence: () => state.sequence, caughtUp: () => state.sequence === channel.highWater() &&
-                !Object.keys(state.outcomes).length && !Object.keys(state.inbox).length };
-            guard();
-            verify(job, entry, false);
-            await drain(state, save, reader, channel.highWater());
-            guard();
-            verify(job, entry, true);
-            try {
-              if (status(job.key)) await reconcile(reader, entry, () => {
-                guard();
-                save();
-                guard();
-                verify(job, entry, true);
-              });
-              else await readClosed(reader, entry);
-            } catch (error) {
-              if (entry.conflict) { job.conflict = taskId; save(); }
-              throw error;
-            }
-            guard();
-            verify(job, entry, true);
-            requireValid(!status(job.key) && entry.check_run_id === checkId, "UNRESOLVED");
-          }, undefined, controlWitness, services.keys);
-          requireValid(isDeepStrictEqual(archive.pending(), pending), "DELIVERY_GAP");
-          return { controller: { ...controller, witness: controlWitness }, intake: project(channel, "capture header"),
-            bind, watch: session.watch, safety: session.safety };
-        } catch (error) { close(); throw error; }
-      },
+      }),
+      finish: bind(() => {
+        requireValid(isDeepStrictEqual(archive.pending(), pending), "DELIVERY_GAP");
+        for (const role of participants) requireValid(supervision.activate(role) === true, "IN_FLIGHT");
+        requireValid(isDeepStrictEqual(archive.pending(), pending), "DELIVERY_GAP");
+      }),
+      abort,
     };
-  } catch (error) { close(); throw error; }
+    return {
+      close, signer,
+      controller(witness) {
+        requireValid(witness.role === "controller" && witness.deployment === config.deployment &&
+          typeof witness.ordinary === "function", "SESSION");
+        peers.push(witness.ordinary(() => {}));
+        return { ...controller, witness: { role: witness.role, deployment: witness.deployment, failed: witness.failed,
+          retired: witness.retired, ordinary: bind,
+          head: bind(witness.head), commit: bind(witness.commit), recovery } };
+      },
+      reporter: { gate: project(gate, "candidate status freeze") },
+      withdrawals: Object.freeze({ check: grants.check }),
+      intake: project(channel, "capture header"),
+      bind,
+    };
+  } catch (error) { abort(); throw error; }
+}
+
+// Runs at the controller holder. Only that holder opens the control book.
+export async function resumeControl({ directory, witness, services, taskId, checkId, ports }) {
+  const { config } = services;
+  const recovery = witness.recovery;
+  requireValid(recovery && hex(taskId) && id(checkId), "UNRESOLVED");
+  try {
+    recovery.begin(config);
+    await locked(directory, config, async (state, save, current) => {
+      const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
+        .find((item) => item.plan.task_id === taskId);
+      const job = state.jobs[entry?.plan.candidate_key];
+      requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict &&
+        !job.revocation && entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
+        (!entry.lease || entry.result.cleanup_digest) && id(checkId) && entry.check_run_id === checkId, "UNRESOLVED");
+      const guard = () => {
+        recovery.guard();
+        services.guard();
+        requireValid(current() && recovery.matches(job) === true, "ROLLBACK");
+      };
+      const reader = { ...ports, config, keys: services.keys, now: services.now, guard, git: services.git,
+        github: { get: services.github.get, write: null }, authority: services.authority,
+        sequence: () => state.sequence, caughtUp: () => state.sequence === ports.highWater() &&
+          !Object.keys(state.outcomes).length && !Object.keys(state.inbox).length };
+      guard();
+      recovery.verify(job, entry, false);
+      await drain(state, save, reader, ports.highWater());
+      guard();
+      recovery.verify(job, entry, true);
+      try {
+        if (ports.gate.status(job.key)) await reconcile(reader, entry, () => {
+          guard();
+          save();
+          guard();
+          recovery.verify(job, entry, true);
+        });
+        else await readClosed(reader, entry);
+      } catch (error) {
+        if (entry.conflict) { job.conflict = taskId; save(); }
+        throw error;
+      }
+      guard();
+      recovery.verify(job, entry, true);
+      requireValid(!ports.gate.status(job.key) && entry.check_run_id === checkId, "UNRESOLVED");
+    }, undefined, witness, services.keys);
+    recovery.finish();
+    return { reconciled: true, taskId, checkId };
+  } catch (error) { recovery.abort(); throw error; }
 }
 
 // The plan/history is a proposal. The other sources MUST be separate from

@@ -129,14 +129,16 @@ export function writerSession(deployment, alert) {
   const books = new Map();
   const guard = () => requireValid(active, "RETIRED");
   const notify = (code, fields) => {
-    try { alert({ code, repoId, deployment, ...fields }); }
+    try { Promise.resolve(alert({ code, repoId, deployment, ...fields })).catch(() => {}); }
     catch { /* A diagnostic sink cannot restore a writer or veto a stop. */ }
   };
   function watch(role, witness) {
     guard();
     requireValid(/^[a-z]+$/.test(role), "PARTITION");
     return {
-      ordinary: bind,
+      role, deployment, ordinary: bind, safety,
+      maintenance: { head: witness.head.bind(witness), commit: witness.commit.bind(witness),
+        retired: witness.retired?.bind(witness) },
       head: bind((...args) => witness.head(...args)),
       commit: bind((...args) => witness.commit(...args)),
       retired: witness.retired && bind(witness.retired.bind(witness)),
@@ -183,15 +185,16 @@ export function writerSession(deployment, alert) {
     },
     // Only the independent supervisor receives these callbacks. They do
     // not acquire business locks, disarm a lease or compute a new deadline.
-    safety(code, fn) {
-      requireValid(code === "STOP" || code === "CLEANUP", "SAFETY");
-      const failed = (error) => { notify(code + "_FAILED", {}); throw error; };
-      return (...args) => {
-        try {
-          const result = fn(...args);
-          return typeof result?.then === "function" ? Promise.resolve(result).catch(failed) : result;
-        } catch (error) { return failed(error); }
-      };
-    },
+    safety,
   };
+  function safety(code, fn) {
+    requireValid(code === "STOP" || code === "CLEANUP", "SAFETY");
+    const failed = (error) => { notify(code + "_FAILED", {}); throw error; };
+    return (...args) => {
+      try {
+        const result = fn(...args);
+        return typeof result?.then === "function" ? Promise.resolve(result).catch(failed) : result;
+      } catch (error) { return failed(error); }
+    };
+  }
 }

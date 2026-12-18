@@ -8,7 +8,7 @@ import { audit } from "./controller.mjs";
 import { guestChannel } from "./provider.mjs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { journal } from "./journal.mjs";
+import { journal, writerSession } from "./journal.mjs";
 import { witnessStore } from "./evidence.mjs";
 import { publish, reportGate } from "./checks.mjs";
 import { socketScenario } from "./socket-fixture.mjs";
@@ -25,7 +25,7 @@ test("lost ACK recovers only the original after expiry, without a new delivery o
   const f = fixture();
   const c = f.sources.channel;
   const original = f.envelope("control", { action: "cancel", subject: digest("task") });
-  const caps = { directory: directory(t), witness: memoryWitness(), valid: () => true,
+  const caps = { directory: directory(t), witness: writerSession(f.config.deployment, () => {}).watch("intake", memoryWitness()), valid: () => true,
     webhook: f.keys.webhook, capture: c.capture, read: () => original, header: c.header };
   const send = (action) => run("intake", action, [], { ...f, capabilities: caps });
   await send("init");

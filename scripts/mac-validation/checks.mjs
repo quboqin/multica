@@ -198,7 +198,7 @@ async function unchanged(services, record, expectedId = undefined) {
   // Audit/release still require one stable snapshot throughout verification.
   if (record.purpose === "report" && fresh.sequence > record.sequence) throw new Error("DELIVERY_GAP");
   requireValid(record.head === fresh.head && record.sequence === fresh.sequence, "DRIFT");
-  requireValid(time(record.expires_at) > services.now(), "DRIFT");
+  requireValid(time(record.expires_at) > services.now(), "CHECKPOINT_EXPIRED");
 }
 
 // Owned by a separate, witnessed single writer. A pending RPC permits
@@ -267,7 +267,7 @@ export function reportGate(db, now) {
 }
 
 function definite(error) {
-  return error instanceof Error && /^(CHECK_|CONFLICT|REPORT_CONFLICT|INTENT|AUTHORITY$|UNTRUSTED|DRIFT|FROZEN|REVOKED|STALE|READBACK|NOT_PENDING|SIGNATURE|SEMANTICS|MEASUREMENT|BINDING|CLEANUP|GENERATION|UNSIGNED_CANCEL)/.test(error.message);
+  return error instanceof Error && error.message !== "CHECKPOINT_EXPIRED" && /^(CHECK_|CONFLICT|REPORT_CONFLICT|INTENT|AUTHORITY$|UNTRUSTED|DRIFT|FROZEN|REVOKED|STALE|READBACK|NOT_PENDING|SIGNATURE|SEMANTICS|MEASUREMENT|BINDING|CLEANUP|GENERATION|UNSIGNED_CANCEL)/.test(error.message);
 }
 
 // A close may have committed before losing the reply. Do not reopen the

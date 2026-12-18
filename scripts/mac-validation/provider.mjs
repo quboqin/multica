@@ -39,8 +39,37 @@ export async function provision(role, grant, connect) {
       result[name] = typeof endpoint[name] === "function" ? endpoint[name].bind(endpoint) : endpoint[name];
     }
   }
+  if (result.witness) {
+    const w = endpoint.witness;
+    requireValid(w.role === role && w.deployment === grant.deployment &&
+      typeof w.ordinary === "function" && typeof w.failed === "function", "SESSION");
+    const ordinary = w.ordinary;
+    const names = "head commit retired";
+    const source = role === "manager" ? w.maintenance : w;
+    requireValid(source && typeof source.head === "function" && typeof source.commit === "function", "SESSION");
+    /** @type {Record<string, any>} */
+    const monitored = { role, deployment: w.deployment, ordinary,
+      failed: w.failed, ...Object.fromEntries(names.split(" ").filter((key) => source[key])
+        .map((key) => [key, source[key].bind(source)])) };
+    result.witness = monitored;
+    if (role === "controller" && w.recovery) monitored.recovery = w.recovery;
+    if (role === "manager") {
+      requireValid(typeof w.safety === "function" && endpoint.deadlines?.supervised === true, "SAFETY");
+      monitored.safety = w.safety;
+    }
+    for (const key of ["valid", "read", "capture", "header", "delivery", "highWater", "settle", "reporter", "authority"]) {
+      if (typeof result[key] === "function") result[key] = ordinary(result[key]);
+    }
+    if (result.gate) {
+      const names = role === "reporter" ? "candidate status freeze" : "status candidate begin complete freeze retryPending";
+      result.gate = Object.freeze(Object.fromEntries(names.split(" ").map((key) => {
+        requireValid(typeof endpoint.gate[key] === "function", "CAPABILITY");
+        return [key, ordinary(endpoint.gate[key].bind(endpoint.gate))];
+      })));
+    }
+  }
   if (role === "manager") {
-    result.driver = guardedDriver(endpoint.driver, endpoint.deadlines, endpoint.inventoryReader, endpoint.withdrawals);
+    result.driver = guardedDriver(endpoint.driver, endpoint.deadlines, endpoint.inventoryReader, endpoint.withdrawals, result.witness.ordinary(() => {}));
   }
   if (role === "guest") {
     const { uid, gid, token, journal, probe } = endpoint.supervisor;
@@ -53,7 +82,8 @@ export async function provision(role, grant, connect) {
 
 // Runs on the independent deadline owner. An external watchdog calls sweep
 // even if the socket process or its witness fails. Renew only on a real poll.
-export function deadlineOwner(db, now, stop) {
+/** @param {ReturnType<typeof import("./journal.mjs").writerSession>} [session] */
+export function deadlineOwner(db, now, stop, session = undefined) {
   requireValid(typeof db.saveFence === "function", "FENCE");
   const leases = db.state;
   const valid = (key) => {
@@ -102,7 +132,8 @@ export function deadlineOwner(db, now, stop) {
       db.save();
       return true;
     },
-    sweep() {
+    supervised: !!session,
+    sweep: (session ? session.safety.bind(null, "STOP") : (fn) => fn)(() => {
       let failed = false;
       for (const key of Object.keys(leases)) {
         if (!valid(key) && !leases[key].removed) {
@@ -110,17 +141,21 @@ export function deadlineOwner(db, now, stop) {
         }
       }
       requireValid(!failed, "FENCE");
-    },
+    }),
   };
 }
 
-export function guardedDriver(vm, deadlines, inventory, withdrawals) {
+export function guardedDriver(vm, deadlines, inventory, withdrawals, guard = () => {}) {
   for (const [service, methods] of [[vm, "available inventory clone start observe fenceAndDestroy"],
     [deadlines, "arm renew valid fence disarm fault"], [inventory, "list"], [withdrawals, "check"]]) {
     for (const name of methods.split(" ")) requireValid(typeof service?.[name] === "function", "DRIVER");
   }
   requireValid(inventory !== vm, "INVENTORY");
-  const live = (binding) => requireValid(deadlines.valid(binding) === true, "FENCED");
+  const live = (binding) => {
+    guard();
+    requireValid(deadlines.valid(binding) === true, "FENCED");
+    guard();
+  };
   return {
     available: () => vm.available(), inventory: () => vm.inventory(),
     auditInventory: (key) => inventory.list(key),
@@ -129,7 +164,7 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals) {
       requireValid(typeof value === "boolean", "AUTHORITY_UNAVAILABLE");
       return value;
     },
-    arm: async (key, token) => deadlines.arm(key, token),
+    arm: async (key, token) => { guard(); return deadlines.arm(key, token); },
     emergencyStop: (key, cause) => deadlines.fence(key, cause),
     fault: (key) => deadlines.fault(key),
     disarm: async (key) => deadlines.disarm(key),
@@ -151,7 +186,10 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals) {
       live(key);
       const result = await vm.observe(key, final);
       live(key);
-      if (!final && result.binding === key && result.state === "running") deadlines.renew(key);
+      if (!final && result.binding === key && result.state === "running") {
+        guard();
+        deadlines.renew(key);
+      }
       return result;
     },
     fenceAndDestroy: async (key, resources) => {

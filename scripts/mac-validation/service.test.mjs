@@ -11,7 +11,7 @@ import { emptySlot, listen, openManager } from "./service.mjs";
 import { exchange, manager, resultOf, slotStatus } from "./manager.mjs";
 import { commands, digest, limits, sign, utc } from "./policy.mjs";
 import { fixture, memoryWitness } from "./fixture.mjs";
-import { journal } from "./journal.mjs";
+import { journal, writerSession } from "./journal.mjs";
 
 async function scenario(t, enabled = true) {
   const f = fixture(["scripts/install.sh"]);
@@ -228,7 +228,7 @@ test("intake acknowledges only persisted signed contiguous headers, including a 
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   let envelope = f.envelope();
   let sequence = 1;
-  const capabilities = { directory, witness: memoryWitness(), valid: () => true, webhook: f.keys.webhook,
+  const capabilities = { directory, witness: writerSession(f.config.deployment, () => {}).watch("intake", memoryWitness()), valid: () => true, webhook: f.keys.webhook,
     read: async () => envelope, header: () => { throw new Error("DELIVERY"); },
     capture: async ({ delivery, event }, digest, deployment) => {
       const record = { sequence, deployment, delivery, event, digest, captured_at: utc(f.now()), semantics: digest };
@@ -374,7 +374,7 @@ test("intake recovers missing capture acknowledgement after expiry without renew
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const channel = f.sources.channel;
   let envelope = f.envelope("control", { action: "cancel", subject: digest("task") });
-  const capabilities = { directory, witness: memoryWitness(), valid: () => true, webhook: f.keys.webhook,
+  const capabilities = { directory, witness: writerSession(f.config.deployment, () => {}).watch("intake", memoryWitness()), valid: () => true, webhook: f.keys.webhook,
     read: () => envelope, header: channel.header, capture: channel.capture };
   const send = (action) => run("intake", action, [], { ...f, capabilities });
   await send("init");

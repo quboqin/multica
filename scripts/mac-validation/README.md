@@ -81,23 +81,41 @@ pnpm test:scripts
 
 ### 保存失败后的停用与接续
 
-1. 受保护的适配端每次接续新建 `writerSession(deployment, alert)`。用 `watch(role, witness)` 包装原独立见证，或用 `reopen(name, {directory, witness})` 打开原私有账。只向角色投递绑定后的能力。入口、队列、连接池和实际调用点均用本次 `bind(fn)`，包括 valid、授权、确认、报送及续租。runtime 在使用受监护见证时也会在 Checks 写入、管理调用及连接建立时核本次绑定。包外 connect 仍须独立鉴权、撤销旧连接及身份，未接入监护的普通见证没有跨回调停用保证。
-2. 普通保存失败立即拒绝该会话及迟到的成功答复。同步、非阻塞的 alert 只收 BUSINESS_PAUSED、仓库、部署、角色、账名、写者 UUID 摘要和阶段。predecessor 与 local 尚未提交见证，commit_unknown 不知提交结果，readback 已返回提交但未核回。保全文件、临时记录、锁主、标记、独立见证和原件。先停入口再 `close()`，在途未完报 IN_FLIGHT 并保留锁。核清外部在途并等本地调用结束后才能再次 close。该会话不能复活。
-3. 独立监督端始终另持截止账和槽。用 `safety("STOP", owner.sweep)`、`safety("CLEANUP", engine.watchdog)` 分别包住原止动和回收调用。STOP_FAILED 和 CLEANUP_FAILED 分开告警并透传失败。独立撤销、强停及回收不得等待 close、见证或普通服务恢复。最早止动起 120 秒不变，超期或缺证继续物理止损并封停，不得释放槽。
-4. 已有失败报告且仅待核该任务的提前补验时，监督端可按下列顺序离线装配。books 中 gate、approvals、channel 各含原 directory 和独立 witness。archive.pending() 由受保护的原件保管方按原顺序提供完整的 `[{delivery, fingerprint}]`，覆盖未写首判和未确认的原件。须在接收前保全原字节，核清在途，冻结入口直到对账及交接完成。只有明确无争议件才返回空数组。无法核实时抛错。applied() 独立读回见证相符的控制版本，不能依赖退役客户端。
+1. intake、controller、reporter、manager 每次接续各自新建 `writerSession(deployment, alert)`。各自的 `watch(role, witness)` 返回本角色、部署及 ordinary 绑定。provision 与 run 拒绝裸见证、错角色、错部署及退役会话，按原顶层白名单投递。provision 绑定普通入口、valid、签发、确认和门调用，reporter 只收到 candidate、status、freeze。controller 不收到 maintenance、原件、私钥、其他端目录或整套端口。实际跨身份鉴权与旧连接撤销仍由外置 connect 及监督方提供。
+2. 普通保存失败立即拒绝旧会话和迟到成功答复。alert 只收 BUSINESS_PAUSED、仓库、部署、角色、账名、写者 UUID 摘要和阶段。predecessor 与 local 尚未提交见证，commit_unknown 不知提交结果，readback 已返回提交但未核回。告警同步抛错或异步拒绝均不能恢复写者或中止止损。先停入口再 close，在途未完报 IN_FLIGHT 并保留锁。等本地调用结束及外部在途核清后才能再次 close，旧会话不能复活。
+3. manager 的 watch 另提供 maintenance，原槽账通过它持续核见证和清理，普通入口与驱动仍用 ordinary。只有 manager 投影可使用该通道。openManager 将它持有的唯一槽位 watchdog 包为 CLEANUP 告警，原 listen 定时器直接调用，失败关闭服务。run 退出前等待已进行的清理并再次止损，再关原账。截止端独立持有原截止账，调用 `deadlineOwner(db, now, stop, session)`，其 sweep 自动包为 STOP 告警且不受 ordinary 退役限制。provision 要求 manager 使用已接此告警的 deadlines。独立监督必须在管理服务之外持续调度 sweep，包括服务退出或重启期间。首次强停失败保留原首因、时间和待核标记。两路库存、截止或见证缺证均不确认清理、不放槽。此处不安装外部监督进程。
+4. 已有非成功报告、空槽且仅待核一个任务的提前补验时，受审监督端按角色协调接续。每个原账持有端仅在自己的 UID 和 0700 原目录中执行以下工厂，各自核原见证和锁。book 只有该端原 directory、witness。返回的 open、guard、close 作为受保护端点供监督方调用，不能交给 controller。approvals 端独立核 applied 控制决定，channel 端独占 archive 与 seal。环境负责映射经过认证的同步端点，不以共享目录或 UID 接通。
 
 ```js
-const handoff = reopenDelivery({ config, keys, now, archive, seal, books, alert, applied });
-// 仅在签发端重绑原件、批准和门查询，保留独立 reports.get 等来源
+// 分别在 gate、approvals、channel 的原持有端装配，不在控制端聚合目录。
+const owner = deliveryOwner(name, { config, keys, now, book, alert,
+  applied, archive, seal }); // 仅向对应持有端传所需依赖
+
+// 监督端只持有端点。archive.pending 由原件保管方提供有序争议清单。
+const handoff = reopenDelivery({ config, keys, now, archive,
+  owners, supervision, alert, applied });
 sources.channel = handoff.signer.channel;
 sources.approvals = handoff.signer.approvals;
 sources.reports.status = handoff.signer.status;
-const ports = await handoff.resume({ directory, witness, services, taskId, checkId });
+// connect 分别给已认证角色投影，controllerWitness 属于控制端本次会话。
+const controllerPorts = handoff.controller(controllerWitness);
+const reporterPorts = handoff.reporter;
+const intakePorts = handoff.intake;
+const withdrawals = handoff.withdrawals;
 ```
 
-这里的 directory、witness 属于原控制账。services 仅需 config、公钥 keys、guard、git、github.get 及独立 authority。taskId、checkId 必须来自原记录。适配按原件、首判、授权、签名序号重核，缺件仅沿 capture 重投。无占用又缺首判时暂停。drain 决定及 settle 核回 REPORT_PENDING 后，有占用仅走 reconcile 的已存报告路径，已关门走原 ID 只读及独立 audit。持久关门后另发的新授权仍走正常入口。失败保留争议并停用，禁止补序或回填。
+supervision 的 freeze(role)、activate(role)、abort(role) 对 gate、approvals、channel、controller、reporter、intake 逐端明确返回 true。freeze 先核旧身份停用、排队连接及外部在途。仅完成原件对账与原 ID 读回后 activate，intake 最后启用。部分失败逐端撤回全部新端点，结果不明继续停写。close 保留在途锁，不能作为外部已清零的证明。applied 每次从独立见证核回原控制版本，archive.pending 每次给完整有序 `[{delivery,fingerprint}]`，未知时抛错。这里的参与端名称不增加引导角色或权限。
 
-成功后按既有白名单分别接 `ports.intake` 和 `ports.controller`。监督端用 ports.watch 包装其他关联角色原见证，ports.bind 绑定各自调用。退役时调用 handoff.close。此装配仅演练已存单任务报告的接续，不新增角色或 RPC。禁止把整套 ports、原件、私钥或其他角色目录交给控制端。现场仍需按身份分开持有、独立核在途与退役、两路库存及完整部署签名。其他未决任务、未知创建、授权次序不明和分歧均不通过此入口恢复。
+控制端仍经独立引导、原 provision 和 run，以 `controller resume <原 taskId> <原 checkId>` 调用。仅该端打开原控制账，监督端的 recovery 回调只返回核对结果。原件、占用、首判、批准、决定、序号和清单须全相符。缺失尾段只沿 capture 重投，禁止补序、手填或清占用。控制和授权两端须同为 REPORT_PENDING，或在原签名、原捕获时间、首判 true、决定时已到期及两端决定摘要都核实时，同为 EXPIRED。到期无意图不可补授。仍占用走 reconcile，持久关门走 readClosed，均只读原检查 ID，不写 Checks、不增代或派工。仅审计凭证自然到期报 CHECKPOINT_EXPIRED，本次接续失败，换新会话及新挑战重核。真实 ID、App、结论、头或授权分歧仍冻结两项。
+
+实际驱动在 clone、start、observe 前后及 deadlines.renew 最终调用前核本次普通会话。退役不撤回已发送请求，可能执行的请求保留原租约、意图及检查 ID，先走独立认证 destroy、read 核清。尚未发送的连接在首字节前拒绝。destroy、read、独立撤销查询、强停和清理不依赖普通会话存活。未知、残留或超期继续占槽，原最早首停与 120 秒上限不变。
+
+### 切换所需最小方案
+
+1. 本 PR 保持 Draft，原两项作业及 ci-gate、mobile、规则 24712889 的来源和发布流程继续生效。环境方核七角色身份、完整已审核包、工具、镜像和策略，重签清单形成新 deployment。冻结旧端、核清原租约与外部在途，原分区留存，只按同版原记录接续。
+2. 部署最少参数为各端已审文件摘要、公钥及清单，角色 UID 与进程鉴权端点，各自私有目录和独立见证，原件保管及完整清单，监督 freeze/activate/abort，实际驱动与独立截止调度、强停和库存接口，短 socket、专用 group 与对端身份校验，以及实际 App 的只读/报送凭据引用和来源绑定。本文不提供密钥，不生成真实授权。
+3. 现场须在同一完整提交逐项新建客体，实跑安装和进程清理，独立核命令、探针、首停、退出或未知、两路销毁及原 App 回执。分别证实失败、缺报、错 SHA、旧成功与错来源均阻断，独立验收与架构裁决只针对新提交。本地文件、Unix 连接和受控替身结果不能代替这些证据。
+4. 条件齐备后在同一 PR 单独评审切换，先确认等效来源和失败阻断，再退出旧两作业。开发不改线上保护、不切换、不合入或发布。回退先停新接单和普通写、独立止损继续，保全原件、账本、锁、见证、首因、租约、意图和原 ID。降版前核清在途并重审整包，禁止复活旧会话或用新分区绕过不明状态。
 
 ### 接单、补漏与审批
 
@@ -124,7 +142,7 @@ approve 和 revoke 的 subject 为候选摘要，retry 和 cancel 指向当前�
 
 ### 管理端接线与终态恢复
 
-1. 以完整 Lease 的摘要为 binding。由独立监督端提供持久 journal 和强制停机函数 `stop(binding)`，组装 `deadlineOwner(db, now, stop)`。在管理进程之外每秒调用 sweep，见证不可读或超过心跳及硬截止即停。底层须确保停机在重启后仍生效。guardedDriver 包装驱动，另由 `inventoryReader.list(binding)` 核对新建与销毁清单，传 null 查全槽。`withdrawals.check(token)` 仅明确返回 false 才允许执行。硬件适配器仍须原子拒绝撤销后的迟到请求。
+1. 以完整 Lease 的摘要为 binding。由独立监督端提供持久 journal 和强制停机函数 `stop(binding)`，组装 `deadlineOwner(db, now, stop, session)`。在管理进程之外每秒调用 sweep，见证不可读或超过心跳及硬截止即停。底层须确保停机在重启后仍生效。guardedDriver 包装驱动，另由 `inventoryReader.list(binding)` 核对新建与销毁清单，传 null 查全槽。`withdrawals.check(token)` 仅明确返回 false 才允许执行。硬件适配器仍须原子拒绝撤销后的迟到请求。
 2. 受保护来宾监督端按租约初始化独占空 journal。guestChannel 在 spawn 和退出时分别持久写入。驱动 start 等待 ack()，observe 读取 sample()。通道必须与降权进程隔离。`probe.arm(binding,uid,tools)` 返回隔离属性和 `stopAndRead(pid)`，后者提供 binding、pid、group_stopped、evidence_digest 及逐项 events，每项含 name、round、passed。退出时先存时间和实际退出码或信号，sample 返回 exited，停止运行态续期。末次采样只等到退出后 5 秒且不得延长租约。`observe(binding,true)` 将末次读取标志传给底层，不续期。快照仍为 exited 时管理端约每 25 毫秒重读，沿用原 5 秒余量并受心跳与租约较早截止限制。已落盘样本带 collected_at，允许下一次轮询读取。探针失败只保留真实退出，不合成通过计数或实测摘要。回收可从 lastObservation() 取最后观测。需由环境方实证通道、工具、计数和进程组停止。
 3. 管理端在清理前保存启动、实际退出或信号、首因及可得的回执。poll 回包丢失后用原租约和新 nonce 调用 `read`，清理中返回 cleaning，结束返回 destroyed，封停返回 quarantined。三端共用 terminalResult。独立记录按任务提供 `{token,reply}`，核绑定、revoked_at、first_reason、observation、起止时间、receipt、isolation、inventory 和 cleanup。成功需原始 finished，销毁后读回的成功降为 MISSING。清理摘要绑定三项资源、相同移除清单、封锁及两路空库存。未认领例外须证明 never_claimed 且未启动。无回执失败仍逐项比对，缺独立记录拒签，清理缺证时只报已证实的封停失败，拒绝补验。读操作不续租、不启动。未能确认认领时仍以 destroy 写撤销。已知失败优先于断联推断，迟到成功不采信。清理超限或无证一律封停，后项零启动。
 4. 监督端在管理端之外每秒执行 sweep。见证中断时立刻调用 `fence(binding,"WITNESS")`，独立截止端持久记录首个故障时间并强停。`fault(binding)` 必须可用，返回 `{binding,cause,at}`，at 为 UTC 毫秒。仅已登记且未止动可返回 undefined，缺记录、旧格式、时刻不明或错绑定须拒绝。心跳或硬限触发的止动取较早到期值。管理端再与本地撤销和独立止动时间取最早值，沿用原 120 秒，过期即封停。撤销源或授权不可核为 AUTHORITY_UNAVAILABLE，监督失败为 SUPERVISOR。CANCELLED 另需同部署、SHA、任务、代次的签名取消。原生时钟、止动及两路独立库存仍需现场核验。

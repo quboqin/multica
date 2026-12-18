@@ -3,6 +3,7 @@
 import { github, publish, reconcile, verifyPush } from "./checks.mjs";
 import { audit, captureSlot, completeFailure, consumeSlots, drain, statistics, tick } from "./controller.mjs";
 import { receive, resolve } from "./intake.mjs";
+import { resumeControl } from "./evidence.mjs";
 import { journal } from "./journal.mjs";
 import { signed } from "./trust.mjs";
 import { locked } from "./store.mjs";
@@ -25,7 +26,12 @@ const capabilitiesFor = {
 export async function run(role, action, args, { config, keys, capabilities: c }) {
   configCheck(config);
   exact(c, capabilitiesFor[role]);
-  const guard = (token = undefined) => requireValid(c.valid(token) === true, "REVOKED");
+  if (["intake", "controller", "reporter", "manager"].includes(role)) {
+    requireValid(c.witness?.role === role && c.witness.deployment === config.deployment &&
+      typeof c.witness.ordinary === "function" && typeof c.witness.failed === "function", "SESSION");
+  }
+  const valid = c.witness?.ordinary ? c.witness.ordinary(c.valid) : c.valid;
+  const guard = (token = undefined) => requireValid(valid(token) === true, "REVOKED");
   guard();
   if (role === "intake") {
     requireValid(["init", "accept"].includes(action), "ROLE");
@@ -99,7 +105,7 @@ export async function run(role, action, args, { config, keys, capabilities: c })
       const server = await listen({ ...c, key: c.managerKey, image: config.image_digest, engine });
       await new Promise((resolve) => server.once("close", resolve));
       throw new Error("STOPPED");
-    } finally { engine.close(); }
+    } finally { try { await engine.stop(); } finally { engine.close(); } }
   }
 
   const git = objects(c.mirror);
@@ -127,6 +133,10 @@ export async function run(role, action, args, { config, keys, capabilities: c })
 }
 
 export async function control(action, args, c, services, call) {
+  if (action === "resume") {
+    requireValid(args.length === 2, "ROLE");
+    return resumeControl({ ...c, services, taskId: args[0], checkId: Number(args[1]), ports: c });
+  }
   const { config, keys, guard, git, github: client } = services;
   if (c.witness?.ordinary) {
     const raw = call;
