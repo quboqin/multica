@@ -3,7 +3,7 @@ import { reopenDelivery } from "./evidence.mjs";
 import { writerSession } from "./journal.mjs";
 import { control } from "./runtime.mjs";
 
-export async function withHandoff(t, check, { closed = false } = {}) {
+export async function withHandoff(t, check, { closed = false, readback = (state) => state } = {}) {
   const s = await scenario(t);
   const originalWitness = s.c.witness;
   s.hold();
@@ -23,7 +23,7 @@ export async function withHandoff(t, check, { closed = false } = {}) {
     const open = owner.open;
     owner.open = (...args) => { const lease = open(...args); leases[name] = lease; return lease; };
   }
-  const h = reopenDelivery({ ...options, owners });
+  const h = reopenDelivery({ ...options, owners, applied: () => readback(options.applied()) });
   const session = writerSession(s.f.config.deployment, () => {});
   const c = { ...s.c, ...h.controller(session.watch("controller", originalWitness)) };
   Object.assign(s.f.sources, { channel: h.signer.channel, approvals: h.signer.approvals });

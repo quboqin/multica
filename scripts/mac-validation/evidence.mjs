@@ -313,17 +313,45 @@ export function deliveryOwner(name, { config, keys, now, book, archive, seal, al
 // freeze/activate confirm external identity retirement and in-flight accounting.
 // Its result is projected separately for each authenticated role by provision.
 export function reopenDelivery({ config, keys, now, archive, owners, supervision, alert, applied }) {
+  // Only this supervisor's target readback can construct this result.
+  // A same-named error from another ledger entry is not Check evidence.
+  class ReadbackConflict extends Error {
+    constructor(taskId, checkId) {
+      super("REPORT_CONFLICT");
+      this.readback = Object.freeze({ taskId, checkId });
+    }
+  }
+  class LedgerInvalid extends Error {
+    constructor(cause) { super("LEDGER_INVALID", { cause }); }
+  }
   const session = writerSession(config.deployment, alert);
   const ownerId = digest([config.deployment, randomUUID()]);
   const participants = ["gate", "approvals", "channel", "controller", "reporter", "intake"];
   const acquired = new Map();
   const frozen = new Set();
-  const close = () => {
-    session.close();
-    let failed;
-    for (const lease of [...acquired.values()].reverse()) {
-      try { lease.close(); } catch (error) { failed ??= error; }
+  const close = (results = []) => {
+    // In-flight supervisor callbacks may still use these leases. Retire
+    // ingress first, but keep every lock until that session can close.
+    try {
+      session.close();
+      results.push(Object.freeze({ role: "supervisor", ownerId, status: "closed" }));
+    } catch (error) {
+      results.push(Object.freeze({ role: "supervisor", ownerId, status: "unknown", cause: error }));
+      for (const role of [...acquired.keys()].reverse())
+        results.push(Object.freeze({ role, ownerId, status: "retained" }));
+      throw error;
     }
+    let failed;
+    const release = (role, operation) => {
+      try {
+        operation();
+        results.push(Object.freeze({ role, ownerId, status: "closed" }));
+      } catch (error) {
+        failed ??= error;
+        results.push(Object.freeze({ role, ownerId, status: "unknown", cause: error }));
+      }
+    };
+    for (const [name, lease] of [...acquired].reverse()) release(name, () => lease.close());
     if (failed) throw failed;
   };
   const peers = [];
@@ -341,14 +369,30 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
   });
   const project = (object, names) => Object.freeze(Object.fromEntries(
     names.split(" ").map((name) => [name, bind(object[name])])));
-  const abort = () => {
+  const abort = (primary) => {
     let failed;
-    try { close(); } catch (error) { failed = error; }
+    const handles = [];
+    const withdrawals = [];
+    try { close(handles); } catch (error) { failed = error; }
     for (const role of frozen) {
-      try { requireValid(supervision.abort(role, ownerId) === true, "HANDOFF_UNCERTAIN"); }
-      catch (error) { failed ??= error; }
+      let status = "unknown";
+      let cause;
+      try {
+        const reply = supervision.abort(role, ownerId);
+        status = reply === true ? "confirmed" : reply === false ? "refused" : "unknown";
+        requireValid(reply === true, "HANDOFF_UNCERTAIN");
+      } catch (error) { failed ??= error; cause = error; }
+      withdrawals.push(Object.freeze({ role, ownerId, status, ...(cause ? { cause } : {}) }));
+    }
+    // Keep evidence and rollback acknowledgements separate. A refusal or
+    // lost reply cannot erase a conflict already read at the original ID.
+    if (primary instanceof ReadbackConflict || primary instanceof LedgerInvalid) {
+      Object.defineProperty(primary, "rollback", { value: Object.freeze({ ownerId,
+        handles: Object.freeze(handles), withdrawals: Object.freeze(withdrawals) }) });
+      throw primary;
     }
     if (failed) throw failed;
+    throw primary;
   };
   try {
     for (const role of participants) {
@@ -492,7 +536,8 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     async function confirm(services) {
       requireValid(digest(config) === digest(services.config), "GRANT");
       const state = structuredClone(applied());
-      validate(state, config, keys);
+      try { validate(state, config, keys); }
+      catch (error) { throw new LedgerInvalid(error); }
       const entry = Object.values(state.jobs).flatMap((job) => scopes.map((scope) => job.history[scope].at(-1)))
         .find((row) => row.plan.task_id === target.taskId);
       const job = state.jobs[entry?.plan.candidate_key];
@@ -518,6 +563,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         if (entry.conflict) {
           if (!gate.status(job.key)) gate.begin(job.key, target.taskId, state.sequence);
           gate.freeze(job.key, target.taskId);
+          throw new ReadbackConflict(target.taskId, target.checkId);
         }
         throw error;
       }
@@ -549,8 +595,9 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         let confirmed;
         try { confirmed = await confirm(services); }
         catch (error) {
-          if (executionError && error instanceof Error && error.message === "REPORT_CONFLICT") {
-            Object.defineProperty(error, "cause", { value: executionError, configurable: true });
+          if (error instanceof ReadbackConflict || error instanceof LedgerInvalid) {
+            if (executionError) Object.defineProperty(error,
+              error instanceof ReadbackConflict ? "cause" : "transport", { value: executionError });
             throw error;
           }
           throw executionError ?? error;
@@ -573,8 +620,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       } catch (error) {
         outcome = undefined;
         phase = "aborted";
-        abort();
-        throw error;
+        abort(error);
       }
     }
     return {
@@ -592,7 +638,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       intake: project(channel, "capture header"),
       bind,
     };
-  } catch (error) { abort(); throw error; }
+  } catch (error) { abort(error); }
 }
 
 // Runs at the controller holder. Only that holder opens the control book.

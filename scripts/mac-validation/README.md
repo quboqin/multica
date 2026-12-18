@@ -115,6 +115,8 @@ handoff.resume 在监督端先取得本次接续所有权，调用原受保护 c
 
 已完成的同任务同检查重试只读回本次结果，零新增核证或启停。控制入口在已生效后也只读回结果。在办重复调用稳定拒绝 IN_FLIGHT，不取得回滚权。真实部分启用失败由所属监督调用按同一 ownerId 撤回本次已确认冻结的端点，原账、原代和首因保全。明确拒绝冻结时不撤回未取得的端点，也不关闭其他装配的句柄。明确控制拒绝、凭证到期或权限失效立即结束本次，零启用，不能用监督方的新挑战覆盖拒绝。只有受保护传输适配确认回包结果未知时才抛包内 TransportUnknown，允许继续独立对账。普通 Error 或错误消息字符串均不代表投递未知。若未知回包后的独立读回已确定原检查冲突，返回 REPORT_CONFLICT，并通过 Error.cause 保留原 TransportUnknown，门持续冻结且零启用。暂时缺证仍保留原未知回包结果，不作为确定冲突。未知冻结也只按本次 ownerId 核回，不能撤回其他所有者。状态与结果缓存属于本次监督会话，进程重启仍须由独立持有端核旧身份、在途和原记录，不能用内存状态替代跨进程退役证明。
 
+确定冲突由本次监督端的原任务、原检查独立读回分支标识，Error.readback 为冻结的 `{taskId,checkId}`。整账 validate 失败单独报 LEDGER_INVALID，cause 保留账本原异常，若先前回包未知则 transport 保留原 TransportUnknown。其他条目即使报同名 REPORT_CONFLICT，也不能生成目标 readback 或触发目标已核冲突判定。两种结果均终止本次、无成功缓存。确定目标冲突及账本异常的 Error.rollback 分别记录本次 ownerId、逆序句柄关闭 handles 和逐端撤回 withdrawals。关闭回执为 closed 或 unknown，监督会话仍在办时保留其余锁并记 retained，待在办核清后才能关闭。撤回明确 true 为 confirmed、明确 false 为 refused，抛错或其他返回为 unknown，异常保留在对应 cause。继续尝试本次其余句柄和全部已冻结端，撤回异常不覆盖主结果和原传输原因。unknown 不表示远端已撤回，close 回执也不代替远端核销。现场传输须分别保留并认证这些结果及所有权，仅输出脱敏摘要，不能靠错误名称重建检查证据。
+
 applied 每次从独立见证核回原控制版本，archive.pending 每次给完整有序 `[{delivery,fingerprint}]`，未知时抛错。渠道端发送前只投影 lookup、record，渠道持有端 open 在取锁前核普通或空原型对象、全部自有键（含非枚举与 Symbol）、两项数据属性均为可调用方法，拒绝额外键、继承能力、访问器和不可调用值。通过后重新构造并冻结两个方法，渠道内部使用新投影，不保留原输入作为能力对象。all、check、settle 不交渠道，跨身份鉴权由现场独立核验。参与端名称不增加引导角色或权限。
 
 控制端仍经独立引导、原 provision 和 run，以 `controller resume <原 taskId> <原 checkId>` 调用。仅该端打开原控制账，监督端的 recovery 回调只返回核对结果。原件、占用、首判、批准、决定、序号和清单须全相符。缺失尾段只沿 capture 重投，禁止补序、手填或清占用。控制和授权两端须同为 REPORT_PENDING，或在原签名、原捕获时间、首判 true、决定时已到期及两端决定摘要都核实时，同为 EXPIRED。到期无意图不可补授。仍占用走 reconcile，持久关门走 readClosed，均只读原检查 ID，不写 Checks、不增代或派工。仅审计凭证自然到期报 CHECKPOINT_EXPIRED，本次接续失败，换新会话及新挑战重核。真实 ID、App、结论、头或授权分歧仍冻结两项。
