@@ -109,7 +109,7 @@ const result = await handoff.resume({
 });
 ```
 
-supervision 的 freeze(role, ownerId)、activate(role, ownerId)、abort(role, ownerId) 对 gate、approvals、channel、controller、reporter、intake 逐端明确返回 true。ownerId 是本次受保护监督会话的不可变摘要，用于核对回执与本次变更归属，本身不授予身份或启停权限。持有端按经过认证的调用者和该 ID 核回所有权，不能撤回其他接续。freeze 先核旧身份停用、排队连接及外部在途。只有监督端持有最终启停，control 的 recovery 投影仅有 guard、matches、verify、begin，匹配本次原任务与原检查，provision 会再次收窄。
+supervision 的 freeze(role, ownerId)、activate(role, ownerId)、abort(role, ownerId) 对 gate、approvals、channel、controller、reporter、intake 逐端明确返回 true。ownerId 是本次受保护监督会话的不可变摘要，用于核对回执与本次变更归属，本身不授予身份或启停权限。持有端按经过认证的调用者和该 ID 核回所有权，不能撤回其他接续。freeze 先核旧身份停用、排队连接及外部在途。只有监督端持有最终启停，control 的 recovery 投影仅有 guard、matches、verify、begin、ended，匹配本次原任务与原检查，provision 会再次收窄。
 
 handoff.resume 在监督端先取得本次接续所有权，调用原受保护 controller 入口。然后从 applied 独立核回见证一致的整个控制状态，验证原件、首判、两端结算和关门，另用监督端自己的只读 Git/Checks 与独立签发端读取原检查并核新挑战。控制端声称成功或回传 JSON 不能代替证明。核证开始时固定 gate、approvals、channel 三账的见证头。独立核证完成后，协调方逐一调用实际持有端的 seal(expectedHead)。持有端串行拒绝在办业务写，先禁止新的业务写，再核同一见证头，返回只属于该次取得的解除函数。控制端、渠道端和授权端均不能绕过此状态，读取、撤销查询及独立止损保持。核原检查的整个过程、每一端启用之前和整组返回之前，都复核同一见证版本、原件清单、控制状态及已关门结果，intake 最后启用。在整组确认前，门的 begin、complete、freeze、registerRetry，授权的 record、settle 和渠道 capture 均在修改内存或账本之前报 HANDOFF_SEALED。最终版本读取间隙的普通写也被拒绝。三账保持禁止业务写直到六端回执齐备、最后核证通过并固定整组提交决定，然后按逆序恢复业务写，最后缓存和返回成功。若失败则清除成功缓存，保持停止或按本次所有权撤回。即使门内容恢复相同，核证前的版本变化也结束本次。证据不足不启用，确定 Check 冲突继续持久冻结候选。
 
@@ -137,7 +137,7 @@ handoff.resume 在监督端先取得本次接续所有权，调用原受保护 c
 
 部署命令核完整包和签名授权后，通过受保护适配入口 `controllerReply(grant.invocation, invoke)` 调用实际控制入口。仅 `resumeControl` 本次 reader 的私有调用记录且 deployment、任务、检查、候选相符，才输出受限拒绝 JSON：`schema=1,status=rejected,code=AUDIT_INVALID,source=controller,stage,deployment,nonce,ownerId,taskId,checkId,candidateKey,reason,readback:{status:"matched"},registration:{status}`，报送阶段另含 `freeze:{status}`。reason 只取内部允许原因码，其余统一 `AUDIT_INVALID`；无堆栈、任意异常文本或凭据。冻结和登记分别保留 confirmed/unknown；audit 阶段不附门冻结。公开字段或旧错误不能取得本次私有记录。
 
-`commandResult(invoke,output,diagnostic)` 是适配和 CLI 共用的最终出口，拒绝 JSON 输出 stdout 后返回退出码 1。其他引导错误只报 `BOOT_DENIED` 和非零退出。外置适配先认证实际回复进程、当前连接及授权，核唯一最终 JSON 与退出码，再以 `controllerRefusal(reply,expected)` 核同一 deployment、nonce、ownerId、任务、检查、候选、阶段和状态，构造包内拒绝。双方 nonce 均须独立满足非零、小写 64 位十六进制格式；缺失或格式错误不能靠相等通过。freeze（仅 report 阶段）和 registration 仅接受一个自有数据字段 status，值为 confirmed 或 unknown；额外 cause、诊断或其他字段均拒绝，再重建状态对象，不接收跨进程诊断内容。expected 来自原任务和本次受认证授权，不从 reply 反填；该函数不执行身份认证。监督端 handoff.resume 保留主拒绝、冻结、登记，按本次 ownerId 另记全部逐端撤回，refused/unknown 不能覆盖主拒绝。回包不是监督端独立读证或启用授权，也不代替逐端撤回回执。原任务、检查和候选的字段缺证或绑定不符继续停止。签名 invocation 在取控制账锁前，通过 recovery.begin 的第四参数核部署、owner、原任务、原检查及候选。首次准入从独立见证 applied 读取并校验完整控制状态、原目标、报告与清理记录，再保留本 owner 的目标绑定和在办占位，返回 true；实际控制端仍须取原排他锁、核原账、再次比较候选，才能消费、对账或保存。已有同目标在办返回字符串 IN_FLIGHT，不争抢原锁；已生效返回 false，只读回原结果。错目标或首次见证不可用一律拒绝，不能从锁存在推断绑定。三参包内入口保持既有约定；外置同步端点须按当前认证请求保留第四参数及 true/false/IN_FLIGHT 三态，不能按异常名称重建来源。占位仅协调本 owner 的原调用，不代替原件、Check、审计和版本的独立核证。
+`commandResult(invoke,output,diagnostic)` 是适配和 CLI 共用的最终出口，拒绝 JSON 输出 stdout 后返回退出码 1。其他引导错误只报 `BOOT_DENIED` 和非零退出。外置适配先认证实际回复进程、当前连接及授权，核唯一最终 JSON 与退出码，再以 `controllerRefusal(reply,expected)` 核同一 deployment、nonce、ownerId、任务、检查、候选、阶段和状态，构造包内拒绝。双方 nonce 均须独立满足非零、小写 64 位十六进制格式；缺失或格式错误不能靠相等通过。freeze（仅 report 阶段）和 registration 仅接受一个自有数据字段 status，值为 confirmed 或 unknown；额外 cause、诊断或其他字段均拒绝，再重建状态对象，不接收跨进程诊断内容。expected 来自原任务和本次受认证授权，不从 reply 反填；该函数不执行身份认证。监督端 handoff.resume 保留主拒绝、冻结、登记，按本次 ownerId 另记全部逐端撤回，refused/unknown 不能覆盖主拒绝。回包不是监督端独立读证或启用授权，也不代替逐端撤回回执。原任务、检查和候选的字段缺证或绑定不符继续停止。签名 invocation 在取控制账锁前，通过 recovery.begin 的第四参数核部署、owner、原任务、原检查及候选。首次准入从独立见证 applied 读取并校验完整控制状态、原目标、报告与清理记录，再保留本 owner 的目标绑定和在办占位，返回仅给首次获准调用的 `{permit}`；实际控制端仍须取原排他锁、核原账、再次比较候选，才能消费、对账或保存。已有同目标在办返回字符串 IN_FLIGHT，不争抢原锁；已生效返回 false，只读回原结果。错目标或首次见证不可用一律拒绝，不能从锁存在推断绑定。三参包内首次准入也返回独占 permit；外置同步端点须按当前认证请求保留第四参数及 `{permit}`/false/IN_FLIGHT 三态，不能按异常名称重建来源。占位仅协调本 owner 的原调用，不代替原件、Check、审计和版本的独立核证。
 
 实际 resumeControl 从本次认证端点获得在办结果后，将它登记为当前调用的私有来源。controllerReply 仅将该来源投影为最终 `schema=1,status=in_flight,code=IN_FLIGHT,source=controller,deployment,nonce,ownerId,taskId,checkId,candidateKey`，共用命令出口输出 JSON 并退出 1。普通 Error(IN_FLIGHT) 及公开附带字段仍只报 BOOT_DENIED。调用方先认证实际进程/连接和本次授权，再核最终帧六项绑定；在办不是完成或读证，不应再次派工、撤回或关闭原调用。审计拒绝回包的独立语义保持。
 
@@ -145,9 +145,13 @@ handoff.resume 在监督端先取得本次接续所有权，调用原受保护 c
 
 监督端收到在办回复时，受保护传输先认证实际进程、连接及本次授权，再用 `controllerInFlight(reply,expected)` 校验唯一最终帧的六项绑定、格式及字段，得到包内等待结果。裸 JSON、错绑定或普通失败不会变成等待/成功凭据。包内 `controllerReply` 的本次结果保留私有来源；跨进程序列化后必须重新经过受认证接收端校验，不能按退出 1 或异常名称推断在办。
 
-首次准入同时建立本 owner、原任务和原检查唯一控制调用的终局等待。`resumeControl` 在排他锁操作结束且锁已按原写者归属关闭后，通过仅向 controller 投影的 `recovery.ended(config,taskId,checkId,{status,error})` 交回 completed/rejected。该端点只核本次唯一已准入调用，不能启动业务、启停六端、关闭账本或借用新会话；错目标和重复终局均拒绝。它允许普通入口退役后的本次终局回执，以便在途调用安全收尾。真实 IPC 须认证该回执所属的原安装进程/连接和唯一 owner 调用；拒绝原因仍经既有受认证拒绝入口恢复来源，任意异常文本不成为独立读证。
+首次准入同时建立本 owner、原任务和原检查唯一控制调用的终局等待。每次受认证连接须取得独立 `handoff.controller(witness)` 投影，首次 begin 仅向胜出调用签出随机一次性 `{permit}`；同 owner/目标的重投只获得在办或缓存分类。`resumeControl` 将 permit 保存在本次调用栈，不输出命令回包；`recovery.ended(config,taskId,checkId,permit,terminal)` 同时核原连接和 permit，换连接即使持有该 permit 也拒绝。普通入口退役后，仅该原连接的原调用保留终局权；错目标、错误 permit 和已结案的重复终局均拒绝，不能启停或关闭任一端。
 
-`handoff.resume` 在等待点收到认证在办回复、投递未知甚至错误回包时，只要本 owner 原调用已经准入，就先等待该调用终局。等待中保持冻结、租约、原锁和操作归属，不作独立 Check/审计读证、六端启用或撤回。明确拒绝结束后按原拒绝/独立核证规则止损，原投递未知另存 transport；正常结束后仍须监督端独立 confirm，控制端成功回执不是读证。控制端未开始且原件已结算的合法投递未知继续允许独立确认。没有终局回执时保持等待，时间经过、账本版本稳定或 Check 匹配都不证明原调用退出；不能自造退役回执，失联进程的独立退役仍须现场外部监督证据。
+控制账在准入恢复专用路径分别记录业务 completed/rejected（error 保留原拒绝）及释放 `release:{status,writer,cause?}`；writer 是原写者 ID 摘要。业务拒绝不因关锁失败丢失。只有按原 ID 删除锁、目录同步并读回不存在后才确认释放；打开锁之前明确失败记 not_acquired，不动其他锁。unknown 释放只保存结论，仍保持冻结与全部归属。原调用所属的受保护连接在核清同一 writer 的释放后，可用原 permit 补交仅含 `{release:{status:"confirmed",writer}}` 的回执，不能替换既存业务结论；错 writer 拒绝。未核清不得补报，不能用时间、稳定版本或其他 writer 的退出代替。独立退役仍须现场外部监督证明，本轮不提供自行声明退役的入口。
+
+真实 IPC 需认证原安装进程/连接、首次签发 permit 的当前调用以及释放补报。permit 是当前会话的权限，禁止记录、输出或转交给重投方；同目标/owner 本身无终局权。跨进程业务拒绝仍经既有受认证拒绝适配恢复来源、原因与登记状态，不能转发错误文本冒充独立读证。
+
+`handoff.resume` 在等待点收到认证在办回复、投递未知甚至错误回包时，只要本 owner 原调用已经准入，就先等待该调用终局。等待中保持冻结、租约、原锁和操作归属，不作独立 Check/审计读证、六端启用或撤回。明确拒绝与投递未知无论先后都停止启用，保留原拒绝和 transport；已登记冲突仍按原 ID 做独立诊断，字段匹配不能消除已知拒绝。正常结束后仍须监督端独立 confirm，控制端成功回执不是读证。控制端未开始且原件已结算的合法投递未知继续允许独立确认。没有终局回执时保持等待，时间经过、账本版本稳定或 Check 匹配都不证明原调用退出；不能自造退役回执，失联进程的独立退役仍须现场外部监督证据。
 
 转交 reader 错误可能经签发依赖包装在 Error.cause 中。readClosed 仅检查有界、无环的数据 cause 链中的模块来源标记，将此类转交作为 AUDIT_UNVERIFIED 的诊断原因，保留本次字段 matched、audit=unconfirmed、原 transport 和本次撤回。不会访问诊断 getter，也不会把旧原因升级为本次审计结论。无来源的签发暂缺和到期继续按原语义停止。
 

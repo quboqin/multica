@@ -465,6 +465,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
   const ownerId = digest([config.deployment, randomUUID()]);
   const participants = ["gate", "approvals", "channel", "controller", "reporter", "intake"];
   const acquired = new Map();
+  const terminalErrors = new WeakSet();
   const frozen = new Set();
   let resuming = false;
   const close = (results = []) => {
@@ -526,7 +527,8 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     // Keep evidence and rollback acknowledgements separate. A refusal or
     // lost reply cannot erase a conflict already read at the original ID.
     if (primary instanceof ReadbackConflict || primary instanceof LedgerInvalid || primary instanceof AuditInvalid || primary instanceof AuditUnverified ||
-      primary instanceof RegisteredConflict || primary instanceof ControllerAuditInvalid || primary instanceof ControlWitnessUnavailable) {
+      primary instanceof RegisteredConflict || primary instanceof ControllerAuditInvalid || primary instanceof ControlWitnessUnavailable ||
+      primary instanceof Error && terminalErrors.has(primary)) {
       Object.defineProperty(primary, "rollback", { value: Object.freeze({ ownerId,
         handles: Object.freeze(handles), withdrawals: Object.freeze(withdrawals) }) });
       throw primary;
@@ -654,11 +656,13 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     let controllerCandidate;
     /** @type {any} */
     let controllerCompletion;
-    const startController = () => {
+    const startController = (connection) => {
       controllerStarted = true;
       let resolve;
       const promise = new Promise((done) => { resolve = done; });
-      controllerCompletion = { promise, resolve, finished: false };
+      const permit = digest(randomUUID());
+      controllerCompletion = { promise, resolve, finished: false, connection, permit };
+      return Object.freeze({ permit });
     };
     let outcome;
     const sameTarget = (taskId, checkId) => target?.taskId === taskId && target.checkId === checkId;
@@ -676,7 +680,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           controllerCandidate = job.key;
         }
       }),
-      begin: bind((expected, taskId, checkId, request = /** @type {any} */ (undefined)) => {
+      begin: bind((connection, expected, taskId, checkId, request = /** @type {any} */ (undefined)) => {
         requireValid(digest(config) === digest(expected) && sameTarget(taskId, checkId), "GRANT");
         if (request !== undefined) {
           requireValid(request.deployment === config.deployment && request.ownerId === ownerId &&
@@ -698,22 +702,34 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           if (phase === "active") return false;
           if (controllerStarted) return "IN_FLIGHT";
           requireValid(phase === "running", "IN_FLIGHT");
-          startController();
-          return true;
+          return startController(connection);
         }
         if (phase === "active") return false;
         requireValid(phase === "running" && !controllerStarted, "IN_FLIGHT");
-        startController();
-        return true;
+        return startController(connection);
       }),
       // A terminal receipt may arrive after ordinary ingress was retired.
       // It cannot start work or release leases; only wake this owner's wait.
-      ended(expected, taskId, checkId, terminal) {
+      ended(connection, expected, taskId, checkId, permit, terminal) {
         requireValid(digest(config) === digest(expected) && sameTarget(taskId, checkId) &&
-          controllerCompletion && !controllerCompletion.finished &&
-          ["completed", "rejected"].includes(terminal?.status), "BINDING");
-        controllerCompletion.finished = true;
-        controllerCompletion.resolve(terminal);
+          controllerCompletion && !controllerCompletion.finished && hex(permit) &&
+          connection === controllerCompletion.connection && permit === controllerCompletion.permit && terminal, "BINDING");
+        const release = terminal.release;
+        requireValid(["confirmed", "not_acquired", "unknown"].includes(release?.status), "BINDING");
+        requireValid(release.status === "not_acquired" || hex(release.writer), "BINDING");
+        if (!controllerCompletion.terminal) {
+          requireValid(["completed", "rejected"].includes(terminal.status), "BINDING");
+          controllerCompletion.terminal = Object.freeze({ status: terminal.status, error: terminal.error });
+          if (terminal.status === "rejected" && terminal.error instanceof Error && !closedFailure(terminal.error))
+            terminalErrors.add(terminal.error);
+        } else requireValid(Reflect.ownKeys(terminal).length === 1 && Object.hasOwn(terminal, "release") &&
+          controllerCompletion.release.status === "unknown" && release.status === "confirmed", "BINDING");
+        if (controllerCompletion.release) requireValid(release.writer === controllerCompletion.release.writer, "BINDING");
+        controllerCompletion.release = Object.freeze({ ...release });
+        if (release.status !== "unknown") {
+          controllerCompletion.finished = true;
+          controllerCompletion.resolve(Object.freeze({ ...controllerCompletion.terminal, release: controllerCompletion.release }));
+        }
       },
     });
 
@@ -823,7 +839,29 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       resuming = true;
       target = { taskId, checkId };
       let executionError;
+      let observedRunning = false;
       const invocation = Object.freeze({ ownerId, taskId, checkId });
+      async function reject(error) {
+        const local = error instanceof Error ? controllerRefusals.get(error) : undefined;
+        let proof = local?.invocation === invocation ? local.proof : undefined;
+        if (error instanceof ControllerAuditRefusal) {
+          requireValid(error.controller.deployment === config.deployment && error.controller.ownerId === ownerId &&
+            error.controller.taskId === taskId && error.controller.checkId === checkId, "BINDING");
+          proof = { ...error.controller, source: "audit" };
+        }
+        if (proof?.source === "audit" && proof.taskId === taskId && proof.checkId === checkId)
+          throw new ControllerAuditInvalid(error, proof);
+        if (error instanceof Error && error.message === "AUDIT_INVALID")
+          throw new Error("UNAUTHENTICATED_REJECTION", { cause: error });
+        if (error instanceof Error && error.message === "REPORT_CONFLICT") {
+          const failure = await registeredConflict(services, error);
+          if (failure) {
+            if (failure instanceof ReadbackConflict) Object.defineProperty(failure, "cause", { value: error });
+            throw failure;
+          }
+        }
+        throw error;
+      }
       try {
         try {
           let response;
@@ -835,44 +873,29 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           // Even an invalid reply cannot withdraw a still-running original.
           // Only ended from the admitted controller, after its lock closes,
           // can settle this promise. No timer or Check read implies exit.
-          const wasRunning = controllerCompletion && !controllerCompletion.finished;
+          observedRunning = !!controllerCompletion && !controllerCompletion.finished;
           const terminal = controllerCompletion && await controllerCompletion.promise;
           if (waiting) requireValid(waiting.deployment === config.deployment && waiting.ownerId === ownerId &&
             waiting.taskId === taskId && waiting.checkId === checkId && waiting.candidateKey === controllerCandidate && terminal, "BINDING");
           else requireValid(response?.status !== "in_flight", "BINDING");
           if (rejected && !(deliveryError instanceof TransportUnknown)) throw deliveryError;
-          if (terminal?.status === "rejected" && (waiting || wasRunning)) {
-            if (deliveryError instanceof TransportUnknown) executionError = deliveryError;
-            throw terminal.error;
-          }
+          if (terminal?.status === "rejected" && !(deliveryError instanceof TransportUnknown)) throw terminal.error;
           if (rejected) throw deliveryError;
         }
         catch (error) {
-          if (!(error instanceof TransportUnknown)) {
-            const local = error instanceof Error ? controllerRefusals.get(error) : undefined;
-            let proof = local?.invocation === invocation ? local.proof : undefined;
-            if (error instanceof ControllerAuditRefusal) {
-              requireValid(error.controller.deployment === config.deployment && error.controller.ownerId === ownerId &&
-                error.controller.taskId === taskId && error.controller.checkId === checkId, "BINDING");
-              proof = { ...error.controller, source: "audit" };
-            }
-            if (proof?.source === "audit" && proof.taskId === taskId && proof.checkId === checkId)
-              throw new ControllerAuditInvalid(error, proof);
-            if (error instanceof Error && error.message === "AUDIT_INVALID")
-              throw new Error("UNAUTHENTICATED_REJECTION", { cause: error });
-            if (error instanceof Error && error.message === "REPORT_CONFLICT") {
-              const failure = await registeredConflict(services, error);
-              if (failure) {
-                if (failure instanceof ReadbackConflict) Object.defineProperty(failure, "cause", { value: error });
-                throw failure;
-              }
-            }
-            throw error;
-          }
+          if (!(error instanceof TransportUnknown)) await reject(error);
           executionError = error;
           // Independent reconciliation owns this unknown delivery. A late
           // controller retry must not start another operation alongside it.
           controllerStarted = true;
+          if (controllerCompletion?.terminal?.status === "rejected") {
+            const failure = await registeredConflict(services, observedRunning ? controllerCompletion.terminal.error : executionError);
+            if (failure) {
+              if (failure instanceof ReadbackConflict) Object.defineProperty(failure, "cause", { value: executionError });
+              throw failure;
+            }
+            await reject(controllerCompletion.terminal.error);
+          }
         }
         let confirmed;
         try {
@@ -911,6 +934,9 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       } catch (error) {
         if (executionError && error instanceof Error && error !== executionError && !Object.hasOwn(error, "transport"))
           Object.defineProperty(error, "transport", { value: executionError });
+        if (executionError && controllerCompletion?.terminal?.status === "rejected" && error instanceof Error &&
+          error !== controllerCompletion.terminal.error && !Object.hasOwn(error, "rejection"))
+          Object.defineProperty(error, "rejection", { value: controllerCompletion.terminal.error });
         outcome = undefined;
         phase = "aborted";
         // The owning resume has finished its work before its own rollback.
@@ -925,9 +951,14 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         requireValid(witness.role === "controller" && witness.deployment === config.deployment &&
           typeof witness.ordinary === "function", "SESSION");
         peers.push(witness.ordinary(() => {}));
+        const connection = Object.freeze({});
+        const connectedRecovery = Object.freeze({ ...recovery,
+          begin: (expected, taskId, checkId, request = undefined) => recovery.begin(connection, expected, taskId, checkId, request),
+          ended: (expected, taskId, checkId, permit, terminal) => recovery.ended(connection, expected, taskId, checkId, permit, terminal),
+        });
         return { ...controller, witness: { role: witness.role, deployment: witness.deployment, failed: witness.failed,
           retired: witness.retired, ordinary: bind,
-          head: bind(witness.head), commit: bind(witness.commit), recovery } };
+          head: bind(witness.head), commit: bind(witness.commit), recovery: connectedRecovery } };
       },
       reporter: { gate: project(gate, "candidate status freeze") },
       withdrawals: Object.freeze({ check: grants.check }),
@@ -944,6 +975,7 @@ export async function resumeControl({ directory, witness, services, taskId, chec
   requireValid(recovery && hex(taskId) && id(checkId), "UNRESOLVED");
   const binding = controllerExports.getStore()?.binding;
   requireValid(!binding || binding.deployment === config.deployment && binding.taskId === taskId && binding.checkId === checkId, "BINDING");
+  let admission;
   if (binding) {
     const repeated = recovery.begin(config, taskId, checkId, binding);
     if (repeated === false) return { reconciled: true, taskId, checkId };
@@ -952,9 +984,13 @@ export async function resumeControl({ directory, witness, services, taskId, chec
       controllerWaits.set(error, controllerExports.getStore());
       throw error;
     }
-    requireValid(repeated === true, "BINDING");
-  } else if (!recovery.begin(config, taskId, checkId)) return { reconciled: true, taskId, checkId };
-  let terminal = { status: "completed", error: /** @type {unknown} */ (undefined) };
+    admission = repeated;
+  } else {
+    admission = recovery.begin(config, taskId, checkId);
+    if (admission === false) return { reconciled: true, taskId, checkId };
+  }
+  requireValid(hex(admission?.permit), "BINDING");
+  let terminal;
   try {
     await locked(directory, config, async (state, save, current) => {
       const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
@@ -1021,9 +1057,8 @@ export async function resumeControl({ directory, witness, services, taskId, chec
       guard();
       recovery.verify(job, entry, true);
       requireValid(!ports.gate.status(job.key) && entry.check_run_id === checkId, "UNRESOLVED");
-    }, undefined, witness, services.keys);
-  } catch (error) { terminal = { status: "rejected", error }; throw error; }
-  finally { recovery.ended(config, taskId, checkId, terminal); }
+    }, undefined, witness, services.keys, (observed) => { terminal = observed; });
+  } finally { recovery.ended(config, taskId, checkId, admission.permit, terminal); }
   return { reconciled: true, taskId, checkId };
 }
 

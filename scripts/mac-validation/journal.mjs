@@ -5,7 +5,7 @@ import { digest, hex, repoId, requireValid } from "./policy.mjs";
 
 // The witness has a separate, monotonic head. An interrupted two-store
 // commit freezes recovery; neither side may adopt the other automatically.
-export function journal(directory, name, witness, initial) {
+export function journal(directory, name, witness, initial, lifecycle = /** @type {{acquired: (writer: string) => void, released: (writer: string) => void, failed: (cause: unknown) => void} | undefined} */ (undefined)) {
   const stat = lstatSync(directory);
   requireValid(directory === resolve(directory) && directory === realpathSync(directory) && stat.isDirectory() && stat.uid === process.getuid?.() &&
     (stat.mode & 0o777) === 0o700 && /^[a-z]+$/.test(name), "PRIVATE_DIRECTORY");
@@ -18,6 +18,7 @@ export function journal(directory, name, witness, initial) {
   const owner = { id: randomUUID(), pid: process.pid };
   const claim = () => {
     const fd = openSync(lock, "wx", 0o600);
+    lifecycle?.acquired(digest(owner.id));
     try { writeFileSync(fd, JSON.stringify(owner)); fsyncSync(fd); }
     finally { closeSync(fd); }
   };
@@ -39,6 +40,12 @@ export function journal(directory, name, witness, initial) {
     closed = true;
     requireValid(JSON.parse(readFileSync(lock, "utf8")).id === owner.id, "OWNER");
     unlinkSync(lock);
+    if (lifecycle) {
+      const parent = openSync(directory, "r");
+      try { fsyncSync(parent); } finally { closeSync(parent); }
+      requireValid(!lstatSync(lock, { throwIfNoEntry: false }), "RELEASE_UNKNOWN");
+      lifecycle.released(digest(owner.id));
+    }
   };
   try {
     // A previous writer stopped with an uncertain commit. Even matching
@@ -116,7 +123,11 @@ export function journal(directory, name, witness, initial) {
     }
     return { state, save, saveFence: (stop) => persist(stop),
       close, current: () => !closed && !broken && previous === head() };
-  } catch (error) { close(); throw error; }
+  } catch (error) {
+    try { close(); }
+    catch (release) { if (!lifecycle) throw release; lifecycle.failed(release); }
+    throw error;
+  }
 }
 
 // One incarnation of a protected endpoint and its dependencies. Bind at

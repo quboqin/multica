@@ -129,7 +129,29 @@ export function validate(state, config, keys) {
     (state.sequence === state.received || state.inbox[state.sequence + 1]), "GAP");
 }
 
-export async function locked(directory, config, work, checkpoint, witness, keys) {
+export async function locked(directory, config, work, checkpoint, witness, keys, observe = /** @type {((record: {status: string, error: unknown, release: {status: string, writer?: string, cause?: unknown}}) => void) | undefined} */ (undefined)) {
+  if (observe) {
+    let db;
+    let value;
+    let business = { status: "completed", error: /** @type {unknown} */ (undefined) };
+    let release = /** @type {any} */ ({ status: "not_acquired" });
+    try {
+      db = journal(directory, "controller", witness, checkpoint ? initial(config, checkpoint) : undefined, {
+        acquired: (writer) => { release = { status: "unknown", writer }; },
+        released: (writer) => { release = { status: "confirmed", writer }; },
+        failed: (cause) => { release = { ...release, status: "unknown", cause }; },
+      });
+      validate(db.state, config, keys);
+      value = await work(db.state, db.save, db.current);
+    } catch (error) { business = { status: "rejected", error }; }
+    finally {
+      if (db) try { db.close(); } catch (cause) { release = { ...release, status: "unknown", cause }; }
+      observe(Object.freeze({ ...business, release: Object.freeze(release) }));
+    }
+    if (business.status === "rejected") throw business.error;
+    if (release.status === "unknown") throw release.cause ?? new Error("RELEASE_UNKNOWN");
+    return value;
+  }
   const db = journal(directory, "controller", witness, checkpoint ? initial(config, checkpoint) : undefined);
   try {
     validate(db.state, config, keys);
