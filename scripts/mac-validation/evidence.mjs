@@ -19,6 +19,7 @@ const controllerCalls = new AsyncLocalStorage();
 const controllerRefusals = new WeakMap();
 const controllerExports = new AsyncLocalStorage();
 const controllerWaits = new WeakMap();
+const waitingReplies = new WeakMap();
 const replyReasons = new Set(["CHECKPOINT_BINDING", "CHECK_ID", "CHECK_IDENTITY", "READBACK", "UNTRUSTED", "DRIFT",
   "REVOKED", "FROZEN", "INTENT", "AUTHORITY", "SIGNATURE", "SEMANTICS", "MEASUREMENT", "BINDING", "CLEANUP",
   "GENERATION", "UNSIGNED_CANCEL"]);
@@ -33,8 +34,11 @@ export async function controllerReply(binding, invoke) {
   return controllerExports.run(call, async () => {
     try { return await invoke(); }
     catch (error) {
-      if (error instanceof Error && controllerWaits.get(error) === call) return { schema: 1, status: "in_flight", code: "IN_FLIGHT",
-        source: "controller", ...call.binding };
+      if (error instanceof Error && controllerWaits.get(error) === call) {
+        const reply = Object.freeze({ schema: 1, status: "in_flight", code: "IN_FLIGHT", source: "controller", ...call.binding });
+        waitingReplies.set(reply, call.binding);
+        return reply;
+      }
       // Only the current controller reader can set this private call result.
       // Matching public properties, an old error or a transport name cannot.
       if (!(error instanceof Error) || !call.failure || call.failure.error !== error) throw error;
@@ -70,6 +74,23 @@ export function controllerRefusal(reply, expected) {
   requireValid(reply.stage === "report" || reply.freeze === undefined, "BINDING");
   return new ControllerAuditRefusal({ ...expected, cause: new Error(reply.reason), stage: reply.stage,
     freeze: reply.stage === "report" ? state(reply.freeze) : undefined, registration: state(reply.registration) });
+}
+
+// Like controllerRefusal, this requires process/connection authentication by
+// the protected transport first. A wire frame alone is not a trusted result.
+export function controllerInFlight(reply, expected) {
+  const names = ["deployment", "nonce", "ownerId", "taskId", "checkId", "candidateKey"];
+  requireValid(reply && [Object.prototype, null].includes(Object.getPrototypeOf(reply)) &&
+    Reflect.ownKeys(reply).length === 10 &&
+    ["schema", "status", "code", "source", ...names].every((key) =>
+      Object.hasOwn(Object.getOwnPropertyDescriptor(reply, key) ?? {}, "value")), "BINDING");
+  requireValid(reply.schema === 1 && reply.status === "in_flight" && reply.code === "IN_FLIGHT" &&
+    reply.source === "controller" && names.every((key) => reply[key] === expected?.[key]) &&
+    names.filter((key) => key !== "checkId").every((key) => hex(reply[key])) && id(reply.checkId), "BINDING");
+  const binding = Object.freeze(Object.fromEntries(names.map((key) => [key, reply[key]])));
+  const result = Object.freeze({ schema: 1, status: "in_flight", code: "IN_FLIGHT", source: "controller", ...binding });
+  waitingReplies.set(result, binding);
+  return result;
 }
 
 // Append-only CAS. The independently owned directory is not mounted in the
@@ -631,6 +652,14 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     let controllerStarted = false;
     /** @type {string | undefined} */
     let controllerCandidate;
+    /** @type {any} */
+    let controllerCompletion;
+    const startController = () => {
+      controllerStarted = true;
+      let resolve;
+      const promise = new Promise((done) => { resolve = done; });
+      controllerCompletion = { promise, resolve, finished: false };
+    };
     let outcome;
     const sameTarget = (taskId, checkId) => target?.taskId === taskId && target.checkId === checkId;
     const recovery = Object.freeze({
@@ -669,14 +698,23 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
           if (phase === "active") return false;
           if (controllerStarted) return "IN_FLIGHT";
           requireValid(phase === "running", "IN_FLIGHT");
-          controllerStarted = true;
+          startController();
           return true;
         }
         if (phase === "active") return false;
         requireValid(phase === "running" && !controllerStarted, "IN_FLIGHT");
-        controllerStarted = true;
+        startController();
         return true;
       }),
+      // A terminal receipt may arrive after ordinary ingress was retired.
+      // It cannot start work or release leases; only wake this owner's wait.
+      ended(expected, taskId, checkId, terminal) {
+        requireValid(digest(config) === digest(expected) && sameTarget(taskId, checkId) &&
+          controllerCompletion && !controllerCompletion.finished &&
+          ["completed", "rejected"].includes(terminal?.status), "BINDING");
+        controllerCompletion.finished = true;
+        controllerCompletion.resolve(terminal);
+      },
     });
 
     function freezeConflict(proof, job, state) {
@@ -787,7 +825,28 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       let executionError;
       const invocation = Object.freeze({ ownerId, taskId, checkId });
       try {
-        try { await controllerCalls.run(invocation, invoke); }
+        try {
+          let response;
+          let rejected = false;
+          let deliveryError;
+          try { response = await controllerCalls.run(invocation, invoke); }
+          catch (error) { rejected = true; deliveryError = error; }
+          const waiting = response && typeof response === "object" ? waitingReplies.get(response) : undefined;
+          // Even an invalid reply cannot withdraw a still-running original.
+          // Only ended from the admitted controller, after its lock closes,
+          // can settle this promise. No timer or Check read implies exit.
+          const wasRunning = controllerCompletion && !controllerCompletion.finished;
+          const terminal = controllerCompletion && await controllerCompletion.promise;
+          if (waiting) requireValid(waiting.deployment === config.deployment && waiting.ownerId === ownerId &&
+            waiting.taskId === taskId && waiting.checkId === checkId && waiting.candidateKey === controllerCandidate && terminal, "BINDING");
+          else requireValid(response?.status !== "in_flight", "BINDING");
+          if (rejected && !(deliveryError instanceof TransportUnknown)) throw deliveryError;
+          if (terminal?.status === "rejected" && (waiting || wasRunning)) {
+            if (deliveryError instanceof TransportUnknown) executionError = deliveryError;
+            throw terminal.error;
+          }
+          if (rejected) throw deliveryError;
+        }
         catch (error) {
           if (!(error instanceof TransportUnknown)) {
             const local = error instanceof Error ? controllerRefusals.get(error) : undefined;
@@ -850,6 +909,8 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         phase = "active";
         return structuredClone(outcome);
       } catch (error) {
+        if (executionError && error instanceof Error && error !== executionError && !Object.hasOwn(error, "transport"))
+          Object.defineProperty(error, "transport", { value: executionError });
         outcome = undefined;
         phase = "aborted";
         // The owning resume has finished its work before its own rollback.
@@ -893,72 +954,76 @@ export async function resumeControl({ directory, witness, services, taskId, chec
     }
     requireValid(repeated === true, "BINDING");
   } else if (!recovery.begin(config, taskId, checkId)) return { reconciled: true, taskId, checkId };
-  await locked(directory, config, async (state, save, current) => {
-    const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
-      .find((item) => item.plan.task_id === taskId);
-    const job = state.jobs[entry?.plan.candidate_key];
-    // Recheck the signed reservation against the witnessed controller book
-    // before business work. Repeats were classified before taking this lock.
-    if (binding) {
-      requireValid(job && binding.candidateKey === job.key, "BINDING");
-    }
-    requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict &&
-      !job.revocation && entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
-      (!entry.lease || entry.result.cleanup_digest) && id(checkId) && entry.check_run_id === checkId, "UNRESOLVED");
-    const guard = () => {
-      recovery.guard();
-      services.guard();
-      requireValid(current() && recovery.matches(job) === true, "ROLLBACK");
-    };
-    const reader = { ...ports, config, keys: services.keys, now: services.now, guard, git: services.git,
-      github: { get: services.github.get, write: null }, authority: services.authority,
-      sequence: () => state.sequence, caughtUp: () => state.sequence === ports.highWater() &&
-        !Object.keys(state.outcomes).length && !Object.keys(state.inbox).length };
-    guard();
-    recovery.verify(job, entry, false);
-    await drain(state, save, reader, ports.highWater());
-    guard();
-    recovery.verify(job, entry, true);
-    try {
-      if (ports.gate.status(job.key)) await reconcile(reader, entry, () => {
-        guard();
-        save();
-        guard();
-        recovery.verify(job, entry, true);
-      });
-      else await readClosed(reader, entry);
-    } catch (error) {
-      const proof = closedFailure(error);
-      const invocation = controllerCalls.getStore();
-      const ownedAudit = error instanceof Error && closedBy(error, reader) && proof?.source === "audit" &&
-        proof.taskId === taskId && proof.checkId === checkId && proof.candidateKey === job.key;
-      // The controller knows its own reader even in a separate process.
-      // Only same-process adoption additionally needs this invoke identity.
-      if (ownedAudit) {
-        Object.defineProperties(error, { source: { value: "controller" }, stage: { value: proof.stage } });
-        if (invocation) controllerRefusals.set(error, { invocation, proof });
-        const exported = controllerExports.getStore();
-        const binding = exported?.binding;
-        if (binding?.deployment === config.deployment && binding.taskId === taskId && binding.checkId === checkId &&
-          binding.candidateKey === job.key) exported.failure = { error, proof };
+  let terminal = { status: "completed", error: /** @type {unknown} */ (undefined) };
+  try {
+    await locked(directory, config, async (state, save, current) => {
+      const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
+        .find((item) => item.plan.task_id === taskId);
+      const job = state.jobs[entry?.plan.candidate_key];
+      // Recheck the signed reservation against the witnessed controller book
+      // before business work. Repeats were classified before taking this lock.
+      if (binding) {
+        requireValid(job && binding.candidateKey === job.key, "BINDING");
       }
-      if (entry.conflict) {
-        job.conflict = taskId;
-        /** @type {{status: string, cause?: unknown}} */
-        let registration = { status: "confirmed" };
-        try { save(); }
-        catch (cause) {
-          if (!ownedAudit) throw cause;
-          registration = { status: "unknown", cause };
+      requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict &&
+        !job.revocation && entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
+        (!entry.lease || entry.result.cleanup_digest) && id(checkId) && entry.check_run_id === checkId, "UNRESOLVED");
+      const guard = () => {
+        recovery.guard();
+        services.guard();
+        requireValid(current() && recovery.matches(job) === true, "ROLLBACK");
+      };
+      const reader = { ...ports, config, keys: services.keys, now: services.now, guard, git: services.git,
+        github: { get: services.github.get, write: null }, authority: services.authority,
+        sequence: () => state.sequence, caughtUp: () => state.sequence === ports.highWater() &&
+          !Object.keys(state.outcomes).length && !Object.keys(state.inbox).length };
+      guard();
+      recovery.verify(job, entry, false);
+      await drain(state, save, reader, ports.highWater());
+      guard();
+      recovery.verify(job, entry, true);
+      try {
+        if (ports.gate.status(job.key)) await reconcile(reader, entry, () => {
+          guard();
+          save();
+          guard();
+          recovery.verify(job, entry, true);
+        });
+        else await readClosed(reader, entry);
+      } catch (error) {
+        const proof = closedFailure(error);
+        const invocation = controllerCalls.getStore();
+        const ownedAudit = error instanceof Error && closedBy(error, reader) && proof?.source === "audit" &&
+          proof.taskId === taskId && proof.checkId === checkId && proof.candidateKey === job.key;
+        // The controller knows its own reader even in a separate process.
+        // Only same-process adoption additionally needs this invoke identity.
+        if (ownedAudit) {
+          Object.defineProperties(error, { source: { value: "controller" }, stage: { value: proof.stage } });
+          if (invocation) controllerRefusals.set(error, { invocation, proof });
+          const exported = controllerExports.getStore();
+          const binding = exported?.binding;
+          if (binding?.deployment === config.deployment && binding.taskId === taskId && binding.checkId === checkId &&
+            binding.candidateKey === job.key) exported.failure = { error, proof };
         }
-        if (ownedAudit) Object.defineProperty(error, "registration", { value: Object.freeze(registration) });
+        if (entry.conflict) {
+          job.conflict = taskId;
+          /** @type {{status: string, cause?: unknown}} */
+          let registration = { status: "confirmed" };
+          try { save(); }
+          catch (cause) {
+            if (!ownedAudit) throw cause;
+            registration = { status: "unknown", cause };
+          }
+          if (ownedAudit) Object.defineProperty(error, "registration", { value: Object.freeze(registration) });
+        }
+        throw error;
       }
-      throw error;
-    }
-    guard();
-    recovery.verify(job, entry, true);
-    requireValid(!ports.gate.status(job.key) && entry.check_run_id === checkId, "UNRESOLVED");
-  }, undefined, witness, services.keys);
+      guard();
+      recovery.verify(job, entry, true);
+      requireValid(!ports.gate.status(job.key) && entry.check_run_id === checkId, "UNRESOLVED");
+    }, undefined, witness, services.keys);
+  } catch (error) { terminal = { status: "rejected", error }; throw error; }
+  finally { recovery.ended(config, taskId, checkId, terminal); }
   return { reconciled: true, taskId, checkId };
 }
 

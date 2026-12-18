@@ -53,7 +53,7 @@ export async function provision(role, grant, connect) {
         .map((key) => [key, source[key].bind(source)])) };
     result.witness = monitored;
     if (role === "controller" && w.recovery) {
-      monitored.recovery = Object.freeze(Object.fromEntries(["guard", "matches", "verify", "begin"].map((key) => {
+      monitored.recovery = Object.freeze(Object.fromEntries(["guard", "matches", "verify", "begin", "ended"].map((key) => {
         requireValid(typeof w.recovery[key] === "function", "CAPABILITY");
         return [key, w.recovery[key].bind(w.recovery)];
       })));
