@@ -9,18 +9,21 @@ import { directory } from "./fixture.mjs";
 import { scenario, loseReadback } from "./succession-fixture.mjs";
 import { digest } from "./policy.mjs";
 import { provision } from "./provider.mjs";
+import { controllerReply } from "./evidence.mjs";
+import { commandResult } from "../mac-validation-bootstrap.mjs";
 
-const [fault, nonce] = process.argv.slice(2);
+const [fault, nonce, mode, ownerId] = process.argv.slice(2);
 const manifest = { roles: Object.fromEntries(["controller", "reporter", "intake", "manager", "verifier", "guest", "mirror"]
   .map((role, i) => [role, { uid: 61298 + i }])) };
 
 test("independent controller provision/run", async (t) => {
   const s = await scenario(t, digest(manifest));
   s.hold();
+  if (fault === "audit") await s.resume();
   const authority = s.f.authority;
   s.f.authority = async (request) => {
     const { record } = await authority(request);
-    if (request.purpose === "report") record.target = "wrong binding";
+    if (request.purpose === "report" || fault === "audit" && request.purpose === "audit") record.target = "wrong binding";
     return { record, signature: s.f.seal("witness", "checkpoint", record) };
   };
   if (fault === "gate") {
@@ -48,12 +51,22 @@ test("independent controller provision/run", async (t) => {
     ordinary: (fn) => fn, failed() {},
     recovery: { begin: () => true, guard() {}, matches: () => true, verify() {} } };
   const endpoint = { ...s.c, witness, ...s.f.sources.channel, gate: s.f.gate,
-    settle: s.f.sources.approvals.settle, role: "controller", uid: 61298, deployment: s.f.config.deployment,
+    settle: s.c.settle ?? s.f.sources.approvals.settle, role: "controller", uid: 61298, deployment: s.f.config.deployment,
     mirror: directory(t), reader: "synthetic-reader", socket: join(directory(t), "socket"), managerKey: randomBytes(32),
     reporter: () => assert.fail("report write"), authority: s.f.authority, valid: () => true };
   const grant = { manifest, deployment: s.f.config.deployment, expiry: s.f.now() + 60_000 };
   const capabilities = await provision("controller", grant, async () => endpoint);
   const { run } = await import("./runtime.mjs?independent-controller");
+  if (mode === "entry") {
+    // Admission/identity remain fixture ports. The deployed adapter and final
+    // CLI handler project the real provision/run refusal without a test pipe.
+    const binding = { deployment: grant.deployment, nonce, ownerId, taskId: s.taskId, checkId: s.checkId, candidateKey: fault === "binding" ? digest("other") : s.key };
+    process.exitCode = await commandResult(() => controllerReply(binding,
+      () => run("controller", "resume", [s.taskId, String(s.checkId)], { config: s.f.config, keys: s.f.keys, capabilities })),
+    (line) => writeSync(1, line + "\n"), (line) => writeSync(2, line + "\n"));
+    s.unchanged();
+    return;
+  }
   let rejected;
   try { await run("controller", "resume", [s.taskId, String(s.checkId)], { config: s.f.config, keys: s.f.keys, capabilities }); }
   catch (error) { rejected = error; }

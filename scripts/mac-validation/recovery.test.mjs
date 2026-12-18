@@ -44,6 +44,20 @@ test("deployment signature pins code, role, uid, grants, tools and challenge bef
   const extra = structuredClone(record);
   extra.manifest.roles.controller.permissions.push("checks-write");
   assert.throws(() => verify(seal(extra)), /BOOT/);
+  const invocation = { action: "resume", ownerId: digest("owner"), taskId: digest("task"), checkId: 7, candidateKey: digest("candidate") };
+  const operation = { action: "resume", args: [invocation.taskId, String(invocation.checkId)] };
+  const resumeGrant = (value, op = operation) => approveDeployment(seal(value), issuer.publicKey, actual, nonce, now, op);
+  const authorized = { ...record, invocation };
+  assert.deepEqual(resumeGrant(authorized).invocation, { ...invocation, deployment: digest(record.manifest), nonce });
+  assert.throws(() => resumeGrant(record), /BOOT/);
+  assert.throws(() => resumeGrant(authorized, { action: "resume", args: [digest("other"), "7"] }), /BOOT/);
+  assert.throws(() => resumeGrant(authorized, { action: "resume", args: [invocation.taskId, "8"] }), /BOOT/);
+  assert.throws(() => resumeGrant(authorized, { action: "tick", args: [] }), /BOOT/);
+  const tampered = seal(authorized);
+  tampered.record = { ...authorized, invocation: { ...invocation, ownerId: digest("other") } };
+  assert.throws(() => approveDeployment(tampered, issuer.publicKey, actual, nonce, now, operation), /BOOT/);
+  assert.throws(() => approveDeployment(seal(authorized), issuer.publicKey, actual, digest("replay"), now, operation), /BOOT/);
+
 });
 
 test("signed staging survives a missing sequence, binds headers, drains in order and rejects rollback", async () => {

@@ -17,6 +17,48 @@ import { writerSession } from "./journal.mjs";
 // Local calls retain their own unexported invocation identity through awaits.
 const controllerCalls = new AsyncLocalStorage();
 const controllerRefusals = new WeakMap();
+const controllerExports = new AsyncLocalStorage();
+const replyReasons = new Set(["CHECKPOINT_BINDING", "CHECK_ID", "CHECK_IDENTITY", "READBACK", "UNTRUSTED", "DRIFT",
+  "REVOKED", "FROZEN", "INTENT", "AUTHORITY", "SIGNATURE", "SEMANTICS", "MEASUREMENT", "BINDING", "CLEANUP",
+  "GENERATION", "UNSIGNED_CANCEL"]);
+
+// The installed bootstrap calls this only after authenticating the signed
+// invocation. The response conveys a refusal, never independent read proof.
+export async function controllerReply(binding, invoke) {
+  const { deployment, nonce, ownerId, taskId, checkId, candidateKey } = binding;
+  requireValid([deployment, nonce, ownerId, taskId, candidateKey].every(hex) && id(checkId), "BINDING");
+  /** @type {{binding: Readonly<any>, failure: {error: any, proof: any} | null}} */
+  const call = { binding: Object.freeze({ deployment, nonce, ownerId, taskId, checkId, candidateKey }), failure: null };
+  return controllerExports.run(call, async () => {
+    try { return await invoke(); }
+    catch (error) {
+      // Only the current controller reader can set this private call result.
+      // Matching public properties, an old error or a transport name cannot.
+      if (!(error instanceof Error) || !call.failure || call.failure.error !== error) throw error;
+      const { proof } = call.failure;
+      const status = (value) => ["confirmed", "unknown"].includes(value?.status) ? { status: value.status } : undefined;
+      const cause = Object.getOwnPropertyDescriptor(error, "cause")?.value;
+      const code = cause instanceof Error ? Object.getOwnPropertyDescriptor(cause, "message")?.value : undefined;
+      const reason = replyReasons.has(code) ? code : "AUDIT_INVALID";
+      return { schema: 1, status: "rejected", code: "AUDIT_INVALID", source: "controller", stage: proof.stage,
+        ...call.binding, reason, readback: { status: "matched" },
+        ...(proof.stage === "report" ? { freeze: status(Object.getOwnPropertyDescriptor(error, "freeze")?.value) } : {}),
+        registration: status(Object.getOwnPropertyDescriptor(error, "registration")?.value) };
+    }
+  });
+}
+
+// The caller must authenticate the actual replying process and connection
+// before passing its response here. Equality checks alone grant no identity.
+export function controllerRefusal(reply, expected) {
+  requireValid(reply?.schema === 1 && reply.status === "rejected" && reply.code === "AUDIT_INVALID" &&
+    reply.source === "controller" && reply.readback?.status === "matched" &&
+    ["audit", "report"].includes(reply.stage) && ["confirmed", "unknown"].includes(reply.registration?.status) &&
+    ["deployment", "nonce", "ownerId", "taskId", "checkId", "candidateKey"].every((key) => reply[key] === expected[key]) &&
+    (replyReasons.has(reply.reason) || reply.reason === "AUDIT_INVALID"), "BINDING");
+  return new ControllerAuditRefusal({ ...expected, cause: new Error(reply.reason), stage: reply.stage,
+    freeze: reply.freeze, registration: reply.registration });
+}
 
 // Append-only CAS. The independently owned directory is not mounted in the
 // client. A partial record or removed predecessor fails closed.
@@ -833,6 +875,10 @@ export async function resumeControl({ directory, witness, services, taskId, chec
       if (ownedAudit) {
         Object.defineProperties(error, { source: { value: "controller" }, stage: { value: proof.stage } });
         if (invocation) controllerRefusals.set(error, { invocation, proof });
+        const exported = controllerExports.getStore();
+        const binding = exported?.binding;
+        if (binding?.deployment === config.deployment && binding.taskId === taskId && binding.checkId === checkId &&
+          binding.candidateKey === job.key) exported.failure = { error, proof };
       }
       if (entry.conflict) {
         job.conflict = taskId;
