@@ -120,7 +120,7 @@ for (const stage of ["freeze", "activate"]) {
     s.supervision[stage] = (role) => role !== "intake";
     s.supervision.abort = () => { aborted++; return true; };
     await assert.rejects(s.resume(), /IN_FLIGHT/);
-    assert.equal(aborted, 6);
+    assert.equal(aborted, stage === "freeze" ? 5 : 6);
     assert.equal(s.history().length, 1);
     s.unchanged();
     s.supervision[stage] = () => true;

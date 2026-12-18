@@ -1,34 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { scenario } from "./succession-fixture.mjs";
-import { deliveryOwner, reopenDelivery } from "./evidence.mjs";
-import { writerSession } from "./journal.mjs";
-import { control } from "./runtime.mjs";
+import { deliveryOwner, reopenDelivery, TransportUnknown } from "./evidence.mjs";
 
-async function withHandoff(t, check) {
-  const s = await scenario(t);
-  s.hold();
-  s.close();
-  const states = new Map();
-  for (const action of ["freeze", "activate", "abort"]) {
-    s.supervision[action] = (role, owner) => {
-      states.set(role, { action, owner });
-      return true;
-    };
-  }
-  const h = reopenDelivery(s.options);
-  const session = writerSession(s.f.config.deployment, () => {});
-  const c = { ...s.c, ...h.controller(session.watch("controller", s.c.witness)) };
-  Object.assign(s.f.sources, { channel: h.signer.channel, approvals: h.signer.approvals });
-  s.f.sources.reports.status = h.signer.status;
-  s.f.sources.proposal = () => Object.values(s.view().jobs)[0];
-  const invoke = () => control("resume", [s.taskId, s.checkId], c, s.f, s.f.manager);
-  const resume = (call = invoke, services = s.f) => h.resume({
-    taskId: s.taskId, checkId: s.checkId, services, invoke: call,
-  });
-  try { await check({ s, h, c, states, invoke, resume }); }
-  finally { h.close(); session.close(); }
-}
+import { withHandoff } from "./handoff-fixture.mjs";
 
 test("handoff control: controller cannot directly activate or abort six endpoints", async (t) => {
   await withHandoff(t, async ({ c, states }) => {
@@ -115,7 +90,7 @@ test("handoff control: concurrent duplicates leave the owning reconciliation run
 
 test("handoff control: a lost controller response is independently reconciled once", async (t) => {
   await withHandoff(t, async ({ s, states, invoke, resume }) => {
-    const result = await resume(async () => { await invoke(); throw new Error("LOST_RESPONSE"); });
+    const result = await resume(async () => { await invoke(); throw new TransportUnknown(); });
     assert.deepEqual(result, { reconciled: true, taskId: s.taskId, checkId: s.checkId });
     const before = s.reads().length;
     assert.deepEqual(await resume(() => assert.fail("duplicate dispatch")), result);
@@ -166,7 +141,7 @@ test("handoff control: channel receives only lookup and record while capture rem
   const owners = options.owners;
   const open = owners.channel.open;
   let grants;
-  owners.channel.open = (dependencies) => { grants = dependencies.approvals; return open(dependencies); };
+  owners.channel.open = (dependencies, ownerId) => { grants = dependencies.approvals; return open(dependencies, ownerId); };
   const h = reopenDelivery({ ...options, owners });
   try {
     assert.deepEqual(Object.keys(grants).sort(), ["lookup", "record"]);
@@ -186,7 +161,7 @@ test("handoff control: channel holder rejects an overbroad authorization endpoin
   try {
     assert.throws(() => owner.open({ approvals: {
       lookup() {}, record() {}, all() {}, check() {}, settle() {},
-    } }));
+    } }, s.f.config.deployment));
     assert.deepEqual(s.books.channel.read(), before);
-  } finally { owner.close(); }
+  } finally { assert.equal(owner.close, undefined); }
 });

@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest, exact, hex, id, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
+import { digest, hex, id, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
 import { receive } from "./intake.mjs";
 import { checkFence, terminalResult } from "./manager.mjs";
 import { approval, signed } from "./trust.mjs";
@@ -229,34 +229,59 @@ function checkPrefix(facts, gate, applied) {
   }
 }
 
-// Each owner runs here under its own UID, with only its own private book.
-// Protected peer calls remain at their holders. No directory is sent over RPC.
+// Only the protected transport maps a lost or unclassifiable reply to this
+// error. An authenticated controller rejection remains an ordinary error.
+export class TransportUnknown extends Error {
+  constructor() { super("TRANSPORT_UNKNOWN"); }
+}
+
+function captureCapabilities(endpoint) {
+  requireValid(endpoint && [Object.prototype, null].includes(Object.getPrototypeOf(endpoint)), "CAPABILITY");
+  const names = Reflect.ownKeys(endpoint);
+  requireValid(names.length === 2 && names.includes("lookup") && names.includes("record"), "CAPABILITY");
+  const descriptors = Object.getOwnPropertyDescriptors(endpoint);
+  for (const name of ["lookup", "record"]) {
+    requireValid(Object.hasOwn(descriptors[name], "value") &&
+      typeof descriptors[name].value === "function", "CAPABILITY");
+  }
+  return Object.freeze(Object.fromEntries(["lookup", "record"].map((name) => {
+    const fn = descriptors[name].value;
+    return [name, (...args) => Reflect.apply(fn, endpoint, args)];
+  })));
+}
+
+// The factory has no global close or guard. Only a successful open returns
+// that incarnation's lifecycle capabilities, bound to its actual book.
 export function deliveryOwner(name, { config, keys, now, book, archive, seal, alert, applied }) {
   requireValid(["gate", "approvals", "channel"].includes(name), "PARTITION");
-  const session = writerSession(config.deployment, alert);
-  let db;
+  let opened = false;
   return {
-    close: session.close,
-    guard() { session.guard(); requireValid(db?.current(), "WITNESS"); },
-    open(dependencies = {}) {
-      requireValid(!db, "LOCKED");
-      if (name === "channel") exact(dependencies.approvals, "lookup record");
-      db = session.reopen(name, book);
-      if (name === "gate") {
-        const gate = reportGate(db, now);
-        return { ...gate, inspect: session.bind(() => {
-          requireValid(db.current(), "WITNESS");
-          return structuredClone(db.state);
-        }) };
-      }
-      if (name === "approvals") {
-        const grants = authorizations(db, config, keys, session.bind(dependencies.registerRetry));
-        return { ...grants, settle: session.bind((decision) => {
-          requireValid(isDeepStrictEqual(applied().outcomes[decision.record.delivery], decision), "INTENT");
-          grants.settle(decision);
-        }) };
-      }
-      return deliverySource({ config, keys, now, archive, seal, journal: db, approvals: dependencies.approvals });
+    open(dependencies = {}, ownerId) {
+      requireValid(!opened && hex(ownerId), "LOCKED");
+      const capture = name === "channel" ? captureCapabilities(dependencies.approvals) : undefined;
+      const session = writerSession(config.deployment, alert);
+      try {
+        const db = session.reopen(name, book);
+        opened = true;
+        const guard = () => { session.guard(); requireValid(db.current(), "WITNESS"); };
+        const lifecycle = { ownerId, guard, close: session.close,
+          version() { guard(); const head = book.witness.head(name); requireValid(hex(head), "WITNESS"); return head; } };
+        if (name === "gate") {
+          const gate = reportGate(db, now);
+          return { ...lifecycle, ...gate, inspect: session.bind(() => {
+            guard();
+            return structuredClone(db.state);
+          }) };
+        }
+        if (name === "approvals") {
+          const grants = authorizations(db, config, keys, session.bind(dependencies.registerRetry));
+          return { ...lifecycle, ...grants, settle: session.bind((decision) => {
+            requireValid(isDeepStrictEqual(applied().outcomes[decision.record.delivery], decision), "INTENT");
+            grants.settle(decision);
+          }) };
+        }
+        return { ...lifecycle, ...deliverySource({ config, keys, now, archive, seal, journal: db, approvals: capture }) };
+      } catch (error) { session.close(); throw error; }
     },
   };
 }
@@ -268,18 +293,20 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
   const session = writerSession(config.deployment, alert);
   const ownerId = digest([config.deployment, randomUUID()]);
   const participants = ["gate", "approvals", "channel", "controller", "reporter", "intake"];
+  const acquired = new Map();
+  const frozen = new Set();
   const close = () => {
     session.close();
     let failed;
-    for (const name of ["channel", "approvals", "gate"]) {
-      try { owners[name].close(); } catch (error) { failed ??= error; }
+    for (const lease of [...acquired.values()].reverse()) {
+      try { lease.close(); } catch (error) { failed ??= error; }
     }
     if (failed) throw failed;
   };
   const peers = [];
   const guard = () => {
     session.guard();
-    for (const owner of Object.values(owners)) owner.guard();
+    for (const lease of acquired.values()) lease.guard();
     for (const live of peers) live();
   };
   const bind = (fn) => session.bind((...args) => {
@@ -294,19 +321,31 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
   const abort = () => {
     let failed;
     try { close(); } catch (error) { failed = error; }
-    for (const role of participants) {
+    for (const role of frozen) {
       try { requireValid(supervision.abort(role, ownerId) === true, "HANDOFF_UNCERTAIN"); }
       catch (error) { failed ??= error; }
     }
     if (failed) throw failed;
   };
   try {
-    for (const role of participants) requireValid(supervision.freeze(role, ownerId) === true, "IN_FLIGHT");
-    const gate = owners.gate.open();
-    const grants = owners.approvals.open({ registerRetry: gate.registerRetry });
+    for (const role of participants) {
+      let confirmed;
+      try { confirmed = supervision.freeze(role, ownerId); }
+      catch (error) { if (error instanceof TransportUnknown) frozen.add(role); throw error; }
+      requireValid(confirmed === true, "IN_FLIGHT");
+      frozen.add(role);
+    }
+    const take = (name, dependencies = {}) => {
+      const lease = owners[name].open(dependencies, ownerId);
+      requireValid(lease.ownerId === ownerId, "OWNER");
+      acquired.set(name, lease);
+      return lease;
+    };
+    const gate = take("gate");
+    const grants = take("approvals", { registerRetry: gate.registerRetry });
     const captureGrants = Object.freeze(Object.fromEntries(["lookup", "record"]
       .map((name) => [name, grants[name].bind(grants)])));
-    const channel = owners.channel.open({ approvals: captureGrants });
+    const channel = take("channel", { approvals: captureGrants });
     const status = bind(gate.status);
     const controller = { gate: project(gate, "status candidate begin complete freeze retryPending"),
       ...project(channel, "delivery highWater"), settle: bind(grants.settle) };
@@ -437,11 +476,13 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       requireValid(!state.slot && !state.quarantine && job && !job.stale && !job.conflict &&
         !job.revocation && entry.plan.selected && entry.report && entry.report.conclusion !== "success" &&
         (!entry.lease || entry.result.cleanup_digest) && entry.check_run_id === target.checkId, "UNRESOLVED");
+      const versions = new Map([...acquired.values()].map((lease) => [lease, lease.version()]));
       const stable = () => {
         guard();
         services.guard();
         requireValid(isDeepStrictEqual(archive.pending(), pending) &&
           isDeepStrictEqual(applied(), state), "DELIVERY_GAP");
+        for (const [lease, version] of versions) requireValid(lease.version() === version, "VERSION");
       };
       stable();
       replay(job, entry, pending, true);
@@ -460,7 +501,12 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       stable();
       replay(job, entry, pending, true);
       requireValid(!status(job.key), "UNRESOLVED");
-      return stable;
+      const verified = () => {
+        stable();
+        requireValid(!status(job.key), "UNRESOLVED");
+      };
+      verified();
+      return verified;
     }
 
     async function resume({ taskId, checkId, services, invoke }) {
@@ -472,7 +518,11 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       target = { taskId, checkId };
       let executionError;
       try {
-        try { await invoke(); } catch (error) { executionError = error; }
+        try { await invoke(); }
+        catch (error) {
+          if (!(error instanceof TransportUnknown)) throw error;
+          executionError = error;
+        }
         let stable;
         try { stable = await confirm(services); }
         catch (error) { throw executionError ?? error; }
