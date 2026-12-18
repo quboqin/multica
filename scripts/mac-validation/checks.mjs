@@ -277,6 +277,17 @@ const auditReaders = new WeakMap();
 export function closedFailure(error) { return closedFailures.get(error); }
 export function closedBy(error, services) { return auditReaders.get(error) === services; }
 
+function forwardedRead(error) {
+  const seen = new Set();
+  for (let n = 0; n < 16 && error instanceof Error && !seen.has(error); n++) {
+    if (closedFailure(error)) return true;
+    seen.add(error);
+    // Inspect only data causes. A diagnostic getter is not read evidence.
+    error = Object.getOwnPropertyDescriptor(error, "cause")?.value;
+  }
+  return false;
+}
+
 function auditFailure(cause, entry, stage, services) {
   const { plan, check_run_id: checkId } = entry;
   const error = new Error("AUDIT_INVALID", { cause });
@@ -329,7 +340,7 @@ export async function readClosed(services, entry) {
       isDeepStrictEqual(record.job.history[plan.scope].at(-1), entry), "DRIFT");
     await unchanged(services, record);
   } catch (cause) {
-    if (closedFailure(cause)) {
+    if (forwardedRead(cause)) {
       const error = new Error("AUDIT_UNVERIFIED", { cause });
       closedFailures.set(error, Object.freeze({ taskId: plan.task_id, checkId: entry.check_run_id,
         candidateKey: plan.candidate_key, source: "audit_unverified" }));

@@ -826,9 +826,14 @@ export async function resumeControl({ directory, witness, services, taskId, chec
     } catch (error) {
       const proof = closedFailure(error);
       const invocation = controllerCalls.getStore();
-      const ownedAudit = error instanceof Error && invocation && closedBy(error, reader) && proof?.source === "audit" &&
+      const ownedAudit = error instanceof Error && closedBy(error, reader) && proof?.source === "audit" &&
         proof.taskId === taskId && proof.checkId === checkId && proof.candidateKey === job.key;
-      if (ownedAudit) controllerRefusals.set(error, { invocation, proof });
+      // The controller knows its own reader even in a separate process.
+      // Only same-process adoption additionally needs this invoke identity.
+      if (ownedAudit) {
+        Object.defineProperties(error, { source: { value: "controller" }, stage: { value: proof.stage } });
+        if (invocation) controllerRefusals.set(error, { invocation, proof });
+      }
       if (entry.conflict) {
         job.conflict = taskId;
         /** @type {{status: string, cause?: unknown}} */

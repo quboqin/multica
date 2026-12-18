@@ -311,7 +311,8 @@ export async function tick(state, save, services, heartbeatOnly = false) {
   const { github, config, now } = services;
   configCheck(config);
   const jobs = Object.values(state.jobs);
-  /** @type {Array<{code: string, task_id?: string, reason?: string, stage?: string, audit_code?: string}>} */
+  /** @type {Array<{code: string, task_id?: string, reason?: string, stage?: string, audit_code?: string,
+   * freeze?: {status: string}, registration?: {status: string}}>} */
   const alerts = [];
   /** @param {string} code @param {Entry} [entry] */
   const alert = (code, entry) => alerts.push({ code, task_id: entry?.plan.task_id });
@@ -401,11 +402,17 @@ export async function tick(state, save, services, heartbeatOnly = false) {
       } catch (error) {
         if (auditRejection(error, services, entry)) {
           job.conflict = entry.plan.task_id;
-          save();
           const cause = error instanceof Error ? error.cause : undefined;
           const reason = cause instanceof Error && auditReasons.has(cause.message) ? cause.message : "AUDIT_INVALID";
+          let registration = "confirmed";
+          try { save(); } catch { registration = "unknown"; }
+          // Only bounded status and reason codes leave this ordinary API.
+          const freeze = error instanceof Error && "freeze" in error && error.freeze && typeof error.freeze === "object" &&
+            "status" in error.freeze && error.freeze.status === "confirmed" ? "confirmed" : "unknown";
           alerts.push({ code: "REPORT_CONFLICT", audit_code: "AUDIT_INVALID", task_id: entry.plan.task_id, stage: "report",
-            reason: checkpointBinding(cause) ? "CHECKPOINT_BINDING" : reason });
+            reason: checkpointBinding(cause) ? "CHECKPOINT_BINDING" : reason,
+            freeze: { status: freeze },
+            registration: { status: registration } });
           return alerts;
         }
         if (error instanceof Error && error.message === "REPORT_CONFLICT") {

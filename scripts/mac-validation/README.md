@@ -133,6 +133,12 @@ handoff.resume 在监督端先取得本次接续所有权，调用原受保护 c
 
 普通 tick 只接受当前 reconcile 服务产生并绑定原任务、检查、候选的审计拒绝。当轮登记 job.conflict、保存后保留 REPORT_CONFLICT 告警，另列 audit_code=AUDIT_INVALID、stage=report 及受限 reason 代码，随即停止本轮后续候选处理。reason 仅输出内部允许的错误代码，不外发原堆栈或任意异常文本。既有冲突告警和门冻结仍有效。
 
+独立控制进程也按自身 reader、原任务检查候选保留已取得的审计拒绝，先标 source=controller 和 stage，再尝试登记。保存失败返回原审计 cause、matched、freeze 和 registration=unknown，不要求监督端的包内异步上下文。该上下文仍是监督方认可包内当前调用的额外条件。跨进程回包须经受保护适配认证本次请求及所有者后映射为 ControllerAuditRefusal，不能凭公开错误字段认证来源。
+
+转交 reader 错误可能经签发依赖包装在 Error.cause 中。readClosed 仅检查有界、无环的数据 cause 链中的模块来源标记，将此类转交作为 AUDIT_UNVERIFIED 的诊断原因，保留本次字段 matched、audit=unconfirmed、原 transport 和本次撤回。不会访问诊断 getter，也不会把旧原因升级为本次审计结论。无来源的签发暂缺和到期继续按原语义停止。
+
+普通 tick 在已确认报送审计拒绝后，即使保存或见证回读失败也结束本轮，回传原 REPORT_CONFLICT 告警、audit_code、stage、有界 reason，以及 freeze.status 和 registration.status。保存失败只标 registration=unknown，不输出保存异常文本或堆栈。内存中的 job.conflict 和可能已写入的字节均不能代替原分区与见证核清，核清之前不得恢复接单。
+
 登记诊断首次读取 applied 或控制账见证失败时，报 CONTROL_WITNESS_UNAVAILABLE。cause 保留原明确拒绝或 TransportUnknown，reply.status 分别为 rejected 或 unknown，witness 标记 unreadable，registration.status=unconfirmed 只列原任务和检查。此时不读取目标检查，无 readback 或 freeze，原控制账登记继续阻断，按本次归属保留逐端撤回。这与已读出登记后的 gate.version 缺证路径分开。
 
 readClosed 将 GET 应答字段比较和后续审计分开取证，仅字段比较不符生成 source=check 的私有来源记录及目标冲突结果。GET 抛错即使同名也无字段比较证据。字段匹配后，审计或签发端的确定异常报 AUDIT_INVALID，cause 保留审计原因，audit 为 `{candidateKey}`，readback 为 `{taskId,checkId,status:"matched"}`，只说明本次 GET 字段匹配，不表示审计通过。若先前传输未知，transport 单独保留原错误。整账预检仍用 LEDGER_INVALID，审计暂时缺证继续按原逻辑停止。控制端遇确定审计异常仍持久阻断候选，不能从通用 conflict 标志推断目标 GET 不符。三类失败的 rollback 均按本次 ownerId 保真投影，不靠错误名称或跨调用缓存重建来源。

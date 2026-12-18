@@ -3,8 +3,8 @@ import { reopenDelivery } from "./evidence.mjs";
 import { writerSession } from "./journal.mjs";
 import { control } from "./runtime.mjs";
 
-export async function withHandoff(t, check, { closed = false, readback = (state) => state } = {}) {
-  const s = await scenario(t);
+export async function withHandoff(t, check, { closed = false, deployment, readback = (state) => state } = {}) {
+  const s = await scenario(t, deployment);
   const originalWitness = s.c.witness;
   s.hold();
   if (closed) await s.resume();
