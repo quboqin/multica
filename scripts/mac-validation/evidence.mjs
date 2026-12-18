@@ -626,6 +626,8 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     let phase = "idle";
     let target;
     let controllerStarted = false;
+    /** @type {string | undefined} */
+    let controllerCandidate;
     let outcome;
     const sameTarget = (taskId, checkId) => target?.taskId === taskId && target.checkId === checkId;
     const recovery = Object.freeze({
@@ -637,9 +639,23 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         requireValid(entry.plan.task_id === target?.taskId && entry.check_run_id === target.checkId, "BINDING");
         requireValid(isDeepStrictEqual(archive.pending(), pending), "DELIVERY_GAP");
         replay(job, entry, pending, settled);
+        if (controllerCandidate === undefined) {
+          requireValid(entry.plan.candidate_key === job.key && isDeepStrictEqual(applied().jobs[job.key], job), "BINDING");
+          controllerCandidate = job.key;
+        }
       }),
-      begin: bind((expected, taskId, checkId) => {
+      begin: bind((expected, taskId, checkId, request = /** @type {any} */ (undefined)) => {
         requireValid(digest(config) === digest(expected) && sameTarget(taskId, checkId), "GRANT");
+        if (request !== undefined) {
+          requireValid(request.deployment === config.deployment && request.ownerId === ownerId &&
+            request.taskId === taskId && request.checkId === checkId && hex(request.candidateKey), "BINDING");
+          // A query never starts work. The first call still needs the
+          // witnessed controller book; later calls use this owner's binding.
+          if (controllerCandidate === undefined) return undefined;
+          requireValid(request.candidateKey === controllerCandidate, "BINDING");
+          requireValid(phase === "active", "IN_FLIGHT");
+          return false;
+        }
         if (phase === "active") return false;
         requireValid(phase === "running" && !controllerStarted, "IN_FLIGHT");
         controllerStarted = true;
@@ -846,13 +862,17 @@ export async function resumeControl({ directory, witness, services, taskId, chec
   requireValid(recovery && hex(taskId) && id(checkId), "UNRESOLVED");
   const binding = controllerExports.getStore()?.binding;
   requireValid(!binding || binding.deployment === config.deployment && binding.taskId === taskId && binding.checkId === checkId, "BINDING");
-  if (!binding && !recovery.begin(config, taskId, checkId)) return { reconciled: true, taskId, checkId };
+  if (binding) {
+    const repeated = recovery.begin(config, taskId, checkId, binding);
+    if (repeated === false) return { reconciled: true, taskId, checkId };
+    requireValid(repeated === undefined, "BINDING");
+  } else if (!recovery.begin(config, taskId, checkId)) return { reconciled: true, taskId, checkId };
   await locked(directory, config, async (state, save, current) => {
     const entry = Object.values(state.jobs).flatMap((job) => scopes.map((s) => job.history[s].at(-1)))
       .find((item) => item.plan.task_id === taskId);
     const job = state.jobs[entry?.plan.candidate_key];
-    // Signed invocations must match the witnessed target before beginning
-    // recovery, including the fast return for an already active handoff.
+    // A first signed invocation still binds the witnessed target before
+    // starting recovery. Repeats were classified before taking this lock.
     if (binding) {
       requireValid(job && binding.candidateKey === job.key, "BINDING");
       if (!recovery.begin(config, taskId, checkId)) return;
