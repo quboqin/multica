@@ -52,7 +52,12 @@ export async function provision(role, grant, connect) {
       failed: w.failed, ...Object.fromEntries(names.split(" ").filter((key) => source[key])
         .map((key) => [key, source[key].bind(source)])) };
     result.witness = monitored;
-    if (role === "controller" && w.recovery) monitored.recovery = w.recovery;
+    if (role === "controller" && w.recovery) {
+      monitored.recovery = Object.freeze(Object.fromEntries(["guard", "matches", "verify", "begin"].map((key) => {
+        requireValid(typeof w.recovery[key] === "function", "CAPABILITY");
+        return [key, w.recovery[key].bind(w.recovery)];
+      })));
+    }
     if (role === "manager") {
       requireValid(typeof w.safety === "function" && endpoint.deadlines?.supervised === true, "SAFETY");
       monitored.safety = w.safety;

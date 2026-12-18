@@ -28,7 +28,7 @@ for (const name of ["approvals", "channel"]) {
     assert.equal(s.view().deliveries[s.id].rejection, "EXPIRED");
     assert.equal(s.history().length, 1);
     assert.equal(s.books.gate.read()[s.key], undefined);
-    assert.deepEqual(s.reads(), ["/check-runs/" + s.checkId]);
+    assert.deepEqual(s.reads(), Array(2).fill("/check-runs/" + s.checkId));
     s.unchanged();
   });
 }

@@ -102,9 +102,20 @@ const controllerPorts = handoff.controller(controllerWitness);
 const reporterPorts = handoff.reporter;
 const intakePorts = handoff.intake;
 const withdrawals = handoff.withdrawals;
+// 只有受保护监督端持有 handoff，不把它或以下 services 交给控制端。
+const result = await handoff.resume({
+  taskId, checkId, services: supervisorReadServices,
+  invoke: () => callAuthenticatedController("resume", [taskId, String(checkId)]),
+});
 ```
 
-supervision 的 freeze(role)、activate(role)、abort(role) 对 gate、approvals、channel、controller、reporter、intake 逐端明确返回 true。freeze 先核旧身份停用、排队连接及外部在途。仅完成原件对账与原 ID 读回后 activate，intake 最后启用。部分失败逐端撤回全部新端点，结果不明继续停写。close 保留在途锁，不能作为外部已清零的证明。applied 每次从独立见证核回原控制版本，archive.pending 每次给完整有序 `[{delivery,fingerprint}]`，未知时抛错。这里的参与端名称不增加引导角色或权限。
+supervision 的 freeze(role, ownerId)、activate(role, ownerId)、abort(role, ownerId) 对 gate、approvals、channel、controller、reporter、intake 逐端明确返回 true。ownerId 是本次受保护监督会话的不可变摘要，用于核对回执与本次变更归属，本身不授予身份或启停权限。持有端按经过认证的调用者和该 ID 核回所有权，不能撤回其他接续。freeze 先核旧身份停用、排队连接及外部在途。只有监督端持有最终启停，control 的 recovery 投影仅有 guard、matches、verify、begin，匹配本次原任务与原检查，provision 会再次收窄。
+
+handoff.resume 在监督端先取得本次接续所有权，调用原受保护 controller 入口。然后从 applied 独立核回见证一致的整个控制状态，验证原件、首判、两端结算和关门，另用监督端自己的只读 Git/Checks 与独立签发端读取原检查并核新挑战。控制端声称成功或回传 JSON 不能代替证明。原件清单与控制状态在核证和逐端启用期间都须一致，intake 最后启用。证据不足不启用，确定 Check 冲突继续持久冻结候选。
+
+已完成的同任务同检查重试只读回本次结果，零新增核证或启停。控制入口在已生效后也只读回结果。在办重复调用稳定拒绝 IN_FLIGHT，不取得回滚权。真实部分启用失败才由所属监督调用按同一 ownerId 逐端撤回，原账、原代和首因保全。控制回包丢失时先独立对账，证据齐全可完成本次接续，不能凭异常推断未执行。状态与结果缓存属于本次监督会话，进程重启仍须由独立持有端核旧身份、在途和原记录，不能用内存状态替代跨进程退役证明。
+
+applied 每次从独立见证核回原控制版本，archive.pending 每次给完整有序 `[{delivery,fingerprint}]`，未知时抛错。渠道端发送前只投影 lookup、record，渠道持有端 open 同样核这两个精确键，多余接口在开账前拒绝。all、check、settle 不交渠道，跨身份鉴权由现场独立核验。参与端名称不增加引导角色或权限。
 
 控制端仍经独立引导、原 provision 和 run，以 `controller resume <原 taskId> <原 checkId>` 调用。仅该端打开原控制账，监督端的 recovery 回调只返回核对结果。原件、占用、首判、批准、决定、序号和清单须全相符。缺失尾段只沿 capture 重投，禁止补序、手填或清占用。控制和授权两端须同为 REPORT_PENDING，或在原签名、原捕获时间、首判 true、决定时已到期及两端决定摘要都核实时，同为 EXPIRED。到期无意图不可补授。仍占用走 reconcile，持久关门走 readClosed，均只读原检查 ID，不写 Checks、不增代或派工。仅审计凭证自然到期报 CHECKPOINT_EXPIRED，本次接续失败，换新会话及新挑战重核。真实 ID、App、结论、头或授权分歧仍冻结两项。
 

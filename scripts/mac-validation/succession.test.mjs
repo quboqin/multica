@@ -48,7 +48,7 @@ for (const name of ["gate", "approvals", "channel", "settle", "complete"]) {
     assert.equal(books.approvals.read()[id].rejected, "REPORT_PENDING");
     assert.equal(s.view().deliveries[id].rejection, "REPORT_PENDING");
     assert.equal(s.history().length, 1);
-    assert.deepEqual(s.reads(), Array(closed ? 2 : 1).fill("/check-runs/" + checkId));
+    assert.deepEqual(s.reads(), Array(closed ? 3 : 2).fill("/check-runs/" + checkId));
     assert.equal(ports.controller.gate.registerRetry, undefined);
     assert.throws(() => c.settle({ record: { delivery: id } }), /INTENT/);
     s.unchanged();

@@ -106,8 +106,8 @@ export async function scenario(t, deployment = undefined) {
     f.sources.reports.status = next.signer.status;
     f.sources.proposal = ({ target }) => target === key || target === taskId ? job() : undefined;
     Object.assign(c, next.controller(controllerSession.watch("controller", witness)));
-    if (execute) await execute(c);
-    else await control("resume", [taskId, checkId], c, f, f.manager);
+    await next.resume({ taskId, checkId, services: f, invoke: () => execute
+      ? execute(c) : control("resume", [taskId, checkId], c, f, f.manager) });
     const ports = { controller: c, intake: next.intake, bind: next.bind };
     f.gate = c.gate;
     return ports;
