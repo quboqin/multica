@@ -2,9 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import { commands, configCheck, digest, exact, hex, limits, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
 import { inspect, resolve, schedule } from "./intake.mjs";
 import { exchange, isolation, lease, observation, resultOf, terminalResult } from "./manager.mjs";
-import { approval, signed } from "./trust.mjs";
+import { approval, checkpointBinding, signed } from "./trust.mjs";
 import { validateJob } from "./store.mjs";
-import { verifyFailure, reconcile, verifyCandidate } from "./checks.mjs";
+import { auditRejection, verifyFailure, reconcile, verifyCandidate } from "./checks.mjs";
+
+const auditReasons = new Set(["CHECK_ID", "CHECK_IDENTITY", "READBACK", "UNTRUSTED", "DRIFT", "REVOKED", "FROZEN",
+  "INTENT", "AUTHORITY", "SIGNATURE", "SEMANTICS", "MEASUREMENT", "BINDING", "CLEANUP", "GENERATION", "UNSIGNED_CANCEL"]);
 
 /** @import { Scope, Request, Candidate, Services, Result, Entry, Job, Ledger, Save } from "./contracts.js" */
 
@@ -308,7 +311,7 @@ export async function tick(state, save, services, heartbeatOnly = false) {
   const { github, config, now } = services;
   configCheck(config);
   const jobs = Object.values(state.jobs);
-  /** @type {Array<{code: string, task_id?: string}>} */
+  /** @type {Array<{code: string, task_id?: string, reason?: string, stage?: string, audit_code?: string}>} */
   const alerts = [];
   /** @param {string} code @param {Entry} [entry] */
   const alert = (code, entry) => alerts.push({ code, task_id: entry?.plan.task_id });
@@ -396,6 +399,15 @@ export async function tick(state, save, services, heartbeatOnly = false) {
           await reconcile(services, entry, save);
         }
       } catch (error) {
+        if (auditRejection(error, services, entry)) {
+          job.conflict = entry.plan.task_id;
+          save();
+          const cause = error instanceof Error ? error.cause : undefined;
+          const reason = cause instanceof Error && auditReasons.has(cause.message) ? cause.message : "AUDIT_INVALID";
+          alerts.push({ code: "REPORT_CONFLICT", audit_code: "AUDIT_INVALID", task_id: entry.plan.task_id, stage: "report",
+            reason: checkpointBinding(cause) ? "CHECKPOINT_BINDING" : reason });
+          return alerts;
+        }
         if (error instanceof Error && error.message === "REPORT_CONFLICT") {
           job.conflict = entry.plan.task_id;
           save();

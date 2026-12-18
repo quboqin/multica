@@ -290,6 +290,13 @@ function auditFailure(cause, entry, stage, services) {
   return error;
 }
 
+export function auditRejection(error, services, entry) {
+  const proof = closedFailure(error);
+  return closedBy(error, services) && proof?.source === "audit" &&
+    proof.taskId === entry.plan.task_id && proof.checkId === entry.check_run_id &&
+    proof.candidateKey === entry.plan.candidate_key;
+}
+
 // Diagnostic field evidence alone cannot authorize a handoff or replace audit.
 export async function readCheck(services, entry) {
   const { plan, check_run_id } = entry;
@@ -322,6 +329,13 @@ export async function readClosed(services, entry) {
       isDeepStrictEqual(record.job.history[plan.scope].at(-1), entry), "DRIFT");
     await unchanged(services, record);
   } catch (cause) {
+    if (closedFailure(cause)) {
+      const error = new Error("AUDIT_UNVERIFIED", { cause });
+      closedFailures.set(error, Object.freeze({ taskId: plan.task_id, checkId: entry.check_run_id,
+        candidateKey: plan.candidate_key, source: "audit_unverified" }));
+      auditReaders.set(error, services);
+      throw error;
+    }
     if (definite(cause)) {
       // Preserve the controller's conservative candidate stop. This flag
       // does not identify the source of the failed readback.

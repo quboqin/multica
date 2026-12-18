@@ -125,6 +125,14 @@ handoff.resume 在监督端先取得本次接续所有权，调用原受保护 c
 
 包内控制端拒绝须同时匹配本次 invoke 的私有异步调用身份、本次 resumeControl 创建的读回服务、原任务及检查。来源在实际字段比较后的审计分支生成，只由本次控制端出口确认归属。旧调用的同目标错误、其他读者的错误和经内部回调转抛的旧错误均不能取得当前 controller 来源。该身份仅限本进程活调用，不序列化或暴露成 RPC 能力。跨进程 ControllerAuditRefusal 仍要求外置适配认证当前回复及本次 ownerId，其标记与包内来源分开核验。所有撤回始终归本次 ownerId，监督端字段证据继续由独立服务取得。
 
+本次 reader 已确认的控制端审计拒绝，在保存候选阻断之前固定调用归属。控制账保存或见证回读失败不会覆盖该拒绝，registration.status 分别为 confirmed 或 unknown，unknown 的 cause 保存本次登记失败原因。原审计 cause、字段 matched、门 freeze 及本次 rollback 各自保留，登记未知须沿原分区核清，不能据已写入字节推断确认。
+
+监督端 readClosed 的审计结论也核实际 reader。本次字段比较匹配后，审计依赖转抛其他读者的已有错误，报 AUDIT_UNVERIFIED，readback.status=matched 仅表示本次字段结果，audit.status=unconfirmed，cause 保留转交错误供诊断，不作为本次独立审计结论。先前传输未知另留 transport，停止并记录本次撤回，无冻结或启用。
+
+跨进程 ControllerAuditRefusal 增加 stage，省略时只保留既有 audit 语义。stage=report 必须带 freeze.status 的 confirmed 或 unknown，audit 阶段不能附门冻结。可携带 registration 的 confirmed/unknown 及对应原因。构造器校验阶段和适用状态，外置适配认证当前回复后保真投影，本次 ownerId 校验继续生效，监督端不补读控制端已判读的字段。
+
+普通 tick 只接受当前 reconcile 服务产生并绑定原任务、检查、候选的审计拒绝。当轮登记 job.conflict、保存后保留 REPORT_CONFLICT 告警，另列 audit_code=AUDIT_INVALID、stage=report 及受限 reason 代码，随即停止本轮后续候选处理。reason 仅输出内部允许的错误代码，不外发原堆栈或任意异常文本。既有冲突告警和门冻结仍有效。
+
 登记诊断首次读取 applied 或控制账见证失败时，报 CONTROL_WITNESS_UNAVAILABLE。cause 保留原明确拒绝或 TransportUnknown，reply.status 分别为 rejected 或 unknown，witness 标记 unreadable，registration.status=unconfirmed 只列原任务和检查。此时不读取目标检查，无 readback 或 freeze，原控制账登记继续阻断，按本次归属保留逐端撤回。这与已读出登记后的 gate.version 缺证路径分开。
 
 readClosed 将 GET 应答字段比较和后续审计分开取证，仅字段比较不符生成 source=check 的私有来源记录及目标冲突结果。GET 抛错即使同名也无字段比较证据。字段匹配后，审计或签发端的确定异常报 AUDIT_INVALID，cause 保留审计原因，audit 为 `{candidateKey}`，readback 为 `{taskId,checkId,status:"matched"}`，只说明本次 GET 字段匹配，不表示审计通过。若先前传输未知，transport 单独保留原错误。整账预检仍用 LEDGER_INVALID，审计暂时缺证继续按原逻辑停止。控制端遇确定审计异常仍持久阻断候选，不能从通用 conflict 标志推断目标 GET 不符。三类失败的 rollback 均按本次 ownerId 保真投影，不靠错误名称或跨调用缓存重建来源。
