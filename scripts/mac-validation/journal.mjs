@@ -3,6 +3,18 @@ import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { digest, hex, repoId, requireValid } from "./policy.mjs";
 
+// Closing a descriptor cannot replace the operation's first rejection.
+// Callers decide how to report both errors and the resources they acquired.
+function ioAndClose(fd, work) {
+  let rejected = false;
+  let first;
+  let descriptorClose;
+  try { work(); } catch (error) { rejected = true; first = error; }
+  try { closeSync(fd); }
+  catch (error) { descriptorClose = error; if (!rejected) { rejected = true; first = error; } }
+  return { rejected, first, descriptorClose };
+}
+
 class JournalReleaseFailure extends Error {
   constructor(first, cleanup, release, message = "JOURNAL_RELEASE_UNKNOWN", descriptorClose = undefined) {
     super(message, { cause: first });
@@ -23,7 +35,7 @@ export async function withJournal(db, work) {
 
 // The witness has a separate, monotonic head. An interrupted two-store
 // commit freezes recovery; neither side may adopt the other automatically.
-export function journal(directory, name, witness, initial, lifecycle = /** @type {{acquired: (writer: string, resource?: string) => void, released: (writer: string, resource?: string) => void, failed: (cause: unknown, resource?: string) => void} | undefined} */ (undefined)) {
+export function journal(directory, name, witness, initial, lifecycle = /** @type {{acquired: (writer: string, resource?: string) => void, released: (writer: string, resource?: string) => void, failed: (cause: unknown, resource?: string, descriptorClose?: unknown) => void} | undefined} */ (undefined)) {
   const stat = lstatSync(directory);
   requireValid(directory === resolve(directory) && directory === realpathSync(directory) && stat.isDirectory() && stat.uid === process.getuid?.() &&
     (stat.mode & 0o777) === 0o700 && /^[a-z]+$/.test(name), "PRIVATE_DIRECTORY");
@@ -39,7 +51,7 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
   let initialization;
   let cleanupCause;
   const acquired = (resource) => { resources.set(resource, "unknown"); lifecycle?.acquired(digest(owner.id), resource); };
-  const failed = (cause, resource) => { cleanupCause ??= cause; lifecycle?.failed(cause, resource); };
+  const failed = (cause, resource, descriptorClose) => { cleanupCause ??= cause; lifecycle?.failed(cause, resource, descriptorClose); };
   const failure = (first, cleanup, message = "JOURNAL_RELEASE_UNKNOWN", descriptorClose = undefined) => new JournalReleaseFailure(first, cleanup, Object.freeze({
     status: [...resources.values()].includes("unknown") ? "unknown" : "confirmed", writer: digest(owner.id), cause: cleanupCause,
     locks: Object.freeze([...resources].map(([resource, status]) => Object.freeze({ resource, status }))),
@@ -50,39 +62,39 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
     requireValid(held.id === owner.id && (resource !== "recovery" || held.kind === "recovery"), "OWNER");
     unlinkSync(path);
     const parent = openSync(directory, "r");
-    try { fsyncSync(parent); } finally { closeSync(parent); }
+    const attempt = ioAndClose(parent, () => fsyncSync(parent));
+    if (attempt.rejected) return attempt;
     requireValid(!lstatSync(path, { throwIfNoEntry: false }), "RELEASE_UNKNOWN");
     resources.set(resource, "confirmed");
     lifecycle?.released(digest(owner.id), resource);
+    return attempt;
   };
   const releaseOwned = (path, resource) => {
+    let attempt;
     try {
-      clearOwned(path, resource);
-      cleanupHistory.push(Object.freeze({ resource, status: "confirmed" }));
-    } catch (cause) {
-      cleanupHistory.push(Object.freeze({ resource, status: "unknown", cause }));
-      failed(cause, resource);
-      throw cause;
+      attempt = clearOwned(path, resource);
+    } catch (first) { attempt = { rejected: true, first, descriptorClose: undefined }; }
+    if (attempt.rejected) {
+      const { first, descriptorClose } = attempt;
+      cleanupHistory.push(Object.freeze({ resource, status: "unknown", cause: first,
+        ...(descriptorClose === undefined ? {} : { descriptorClose }) }));
+      failed(first, resource, descriptorClose);
+      throw first;
     }
+    cleanupHistory.push(Object.freeze({ resource, status: "confirmed" }));
   };
   // Materialize only after all acquired resources have been attempted.
   const initializationFailure = () => lifecycle && initialization.descriptorClose === undefined ? initialization.first :
     failure(initialization.first, cleanupCause, "JOURNAL_INITIALIZATION_FAILED", initialization.descriptorClose);
   const claim = () => {
     const fd = openSync(lock, "wx", 0o600);
-    let rejected = false;
-    let first;
-    let descriptorClose;
-    try { acquired("main"); writeFileSync(fd, JSON.stringify(owner)); fsyncSync(fd); }
-    catch (error) { rejected = true; first = error; }
-    try { closeSync(fd); }
-    catch (error) { descriptorClose = error; if (!rejected) { rejected = true; first = error; } }
-    if (rejected) {
-      initialization = { first, descriptorClose };
+    const attempt = ioAndClose(fd, () => { acquired("main"); writeFileSync(fd, JSON.stringify(owner)); fsyncSync(fd); });
+    if (attempt.rejected) {
+      initialization = attempt;
       // Exclusive creation already acquired a resource. Only remove it
       // after reading our complete identity; partial bytes remain unknown.
       try { releaseOwned(lock, "main"); } catch { /* Final snapshot follows the remaining resource attempts. */ }
-      throw first;
+      throw attempt.first;
     }
   };
   try { claim(); }
@@ -90,12 +102,13 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
     if (initialization) throw initializationFailure();
     if (resources.has("main") || !(error instanceof Error && "code" in error) || error.code !== "EEXIST" || typeof witness?.retired !== "function" || initial) throw error;
     const fd = openSync(recovery, "wx", 0o600);
-    acquired("recovery");
+    const attempt = ioAndClose(fd, () => {
+      acquired("recovery"); writeFileSync(fd, JSON.stringify({ ...owner, kind: "recovery" })); fsyncSync(fd);
+    });
     let rejected = false;
     let first;
     try {
-      try { writeFileSync(fd, JSON.stringify({ ...owner, kind: "recovery" })); fsyncSync(fd); }
-      finally { closeSync(fd); }
+      if (attempt.rejected) { initialization = attempt; throw attempt.first; }
       const previous = JSON.parse(readFileSync(lock, "utf8"));
       const head = witness.head(name);
       requireValid(previous.id && previous.pid && head && digest([name, readFileSync(file, "utf8")]) === head &&

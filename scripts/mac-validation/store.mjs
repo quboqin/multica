@@ -146,9 +146,10 @@ export async function locked(directory, config, work, checkpoint, witness, keys,
           release = { ...release, writer }; resources.set(resource, "confirmed");
           cleanupHistory.push(Object.freeze({ resource, status: "confirmed" }));
         },
-        failed: (cause, resource) => {
+        failed: (cause, resource, descriptorClose) => {
           release = { ...release, status: "unknown", cause: release.cause ?? cause };
-          cleanupHistory.push(Object.freeze({ resource, status: "unknown", cause }));
+          cleanupHistory.push(Object.freeze({ resource, status: "unknown", cause,
+            ...(descriptorClose === undefined ? {} : { descriptorClose }) }));
         },
       });
       validate(db.state, config, keys);
