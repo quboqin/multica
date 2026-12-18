@@ -4,11 +4,20 @@ import { randomUUID } from "node:crypto";
 import { digest, hex, repoId, requireValid } from "./policy.mjs";
 
 class JournalReleaseFailure extends Error {
-  constructor(first, cleanup, release) {
-    super("JOURNAL_RELEASE_UNKNOWN", { cause: first });
+  constructor(first, cleanup, release, message = "JOURNAL_RELEASE_UNKNOWN") {
+    super(message, { cause: first });
     this.cleanup = cleanup;
     this.release = release;
   }
+}
+
+// Closing is part of the same operation. Keep the business rejection when
+// release also fails, without mutating an exception supplied by a dependency.
+export async function withJournal(db, work) {
+  let first;
+  try { return await work(db); }
+  catch (error) { first = error; throw error; }
+  finally { db.close(first); }
 }
 
 // The witness has a separate, monotonic head. An interrupted two-store
@@ -28,10 +37,10 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
   let cleanupCause;
   const acquired = (resource) => { resources.set(resource, "unknown"); lifecycle?.acquired(digest(owner.id), resource); };
   const failed = (cause) => { cleanupCause ??= cause; lifecycle?.failed(cause); };
-  const failure = (first, cleanup) => new JournalReleaseFailure(first, cleanup, Object.freeze({
-    status: "unknown", writer: digest(owner.id), cause: cleanupCause,
+  const failure = (first, cleanup, message = "JOURNAL_RELEASE_UNKNOWN") => new JournalReleaseFailure(first, cleanup, Object.freeze({
+    status: [...resources.values()].includes("unknown") ? "unknown" : "confirmed", writer: digest(owner.id), cause: cleanupCause,
     locks: Object.freeze([...resources].map(([resource, status]) => Object.freeze({ resource, status }))),
-  }));
+  }), message);
   const clearOwned = (path, resource) => {
     const held = JSON.parse(readFileSync(path, "utf8"));
     requireValid(held.id === owner.id && (resource !== "recovery" || held.kind === "recovery"), "OWNER");
@@ -44,13 +53,21 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
   };
   const claim = () => {
     const fd = openSync(lock, "wx", 0o600);
-    acquired("main");
-    try { writeFileSync(fd, JSON.stringify(owner)); fsyncSync(fd); }
-    finally { closeSync(fd); }
+    try {
+      try { acquired("main"); writeFileSync(fd, JSON.stringify(owner)); fsyncSync(fd); }
+      finally { closeSync(fd); }
+    } catch (first) {
+      // Exclusive creation already acquired a resource. Only remove it
+      // after reading our complete identity; partial bytes remain unknown.
+      let cleanup;
+      try { clearOwned(lock, "main"); }
+      catch (error) { cleanup = error; failed(error); }
+      throw lifecycle ? first : failure(first, cleanup, "JOURNAL_INITIALIZATION_FAILED");
+    }
   };
   try { claim(); }
   catch (error) {
-    if (!(error instanceof Error && "code" in error) || error.code !== "EEXIST" || typeof witness?.retired !== "function" || initial) throw error;
+    if (resources.has("main") || !(error instanceof Error && "code" in error) || error.code !== "EEXIST" || typeof witness?.retired !== "function" || initial) throw error;
     const fd = openSync(recovery, "wx", 0o600);
     acquired("recovery");
     let rejected = false;
@@ -74,10 +91,10 @@ export function journal(directory, name, witness, initial, lifecycle = /** @type
     if (rejected) throw first;
   }
   let closed = false;
-  const close = () => {
+  const close = (first = undefined) => {
     closed = true;
     try { clearOwned(lock, "main"); }
-    catch (error) { failed(error); throw lifecycle ? error : failure(undefined, error); }
+    catch (error) { failed(error); throw lifecycle ? error : failure(first, error); }
   };
   try {
     // A previous writer stopped with an uncertain commit. Even matching

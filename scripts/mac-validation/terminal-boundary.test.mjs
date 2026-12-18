@@ -104,7 +104,7 @@ for (const refused of [true, false]) test(`terminal boundary: release unknown pr
       await operation;
     }
     const result = await operation;
-    if (refused) { assert.equal(result.error, (await original).error); assert.equal(result.error.transport, transport); }
+    if (refused) { assert.equal(result.error.original, (await original).error); assert.equal(result.error.transport, transport); }
     else assert.deepEqual(result.value, { reconciled: true, taskId: s.taskId, checkId: s.checkId });
     assert.equal(events.filter((event) => event === "activate").length, refused ? 0 : 6);
     assert.equal(events.filter((event) => event === "abort").length, refused ? 6 : 0);
@@ -124,7 +124,7 @@ test("terminal boundary: failure before acquiring a foreign lock is explicit", a
     try {
       const result = await caught(resume(() => controllerReply(binding(s, states),
         () => control("resume", [s.taskId, s.checkId], endpoint, s.f, s.f.manager))));
-      assert.equal(result.error.code, "EEXIST");
+      assert.equal(result.error.original.code, "EEXIST");
       assert.equal(receipt.release.status, "not_acquired"); assert.equal(readFileSync(lock, "utf8"), bytes);
     } finally { assert.equal(readFileSync(lock, "utf8"), bytes); unlinkSync(lock); }
   }, { closed: true });

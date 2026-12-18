@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { configCheck, digest, hex, id, limits, repoId, requireValid, scopes, sha, task, time } from "./policy.mjs";
-import { journal } from "./journal.mjs";
+import { journal, withJournal } from "./journal.mjs";
 import { approval, signed } from "./trust.mjs";
 
 export function initial(config, checkpoint) {
@@ -160,8 +160,8 @@ export async function locked(directory, config, work, checkpoint, witness, keys,
     return value;
   }
   const db = journal(directory, "controller", witness, checkpoint ? initial(config, checkpoint) : undefined);
-  try {
+  return withJournal(db, async () => {
     validate(db.state, config, keys);
     return await work(db.state, db.save, db.current);
-  } finally { db.close(); }
+  });
 }

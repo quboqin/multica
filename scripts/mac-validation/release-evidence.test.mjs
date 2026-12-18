@@ -66,7 +66,8 @@ for (const mode of ["verified", "plain", "wrong-nonce"]) test(`release evidence:
     }
     const failure = (await operation).error;
     if (mode === "verified") {
-      assert.equal(failure, first); assert.equal(failure.commandFailure.message, "BOOT_DENIED");
+      assert.equal(failure.original, first); assert.equal(failure.commandFailure.message, "BOOT_DENIED");
+      assert.equal(Object.hasOwn(first, "rollback"), false);
       assert.equal(failure.rollback.withdrawals.length, 6);
       assert.equal(failure.termination.firstRelease.cause.code, "EACCES");
       assert.equal(failure.termination.release.status, "confirmed");
@@ -122,7 +123,7 @@ test("release evidence: both owned locks require a complete consistent proof", a
       await operation; t.mock.restoreAll(); syncBuiltinESMExports();
     }
     const failure = (await operation).error;
-    assert.equal(failure, cleanup); assert.equal(failure.termination.firstRelease.cause, cleanup);
+    assert.equal(failure.original, cleanup); assert.equal(failure.termination.firstRelease.cause, cleanup);
     assert.equal(failure.termination.releaseHistory.length, 3);
     assert.ok(failure.termination.release.locks.every((row) => row.status === "confirmed"));
     assert.equal(events.filter((row) => row === "activate").length, 0); assert.equal(events.filter((row) => row === "abort").length, 6);

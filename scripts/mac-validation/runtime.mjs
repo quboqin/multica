@@ -4,7 +4,7 @@ import { github, publish, reconcile, verifyPush } from "./checks.mjs";
 import { audit, captureSlot, completeFailure, consumeSlots, drain, statistics, tick } from "./controller.mjs";
 import { receive, resolve } from "./intake.mjs";
 import { resumeControl } from "./evidence.mjs";
-import { journal } from "./journal.mjs";
+import { journal, withJournal } from "./journal.mjs";
 import { signed } from "./trust.mjs";
 import { locked } from "./store.mjs";
 import { manager, slotStatus } from "./manager.mjs";
@@ -36,7 +36,7 @@ export async function run(role, action, args, { config, keys, capabilities: c })
   if (role === "intake") {
     requireValid(["init", "accept"].includes(action), "ROLE");
     const db = journal(c.directory, "intake", c.witness, action === "init" ? { headers: [], rejected: {} } : undefined);
-    try {
+    return withJournal(db, async () => {
       if (action === "init") return { initialized: true };
       const envelope = await c.read();
       const fingerprint = digest(envelope);
@@ -84,7 +84,7 @@ export async function run(role, action, args, { config, keys, capabilities: c })
       }
       requireValid(db.current(), "ROLLBACK");
       return { accepted: true, sequence: record.sequence };
-    } finally { db.close(); }
+    });
   }
   if (role === "mirror") {
     requireValid(action === "sync", "ROLE");
@@ -123,9 +123,9 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     }
     requireValid(["report", "init"].includes(action), "ROLE");
     const db = journal(c.directory, "reporter", c.witness, action === "init" ? {} : undefined);
-    try {
+    return withJournal(db, async () => {
       return action === "init" ? { initialized: true } : await publish(services, args[0], db);
-    } finally { db.close(); }
+    });
   }
   requireValid(role === "controller" && !client.write, "ROLE");
   const live = c.witness.ordinary ? c.witness.ordinary(guard) : guard;
@@ -147,7 +147,7 @@ export async function control(action, args, c, services, call) {
   const clock = (init = false) => journal(c.directory, "clock", c.witness, init ? {} : undefined);
   if (action === "schedule") {
     const db = clock();
-    try { return await captureSlot(db, services); } finally { db.close(); }
+    return withJournal(db, () => captureSlot(db, services));
   }
   if (action === "init") {
     requireValid(sha(args[0]) === await resolve(client, branch) && c.highWater() === 0, "CHECKPOINT");

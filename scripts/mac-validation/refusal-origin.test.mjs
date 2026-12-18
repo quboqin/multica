@@ -73,7 +73,12 @@ for (const forwarded of [false, true]) test(`refusal origin: previous controller
     await assert.rejects(resume(forwarded ? invoke : async () => { throw previous; }), (error) => {
       assert.equal(error.source, undefined);
       assert.equal(error.readback, undefined);
-      assert.equal(error.message, "HANDOFF_UNCERTAIN");
+      assert.equal(error.message, forwarded ? "AUDIT_UNVERIFIED" : "HANDOFF_UNCERTAIN");
+      if (forwarded) {
+        assert.equal(error.original.message, "AUDIT_UNVERIFIED");
+        assert.equal(error.audit, undefined);
+        assert.equal(error.rollback.withdrawals.length, 6);
+      }
       return true;
     });
     assert.ok([...states.values()].every((row) => row.action !== "activate"));

@@ -148,7 +148,8 @@ for (const fault of ["witness", "retirement"]) test(`normal release: recovery-lo
       });
       await operation; assert.equal(readFileSync(lock, "utf8"), foreign); unlinkSync(lock);
     }
-    assert.equal((await operation).error, result.error);
+    assert.equal((await operation).error.original, result.error);
+    assert.equal(Object.hasOwn(result.error, "rollback"), false);
     assert.equal(events.filter((row) => row === "activate").length, 0);
     assert.equal(events.filter((row) => row === "abort").length, 6);
   }, { closed: true });

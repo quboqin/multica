@@ -503,11 +503,22 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       this.registration = Object.freeze({ status: "unconfirmed", taskId, checkId });
     }
   }
+  // A dependency may freeze its refusal. Diagnostics and rollback belong
+  // to this invocation, never to that externally owned exception. This
+  // carrier grants no Check or audit provenance to the original error.
+  class InvocationRejected extends Error {
+    constructor(original) {
+      super(original instanceof Error ? original.message : "CONTROLLER_REJECTED", { cause: original });
+      this.original = original;
+    }
+  }
+  const ownedFailure = (error) => error instanceof ReadbackConflict || error instanceof LedgerInvalid || error instanceof AuditInvalid ||
+    error instanceof AuditUnverified || error instanceof RegisteredConflict || error instanceof ControllerAuditInvalid ||
+    error instanceof ControlWitnessUnavailable || error instanceof InvocationRejected;
   const session = writerSession(config.deployment, alert);
   const ownerId = digest([config.deployment, randomUUID()]);
   const participants = ["gate", "approvals", "channel", "controller", "reporter", "intake"];
   const acquired = new Map();
-  const terminalErrors = new WeakSet();
   const frozen = new Set();
   let resuming = false;
   const close = (results = []) => {
@@ -568,9 +579,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     }
     // Keep evidence and rollback acknowledgements separate. A refusal or
     // lost reply cannot erase a conflict already read at the original ID.
-    if (primary instanceof ReadbackConflict || primary instanceof LedgerInvalid || primary instanceof AuditInvalid || primary instanceof AuditUnverified ||
-      primary instanceof RegisteredConflict || primary instanceof ControllerAuditInvalid || primary instanceof ControlWitnessUnavailable ||
-      primary instanceof Error && terminalErrors.has(primary)) {
+    if (ownedFailure(primary)) {
       Object.defineProperty(primary, "rollback", { value: Object.freeze({ ownerId,
         handles: Object.freeze(handles), withdrawals: Object.freeze(withdrawals) }) });
       throw primary;
@@ -772,8 +781,6 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         if (!controllerCompletion.terminal) {
           requireValid(["completed", "rejected"].includes(terminal.status), "BINDING");
           controllerCompletion.terminal = Object.freeze({ status: terminal.status, error: terminal.error });
-          if (terminal.status === "rejected" && terminal.error instanceof Error && !closedFailure(terminal.error))
-            terminalErrors.add(terminal.error);
           controllerCompletion.firstRelease = snapshot;
           controllerCompletion.releaseHistory = Object.freeze([]);
         } else {
@@ -1006,16 +1013,21 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         outcome = { reconciled: true, taskId, checkId };
         phase = "active";
         return structuredClone(outcome);
-      } catch (error) {
-        if (error instanceof Error && commandFailure && !Object.hasOwn(error, "commandFailure"))
+      } catch (cause) {
+        // Normalize before adding any diagnostics, but only preserve a
+        // terminal refusal from this admitted invocation. Plain failures
+        // without that authority retain their existing fail-closed path.
+        const error = !ownedFailure(cause) && controllerCompletion?.terminal?.status === "rejected" &&
+          controllerCompletion.terminal.error === cause ? new InvocationRejected(cause) : cause;
+        if (ownedFailure(error) && error instanceof Error && commandFailure && !Object.hasOwn(error, "commandFailure"))
           Object.defineProperty(error, "commandFailure", { value: commandFailure });
-        if (error instanceof Error && controllerCompletion?.firstRelease && !Object.hasOwn(error, "termination"))
+        if (ownedFailure(error) && error instanceof Error && controllerCompletion?.firstRelease && !Object.hasOwn(error, "termination"))
           Object.defineProperty(error, "termination", { value: Object.freeze({ status: controllerCompletion.terminal.status,
             firstRelease: controllerCompletion.firstRelease, release: controllerCompletion.release,
             releaseHistory: controllerCompletion.releaseHistory }) });
-        if (executionError && error instanceof Error && error !== executionError && !Object.hasOwn(error, "transport"))
+        if (ownedFailure(error) && executionError && error instanceof Error && error !== executionError && !Object.hasOwn(error, "transport"))
           Object.defineProperty(error, "transport", { value: executionError });
-        if (executionError && controllerCompletion?.terminal?.status === "rejected" && error instanceof Error &&
+        if (ownedFailure(error) && executionError && controllerCompletion?.terminal?.status === "rejected" && error instanceof Error &&
           error !== controllerCompletion.terminal.error && !Object.hasOwn(error, "rejection"))
           Object.defineProperty(error, "rejection", { value: controllerCompletion.terminal.error });
         outcome = undefined;
