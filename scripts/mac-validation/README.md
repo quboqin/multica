@@ -157,7 +157,11 @@ handoff.resume 在监督端先取得本次接续所有权，调用原受保护 c
 
 本次准入控制调用的普通拒绝由监督端自有错误载体回交：original 和 cause 均保留原异常引用，commandFailure、termination 和 rollback 只写入该载体，不修改外部 Error，即使原异常不可扩展也执行一次逐端撤回。控制端实际 AUDIT_UNVERIFIED 同样保留原拒绝及每端回执，不因撤回拒绝或未知被覆盖；载体不复制异常的审计或读证标记，不将普通拒绝提升为审计证明。未认证的旧异常和错绑定仍不能提供目标核证。
 
-共享 journal 即使没有生命周期观察器，构造、重开或实际业务拒绝叠加本次锁清理失败也返回 JOURNAL_RELEASE_UNKNOWN：cause 保留首拒绝，cleanup 保留清理异常，release 保存本次 writer、逐锁清单及未知状态。摄取、报送、普通控制账及调度入口统一用 withJournal 关闭，单独关锁失败的 cause 为 undefined。独占主锁创建成功后的身份写入或同步失败返回 JOURNAL_INITIALIZATION_FAILED，cause 保留原 I/O 异常；身份可核时按本次 ID 清理并记录 confirmed，身份不完整或清理未证实时记录 unknown，cleanup 单列清理异常。带观察器时原 I/O 拒绝不包装，逐锁结果及清理异常由原观察器保留。明确未取得任何本次锁的普通拒绝不包装。writerSession.reopen 适用同一约定。该记录不授予清理其他写者资源的权限；confirmed 仅表示列出的本次锁已核清，不表示业务成功或允许恢复。
+本次原终局的异常仅有 AUDIT_INVALID 错误名而无当前审计证明时，仍降为 UNAUTHENTICATED_REJECTION；自有载体的 downgrade.reason 保存该分类原因，original/cause 保留原拒绝，另保留当前命令诊断、释放证据和逐端回执。此关联只取本次获准原调用的同一终局对象，错命令绑定及无本次终局均不能生成该载体或审计来源。
+
+共享 journal 即使没有生命周期观察器，构造、重开或实际业务拒绝叠加本次锁清理失败也返回 JOURNAL_RELEASE_UNKNOWN：cause 保留首拒绝，cleanup 保留清理异常，release 保存本次 writer、逐锁清单及未知状态。摄取、报送、普通控制账及调度入口统一用 withJournal 关闭，单独关锁失败的 cause 为 undefined。独占主锁创建成功后的身份写入或同步失败返回 JOURNAL_INITIALIZATION_FAILED，cause 保留原 I/O 异常；身份可核时按本次 ID 清理并记录 confirmed，身份不完整或清理未证实时记录 unknown，cleanup 单列清理异常。带观察器且无描述符关闭异常时，原 I/O 拒绝不包装，逐锁结果及清理异常由原观察器保留。明确未取得任何本次锁的普通拒绝不包装。writerSession.reopen 适用同一约定。该记录不授予清理其他写者资源的权限；confirmed 仅表示列出的本次锁已核清，不表示业务成功或允许恢复。
+
+身份写入或同步先败、描述符关闭再败时，两种入口均由自有初始化错误保存 cause 首错和 descriptorClose 关闭异常，不修改外部异常。初始化最终快照在本次主锁与恢复锁均完成清理尝试后形成；release.cleanupHistory 按尝试顺序保留 resource/status/cause（成功时无 cause），release.cause 与 cleanup 保留首个清理错误，后续失败不覆盖。普通观察器路径也保存同样的清理历史及首因；只有存在描述符关闭异常时包装该路径的初始化拒绝，其他原 I/O 仍通过原观察器回交。两把锁均核清才报告均 confirmed，部分清理时仅实际待证项为 unknown；原完整资源集合及单调补证规则保持不变。清理历史仅为诊断，不替代物理释放或连接认证。
 
 真实 IPC 需认证原安装进程/连接、首次签发 permit 的当前调用以及释放补报。permit 是当前会话的权限，禁止记录、输出或转交给重投方；同目标/owner 本身无终局权。跨进程业务拒绝仍经既有受认证拒绝适配恢复来源、原因与登记状态，不能转发错误文本冒充独立读证。
 

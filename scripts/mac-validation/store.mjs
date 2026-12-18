@@ -136,6 +136,7 @@ export async function locked(directory, config, work, checkpoint, witness, keys,
     let business = { status: "completed", error: /** @type {unknown} */ (undefined) };
     let release = /** @type {any} */ ({ status: "not_acquired" });
     const resources = new Map();
+    const cleanupHistory = [];
     try {
       db = journal(directory, "controller", witness, checkpoint ? initial(config, checkpoint) : undefined, {
         acquired: (writer, resource = "main") => {
@@ -143,16 +144,21 @@ export async function locked(directory, config, work, checkpoint, witness, keys,
         },
         released: (writer, resource = "main") => {
           release = { ...release, writer }; resources.set(resource, "confirmed");
+          cleanupHistory.push(Object.freeze({ resource, status: "confirmed" }));
         },
-        failed: (cause) => { release = { ...release, status: "unknown", cause }; },
+        failed: (cause, resource) => {
+          release = { ...release, status: "unknown", cause: release.cause ?? cause };
+          cleanupHistory.push(Object.freeze({ resource, status: "unknown", cause }));
+        },
       });
       validate(db.state, config, keys);
       value = await work(db.state, db.save, db.current);
     } catch (error) { business = { status: "rejected", error }; }
     finally {
-      if (db) try { db.close(); } catch (cause) { release = { ...release, status: "unknown", cause }; }
+      if (db) try { db.close(); } catch (cause) { release = { ...release, status: "unknown", cause: release.cause ?? cause }; }
       release.status = resources.size ? ([...resources.values()].includes("unknown") ? "unknown" : "confirmed") : "not_acquired";
       release.locks = Object.freeze([...resources].map(([resource, status]) => Object.freeze({ resource, status })));
+      release.cleanupHistory = Object.freeze([...cleanupHistory]);
       observe(Object.freeze({ ...business, release: Object.freeze(release) }));
     }
     if (business.status === "rejected") throw business.error;

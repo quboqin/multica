@@ -507,9 +507,10 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
   // to this invocation, never to that externally owned exception. This
   // carrier grants no Check or audit provenance to the original error.
   class InvocationRejected extends Error {
-    constructor(original) {
-      super(original instanceof Error ? original.message : "CONTROLLER_REJECTED", { cause: original });
+    constructor(original, downgrade = /** @type {string | undefined} */ (undefined)) {
+      super(downgrade ?? (original instanceof Error ? original.message : "CONTROLLER_REJECTED"), { cause: original });
       this.original = original;
+      if (downgrade) this.downgrade = Object.freeze({ reason: downgrade });
     }
   }
   const ownedFailure = (error) => error instanceof ReadbackConflict || error instanceof LedgerInvalid || error instanceof AuditInvalid ||
@@ -921,8 +922,11 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         }
         if (proof?.source === "audit" && proof.taskId === taskId && proof.checkId === checkId)
           throw new ControllerAuditInvalid(error, proof);
-        if (error instanceof Error && error.message === "AUDIT_INVALID")
+        if (error instanceof Error && error.message === "AUDIT_INVALID") {
+          if (controllerCompletion?.terminal?.status === "rejected" && controllerCompletion.terminal.error === error)
+            throw new InvocationRejected(error, "UNAUTHENTICATED_REJECTION");
           throw new Error("UNAUTHENTICATED_REJECTION", { cause: error });
+        }
         if (error instanceof Error && error.message === "REPORT_CONFLICT") {
           const failure = await registeredConflict(services, error);
           if (failure) {
