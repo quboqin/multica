@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { branch, digest, hex, id, limits, repo, requireValid, scopes, sha, time, utc } from "./policy.mjs";
 import { validateJob } from "./store.mjs";
-import { signed, snapshot } from "./trust.mjs";
+import { checkpointBinding, signed, snapshot } from "./trust.mjs";
 import { inspect, resolve } from "./intake.mjs";
 
 /** @import { Candidate, Plan, Client, Services, Check, Summary, Entry, Save } from "./contracts.js" */
@@ -267,7 +267,7 @@ export function reportGate(db, now) {
 }
 
 function definite(error) {
-  return error instanceof Error && error.message !== "CHECKPOINT_EXPIRED" && /^(CHECK_|CONFLICT|REPORT_CONFLICT|INTENT|AUTHORITY$|UNTRUSTED|DRIFT|FROZEN|REVOKED|STALE|READBACK|NOT_PENDING|SIGNATURE|SEMANTICS|MEASUREMENT|BINDING|CLEANUP|GENERATION|UNSIGNED_CANCEL)/.test(error.message);
+  return checkpointBinding(error) || error instanceof Error && error.message !== "CHECKPOINT_EXPIRED" && /^(CHECK_|CONFLICT|REPORT_CONFLICT|INTENT|AUTHORITY$|UNTRUSTED|DRIFT|FROZEN|REVOKED|STALE|READBACK|NOT_PENDING|SIGNATURE|SEMANTICS|MEASUREMENT|BINDING|CLEANUP|GENERATION|UNSIGNED_CANCEL)/.test(error.message);
 }
 
 // A close may have committed before losing the reply. Do not reopen the

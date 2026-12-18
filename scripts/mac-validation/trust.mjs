@@ -21,13 +21,26 @@ export function approval(request, config, keys, now) {
 
 // An independent authority answers a fresh challenge from its own monotonic
 // delivery + authorization journal. Never accept a caller's cached snapshot.
+const checkpointBindings = new WeakSet();
+export function checkpointBinding(error) { return checkpointBindings.has(error); }
+
 export async function snapshot(services, purpose, target) {
   const nonce = randomBytes(32).toString("hex");
-  const { record, signature } = await services.authority({ purpose, target, nonce });
+  let reply;
+  try { reply = await services.authority({ purpose, target, nonce }); }
+  catch (cause) {
+    throw new Error(cause instanceof Error ? cause.message : "AUTHORITY_UNAVAILABLE", { cause });
+  }
+  const { record, signature } = reply;
   signed(services.keys.witness, "checkpoint", record, signature);
   const now = services.now();
-  requireValid(record.nonce === nonce && record.purpose === purpose && record.target === target &&
-    record.deployment === services.config.deployment && record.active === true &&
+  if (!(record.nonce === nonce && record.purpose === purpose && record.target === target &&
+    record.deployment === services.config.deployment)) {
+    const error = new Error("CHECKPOINT_BINDING");
+    checkpointBindings.add(error);
+    throw error;
+  }
+  requireValid(record.active === true &&
     time(record.expires_at) > now && time(record.expires_at) <= now + 30_000 &&
     (id(record.sequence) || record.sequence === 0 && record.job?.request?.event === "schedule") && hex(record.head) && record.complete === true && record.revoked === false &&
     record.job && digest(record.job.candidate) === record.job.key, "CHECKPOINT");

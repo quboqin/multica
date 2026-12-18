@@ -33,6 +33,6 @@ export async function withHandoff(t, check, { closed = false, readback = (state)
   const resume = (call = invoke, services = s.f) => h.resume({
     taskId: s.taskId, checkId: s.checkId, services, invoke: call,
   });
-  try { await check({ s, h, c, states, invoke, resume, owners, options, leases }); }
+  try { await check({ s, h, c, states, invoke, resume, owners, options, leases, controlWitness: originalWitness }); }
   finally { h.close(); session.close(); }
 }

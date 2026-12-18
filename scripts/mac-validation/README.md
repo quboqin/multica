@@ -115,7 +115,13 @@ handoff.resume 在监督端先取得本次接续所有权，调用原受保护 c
 
 已完成的同任务同检查重试只读回本次结果，零新增核证或启停。控制入口在已生效后也只读回结果。在办重复调用稳定拒绝 IN_FLIGHT，不取得回滚权。真实部分启用失败由所属监督调用按同一 ownerId 撤回本次已确认冻结的端点，原账、原代和首因保全。明确拒绝冻结时不撤回未取得的端点，也不关闭其他装配的句柄。明确控制拒绝、凭证到期或权限失效立即结束本次，零启用，不能用监督方的新挑战覆盖拒绝。只有受保护传输适配确认回包结果未知时才抛包内 TransportUnknown，允许继续独立对账。普通 Error 或错误消息字符串均不代表投递未知。若未知回包后的独立读回已确定原检查冲突，返回 REPORT_CONFLICT，并通过 Error.cause 保留原 TransportUnknown，门持续冻结且零启用。暂时缺证仍保留原未知回包结果，不作为确定冲突。未知冻结也只按本次 ownerId 核回，不能撤回其他所有者。状态与结果缓存属于本次监督会话，进程重启仍须由独立持有端核旧身份、在途和原记录，不能用内存状态替代跨进程退役证明。
 
-确定冲突由本次监督端的原任务、原检查独立读回分支标识，Error.readback 为冻结的 `{taskId,checkId}`。整账 validate 失败单独报 LEDGER_INVALID，cause 保留账本原异常，若先前回包未知则 transport 保留原 TransportUnknown。其他条目即使报同名 REPORT_CONFLICT，也不能生成目标 readback 或触发目标已核冲突判定。两种结果均终止本次、无成功缓存。确定目标冲突及账本异常的 Error.rollback 分别记录本次 ownerId、逆序句柄关闭 handles 和逐端撤回 withdrawals。关闭回执为 closed 或 unknown，监督会话仍在办时保留其余锁并记 retained，待在办核清后才能关闭。撤回明确 true 为 confirmed、明确 false 为 refused，抛错或其他返回为 unknown，异常保留在对应 cause。继续尝试本次其余句柄和全部已冻结端，撤回异常不覆盖主结果和原传输原因。unknown 不表示远端已撤回，close 回执也不代替远端核销。现场传输须分别保留并认证这些结果及所有权，仅输出脱敏摘要，不能靠错误名称重建检查证据。
+确定冲突由本次监督端的原任务、原检查独立读回分支标识，Error.readback 为冻结的 `{taskId,checkId}`。整账 validate 失败单独报 LEDGER_INVALID，cause 保留账本原异常，若先前回包未知则 transport 保留原 TransportUnknown。其他条目即使报同名 REPORT_CONFLICT，也不能生成目标 readback 或触发目标已核冲突判定。两种结果均终止本次、无成功缓存。确定目标冲突及账本异常的 Error.rollback 分别记录本次 ownerId、逆序句柄关闭 handles 和逐端撤回 withdrawals。关闭回执为 closed 或 unknown，监督会话仍在办时保留其余锁并记 retained，待在办核清后才能关闭。撤回明确 true 为 confirmed，明确 false 为 refused，抛错或其他返回为 unknown，异常保留在对应 cause。继续尝试本次其余句柄和全部已冻结端，撤回异常不覆盖主结果和原传输原因。unknown 不表示远端已撤回，close 回执也不代替远端核销。现场传输须分别保留并认证这些结果及所有权，仅输出脱敏摘要，不能靠错误名称重建检查证据。
+
+签名通过后才比较本次挑战的 nonce、purpose、target 和 deployment。绑定失配报 CHECKPOINT_BINDING，只由模块建立来源标记。签发端抛出的同名错误和重放标记会先剥离，不能冒充本次凭证的比较结果。凭证到期仍按 CHECKPOINT 或 CHECKPOINT_EXPIRED 处理，签发暂缺仍按暂时缺证处理，均不因新增分类生成永久目标冲突。
+
+控制端明确审计拒绝单列 source=controller。audit 和 readback.status=matched 只表示控制端判读，原拒绝保留在 rejection，审计理由保留在 cause。它始终阻断，不进入监督端成功确认，不补作监督 GET。受保护适配需认证当前控制端、同一 deployment、ownerId 和本次任务检查回复后，才能构造 ControllerAuditRefusal({deployment,ownerId,taskId,checkId,candidateKey,cause})。构造器不认证身份，监督方另外核本次 deployment、ownerId 和任务检查。普通 Error 的同名文本和附带字段、其他所有者的标记不能取得该来源，撤回拒绝或未知也不能覆盖主拒绝。
+
+登记诊断首次读取 applied 或控制账见证失败时，报 CONTROL_WITNESS_UNAVAILABLE。cause 保留原明确拒绝或 TransportUnknown，reply.status 分别为 rejected 或 unknown，witness 标记 unreadable，registration.status=unconfirmed 只列原任务和检查。此时不读取目标检查，无 readback 或 freeze，原控制账登记继续阻断，按本次归属保留逐端撤回。这与已读出登记后的 gate.version 缺证路径分开。
 
 readClosed 将 GET 应答字段比较和后续审计分开取证，仅字段比较不符生成 source=check 的私有来源记录及目标冲突结果。GET 抛错即使同名也无字段比较证据。字段匹配后，审计或签发端的确定异常报 AUDIT_INVALID，cause 保留审计原因，audit 为 `{candidateKey}`，readback 为 `{taskId,checkId,status:"matched"}`，只说明本次 GET 字段匹配，不表示审计通过。若先前传输未知，transport 单独保留原错误。整账预检仍用 LEDGER_INVALID，审计暂时缺证继续按原逻辑停止。控制端遇确定审计异常仍持久阻断候选，不能从通用 conflict 标志推断目标 GET 不符。三类失败的 rollback 均按本次 ownerId 保真投影，不靠错误名称或跨调用缓存重建来源。
 

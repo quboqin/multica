@@ -235,6 +235,16 @@ export class TransportUnknown extends Error {
   constructor() { super("TRANSPORT_UNKNOWN"); }
 }
 
+// Construct only after the protected transport authenticates this controller
+// response and its current request. This conveys a refusal, never read proof.
+export class ControllerAuditRefusal extends Error {
+  constructor({ deployment, ownerId, taskId, checkId, candidateKey, cause }) {
+    super("AUDIT_INVALID", { cause });
+    requireValid(hex(deployment) && hex(ownerId) && hex(taskId) && id(checkId) && hex(candidateKey), "BINDING");
+    this.controller = Object.freeze({ deployment, ownerId, taskId, checkId, candidateKey });
+  }
+}
+
 function captureCapabilities(endpoint) {
   requireValid(endpoint && [Object.prototype, null].includes(Object.getPrototypeOf(endpoint)), "CAPABILITY");
   const names = Reflect.ownKeys(endpoint);
@@ -337,6 +347,23 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
       this.registration = Object.freeze({ source: "controller", taskId, checkId });
     }
   }
+  class ControllerAuditInvalid extends Error {
+    constructor(rejection, proof) {
+      super("AUDIT_INVALID", { cause: rejection.cause });
+      this.source = "controller";
+      this.rejection = rejection;
+      this.audit = Object.freeze({ candidateKey: proof.candidateKey });
+      this.readback = Object.freeze({ taskId: proof.taskId, checkId: proof.checkId, status: "matched" });
+    }
+  }
+  class ControlWitnessUnavailable extends Error {
+    constructor(original, cause, taskId, checkId) {
+      super("CONTROL_WITNESS_UNAVAILABLE", { cause: original });
+      this.reply = Object.freeze({ status: original instanceof TransportUnknown ? "unknown" : "rejected" });
+      this.witness = Object.freeze({ status: "unreadable", cause });
+      this.registration = Object.freeze({ status: "unconfirmed", taskId, checkId });
+    }
+  }
   const session = writerSession(config.deployment, alert);
   const ownerId = digest([config.deployment, randomUUID()]);
   const participants = ["gate", "approvals", "channel", "controller", "reporter", "intake"];
@@ -402,7 +429,7 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     // Keep evidence and rollback acknowledgements separate. A refusal or
     // lost reply cannot erase a conflict already read at the original ID.
     if (primary instanceof ReadbackConflict || primary instanceof LedgerInvalid || primary instanceof AuditInvalid ||
-      primary instanceof RegisteredConflict) {
+      primary instanceof RegisteredConflict || primary instanceof ControllerAuditInvalid || primary instanceof ControlWitnessUnavailable) {
       Object.defineProperty(primary, "rollback", { value: Object.freeze({ ownerId,
         handles: Object.freeze(handles), withdrawals: Object.freeze(withdrawals) }) });
       throw primary;
@@ -563,7 +590,9 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
     // authority to commit. Even a matching GET here always ends in failure.
     async function registeredConflict(services, original) {
       requireValid(digest(config) === digest(services.config), "GRANT");
-      const state = structuredClone(applied());
+      let state;
+      try { state = structuredClone(applied()); }
+      catch (error) { throw new ControlWitnessUnavailable(original, error, target.taskId, target.checkId); }
       try { validate(state, config, keys); }
       catch (error) { throw new LedgerInvalid(error); }
       const job = Object.values(state.jobs).find((job) => job.conflict === target.taskId);
@@ -651,6 +680,16 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         try { await invoke(); }
         catch (error) {
           if (!(error instanceof TransportUnknown)) {
+            let proof = closedFailure(error);
+            if (error instanceof ControllerAuditRefusal) {
+              requireValid(error.controller.deployment === config.deployment && error.controller.ownerId === ownerId &&
+                error.controller.taskId === taskId && error.controller.checkId === checkId, "BINDING");
+              proof = { ...error.controller, source: "audit" };
+            }
+            if (proof?.source === "audit" && proof.taskId === taskId && proof.checkId === checkId)
+              throw new ControllerAuditInvalid(error, proof);
+            if (error instanceof Error && error.message === "AUDIT_INVALID")
+              throw new Error("UNAUTHENTICATED_REJECTION", { cause: error });
             if (error instanceof Error && error.message === "REPORT_CONFLICT") {
               const failure = await registeredConflict(services, error);
               if (failure) {
@@ -672,9 +711,9 @@ export function reopenDelivery({ config, keys, now, archive, owners, supervision
         }
         catch (error) {
           if (error instanceof ReadbackConflict || error instanceof LedgerInvalid || error instanceof AuditInvalid ||
-            error instanceof RegisteredConflict) {
+            error instanceof RegisteredConflict || error instanceof ControlWitnessUnavailable) {
             if (executionError) Object.defineProperty(error,
-              error instanceof ReadbackConflict || error instanceof RegisteredConflict ? "cause" : "transport", { value: executionError });
+              error instanceof ReadbackConflict || error instanceof RegisteredConflict || error instanceof ControlWitnessUnavailable ? "cause" : "transport", { value: executionError });
             throw error;
           }
           throw executionError ?? error;
