@@ -19,6 +19,71 @@ const permissions = {
 };
 const required = ["checks", "controller", "evidence", "guest", "intake", "journal", "manager", "objects",
   "policy", "provider", "service", "store", "trust", "runtime"].map((name) => name + ".mjs").sort();
+const bootstrapFailures = new WeakMap();
+const structuredCodes = new Set(["AUDIT_INVALID", "AUDIT_UNVERIFIED", "CONTROL_WITNESS_UNAVAILABLE",
+  "CONFLICT_UNVERIFIED", "REPORT_CONFLICT", "HANDOFF_UNCERTAIN"]);
+const stages = new Set(["audit", "report"]);
+const states = new Set(["confirmed", "unknown", "unconfirmed"]);
+const withdrawalRoles = new Set(["supervisor", "gate", "approvals", "channel", "controller", "reporter", "intake"]);
+const reasonCodes = new Set(["CHECKPOINT_BINDING", "UNTRUSTED", "READBACK", "WITNESS", "CHECK_ID", "REVOKED",
+  "ROLLBACK", "UNRESOLVED", "SAVE_FAILED"]);
+const digest64 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : null;
+const checkNumber = (value) => Number.isSafeInteger(value) && value > 0 ? value : null;
+
+function safeState(value) {
+  return states.has(value) ? value : "unconfirmed";
+}
+
+function safeReason(value) {
+  return reasonCodes.has(value) ? value : null;
+}
+
+function safeWithdrawals(value) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!entry || typeof entry !== "object" || !withdrawalRoles.has(entry.role)) return [];
+    return [{ role: entry.role, status: safeState(entry.status) }];
+  });
+}
+
+// This is the only error projection allowed across the pinned bootstrap
+// boundary. It accepts evidence already produced by the verified bundle and
+// emits only independently bindable fields; arbitrary exception text never
+// crosses the process boundary.
+export function formatBootstrapFailure(error, { deployment, role } = {}) {
+  if (!(error instanceof Error) || role !== "controller" || !structuredCodes.has(error.message)) return null;
+  const deploymentId = digest64(deployment);
+  const readback = error.readback && typeof error.readback === "object" ? error.readback : {};
+  const taskId = digest64(readback.taskId);
+  const checkId = checkNumber(readback.checkId);
+  const candidateKey = digest64(error.audit?.candidateKey ?? error.controller?.candidateKey);
+  if (!deploymentId || !taskId || !checkId || !candidateKey) return null;
+  const controller = error.controller && typeof error.controller === "object" ? error.controller : {};
+  const rollback = error.rollback && typeof error.rollback === "object" ? error.rollback : {};
+  const ownerId = digest64(controller.ownerId ?? rollback.ownerId);
+  const stage = stages.has(error.stage ?? controller.stage) ? (error.stage ?? controller.stage) : "audit";
+  const freeze = error.freeze && typeof error.freeze === "object" ? error.freeze : {};
+  const registration = error.registration && typeof error.registration === "object" ? error.registration : {};
+  const response = {
+    schema: 1,
+    status: "rejected",
+    code: error.message,
+    source: "controller",
+    stage,
+    deployment: deploymentId,
+    owner_id: ownerId,
+    task_id: taskId,
+    check_id: checkId,
+    candidate_key: candidateKey,
+    readback: { status: readback.status === "matched" ? "matched" : "unconfirmed" },
+    freeze: { status: safeState(freeze.status) },
+    registration: { status: safeState(registration.status) },
+    rollback: { owner_id: ownerId, withdrawals: safeWithdrawals(rollback.withdrawals) },
+  };
+  const reason = safeReason(error.cause?.message ?? error.cause);
+  if (reason) response.reason = reason;
+  return Object.freeze(response);
+}
 
 function check(condition) {
   if (!condition) throw new Error("BOOT_DENIED");
@@ -95,7 +160,13 @@ export async function bootstrap(role, action, args, broker) {
   const { run } = await import(pathToFileURL(join(path, "runtime.mjs")).href);
   const capabilities = await provision(role, grant, connect);
   check(Date.now() < grant.expiry);
-  return run(role, action, args, { config, keys, capabilities });
+  try {
+    return await run(role, action, args, { config, keys, capabilities });
+  } catch (error) {
+    const failure = formatBootstrapFailure(error, { deployment, role });
+    if (failure && error && typeof error === "object") bootstrapFailures.set(error, failure);
+    throw error;
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -108,5 +179,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   bootstrap(role, action, args, broker).then((value) => {
     console.log(JSON.stringify(value));
     if (value?.alerts?.length) process.exitCode = 1;
-  }).catch(() => { console.error("BOOT_DENIED"); process.exitCode = 1; });
+  }).catch((error) => {
+    const failure = error && typeof error === "object" ? bootstrapFailures.get(error) : null;
+    if (failure) console.log(JSON.stringify(failure));
+    console.error("BOOT_DENIED");
+    process.exitCode = 1;
+  });
 }
