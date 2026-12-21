@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { authenticate, commands, digest, exact, hex, limits, requireValid, sign, time, utc } from "./policy.mjs";
 import { checkFence, decodeRequest, isolation, observation, inventoryDigest, sampleLimit, terminalResult } from "./manager.mjs";
 import { journal } from "./journal.mjs";
+import { nativeResources } from "./native.mjs";
 
 export const emptySlot = () => ({ schema: 3, active: null, tasks: {}, declined: {}, nonces: {}, quarantine: false });
 
@@ -22,6 +23,7 @@ function bounded(operation, ms) {
 // The hardware adapter must fence all late calls by binding, even across
 // restart. Only opaque inventory digests are allowed outside this boundary.
 function inventory(items) {
+  if (items?.kind === "native-v1") return nativeResources(items);
   exact(items, "guest layer media");
   requireValid(Object.values(items).every(hex) && new Set(Object.values(items)).size === 3, "INVENTORY");
   return items;
@@ -149,19 +151,24 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       })(), remaining);
       const { stopped, after, independent, sealed } = result;
       requireValid(isDeepStrictEqual(driver.fault(row.binding), sealed), "FENCE");
+      const native = row.proof?.kind === "native-v1" || row.resources?.kind === "native-v1";
       requireValid(stopped.binding === row.binding && stopped.fenced === true &&
-        stopped.group_stopped === true && stopped.powered_off === true &&
-        stopped.unregistered === true && stopped.layer_removed === true && stopped.media_removed === true &&
+        (native ? stopped.native?.kind === "native-v1" : stopped.group_stopped === true && stopped.powered_off === true &&
+          stopped.unregistered === true && stopped.layer_removed === true && stopped.media_removed === true) &&
         isDeepStrictEqual(after, []) && now() <= row.revoked_at + limits.destroy, "RESIDUE");
       if (row.resources) requireValid(isDeepStrictEqual(stopped.removed, row.resources), "RESOURCES");
       const left = row.revoked_at + limits.destroy - now();
       requireValid(left > 0 && await bounded(driver.disarm(row.binding), left) === true &&
         now() <= row.revoked_at + limits.destroy, "DEADLINE");
       requireValid(isDeepStrictEqual(driver.fault(row.binding), sealed), "FENCE");
-      row.inventory = { resources: row.resources, removed: stopped.removed, driver: after, independent,
-        fenced: stopped.fenced, powered_off: stopped.powered_off, group_stopped: stopped.group_stopped, disarmed: true };
-      row.cleanup = { stopped: true, unregistered: true, layer_removed: true, media_removed: true,
-        no_residue: true, inventory_digest: inventoryDigest(row.binding, row.inventory), verified_at: utc(now()) };
+      row.inventory = native ? { ...stopped.native, resources: row.resources, removed: stopped.removed,
+        driver: after, independent, fenced: stopped.fenced, disarmed: true } :
+        { resources: row.resources, removed: stopped.removed, driver: after, independent,
+          fenced: stopped.fenced, powered_off: stopped.powered_off, group_stopped: stopped.group_stopped, disarmed: true };
+      row.cleanup = native ? { kind: "native-v1", stopped: true, permit_removed: true, writes_removed: true, service_removed: true,
+        no_residue: true, inventory_digest: inventoryDigest(row.binding, row.inventory), verified_at: utc(row.inventory.verified_at) } :
+        { stopped: true, unregistered: true, layer_removed: true, media_removed: true,
+          no_residue: true, inventory_digest: inventoryDigest(row.binding, row.inventory), verified_at: utc(now()) };
       terminalResult({ ...row.token, scope: row.token.command_id.split("-")[0] }, row.token, terminal(row), now());
       row.phase = "closed";
       state.active = null;
@@ -326,9 +333,9 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
           requireValid(row.phase === "preparing" && !expired(row) && prepared.binding === binding, "REVOKED");
           row.resources = inventory(prepared.resources);
           save();
-          isolation(prepared.isolation, token.image_digest);
+          isolation(prepared.isolation, token.image_digest, token);
           requireValid(!Object.values(state.tasks).some((other) => other !== row && other.resources &&
-            Object.values(other.resources).some((item) => Object.values(row.resources).includes(item))), "REUSE");
+            Object.values(other.resources).filter(hex).some((item) => Object.values(row.resources).includes(item))), "REUSE");
           row.proof = prepared.isolation;
           row.phase = "ready";
           save();

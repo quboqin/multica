@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import { isDeepStrictEqual } from "node:util";
+import { nativeInventory, nativeIsolation, nativeTerminal } from "./native.mjs";
 import { authenticate, commands, digest, exact, hex, id, limits, requireValid, sha, sign, time, utc } from "./policy.mjs";
 
 /** @import { Source, Plan, Lease, Isolation, Cleanup, Reply, Manager } from "./contracts.js" */
@@ -67,17 +68,21 @@ function checkCleanup(cleanup, issued, now) {
   requireValid(cleanup, "CLEANUP");
   let at;
   try {
-    exact(cleanup, "stopped unregistered layer_removed media_removed no_residue verified_at inventory_digest");
+    exact(cleanup, cleanup.kind === "native-v1"
+      ? "kind stopped permit_removed writes_removed service_removed no_residue verified_at inventory_digest"
+      : "stopped unregistered layer_removed media_removed no_residue verified_at inventory_digest");
     at = time(cleanup.verified_at);
   } catch { throw new Error("CLEANUP"); }
-  requireValid(hex(cleanup.inventory_digest) && at >= issued && at <= now && cleanup.stopped === true && cleanup.unregistered === true &&
-    cleanup.layer_removed === true && cleanup.media_removed === true && cleanup.no_residue === true, "CLEANUP");
+  requireValid(hex(cleanup.inventory_digest) && at >= issued && at <= now && cleanup.stopped === true && cleanup.no_residue === true &&
+    (cleanup.kind === "native-v1" ? cleanup.permit_removed === true && cleanup.writes_removed === true && cleanup.service_removed === true :
+      cleanup.unregistered === true && cleanup.layer_removed === true && cleanup.media_removed === true), "CLEANUP");
   return at;
 }
 
-/** @param {Isolation|undefined} proof @param {string} image @returns {asserts proof is Isolation} */
-export function isolation(proof, image) {
+/** @param {Isolation|undefined} proof @param {string} image @param {Lease} [token] @returns {asserts proof is Isolation} */
+export function isolation(proof, image, token = undefined) {
   requireValid(proof, "ISOLATION");
+  if (proof.kind === "native-v1") return nativeIsolation(proof, image, token);
   exact(proof, "image_digest host_arch os arch offline private_user no_shares no_credentials fresh go_version bash_version bsd_tools os_version no_clipboard no_agent network_devices clean_sentinel");
   requireValid(proof.image_digest === image && proof.host_arch === "arm64" && proof.os === "darwin" &&
     proof.arch === "arm64" && proof.offline === true && typeof proof.os_version === "string" && /^\d+\.\d+(\.\d+)?$/.test(proof.os_version) &&
@@ -101,6 +106,7 @@ export function checkFence(stop, binding, issued, now) {
 
 export function inventoryDigest(binding, proof) {
   requireValid(proof, "CLEANUP");
+  if (proof.kind === "native-v1") return nativeInventory(binding, proof);
   if (proof.never_claimed === true) exact(proof, "never_claimed");
   else {
     exact(proof, "resources removed driver independent fenced powered_off group_stopped disarmed");
@@ -134,7 +140,7 @@ export function terminalResult(plan, token, reply, now) {
   const first = reply.first_reason;
   requireValid(first && ["TEST", "TIMEOUT", "CANCELLED", "ISOLATION", "MISSING", "PASS",
     "AUTHORITY_UNAVAILABLE", "WITNESS", "SUPERVISOR", "WITHDRAWN", "PREPARATION"].includes(first), "REASON");
-  if (reply.isolation) isolation(reply.isolation, token.image_digest);
+  if (reply.isolation) isolation(reply.isolation, token.image_digest, token);
   if (obs.execution === "started") requireValid(reply.isolation, "ISOLATION");
   const reason = first === "PASS" || first === "WITHDRAWN" ? "MISSING" : first;
   const timing = {};
@@ -186,6 +192,7 @@ export function terminalResult(plan, token, reply, now) {
   }
   requireValid(["finished", "destroyed"].includes(reply.state), "MISSING");
   const cleaned = checkCleanup(reply.cleanup, issued, now);
+  if (reply.isolation?.kind === "native-v1" || reply.inventory?.kind === "native-v1" || reply.cleanup?.kind === "native-v1") nativeTerminal(token, reply, now);
   requireValid(reply.cleanup && reply.inventory && cleaned >= revoked && cleaned <= revoked + limits.destroy &&
     (!reply.finished_at || time(reply.finished_at) <= cleaned) &&
     reply.cleanup.inventory_digest === inventoryDigest(reply.binding, reply.inventory) &&

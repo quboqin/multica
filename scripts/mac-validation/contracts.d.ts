@@ -25,16 +25,27 @@ export type Source = ReturnType<Git["source"]> & { tree: string }
 export type Candidate = Awaited<ReturnType<typeof import("./intake.mjs").inspect>>["candidate"]
 export type Plan = ReturnType<typeof import("./policy.mjs").task>
 export type Lease = ReturnType<typeof import("./manager.mjs").lease>
-export type Isolation = {
+export type VMIsolation = {
+  kind?: never
   image_digest: string, host_arch: string, os: string, arch: string, offline: boolean
   private_user: boolean, no_shares: boolean, no_credentials: boolean, fresh: boolean
   go_version: string, bash_version: string, bsd_tools: boolean, os_version: string
   no_clipboard: boolean, no_agent: boolean, network_devices: number, clean_sentinel: boolean
 }
+export type NativeIsolation = {
+  kind: "native-v1", image_digest: string, host_arch: string, os: string, arch: string, os_version: string
+  go_version: string, bash_version: string, bsd_tools: boolean, binding: string, policy_digest: string
+  identity_digest: string, site_digest: string, supervisor: string, observer: string, offline: boolean
+  private_user: boolean, no_credentials: boolean, fresh: boolean, read_only: boolean, no_delegation: boolean
+  exclusive_identity: boolean, clean_sentinel: boolean
+}
+export type Isolation = VMIsolation | NativeIsolation
 export type Cleanup = {
+  kind?: never
   stopped: boolean, unregistered: boolean, layer_removed: boolean, media_removed: boolean
   no_residue: boolean, verified_at: string, inventory_digest: string
-}
+} | { kind: "native-v1", stopped: boolean, permit_removed: boolean, writes_removed: boolean, service_removed: boolean,
+  no_residue: boolean, verified_at: string, inventory_digest: string }
 export type Receipt = Pick<Lease, "task_id" | "generation" | "input_digest" | "image_digest" | "tested_sha" | "lease_digest"> & {
   schema: number, os: string, os_version: string, arch: string, bash_version: string, go_version: string, cwd: string
   argv: string[], started_at: string, finished_at: string, collected_at: string, duration_ms: number, exit_code: number | null
@@ -96,11 +107,25 @@ export type Save = () => void
 export type DeliveryHeader = {
   sequence: number, deployment: string, delivery: string, event: string, digest: string, captured_at: string, semantics: string
 }
-export type Resources = { guest: string, layer: string, media: string }
+export type Resources = { kind?: never, guest: string, layer: string, media: string } | {
+  kind: "native-v1", permit: string, workspace: string, service: string
+}
+export type NativeRead = {
+  role: string, binding: string, identity_digest: string, site_digest: string, at: number
+  tasks: number, unknown: number, baseline_unchanged: boolean, inventory_digest: string, evidence_digest: string
+}
+export type NativeInventory = {
+  kind: "native-v1", binding: string, task_id: string, generation: number, tested_sha: string, policy_digest: string
+  identity_digest: string, site_digest: string, supervisor: string, observer: string, revoked_at: number, verified_at: number
+  resources: Resources, removed: Resources, driver: Resources[], independent: Resources[], fenced: boolean, disarmed: boolean
+  permit_removed: boolean, writes_removed: boolean, service_removed: boolean, next_clean: boolean
+  primary: NativeRead, secondary: NativeRead
+}
 export type InventoryProof = {
+  kind?: never
   resources: Resources, removed: Resources, driver: Resources[], independent: Resources[], fenced: boolean,
   powered_off: boolean, group_stopped: boolean, disarmed: boolean
-} | { never_claimed: true }
+} | { kind?: never, never_claimed: true } | NativeInventory
 export type Sample = {
   state: "finished", binding: string, collected_at: string, observation: Observation, started_at: string, finished_at: string,
   timed_out: boolean, cases: Receipt["cases"], evidence_digest: string
@@ -119,6 +144,7 @@ export type Driver = {
     Promise<{ binding: string, observation: Observation }>
   observe(binding: string, final?: boolean): Promise<Sample | (Omit<Sample, "state" | "cases" | "evidence_digest" | "collected_at"> & { state: "exited", sample_closed?: boolean }) | { state: "running", binding: string }>
   fenceAndDestroy(binding: string, resources?: Resources): Promise<{
+    native?: NativeInventory
     binding: string, removed?: Resources, observation?: Observation, exit?: Omit<Sample, "cases" | "evidence_digest" | "collected_at">, fenced: boolean, group_stopped: boolean,
     powered_off: boolean, unregistered: boolean, layer_removed: boolean, media_removed: boolean
   }>
