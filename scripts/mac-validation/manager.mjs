@@ -160,6 +160,8 @@ export function terminalResult(plan, token, reply, now) {
     if (reply.isolation.kind === "native-v1") {
       nativeRun(token, reply.isolation, r, now);
       const measured = r.timed_out ? "TIMEOUT" : r.reason;
+      requireValid((first !== "SUPERVISOR" || reply.fault === "SUPERVISOR") &&
+        (reply.fault !== "SUPERVISOR" || first !== "PASS"), "REASON");
       requireValid(first === measured || first !== "PASS" && time(r.finished_at) >= revoked ||
         first === "SUPERVISOR" && reply.fault === "SUPERVISOR", "REASON");
       if (first === "PASS") requireValid(time(r.collected_at) <= revoked, "REASON");

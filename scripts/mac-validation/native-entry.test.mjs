@@ -59,7 +59,7 @@ test("native guarded terminal: a sealed natural wait survives fence, cancellatio
   await assert.rejects(d.observe(e.binding),/FENCED/);
 });
 
-for(const scenario of ["pass","wrong-binding","cancel"]){
+for(const scenario of ["pass","wrong-binding","cancel","worker-failure"]){
   test("native controller → signed socket → manager normal lifecycle: "+scenario,async(t)=>{
     const f=fixture(["scripts/install.sh"]);const e=await evidence();
     const root=mkdtempSync(realpathSync(tmpdir())+"/native-entry-");const socket=root+"/m.sock";const key=randomBytes(32);
@@ -70,14 +70,16 @@ for(const scenario of ["pass","wrong-binding","cancel"]){
       clone:async binding=>{cloneCalls++;return {binding:scenario==="wrong-binding"?digest("wrong"):binding,resources:e.resources,isolation:e.proof};},
       start:async binding=>{starts++;return {binding,observation:{execution:"started",exit_code:null,signal:null}};},
       observe:async binding=>{
-        bind(e,e.token,f.now());return {binding,state:"finished",started_at:e.reply.started_at,finished_at:e.reply.finished_at,
+        bind(e,e.token,f.now());
+        if(scenario==="worker-failure")fault={binding,cause:"WITHDRAWN",at:f.now()};
+        return {binding,state:"finished",started_at:e.reply.started_at,finished_at:e.reply.finished_at,
           collected_at:e.reply.receipt.collected_at,run:e.reply.receipt,timed_out:false,evidence_digest:e.reply.receipt.evidence_digest,observation:e.reply.observation};
       },
       fenceAndDestroy:async(binding,resources,stop)=>{
         const at=stop.at;fault={binding,cause:stop.cause==="CANCELLED"?"CANCELLED":"WITHDRAWN",at};
         Object.assign(e.inventory,{revoked_at:at,verified_at:f.now()});
         for(const read of [e.inventory.primary,e.inventory.secondary])read.at=f.now();
-        return {binding,removed:resources,fenced:true,native:e.inventory};
+        return {binding,removed:resources,fenced:true,native:e.inventory,failure:scenario==="worker-failure"?"SUPERVISOR":undefined};
       }};
     const engine=await openManager({directory:root,witness:memoryWitness(),driver:native,now:f.now,initialize:true,guard(){}});
     const server=await listen({socket,key,image:f.config.image_digest,engine,now:f.now});
@@ -99,11 +101,11 @@ for(const scenario of ["pass","wrong-binding","cancel"]){
     assert.equal(starts,1);assert.equal(entry.isolation.kind,"native-v1");assert.ok(entry.dispatched);
     if(scenario==="cancel"){await f.control("cancel",entry.plan.task_id);}
     await f.step();
-    assert.equal(entry.result.reason,scenario==="pass"?"PASS":"CANCELLED");
+    assert.equal(entry.result.reason,scenario==="worker-failure"?"SUPERVISOR":scenario==="pass"?"PASS":"CANCELLED");
     assert.equal(entry.result.execution,"started");assert.ok(entry.result.cleanup_digest);
     assert.equal(engine.state.active,null);assert.equal(starts,1);
     assert.deepEqual(calls.slice(0,2),["prepare","execute"]);
-    assert.ok(calls.includes(scenario==="pass"?"poll":"destroy"));
+    assert.ok(calls.includes(scenario==="cancel"?"destroy":"poll"));
   });
 }
 

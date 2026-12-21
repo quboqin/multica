@@ -274,8 +274,26 @@ export function holder(config, io = {}) {
         try{return rootCall("manager","revoke",{stop});}
         catch{recoverLease({binding:args.binding,token:state.active.token,stop});return state.active.fault;}
       }
-      if(operation==="retirement")return rootCall("manager","retirement",{});
-      const retired=rootCall("manager","retirement",{});requireValid(retired.service_removed,"CLEANUP");state.retired??={};state.retired[args.binding]=retired;state.active=null;save();return true;
+      // Each root read checks the locked completion record and failure marker,
+      // then independently scans the identity. Compare stable facts (the read
+      // timestamps differ); neither a single read nor disarm's caller can
+      // release the reservation on a partial or failed publication.
+      const first=rootCall("manager","retirement",{}),retired=rootCall("manager","retirement",{});
+      const facts=record=>Object.fromEntries(Object.entries(record).filter(([key])=>key!=="verified_at"));
+      requireValid(first.binding===args.binding && retired.binding===args.binding &&
+        digest(facts(first))===digest(facts(retired)) && retired.service_removed===true && retired.next_clean===true &&
+        Number.isSafeInteger(first.verified_at) && Number.isSafeInteger(retired.verified_at) &&
+        retired.revoked_at<=first.verified_at && first.verified_at<=retired.verified_at && retired.verified_at<=now() &&
+        now()<=retired.revoked_at+120000,"CLEANUP");
+      if(operation==="retirement")return retired;
+      const active=state.active,prior=state.retired?.[args.binding];
+      state.retired??={};state.retired[args.binding]=retired;state.active=null;
+      try{save();}catch(error){
+        state.active=active;
+        if(prior===undefined)delete state.retired[args.binding];else state.retired[args.binding]=prior;
+        throw error;
+      }
+      return true;
     }
     if(operation==="authority"){
       requireValid(["controller","reporter","verifier"].includes(role),"ROLE");

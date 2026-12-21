@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Temporary, single-lease privileged service. No arbitrary process targets."""
 import hashlib
+import fcntl
 import hmac
 import importlib.util
 import json
@@ -157,6 +158,9 @@ class Helper:
         if self.readonly:
             n.need(operation in ("inventory", "snapshot", "observer", "fault"), "READ_ONLY")
         if operation == "inventory":
+            if (self.root / "retirement.json").exists():
+                with client.retirement_record(self.root, self.binding):
+                    return []
             return self.inventory()
         if operation == "snapshot":
             return self.snapshot()
@@ -257,7 +261,6 @@ class Helper:
         if operation == "retire":
             n.need(not self.worker and ((self.root / "processes.json").exists() or (self.root / "worker-failure.json").exists()) and self.fault(), "CLEANUP")
             if not (self.root / "retiring.json").exists():
-                n.create_record(self.root / "retiring.json", {"binding": self.binding})
                 pid = os.fork()
                 if pid == 0:
                     os.setsid()
@@ -267,13 +270,9 @@ class Helper:
                         except OSError:
                             pass
                     try:
-                        retire(self)
+                        claim_retirement(self)
                         os._exit(0)
                     except Exception:
-                        try:
-                            n.create_record(self.root / "recovery-failed.json", {"binding": self.binding, "reason": "RETIREMENT_UNKNOWN"})
-                        except FileExistsError:
-                            pass
                         os._exit(1)
             return {"retiring": True}
         raise RuntimeError("OPERATION")
@@ -351,6 +350,85 @@ def recovered_processes(helper, kernel, deadline):
                     "processes_clear": True, "writes_removed": True, "permit_removed": True})
 
 
+def claim_retirement(helper, recovery=False):
+    # The fd is opened in the actor (after fork), never inherited from the
+    # helper. A shared reader cannot observe publication until this actor has
+    # completed all fallible work and released its exclusive lock.
+    root = helper.root
+    fd = os.open(root / "retirement.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchown(fd, 0, helper.access["manager"]["gid"])
+        os.fchmod(fd, 0o640)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False  # Another authenticated actor owns this inode.
+        n.need(not (root / "recovery-failed.json").exists(), "RECOVERY_FROZEN")
+        stop = n.read_json(root / "stop.json")
+        n.need(time.monotonic() < n.cleanup_deadline(stop), "CLEANUP_TIMEOUT")
+        claim = root / "retiring.json"
+        if claim.exists():
+            old = n.read_json(claim)
+            n.need(old["binding"] == helper.binding and old["stop"] == stop, "CLAIM_BINDING")
+            if old["phase"] == "complete":
+                return True
+            # The exclusive fd proves no actor can transition this reserved
+            # claim. Running/legacy/unknown claims may already have signalled;
+            # even a dead recorded worker is never permission to repeat that.
+            n.need(old["phase"] == "reserved" and set(old) == {"binding", "stop", "phase"}, "RECOVERY_FROZEN")
+        else:
+            publish(root, "retiring.json", {"binding": helper.binding, "stop": stop, "phase": "reserved"}, helper.access["manager"]["gid"])
+        worker = n.Darwin().read(os.getpid())
+        n.need(worker and worker["uid"] == worker["ruid"] == worker["svuid"] == 0 and
+               worker["pid"] == os.getpid() == worker["token"][5] and len(worker["token"]) == 8, "RETIRER_INSTANCE")
+        running = {"binding": helper.binding, "stop": stop, "phase": "running", "worker": worker}
+        # No signals, removals or forked scanners are allowed before this
+        # durable transition. A crash from this point requires manual review.
+        publish(root, "retiring.json", running, helper.access["manager"]["gid"])
+        try:
+            record = retire(helper, recovery)
+            completed = {**running, "phase": "complete", "record_digest": n.digest(record)}
+            publish(root, "retiring.json", completed, helper.access["manager"]["gid"])
+            publish(root, "retirement.json", record, helper.access["manager"]["gid"], final=True)
+        except Exception:
+            # Keep the lock until the failure marker is durable. If writing
+            # it also fails, a non-complete claim or missing publication still
+            # prevents success. No failed attempt is repeated.
+            n.create_record(root / "recovery-failed.json", {"binding": helper.binding, "reason": "RETIREMENT_UNKNOWN"})
+            raise
+        return True
+    finally:
+        os.close(fd)
+
+
+def publish(root, name, record, gid=None, final=False):
+    path = root / (name + "." + secrets.token_hex(16))
+    n.create_record(path, record)
+    if gid is not None:
+        os.chown(path, 0, gid)
+        os.chmod(path, 0o640)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    # Success publication is the last fallible operation. A crash may lose an
+    # unflushed rename (which freezes as missing), never expose success before
+    # a later permission/fsync failure. Shared readers remain locked out.
+    os.replace(path, root / name)
+    if not final:
+        fd = os.open(root, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def retire(helper, recovery=False):
     root, plan = helper.root, helper.plan
     kernel = n.Darwin()
@@ -392,9 +470,7 @@ def retire(helper, recovery=False):
     stop = n.read_json(root / "stop.json")
     n.need(record["verified_at"] <= stop["at"]+120000, "CLEANUP_TIMEOUT")
     record.update(revoked_at=stop["at"], cause=stop["cause"])
-    n.create_record(root / "retirement.json", record)
-    os.chown(root / "retirement.json", 0, helper.access["manager"]["gid"])
-    os.chmod(root / "retirement.json", 0o640)
+    return record
 
 
 def takeover(request):
@@ -419,20 +495,15 @@ def takeover(request):
     helper.stop({"binding": binding, "cause": cause, "at": at})
     deadline = n.cleanup_deadline(n.read_json(root / "stop.json"))
     n.need(time.monotonic() < deadline, "CLEANUP_TIMEOUT")
-    claim = root / "retiring.json"
-    if claim.exists():
-        n.need(n.read_json(claim)["binding"] == binding, "CLAIM_BINDING")
-    if not (root / "retirement.json").exists() and not claim.exists():
-        n.create_record(claim, {"binding": binding, "takeover": True})
-        try:
-            retire(helper, recovery=True)
-        except Exception as failure:
-            n.create_record(root / "recovery-failed.json", {"binding": binding, "reason": str(failure) if type(failure) is RuntimeError else "RECOVERY_UNKNOWN"})
-            raise
     n.need(not (root / "recovery-failed.json").exists(), "RECOVERY_FROZEN")
     while not (root / "retirement.json").exists() and time.monotonic() < deadline:
+        claim_retirement(helper, recovery=True)
+        if (root / "retirement.json").exists():
+            break
         time.sleep(0.02)
     n.need((root / "retirement.json").exists(), "RECOVERY_FROZEN")
+    with client.retirement_record(root, binding):
+        pass
     prefix = "recovery-" if (root / "recovery-processes.json").exists() else ""
     material = {"token": helper.token, "isolation": helper.runtime["isolation"], "resources": helper.resources(),
                 "approved": approval["candidate"], "primary": str(root / "manager-client.json"),

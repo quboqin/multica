@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pinned synchronous client for a single task's privileged Unix endpoint."""
 import ctypes
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import hmac
 import importlib.util
@@ -83,11 +85,42 @@ def exchange(config, request):
         return value["value"]
 
 
+@contextmanager
+def retirement_record(root, binding):
+    fd = os.open(protected(root / "retirement.lock"), os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        def read():
+            if (root / "recovery-failed.json").exists():
+                raise RuntimeError("RECOVERY_FROZEN")
+            record = json.loads(protected(root / "retirement.json").read_bytes())
+            claim = json.loads(protected(root / "retiring.json").read_bytes())
+            info = (root / "retirement.json").stat()
+            checksum = hashlib.sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            if (record["binding"] != binding or claim["binding"] != binding or claim["phase"] != "complete" or
+                claim["record_digest"] != checksum or any(claim["worker"][k] != record["retirer"][k]
+                    for k in ("pid", "token", "uid", "ruid", "svuid", "path")) or
+                claim["stop"]["at"] != record["revoked_at"] or claim["stop"]["cause"] != record["cause"] or
+                stat.S_IMODE(info.st_mode) != 0o640):
+                raise RuntimeError("RETIREMENT_INCOMPLETE")
+            if (root / "recovery-failed.json").exists():
+                raise RuntimeError("RECOVERY_FROZEN")
+            return record
+        record = read()
+        yield record
+        if record != read():
+            raise RuntimeError("RETIREMENT_CHANGED")
+    finally:
+        os.close(fd)
+
+
 def retired(config, request):
-    root = protected(config["retirement"]).parent
-    record = json.loads((root / "retirement.json").read_bytes())
-    if record["binding"] != config["binding"]:
-        raise RuntimeError("BINDING")
+    root = protected(Path(config["retirement"]).parent, True)
+    with retirement_record(root, config["binding"]) as record:
+        return retired_value(root, config, request, dict(record))
+
+
+def retired_value(root, config, request, record):
     operation = request["operation"]
     if operation in ("retirement", "revoke"):
         if os.geteuid() != 0:

@@ -85,6 +85,7 @@ class IndependentRecovery(unittest.TestCase):
         stack=ExitStack()
         for target,name,value in [(h.n,'PREFIX',parent),(h.n,'protected',lambda p,*a:Path(p)),(h.n,'Darwin',lambda:kernel),
                                   (h.os,'geteuid',lambda:0),(h.sys,'platform','darwin'),(h.os,'chown',lambda *a:None),
+                                  (h.os,'fchown',lambda *a:None),(h.client,'protected',lambda p,*a:Path(p)),
                                   (h.subprocess,'run',Mock(return_value=Mock(returncode=0)))]:
             stack.enter_context(patch.object(target,name,value))
         return stack

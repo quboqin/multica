@@ -9,6 +9,7 @@ import {digest,policy} from './policy.mjs';
 import {executionEndpoints,managerEndpoints} from './native-connect.mjs';
 import {guardedDriver} from './provider.mjs';
 import {openManager} from './service.mjs';
+import {terminalResult} from './manager.mjs';
 import {holder} from './native-custodian.mjs';
 
 function raw(e){
@@ -125,18 +126,40 @@ test('dead primary uses custody takeover and validates its independent reclamati
  assert.equal(result.native.revoked_at,e.f.now());
 });
 
-test('a recovered worker failure cannot promote its earlier successful wait to PASS',async(t)=>{
+for(const scenario of ['post-seal','cancelled','cleanup-failed'])test('a recovered worker failure keeps sealed stop and terminal semantics: '+scenario,async(t)=>{
  const e=await evidence();const root=mkdtempSync(realpathSync(tmpdir())+'/native-worker-');let stop;
  const driver={available:async()=>true,inventory:async()=>[],auditInventory:async()=>[],revoked:()=>false,arm:async()=>true,disarm:async()=>true,
   fault:()=>stop,emergencyStop(){},clone:async()=>({binding:e.binding,resources:e.resources,isolation:e.proof}),
   start:async()=>({binding:e.binding,observation:{execution:'started',exit_code:null,signal:null}}),
-  observe:async()=>({binding:e.binding,state:'finished',started_at:e.reply.receipt.started_at,finished_at:e.reply.receipt.finished_at,
-   collected_at:e.reply.receipt.collected_at,timed_out:false,run:e.reply.receipt,observation:e.reply.observation}),
-  fenceAndDestroy:async()=>{stop={binding:e.binding,cause:'WITHDRAWN',at:e.f.now()};return {binding:e.binding,removed:e.resources,fenced:true,native:e.inventory,failure:'SUPERVISOR'};}};
+  observe:async()=>{stop={binding:e.binding,cause:scenario==='cancelled'?'CANCELLED':'WITHDRAWN',at:e.f.now()};return {binding:e.binding,state:'finished',started_at:e.reply.receipt.started_at,finished_at:e.reply.receipt.finished_at,
+   collected_at:e.reply.receipt.collected_at,timed_out:false,run:e.reply.receipt,observation:e.reply.observation};},
+  fenceAndDestroy:async()=>{if(scenario==='cleanup-failed')throw new Error('RECOVERY_FROZEN');return {binding:e.binding,removed:e.resources,fenced:true,native:e.inventory,failure:'SUPERVISOR'};}};
  const engine=await openManager({directory:root,witness:memoryWitness(),driver,now:e.f.now,initialize:true,guard(){}});
  t.after(()=>{engine.close();rmSync(root,{recursive:true});});
  const call=operation=>engine.handle({operation,token:e.token,binding:e.binding,nonce:digest(Math.random()),source:operation==='execute'?{}:undefined});
- await call('prepare');await call('execute');const reply=await call('poll');
- assert.equal(engine.state.active,null);assert.equal(reply.first_reason,'SUPERVISOR');assert.equal(reply.receipt.reason,'PASS');
+ await call('prepare');await call('execute');
+ if(scenario==='cleanup-failed'){
+  assert.equal((await call('poll')).state,'quarantined');assert.equal(engine.state.active,e.token.task_id);assert.equal(engine.state.quarantine,true);return;
+ }
+ const reply=await call('poll');
+ assert.equal(engine.state.active,null);assert.equal(reply.first_reason,scenario==='cancelled'?'CANCELLED':'SUPERVISOR');assert.equal(reply.receipt.reason,'PASS');
+ assert.equal(reply.revoked_at,stop.at);assert.equal(stop.cause,scenario==='cancelled'?'CANCELLED':'WITHDRAWN');
  assert.equal(reply.fault,'SUPERVISOR');assert.ok(reply.cleanup.no_residue);
+ if(scenario==='post-seal'){
+  assert.throws(()=>terminalResult(e.plan,e.token,{...reply,fault:'WITHDRAWN'},e.f.now()),/REASON/);
+  assert.throws(()=>terminalResult(e.plan,e.token,{...reply,first_reason:'PASS'},e.f.now()),/REASON/);
+ }
+});
+
+for(const failed of ['first','second','save'])test('custody retains active reservation when completion fails: '+failed,async()=>{
+ const e=await evidence();const c=custody(e);await c.invoke('arm',{binding:e.binding,token:e.token});await c.invoke('prepare',{binding:e.binding});
+ const original=c.state.active;
+ // Existing root-read production path is exercised with a failed second read.
+ let reads=0;
+ const service=holder({state:'provisioned',dispatch_enabled:true,directory:'/synthetic',config:e.f.config,
+  roles:{manager:{uid:61298}},native_client:'/client'}, {state:c.state,now:e.f.now,save(){if(failed==='save')throw new Error('SAVE_FAILED');},execFile:()=>{
+   if(++reads===(failed==='first'?1:failed==='second'?2:0))throw new Error('RECOVERY_FROZEN');return JSON.stringify(c.receipt.retirement);
+  }});
+ await assert.rejects(service.rpc('manager','disarm',{session:'session',binding:e.binding}),failed==='save'?/SAVE_FAILED/:/RECOVERY_FROZEN/);
+ assert.equal(c.state.active,original);assert.equal(c.state.retired?.[e.binding],undefined);assert.equal(reads,failed==='first'?1:2);
 });

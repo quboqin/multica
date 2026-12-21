@@ -128,11 +128,6 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         // Fence prevents a late clone or execute from reviving a retired lease.
         const stopped = await driver.fenceAndDestroy(row.binding, row.resources, { binding: row.binding, cause: row.reason, at: row.revoked_at });
         requireValid(stopped.binding === row.binding && row.phase === "revoked", "FENCE");
-        if (row.proof?.kind === "native-v1" && stopped.failure === "SUPERVISOR") {
-          row.fault ??= "SUPERVISOR";
-          if (row.reason === "PASS") row.reason = "SUPERVISOR";
-          save();
-        }
         // The first fence may have been recorded by fenceAndDestroy.
         // Never acknowledge removal on the strength of the VM's flag alone.
         const sealed = driver.fault(row.binding);
@@ -143,6 +138,14 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
           row.revoked_at = sealed.at;
           row.fault = sealed.cause;
           if (!row.finished_at || row.proof?.kind === "native-v1" && sealed.at <= time(row.finished_at) && sealed.cause !== "WITHDRAWN") row.reason = sealed.cause;
+          save();
+        }
+        if (row.proof?.kind === "native-v1" && stopped.failure === "SUPERVISOR") {
+          // The physical stop retains its original cause/time in sealed and
+          // custody. fault reports the independently confirmed worker failure;
+          // it must not inherit WITHDRAWN from the earlier natural wait fence.
+          row.fault = "SUPERVISOR";
+          if (row.reason === "PASS") row.reason = "SUPERVISOR";
           save();
         }
         if (stopped.observation) {

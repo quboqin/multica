@@ -68,10 +68,14 @@ site.json：identity_digest/exclusive_until/evidence。evidence 精确为 exclus
 
 helper 异常死亡后的独立接管复用现有保管端。认证 manager maintenance 的 recover/abort/fence 请求，由保管端调用 root 只读安装的 `native-helper.py --recover`。stdin 固定为当前 active token、原始 stop 和 manifest 中 helper/supervisor/client 的批准字节摘要；路径只由 binding 派生，不能传任意 PID、目录或命令。回收前核受保护 plan/approval、双控制实例、worker/observer 实例记录。worker 在受保护 gate 放行前留实例记录，监督器在 task gate 前留 observer 和 session 归属。控制实例仅发审计令牌信号，原 SID 内任务由 Reaper 回收，再 fork 独立只读扫描并实际 wait，最后精确 bootout、核实例消失、目录/许可/socket 和空新上下文。
 
-`retiring.json` 独占认领；重投只读原结果或等待原尝试，不能另启第二回收者或重算时限。recovery-processes/observer 是清理记录，不能替代 exec/wait 或产生 PASS。worker 非零退出保存真实 wait 失败与原 stop，helper 继续服务并进入受控退役。
+回收 actor 在 fork 后自行打开 root 所有的 `retirement.lock`，全程持有同一 inode 的独占 flock；保管端同步接管使用同一入口。`retiring.json` 以原子替换记录 binding、原 stop 和 reserved/running/complete。reserved 尚未允许信号或清理副作用，只有取得独占锁且原 stop 完全一致、仍在原截止前，才能由现有保管端继续；running 先持久化自身 audit 实例才允许副作用。活动锁只等待，不重复清理；已解锁但 running/旧格式/未知状态即使原 worker 已死也冻结，须人工复核。锁或 SPI 不可用、归属记录缺失、截止已过均不恢复。
+
+物理清场、独立双读、服务卸载和所有证据权限完成后，先准备带摘要的 complete 认领，再准备 retirement 临时文件的最终 root:manager 私有 GID/0640 权限和 fsync，最后原子 rename 发布成功。成功发布后不再执行可能失败的权限或持久化操作；掉电可能丢失尚未刷新的最终 rename，此时按缺成功记录冻结，不推断通过。发布前故障在原锁内记 recovery-failed；即使失败记录无法写入，缺最终发布也拒绝成功。
+
+所有退役回读（含 inventory/destroy/read）在同一锁上取得非阻塞共享锁，前后复核无 recovery-failed、complete 认领、同 binding/原 stop、记录摘要、捕获实例和最终权限。写者未退出锁、字段冲突或并发变化均拒绝。保管端还两次独立调用 root retirement（原 retirer 消失与实际 UID 清单复核），稳定事实一致后才允许 disarm 释放占用，任一失败保留 active。recovery-processes/observer 只是清理记录，不能替代 exec/wait 或产生 PASS。worker 非零退出保存真实 wait 失败与原 stop；成功清理后，业务回执的 fault=SUPERVISOR 不被较早 WITHDRAWN 覆盖，原物理 stop 及其时间不变，合法撤回与真实清理失败仍按原规则处理。
 
 仅认领未准备时，abort 可返回同代 never_claimed 并释放自身占用，旧 binding 不能复活。准备已发起但结果不明时，须由受保护记录独立证明归属；已返回物料但 Git/clone 拒绝时，先将同代物料交清理账再销毁。缺控制/worker/observer 记录、包或 token 不匹配、实例换代、未知任务/基线漂移、回收失败或原 stop+120 秒已过，都保留首次失败并冻结，不删除未知资源。
 
 角色 journal 的故障回读由同一保管端的 `native-helper.py --journal` 提供，只查内核、不发信号。签发 FD3 时核真实 bootstrap PID、UID、受审 Node 字节和审计实例；commit 将同一会话实例与锁 owner、原见证 head 绑定。retired 仅核已捕获原实例确已消失，不按 PID/超时推断；旧 head/异 owner 拒绝，没有独立捕获的历史写者继续冻结。控制账首次 failureProof pending 快照在独立保管账保留，authority 沿原规则回读。resume 原独立调用授权要求未放宽。所有新字节和 bootstrap 的 process 签发字段须重新审定签名。
 
-回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。回退本轮到 C 保留独立日历增量；不得逆掉日历或修改原测试来回退。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。
+回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。本轮补丁可单独回退至 E，原生累计增量和日历增量仍分开保留；旧格式在途认领不迁移或猜测成功，须先人工核清。不得逆掉日历或修改原测试来回退。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。
