@@ -2,6 +2,7 @@
 """Stage an independently approved, content-addressed native task. No launch."""
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -25,29 +26,21 @@ def stage(bundle, expected):
     native.protected(Path(__file__).resolve())
     native.protected(Path(native.__file__).resolve())
     native.protected(Path("/usr/bin/python3"))
-    with open(bundle, "rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    with native.protected(Path(bundle)).open("rb") as source:
+        immutable = native.immutable_input(source, expected)
+    with io.BytesIO(immutable) as stream:
+        actual = hashlib.sha256(immutable).hexdigest()
         native.need(actual == expected, "PACKAGE")
         stream.seek(0)
         with tarfile.open(fileobj=stream, mode="r:*") as archive:
-            members = archive.getmembers()
-            native.need(len(members) <= 60000 and sum(m.size for m in members) <= 1024 ** 3, "SIZE")
-            names = set()
-            metadata = {"plan.json", "site.json", "approval.json", "control.json", "go.tar.gz", "native-supervisor.py"}
-            for item in members:
-                p = Path(item.name)
-                native.need(not p.is_absolute() and p.as_posix() == item.name.rstrip("/") and ".." not in p.parts and
-                            item.name not in names and (item.isfile() or item.isdir()) and
-                            (item.name in metadata and item.isfile() or p.parts[0] in ("source", "go")), "MEMBER")
-                names.add(item.name)
-            native.need(metadata <= names, "PACKAGE_FILES")
+            members = native.package_members(archive)
             plan = json.load(archive.extractfile("plan.json"))
-            native.validate_plan(plan)
             approval = json.load(archive.extractfile("approval.json"))
+            native.validate_plan(plan, approval["candidate"])
             site = json.load(archive.extractfile("site.json"))
-            native.need(approval == {"plan_digest": native.digest(plan), "program_digest": plan["program_digest"],
-                        "site_digest": plan["site_digest"]} and native.digest(site) == plan["site_digest"], "APPROVAL")
-            native.need(hashlib.sha256(archive.extractfile("native-supervisor.py").read()).hexdigest() == plan["program_digest"], "PROGRAM")
+            native.need(approval["plan_digest"] == native.digest(plan) and approval["program_digest"] == plan["program_digest"] and
+                        approval["site_digest"] == plan["site_digest"] and native.digest(site) == plan["site_digest"], "APPROVAL")
+            native.program_bytes(archive.extractfile("native-supervisor.py").read(), plan["program_digest"], Path(native.__file__).read_bytes())
             native.PREFIX.mkdir(mode=0o755, exist_ok=True)
             native.protected(native.PREFIX, True)
             root = native.PREFIX / plan["binding"]
@@ -73,9 +66,15 @@ def stage(bundle, expected):
                             path.chmod(0o555)
                     (root / name).chmod(0o555)
                 native.need(native.source_hash(root / "source") == plan["source_tree"], "SOURCE")
+                native.need(hashlib.sha256((root / "native-supervisor.py").read_bytes()).hexdigest() == plan["program_digest"] and
+                            (root / "native-supervisor.py").read_bytes() == Path(native.__file__).read_bytes(), "LOADED_PROGRAM")
+                runtime = native.read_json(root / "runtime.json")
+                for name in ("helper", "client"):
+                    native.need(hashlib.sha256((root / ("native-"+name+".py")).read_bytes()).hexdigest() == runtime[name+"_digest"] and
+                                (root / ("native-"+name+".py")).read_bytes() == Path(__file__).with_name("native-"+name+".py").read_bytes(), "LOADED_"+name.upper())
                 native.need(hashlib.file_digest((root / "go.tar.gz").open("rb"), "sha256").hexdigest() == native.GO_ARCHIVE, "GO_ARCHIVE")
                 label = "xyz.multica.native." + plan["binding"]
-                descriptor = {"Label": label, "ProgramArguments": ["/usr/bin/python3", "-I", "-B", str(root / "native-supervisor.py"), str(root)],
+                descriptor = {"Label": label, "ProgramArguments": ["/usr/bin/python3", "-I", "-B", str(root / "native-helper.py"), str(root)],
                               "RunAtLoad": True, "KeepAlive": False, "AbandonProcessGroup": True,
                               "WorkingDirectory": str(root), "StandardOutPath": "/dev/null", "StandardErrorPath": "/dev/null",
                               "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "PYTHONDONTWRITEBYTECODE": "1"}}

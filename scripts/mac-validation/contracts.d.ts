@@ -33,6 +33,7 @@ export type VMIsolation = {
   no_clipboard: boolean, no_agent: boolean, network_devices: number, clean_sentinel: boolean
 }
 export type NativeIsolation = {
+  execution_policy: string, tools_digest: string
   kind: "native-v1", image_digest: string, host_arch: string, os: string, arch: string, os_version: string
   go_version: string, bash_version: string, bsd_tools: boolean, binding: string, policy_digest: string
   identity_digest: string, site_digest: string, supervisor: string, observer: string, offline: boolean
@@ -47,9 +48,11 @@ export type Cleanup = {
 } | { kind: "native-v1", stopped: boolean, permit_removed: boolean, writes_removed: boolean, service_removed: boolean,
   no_residue: boolean, verified_at: string, inventory_digest: string }
 export type Receipt = Pick<Lease, "task_id" | "generation" | "input_digest" | "image_digest" | "tested_sha" | "lease_digest"> & {
+  kind?: "native-exec-wait-v1", execution_policy?: string, tools_digest?: string, approval_digest?: string,
+  executable?: string, exec_success?: boolean, waited?: boolean
   schema: number, os: string, os_version: string, arch: string, bash_version: string, go_version: string, cwd: string
   argv: string[], started_at: string, finished_at: string, collected_at: string, duration_ms: number, exit_code: number | null
-  signal: number | null, timed_out: boolean, cases: Record<string, number | Round[]>, reason: string, evidence_digest: string
+  signal: number | null, timed_out: boolean, cases?: Record<string, number | Round[]>, reason: string, evidence_digest: string
 }
 export type Round = { round: number, descendants_killed: boolean, drain_passed: boolean, drain_iterations: number }
 export type Observation = {
@@ -128,7 +131,7 @@ export type InventoryProof = {
 } | { kind?: never, never_claimed: true } | NativeInventory
 export type Sample = {
   state: "finished", binding: string, collected_at: string, observation: Observation, started_at: string, finished_at: string,
-  timed_out: boolean, cases: Receipt["cases"], evidence_digest: string
+  timed_out: boolean, cases?: Receipt["cases"], evidence_digest: string, run?: Receipt
 }
 export type Driver = {
   arm(binding: string, token: Lease): Promise<boolean>
@@ -143,7 +146,7 @@ export type Driver = {
   start(binding: string, input: Pick<Lease, "task_id" | "command_id">, source: Source):
     Promise<{ binding: string, observation: Observation }>
   observe(binding: string, final?: boolean): Promise<Sample | (Omit<Sample, "state" | "cases" | "evidence_digest" | "collected_at"> & { state: "exited", sample_closed?: boolean }) | { state: "running", binding: string }>
-  fenceAndDestroy(binding: string, resources?: Resources): Promise<{
+  fenceAndDestroy(binding: string, resources?: Resources, stop?: {binding:string,cause:string,at:number}): Promise<{
     native?: NativeInventory
     binding: string, removed?: Resources, observation?: Observation, exit?: Omit<Sample, "cases" | "evidence_digest" | "collected_at">, fenced: boolean, group_stopped: boolean,
     powered_off: boolean, unregistered: boolean, layer_removed: boolean, media_removed: boolean

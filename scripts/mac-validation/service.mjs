@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { authenticate, commands, digest, exact, hex, limits, requireValid, sign, time, utc } from "./policy.mjs";
 import { checkFence, decodeRequest, isolation, observation, inventoryDigest, sampleLimit, terminalResult } from "./manager.mjs";
 import { journal } from "./journal.mjs";
-import { nativeResources } from "./native.mjs";
+import { nativeResources, nativeRun } from "./native.mjs";
 
 export const emptySlot = () => ({ schema: 3, active: null, tasks: {}, declined: {}, nonces: {}, quarantine: false });
 
@@ -31,6 +31,12 @@ function inventory(items) {
 
 function receipt(row, observed) {
   const { token, proof } = row;
+  if (proof.kind === "native-v1") {
+    nativeRun(token, proof, observed.run, time(observed.collected_at));
+    requireValid(observed.run.started_at === observed.started_at && observed.run.finished_at === observed.finished_at &&
+      isDeepStrictEqual(observed.observation, { execution: "started", exit_code: observed.run.exit_code, signal: observed.run.signal }), "WAIT");
+    return structuredClone(observed.run);
+  }
   const cmd = commands[token.command_id === "install-v1" ? "install" : "processtree"];
   const { started_at, finished_at, timed_out, cases, evidence_digest } = observed;
   const { exit_code, signal } = observation(observed.observation);
@@ -110,7 +116,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
     } else if (earlier && at === deadline) {
       reason = hard <= lost ? "TIMEOUT" : "MISSING";
     }
-    if (!row.finished_at && earlier) row.reason = reason;
+    if (earlier && (!row.finished_at || row.proof?.kind === "native-v1" && at <= time(row.finished_at) && reason !== "WITHDRAWN")) row.reason = reason;
     row.phase = "revoked";
     row.reason ??= reason;
     row.revoked_at = at;
@@ -120,17 +126,18 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       requireValid(remaining > 0, "CLEANUP");
       const result = await bounded((async () => {
         // Fence prevents a late clone or execute from reviving a retired lease.
-        const stopped = await driver.fenceAndDestroy(row.binding, row.resources);
+        const stopped = await driver.fenceAndDestroy(row.binding, row.resources, { binding: row.binding, cause: row.reason, at: row.revoked_at });
         requireValid(stopped.binding === row.binding && row.phase === "revoked", "FENCE");
         // The first fence may have been recorded by fenceAndDestroy.
         // Never acknowledge removal on the strength of the VM's flag alone.
         const sealed = driver.fault(row.binding);
         checkFence(sealed, row.binding, issued, now());
-        requireValid(!fault || isDeepStrictEqual(fault, sealed), "FENCE");
+        requireValid(!fault || isDeepStrictEqual(fault, sealed) ||
+          row.proof?.kind === "native-v1" && sealed.at < fault.at, "FENCE");
         if (sealed.at < row.revoked_at) {
           row.revoked_at = sealed.at;
           row.fault = sealed.cause;
-          if (!row.finished_at) row.reason = sealed.cause;
+          if (!row.finished_at || row.proof?.kind === "native-v1" && sealed.at <= time(row.finished_at) && sealed.cause !== "WITHDRAWN") row.reason = sealed.cause;
           save();
         }
         if (stopped.observation) {
@@ -251,7 +258,7 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       isDeepStrictEqual(await bounded(driver.auditInventory(null), 1500), []), "RESIDUE");
   } catch (error) { db.close(); throw error; }
 
-  async function handle({ token, binding, operation, nonce, source }) {
+  async function handle({ token, binding, operation, nonce, source, stop }) {
     try { requireValid(db.current(), "WITNESS"); }
     catch {
       state.quarantine = true;
@@ -294,6 +301,13 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
       state.nonces[nonce] = true;
       save();
       if (operation === "destroy") {
+        const existing = state.tasks[token.task_id];
+        if (stop && existing?.proof?.kind === "native-v1") {
+          requireValid(stop.binding === binding && stop.at >= time(token.issued_at) && stop.at <= now(), "FENCE");
+          existing.revoked_at = Math.min(existing.revoked_at ?? Infinity, stop.at);
+          existing.reason ??= stop.cause;
+          if (existing.finished_at && stop.at <= time(existing.finished_at)) existing.reason = stop.cause;
+        }
         if (!row) {
           // No allocation, including a destroy racing ahead of prepare.
           row = state.tasks[key] = { binding, token, phase: "closed", revoked_at: now(), reason: "PREPARATION",

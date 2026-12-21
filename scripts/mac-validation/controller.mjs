@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { commands, configCheck, digest, exact, hex, limits, repoId, requireValid, scopes, sha, task, time, utc } from "./policy.mjs";
 import { inspect, resolve, schedule } from "./intake.mjs";
 import { exchange, isolation, lease, observation, resultOf, terminalResult } from "./manager.mjs";
+import { nativeRun } from "./native.mjs";
 import { approval, checkpointBinding, signed } from "./trust.mjs";
 import { validateJob } from "./store.mjs";
 import { auditRejection, verifyFailure, reconcile, verifyCandidate } from "./checks.mjs";
@@ -144,7 +145,8 @@ async function destroy(state, entry, services, save, reason) {
       try { response = await exchange(manager, "read", entry.lease); }
       catch { /* A crash may have preceded allocation. Tombstone it below. */ }
     }
-    response ??= await exchange(manager, "destroy", entry.lease);
+    response ??= await exchange(manager, "destroy", entry.lease, undefined, entry.isolation?.kind === "native-v1"
+      ? { binding: digest(entry.lease), cause: entry.revoked.reason, at: time(entry.revoked.at) } : undefined);
     const observed = observation(response.observation);
     if (observed.execution === "started" && entry.observation?.exit_code == null && entry.observation?.signal == null)
       entry.observation = observed;
@@ -170,7 +172,7 @@ async function destroy(state, entry, services, save, reason) {
   } else {
     // A cleaning frame is provisional. Only the validated terminal frame
     // includes the final wait evidence recovered during destruction.
-    entry.first_reason = result.first_reason;
+    if (result.first_reason !== "MISSING" || !entry.first_reason) entry.first_reason = result.first_reason;
   }
   finish(state, entry, result, now(), save);
 }
@@ -225,7 +227,7 @@ async function serviceSlot(state, entry, services, save) {
       save();
       return;
     }
-    isolation(reply.isolation, entry.plan.image_digest);
+    isolation(reply.isolation, entry.plan.image_digest, token);
     requireValid(isDeepStrictEqual(reply.isolation, entry.isolation), "ISOLATION");
     const result = resultOf(entry.plan, token, reply, now());
     finish(state, entry, result, now(), save);
@@ -237,9 +239,10 @@ async function serviceSlot(state, entry, services, save) {
         const r = reply.receipt;
         requireValid(r.task_id === token.task_id && r.lease_digest === token.lease_digest &&
           r.input_digest === token.input_digest && r.tested_sha === token.tested_sha && r.generation === token.generation);
+        if (reply.isolation?.kind === "native-v1") nativeRun(token, reply.isolation, r, now());
         entry.observation = observation({ execution: "started", exit_code: r.exit_code, signal: r.signal });
         entry.first_reason = r.timed_out ? "TIMEOUT" : r.exit_code !== 0 || r.signal !== null ||
-          !isDeepStrictEqual(r.cases, commands[entry.plan.scope].cases) ? "TEST" : "CLEANUP";
+          (reply.isolation?.kind !== "native-v1" && !isDeepStrictEqual(r.cases, commands[entry.plan.scope].cases)) ? "TEST" : "CLEANUP";
       } catch { /* Without a bound measurement the exit remains unknown. */ }
     }
     if ((error instanceof Error && error.message === "CLEANUP") || !reply.cleanup) {
@@ -284,7 +287,7 @@ async function start(state, job, entry, services, save) {
     }
     failure = "ISOLATION";
     requireValid(ready.state === "ready");
-    isolation(ready.isolation, plan.image_digest);
+    isolation(ready.isolation, plan.image_digest, token);
     entry.isolation = ready.isolation;
     save();
     failure = "PREPARATION";
@@ -302,6 +305,7 @@ async function start(state, job, entry, services, save) {
     entry.heartbeat = utc(now());
     save();
   } catch {
+    entry.first_reason ??= failure;
     return destroy(state, entry, services, save, failure);
   }
 }

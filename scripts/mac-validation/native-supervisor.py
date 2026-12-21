@@ -4,6 +4,7 @@ import ctypes as C
 import errno
 import hashlib
 import json
+import fcntl
 import os
 from pathlib import Path
 import platform
@@ -15,8 +16,6 @@ import stat
 import sys
 import time
 
-HEAD = "83c9e48475c04adb9877e72aabf98a97f7f96d21"
-BASE = "7ebe9efc862d37a7615f9548ef94babc1fc0f9fb"
 GO_ARCHIVE = "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4"
 PREFIX = Path("/Library/PrivilegedHelperTools/multica-native")
 COMMANDS = {
@@ -45,6 +44,40 @@ def digest(value):
 
 def hex64(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value) and value != "0" * 64
+
+
+def immutable_input(source, expected):
+    data = source.read(512 * 1024 ** 2 + 1)
+    need(len(data) <= 512 * 1024 ** 2 and hashlib.sha256(data).hexdigest() == expected, "PACKAGE")
+    return data
+
+
+def package_members(archive):
+    members = archive.getmembers()
+    need(len(members) <= 60000 and sum(m.size for m in members) <= 1024 ** 3, "SIZE")
+    metadata = {"plan.json", "site.json", "approval.json", "control.json", "go.tar.gz", "native-supervisor.py",
+                "native-helper.py", "native-client.py", "runtime.json", "access.json"}
+    names = set()
+    for item in members:
+        path = Path(item.name)
+        need(not path.is_absolute() and path.as_posix() == item.name.rstrip("/") and ".." not in path.parts and
+             item.name not in names and (item.isfile() or item.isdir()) and
+             (item.name in metadata and item.isfile() or path.parts[0] in ("source", "go")), "MEMBER")
+        names.add(item.name)
+    need(metadata <= names, "PACKAGE_FILES")
+    return members
+
+
+def program_bytes(data, expected, loaded):
+    need(hashlib.sha256(data).hexdigest() == expected and data == loaded, "LOADED_PROGRAM")
+
+
+def tool_digest():
+    tools = {path: hashlib.sha256(protected(path).read_bytes()).hexdigest() for path in SYSTEM_TOOLS}
+    for path, target in SYSTEM_ALIASES.items():
+        need(Path(path).resolve() == Path(target), "TOOL_ALIAS")
+        tools[path] = tools[target]
+    return digest({"go_archive": GO_ARCHIVE, "system": tools})
 
 
 def protected(path, directory=False):
@@ -144,11 +177,15 @@ class Darwin:
     def scan(self, uid):
         ids = set()
         for flavor in (4, 5):  # PROC_UID_ONLY and PROC_RUID_ONLY, union.
+            C.set_errno(0)
             capacity = self.proc.proc_listpids(flavor, uid, None, 0)
-            need(0 <= capacity < 4 * 65536, "ENUMERATION")
+            error = C.get_errno()
+            need(error == 0 and 0 <= capacity < 4 * 65536, "ENUMERATION")
             buf = (C.c_int * (capacity // 4 + 256))()
+            C.set_errno(0)
             size = self.proc.proc_listpids(flavor, uid, buf, C.sizeof(buf))
-            need(0 <= size < C.sizeof(buf) and size % 4 == 0, "ENUMERATION")
+            error = C.get_errno()
+            need(error == 0 and 0 <= size < C.sizeof(buf) and size % 4 == 0, "ENUMERATION")
             ids.update(p for p in list(buf)[:size // 4] if p > 0)
         result = []
         for pid in sorted(ids):
@@ -232,13 +269,17 @@ class Reaper:
         raise RuntimeError(self.first or "CLEANUP_TIMEOUT")
 
 
-def validate_plan(plan):
+def validate_plan(plan, approved):
     fields = "schema binding token base_sha policy_digest identity_digest uid gid baseline site_digest source_tree source_digest go_archive_digest program_digest".split()
-    need(set(plan) == set(fields) and plan["schema"] == 1 and plan["base_sha"] == BASE, "PLAN")
+    need(set(plan) == set(fields) and plan["schema"] == 1, "PLAN")
     token = plan["token"]
     need(set(token) == set("task_id candidate_key generation tested_sha tree command_id image_digest input_digest lease_digest issued_at expires_at".split()) and
          all(hex64(token[key]) for key in ("task_id", "candidate_key", "image_digest", "input_digest", "lease_digest")), "TOKEN")
-    need(token["tested_sha"] == HEAD and token["command_id"] in COMMANDS and
+    need(set(approved) == {"tested_sha", "tree", "base_sha", "command_id", "input_digest", "policy_digest"} and
+         all(isinstance(approved[k], str) and len(approved[k]) == 40 and all(c in "0123456789abcdef" for c in approved[k]) and approved[k] != "0"*40 for k in ("tested_sha", "tree", "base_sha")) and
+         all(token[k] == approved[k] for k in ("tested_sha", "tree", "command_id", "input_digest")) and
+         plan["base_sha"] == approved["base_sha"] and plan["policy_digest"] == approved["policy_digest"], "APPROVED_CANDIDATE")
+    need(token["command_id"] in COMMANDS and
          isinstance(token["generation"], int) and token["generation"] > 0, "CANDIDATE")
     # Same JSON byte order as policy.mjs digest(token), retained by connector.
     need(hashlib.sha256(json.dumps(token, separators=(",", ":")).encode()).hexdigest() == plan["binding"], "BINDING")
@@ -290,7 +331,7 @@ def sandbox_profile(root):
     (allow file-write* (subpath "{root}/writable") (literal "/dev/null"))'''
 
 
-def child_exec(root, plan, gate):
+def child_exec(root, plan, gate, error_fd=None):
     os.setsid()
     os.setgroups([])
     os.setgid(plan["gid"])
@@ -318,7 +359,7 @@ def child_exec(root, plan, gate):
         os.dup2(fd, number)
     for name in os.listdir("/dev/fd"):
         number = int(name)
-        if number > 2:
+        if number > 2 and number != error_fd:
             try:
                 os.close(number)
             except OSError as error:
@@ -328,14 +369,31 @@ def child_exec(root, plan, gate):
 
 def fence(root, plan, cause, at, monotonic_at=None):
     stop = root / "stop.json"
+    # Separate privileged readers may discover an older authenticated stop.
+    # Serialize the minimum; a later discovery cannot reset either deadline.
+    fd = os.open(root / "stop.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        try:
-            create_record(stop, {"binding": plan["binding"], "cause": cause, "at": at,
-                                 "monotonic_at": time.monotonic() if monotonic_at is None else monotonic_at})
-        except FileExistsError:
-            pass
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        row = {"binding": plan["binding"], "cause": cause, "at": at,
+               "monotonic_at": time.monotonic() if monotonic_at is None else monotonic_at}
+        previous = read_json(stop) if stop.exists() else None
+        if previous is None:
+            create_record(stop, row)
+        elif at < previous["at"]:
+            row["monotonic_at"] = min(row["monotonic_at"], previous["monotonic_at"])
+            temp = root / "stop.next"
+            create_record(temp, row)
+            os.replace(temp, stop)
+            parent = os.open(root, os.O_RDONLY)
+            try:
+                os.fsync(parent)
+            finally:
+                os.close(parent)
     finally:
-        (root / "permit").unlink(missing_ok=True)
+        try:
+            (root / "permit").unlink(missing_ok=True)
+        finally:
+            os.close(fd)
     return read_json(stop)
 
 
@@ -361,21 +419,71 @@ class LeaseClock:
         return expired or self.wall() >= min(self.last + 90000, self.hard) or self.monotonic() >= min(self.until_mono, self.hard_mono)
 
 
-def lease_stop(root, plan, clock):
+def lease_stop(root, plan, clock, require_permit=True):
     if (root / "stop.json").exists():
         stop = read_json(root / "stop.json")
         need(stop["binding"] == plan["binding"], "FENCE")
         return stop
     control = read_json(root / "control.json")
-    need(set(control) == {"binding", "heartbeat", "revoked"} and control["binding"] == plan["binding"] and
-         type(control["revoked"]) is bool, "CONTROL")
+    need(set(control) == {"binding", "heartbeat", "stop"} and control["binding"] == plan["binding"], "CONTROL")
+    if control["stop"] is not None:
+        stop = control["stop"]
+        need(set(stop) == {"binding", "cause", "at"} and stop["binding"] == plan["binding"] and
+             stop["cause"] in ("WITNESS", "MISSING", "TIMEOUT", "SUPERVISOR", "AUTHORITY_UNAVAILABLE", "WITHDRAWN", "CANCELLED", "ISOLATION", "PREPARATION", "TEST", "PASS") and
+             type(stop["at"]) is int and stamp(plan["token"]["issued_at"]) <= stop["at"] <= clock.wall(), "FENCE")
+        return fence(root, plan, stop["cause"], stop["at"], clock.monotonic() - max(0, (clock.wall() - stop["at"]) / 1000))
     expired = clock.update(control["heartbeat"])
     at = min(clock.last + 90000, clock.hard)
-    if control["revoked"] or expired or not (root / "permit").exists():
-        cause = "CANCELLED" if control["revoked"] else "TIMEOUT" if at == clock.hard else "MISSING"
+    if expired or require_permit and not (root / "permit").exists():
+        cause = "TIMEOUT" if at == clock.hard else "MISSING"
         original = min(clock.until_mono, clock.hard_mono, clock.monotonic()) if expired else clock.monotonic()
         return fence(root, plan, cause, min(at, int(clock.wall())), original)
     return None
+
+
+def utc(value):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(value / 1000, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def seal_wait(root, plan, started, status, exec_success):
+    anchor = time.monotonic()
+    ended = int(time.time() * 1000)
+    need(exec_success and (os.WIFEXITED(status) or os.WIFSIGNALED(status)), "WAIT")
+    runtime = read_json(root / "runtime.json")
+    scope = plan["token"]["command_id"]
+    cwd, argv = COMMANDS[scope]
+    public = ["bash", "scripts/install.test.sh"] if scope == "install-v1" else ["go", *argv[1:]]
+    code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else None
+    sig = os.WTERMSIG(status) if os.WIFSIGNALED(status) else None
+    timed = ended > stamp(plan["token"]["expires_at"])
+    token = plan["token"]
+    record = {k: token[k] for k in ("task_id", "generation", "tested_sha", "input_digest", "lease_digest", "image_digest")}
+    record.update(kind="native-exec-wait-v1", schema=1, os="darwin", arch="arm64", os_version=runtime["os_version"],
+                  bash_version=runtime["bash_version"], go_version="1.27.4", cwd=cwd, argv=public,
+                  started_at=utc(started), finished_at=utc(ended), collected_at=utc(int(time.time()*1000)),
+                  duration_ms=ended-started, exit_code=code, signal=sig, timed_out=timed,
+                  reason="PASS" if code == 0 and sig is None and not timed else "TEST",
+                  execution_policy=runtime["execution_policy"], tools_digest=runtime["tools_digest"],
+                  approval_digest=digest(read_json(root / "approval.json")),
+                  executable="/bin/bash" if scope == "install-v1" else str(root / "go/bin/go"), exec_success=True, waited=True)
+    record["evidence_digest"] = digest(record)
+    need(stamp(record["collected_at"]) <= ended + 5000, "SEAL_TIMEOUT")
+    create_record(root / "execution.json", record)
+    # Publication requires a separate completion attestation. The socket must
+    # not expose a valid-looking frame while its data write is still pending.
+    completed = int(time.time()*1000)
+    need(completed <= ended+5000 and time.monotonic()-anchor <= 5, "SEAL_TIMEOUT")
+    create_record(root / "wait-seal.json", {"record_digest": digest(record), "completed_at": utc(completed)})
+    return record
+
+
+def read_run(root):
+    record = read_json(root / "execution.json")
+    seal = read_json(root / "wait-seal.json")
+    need(set(seal) == {"record_digest", "completed_at"} and seal["record_digest"] == digest(record) and
+         stamp(record["collected_at"]) <= stamp(seal["completed_at"]) <= stamp(record["finished_at"])+5000, "SEAL")
+    return {**record, "collected_at": seal["completed_at"], "evidence_digest": digest([record, seal])}
 
 
 def send_message(connection, message):
@@ -441,14 +549,18 @@ def run(root):
     root = protected(root, True)
     need(root.parent == PREFIX and hex64(root.name), "SLOT")
     plan, approval, site = read_json(root / "plan.json"), read_json(root / "approval.json"), read_json(root / "site.json")
-    validate_plan(plan)
-    need(plan["binding"] == root.name and approval == {"plan_digest": digest(plan), "program_digest": plan["program_digest"],
-         "site_digest": plan["site_digest"]} and digest(site) == plan["site_digest"], "APPROVAL")
+    validate_plan(plan, approval["candidate"])
+    need(plan["binding"] == root.name and set(approval) == {"plan_digest", "program_digest", "site_digest", "candidate"} and
+         approval["plan_digest"] == digest(plan) and approval["program_digest"] == plan["program_digest"] and
+         approval["site_digest"] == plan["site_digest"] and digest(site) == plan["site_digest"], "APPROVAL")
     need(set(site) == {"identity_digest", "exclusive_until", "evidence"} and site["identity_digest"] == plan["identity_digest"] and
          stamp(site["exclusive_until"]) >= stamp(plan["token"]["expires_at"]), "SITE")
-    required = {"exclusive_identity", "no_external_starters", "protected_services", "sandbox_denials", "spi_cross_uid", "protected_probe"}
+    required = {"exclusive_identity", "no_external_starters", "protected_services", "sandbox_denials", "spi_cross_uid"}
     need(set(site["evidence"]) == required and all(hex64(x) for x in site["evidence"].values()), "SITE_EVIDENCE")
     need(hashlib.sha256(protected(__file__).read_bytes()).hexdigest() == plan["program_digest"], "PROGRAM")
+    runtime = read_json(root / "runtime.json")
+    need(tool_digest() == runtime["tools_digest"] == runtime["isolation"]["tools_digest"] and
+         runtime["os_version"] == platform.mac_ver()[0], "ACTUAL_TOOLS")
     need(source_hash(protected(root / "source", True)) == plan["source_tree"], "SOURCE")
     need(hashlib.sha256(protected(root / "go.tar.gz").read_bytes()).hexdigest() == GO_ARCHIVE, "GO_ARCHIVE")
     # Sealed tool tree is compared with the prefetched official archive before use.
@@ -489,17 +601,22 @@ def run(root):
             os._exit(1)
     observer.close()
     read_gate, write_gate = os.pipe()
+    error_read, error_write = os.pipe()
     pid = os.fork()
     if pid == 0:
         supervisor.close()
         os.close(write_gate)
+        os.close(error_read)
         try:
-            child_exec(root, plan, read_gate)
+            child_exec(root, plan, read_gate, error_write)
         except Exception:
+            os.write(error_write, b"EXEC_FAILED")
             os._exit(125)
     os.close(read_gate)
+    os.close(error_write)
     supervisor.settimeout(5)
-    stop, status = None, None
+    stop, status, executed = None, None, False
+    exec_queue = select.kqueue()
     started = int(time.time() * 1000)
     try:
         # Child is still blocked; audit both endpoints before releasing permission.
@@ -511,16 +628,28 @@ def run(root):
                 break
             time.sleep(0.01)
         need(sid is not None, "START_HANDSHAKE")
+        create_record(root / "session.json", {"sid": sid, "binding": plan["binding"]})
         send_message(supervisor, json.dumps({"sid": sid}).encode())
         need(receive_message(supervisor) == b"READY", "OBSERVER")
         clock = LeaseClock(plan["token"])
         stop = lease_stop(root, plan, clock)
         need(not stop, "FENCED")
+        exec_queue.control([select.kevent(pid, filter=select.KQ_FILTER_PROC,
+                           flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE,
+                           fflags=select.KQ_NOTE_EXEC | select.KQ_NOTE_EXIT)], 0, 0)
         os.write(write_gate, b"1")
+        ready, _, _ = select.select([error_read], [], [], 5)
+        need(ready and os.read(error_read, 64) == b"", "EXEC_FAILED")
+        events = exec_queue.control(None, 2, 5)
+        need(any(event.ident == pid and event.fflags & select.KQ_NOTE_EXEC and
+                 not event.flags & select.KQ_EV_ERROR for event in events), "EXEC_UNPROVEN")
+        executed = True
+        create_record(root / "started.json", {"binding": plan["binding"], "started_at": utc(started), "exec_success": True})
         while not stop:
             waited, result = os.waitpid(pid, os.WNOHANG)
             if waited:
                 status = result
+                seal_wait(root, plan, started, status, executed)
                 stop = fence(root, plan, "WITHDRAWN", int(time.time() * 1000))
                 break
             stop = lease_stop(root, plan, clock)
@@ -530,7 +659,9 @@ def run(root):
     except Exception:
         stop = fence(root, plan, "SUPERVISOR", int(time.time() * 1000))
     finally:
+        exec_queue.close()
         os.close(write_gate)
+        os.close(error_read)
         try:
             send_message(supervisor, b"CLEAN")
         except OSError:
@@ -545,6 +676,8 @@ def run(root):
             waited, result = os.waitpid(pid, os.WNOHANG)
             if waited:
                 status = result
+                if executed and not (root / "execution.json").exists():
+                    seal_wait(root, plan, started, status, executed)
         if reaper.step(deadline - 120) and (root / "observer.json").exists():
             break
         time.sleep(0.02)
@@ -560,7 +693,7 @@ def run(root):
     shutil.rmtree(writable)
     need(not writable.exists() and not (root / "permit").exists(), "WRITE_RESIDUE")
     proof = {"schema": 1, "kind": "native-processes", "binding": plan["binding"], "generation": plan["token"]["generation"],
-             "tested_sha": HEAD, "policy_digest": plan["policy_digest"], "identity_digest": plan["identity_digest"],
+             "tested_sha": plan["token"]["tested_sha"], "policy_digest": plan["policy_digest"], "identity_digest": plan["identity_digest"],
              "supervisor_digest": digest(primary), "observer_digest": digest(independent),
              "primary": primary,
              "started_at": started, "verified_at": int(time.time() * 1000), "stop": stop,
@@ -570,7 +703,7 @@ def run(root):
     need(proof["verified_at"] <= stop["at"] + 120000, "CLEANUP_TIMEOUT")
     create_record(root / "processes.json", proof)
     # This is not a passing test receipt or launchd/service removal evidence.
-    print(json.dumps({"binding": plan["binding"], "evidence_digest": digest(proof), "reason": "PROBE_AND_RETIREMENT_REQUIRED"}))
+    print(json.dumps({"binding": plan["binding"], "evidence_digest": digest(proof), "reason": "RETIREMENT_REQUIRED"}))
 
 
 if __name__ == "__main__":

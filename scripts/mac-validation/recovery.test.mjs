@@ -13,7 +13,7 @@ test("deployment signature pins code, role, uid, grants, tools and challenge bef
   const roles = Object.fromEntries(["controller", "reporter", "manager", "intake", "verifier", "mirror", "guest"]
     .map((role, i) => [role, { uid: role === "guest" ? 0 : i + 1, permissions: [] }]));
   roles.controller.permissions = ["read", "ledger", "dispatch", "request-report"];
-  const modules = Object.fromEntries(["checks", "controller", "evidence", "guest", "intake", "journal", "manager",
+  const modules = Object.fromEntries(["checks", "controller", "evidence", "guest", "intake", "journal", "manager", "native", "native-connect", "native-custodian",
     "objects", "policy", "provider", "service", "store", "trust", "runtime"].map((name) => [name + ".mjs", digest(name)]));
   const public_keys = Object.fromEntries(["control", "channel", "witness"].map((role) =>
     [role, generateKeyPairSync("ed25519").publicKey.export({ format: "pem", type: "spki" })]));

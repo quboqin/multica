@@ -1,0 +1,290 @@
+// Dedicated holder service. No private key, token or raw request is logged.
+import { createServer } from "node:https";
+import { createPrivateKey, createPublicKey, randomBytes, sign as edSign, randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { spawn, execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { authenticate, configCheck, digest, hex, repoId, requireValid, time, utc } from "./policy.mjs";
+import { authorizations, deliverySource, issueCheckpoint } from "./evidence.mjs";
+import { github, listRuns, reportGate } from "./checks.mjs";
+import { receive } from "./intake.mjs";
+
+export function protectedBytes(path) {
+  requireValid(realpathSync(path) === path, "PATH");
+  for (let p = path;; p = dirname(p)) {
+    const s = lstatSync(p); requireValid(s.uid === 0 && !(s.mode & 0o022) && !s.isSymbolicLink(), "OWNER");
+    if (p === "/") break;
+  }
+  return readFileSync(path);
+}
+
+export function holder(config, io = {}) {
+  const now = io.now ?? Date.now;
+  const bytes = io.bytes ?? protectedBytes;
+  const transport = io.fetch ?? fetch;
+  const stateFile = join(config.directory, "holder.json");
+  const state = io.state ?? JSON.parse(bytes(stateFile).toString());
+  const save = io.save ?? (() => {
+    const temp = stateFile+"."+randomUUID(); const fd = openSync(temp, "wx", 0o600);
+    try { writeFileSync(fd, JSON.stringify(state)); fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(temp, stateFile); const parent = openSync(config.directory, "r");
+    try { fsyncSync(parent); } finally { closeSync(parent); }
+  });
+  const signing = (name) => createPrivateKey(bytes(config.private_keys[name]));
+  const publicKeys = () => Object.fromEntries(Object.entries(config.private_keys).filter(([k]) => k !== "deployment")
+    .map(([k]) => [k, createPublicKey(signing(k))]));
+  const seal = (name, domain, record) => edSign(null, Buffer.from(domain+"\n"+JSON.stringify(record)), signing(name)).toString("hex");
+  const enabled = () => { requireValid(config.state === "provisioned" && config.dispatch_enabled === true, "UNPROVISIONED"); configCheck(config.config); };
+  const store = (name, initial) => {
+    state[name] ??= initial;
+    return { state: state[name], current: () => true, save };
+  };
+  const gate = reportGate(store("gate", {}), now);
+  const keys = () => { const k = publicKeys(); return { control:k.control, channel:k.channel, witness:k.witness, webhook:bytes(config.webhook_secret) }; };
+  const approvals = () => authorizations(store("approvals", {}), config.config, keys(), gate.registerRetry);
+  const archive = { put: (id, raw) => { state.archive ??= {}; state.archive[id] = raw; save(); }, get: (id) => state.archive?.[id] };
+  const channel = () => deliverySource({ config: config.config, keys: keys(), now, journal: store("deliveries", []),
+    archive, approvals: approvals(), seal: (domain, record) => seal("channel", domain, record) });
+  const rootCall = (role, operation, args) => JSON.parse(execFileSync("/usr/bin/python3", ["-I", "-B", config.native_client, config.leases?.[role]??state.active.control],
+    { input: JSON.stringify({ operation, args }), encoding: "utf8", maxBuffer: 1048576, timeout: 126000, stdio: ["pipe", "pipe", "ignore"] }));
+  function witnessed(role, name = role) {
+    const directory = config.roles[role].directory;
+    let raw;
+    if (io.record) raw = io.record(role, name);
+    else {
+      protectedBytes(dirname(directory)+"/deployment.json");
+      const path = join(directory, name+".json");
+      for (const item of [directory, path]) {
+        const st = lstatSync(item);
+        requireValid(realpathSync(item)===item && st.uid===config.roles[role].uid && !(st.mode & 0o077), "JOURNAL_OWNER");
+      }
+      raw = readFileSync(path,"utf8");
+    }
+    requireValid(state.heads?.[role]?.[name] === digest([name, raw]), "ROLLBACK");
+    return JSON.parse(raw).state;
+  }
+  async function token(role, write = false) {
+    enabled();
+    requireValid(["controller", "reporter", "verifier"].includes(role) && (!write || role === "reporter" && config.check_writes_enabled === true), "ROLE");
+    const seconds = Math.floor(now()/1000);
+    const encode = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    const unsigned = encode({alg:"RS256",typ:"JWT"})+"."+encode({iat:seconds-30,exp:seconds+300,iss:String(config.config.app_id)});
+    const { sign } = await import("node:crypto");
+    const jwt = unsigned+"."+sign("RSA-SHA256", Buffer.from(unsigned), createPrivateKey(bytes(config.app_private_key))).toString("base64url");
+    const appGet = async path => {
+      const response=await transport("https://api.github.com"+path,{redirect:"error",signal:AbortSignal.timeout(10000),
+        headers:{Authorization:"Bearer "+jwt,Accept:"application/vnd.github+json"}});
+      requireValid(response.ok,"APP_IDENTITY");return response.json();
+    };
+    const app=await appGet("/app");
+    const installation=await appGet("/app/installations/"+config.config.installation_id);
+    requireValid(app.id===config.config.app_id && installation.app_id===app.id && installation.id===config.config.installation_id &&
+      installation.repository_selection==="selected" && installation.suspended_at===null && installation.account?.login==="quboqin" &&
+      installation.permissions?.checks==="write" && installation.permissions?.contents==="read" &&
+      installation.permissions?.pull_requests==="read","APP_IDENTITY");
+    const granted={metadata:"read",contents:"read",pull_requests:"read",checks:"write"};
+    requireValid(Object.keys(installation.permissions).length===4 && Object.entries(granted).every(([k,v])=>installation.permissions[k]===v) &&
+      Array.isArray(installation.events) && JSON.stringify([...installation.events].sort())===JSON.stringify(["pull_request","push"]),"APP_SCOPE");
+    const requested=write?{metadata:"read",checks:"write"}:{metadata:"read",contents:"read",pull_requests:"read",checks:"read"};
+    const result = await transport("https://api.github.com/app/installations/"+config.config.installation_id+"/access_tokens", {
+      method:"POST", redirect:"error", signal:AbortSignal.timeout(10000), headers:{Authorization:"Bearer "+jwt,Accept:"application/vnd.github+json","Content-Type":"application/json"},
+      body:JSON.stringify({repository_ids:[repoId],permissions:requested}),
+    });
+    requireValid(result.ok, "TOKEN"); const value = await result.json();
+    requireValid(typeof value.token === "string" && Date.parse(value.expires_at)>now()+60000 &&
+      value.repository_selection === "selected" && value.repositories?.length === 1 && value.repositories[0].id === repoId, "TOKEN_SCOPE");
+    requireValid(value.permissions && Object.keys(value.permissions).length===Object.keys(requested).length &&
+      Object.entries(requested).every(([k,v])=>value.permissions[k]===v),"TOKEN_PERMISSIONS");
+    const repositories=await transport("https://api.github.com/installation/repositories?per_page=100",{redirect:"error",signal:AbortSignal.timeout(10000),
+      headers:{Authorization:"Bearer "+value.token,Accept:"application/vnd.github+json"}});
+    requireValid(repositories.ok,"TOKEN_SCOPE");const scope=await repositories.json();
+    requireValid(scope.total_count===1 && scope.repositories?.length===1 && scope.repositories[0].id===repoId &&
+      scope.repositories[0].full_name==="quboqin/multica","TOKEN_SCOPE");
+    return value.token;
+  }
+  async function runRole(role, action, args) {
+    requireValid(role === "reporter" && action === "report" && args.length === 1 && hex(args[0]), "ROLE");
+    const identity = config.roles[role];
+    const child = spawn("/Library/MulticaMac/node", ["/Library/MulticaMac/bootstrap.mjs",role,action,...args], {
+      uid:identity.uid,gid:identity.gid,cwd:"/Library/MulticaMac",env:{PATH:"/usr/bin:/bin",LANG:"C",TZ:"UTC"},stdio:["ignore","pipe","ignore","pipe"],
+    });
+    return new Promise((resolve,reject) => {
+      const output = /** @type {import("node:stream").Readable} */ (child.stdout);
+      const control = /** @type {import("node:stream").Writable} */ (child.stdio[3]);
+      let data="", granted=false, first;
+      const fail = error => { first ??= error; child.kill("SIGTERM"); };
+      const timer=setTimeout(()=>fail(new Error("REPORT_TIMEOUT")),30000);
+      output.on("data",chunk=>{
+        data+=chunk; if(Buffer.byteLength(data)>65536){fail(new Error("SIZE"));return;}
+        const lf=data.indexOf("\n"); if(!granted && lf>=0){
+          try {const request=JSON.parse(data.slice(0,lf)); data=data.slice(lf+1); const response=grant(request,role); control.end(JSON.stringify(response));granted=true;}
+          catch(error){control.end();fail(error);}
+        }
+      });
+      child.once("error",reject); child.once("close",code=>{clearTimeout(timer);try{if(first)throw first;requireValid(granted&&code===0,"REPORT");resolve(JSON.parse(data));}catch(error){reject(error);}});
+    });
+  }
+  function grant(request, expectedRole) {
+    enabled(); const {role,nonce,actual,operation}=request;
+    requireValid(role===expectedRole && hex(nonce) && !state.grants?.[nonce] && actual.uid===config.manifest.roles[role].uid &&
+      actual.host===config.manifest.host && actual.node===config.manifest.node && actual.bootstrap===config.manifest.bootstrap &&
+      actual.git===config.manifest.git && actual.adapter===config.manifest.adapter && digest(actual.modules)===digest(config.manifest.modules),"GRANT");
+    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report"],verifier:["verify-push"]};
+    requireValid(actions[role]?.includes(operation?.action) && Array.isArray(operation.args) &&
+      operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=1,"OPERATION");
+    state.grants??={};state.grants[nonce]={role,operation,at:now()};save();
+    const record={role,nonce,active:true,valid_until:utc(now()+60000),manifest:config.manifest,operation};
+    return {record,signature:seal("deployment","deployment",record)};
+  }
+  async function rpc(role, operation, args) {
+    enabled(); requireValid(Object.hasOwn(config.roles,role),"ROLE");
+    if(operation==="open"){
+      requireValid(hex(args.nonce) && args.role===role && args.deployment===config.config.deployment && state.grants?.[args.nonce]?.role===role &&
+        !state.grants[args.nonce].opened && now()-state.grants[args.nonce].at<=60000,"GRANT");
+      state.grants[args.nonce].opened=true;const id=randomBytes(32).toString("hex"); state.sessions??={};state.sessions[id]={role,active:true};save();return {id};
+    }
+    const maintenance=role==="manager"&&["head","commit","fault","fence","disarm","retirement","inventory"].includes(operation);
+    requireValid(state.sessions?.[args.session]?.role===role && (state.sessions[args.session].active||maintenance),"SESSION");
+    if(operation==="valid")return true;
+    if(operation==="alert"){state.sessions[args.session].active=false;save();return true;}
+    if(operation==="head")return state.heads?.[role]?.[args.name]??null;
+    if(operation==="commit"){
+      requireValid(args.name===role || role==="controller"&&args.name==="clock","PARTITION");
+      state.heads??={};state.heads[role]??={};const body=JSON.parse(args.record);
+      state.versions??={};state.versions[role]??={};
+      requireValid((state.heads[role][args.name]??null)===args.previous && digest([args.name,args.record])===args.next &&
+        body.previous===args.previous && body.version===(state.versions[role][args.name]??0)+1,"ROLLBACK");
+      state.versions[role][args.name]=body.version;
+      state.heads[role][args.name]=args.next;save();return true;
+    }
+    if(operation==="retired")return false; // No retirement by PID or timeout inference.
+    if(operation==="tokens")return {reader:["controller","reporter","verifier"].includes(role)?await token(role):undefined,
+      writer:role==="reporter"?await token(role,true):undefined,webhook:role==="intake"?bytes(config.webhook_secret).toString("hex"):undefined,
+      managerKey:["controller","manager"].includes(role)?bytes(config.manager_key).toString("hex"):undefined};
+    if(operation==="gate"){
+      const allowed=role==="reporter"?["status","candidate","freeze"]:role==="controller"?["status","candidate","begin","complete","freeze","retryPending"]:[];
+      requireValid(allowed.includes(args.method),"ROLE");return gate[args.method](...args.args);
+    }
+    if(["header","highWater","delivery","capture","settle","read"].includes(operation)){
+      requireValid((role==="intake"&&["header","capture","read"].includes(operation))||role==="controller"&&["delivery","highWater","settle"].includes(operation),"ROLE");
+      if(operation==="read"){const value=state.inbox?.shift()??null;save();return value;}
+      if(operation==="settle")return approvals().settle(...args.args);
+      return channel()[operation](...args.args);
+    }
+    if(operation==="reporter"){requireValid(role==="controller","ROLE");return runRole("reporter","report",args.args);}
+    if(operation==="source"){requireValid(role==="mirror","ROLE");return config.approved_mirror;}
+    if(operation==="withdrawn"){requireValid(role==="manager","ROLE");return approvals().check(args.token);}
+    if(operation==="available" || operation==="inventory"){requireValid(role==="manager","ROLE");return operation==="available"?!state.active:state.active?[state.active.resources]:[];}
+    if(operation==="arm"){
+      requireValid(role==="manager" && !state.active && args.binding===digest(args.token),"CLAIM");
+      const approved=config.templates[args.token.command_id]; requireValid(approved,"COMMAND");
+      const candidate=JSON.parse(bytes(approved)).candidate;
+      requireValid(["tested_sha","tree","input_digest","command_id"].every(k=>args.token[k]===candidate[k]) &&
+        candidate.tested_sha===config.approved_sha && now()<time(args.token.issued_at)+90000 && now()<time(args.token.expires_at),"APPROVAL");
+      state.active={binding:args.binding,token:args.token,approved};save();return true;
+    }
+    if(operation==="prepare"){
+      requireValid(role==="manager"&&state.active?.binding===args.binding&&!state.active.control&&!state.active.fault,"CLAIM");
+      const {token,approved}=state.active;
+      const material=JSON.parse(execFileSync("/usr/bin/python3",["-I","-B",config.prepare,approved],{input:JSON.stringify(token),encoding:"utf8",timeout:24000,stdio:["pipe","pipe","ignore"]}));
+      state.active={...material,binding:args.binding};config.leases={manager:material.control};save();return material;
+    }
+    if(["fault","leaseValid","renew","fence","disarm","retirement"].includes(operation)){
+      requireValid(role==="manager"&&state.active?.binding===args.binding,"LEASE");
+      if(!state.active.control){
+        if(operation==="fence")state.active.fault??={binding:args.binding,cause:args.cause??"WITHDRAWN",at:args.at??now()};
+        save();if(operation==="fault")return state.active.fault??null;
+        if(operation==="leaseValid"||operation==="renew")return !state.active.fault&&now()<time(state.active.token.issued_at)+90000;
+        throw new Error("UNPREPARED");
+      }
+      if(operation==="fault")return rootCall("manager","fault",{});
+      if(operation==="leaseValid" || operation==="renew")return rootCall("manager","fault",{})===null;
+      if(operation==="fence")return rootCall("manager","revoke",{stop:{binding:args.binding,cause:args.cause??"WITHDRAWN",at:args.at??now()}});
+      if(operation==="retirement")return rootCall("manager","retirement",{});
+      const retired=rootCall("manager","retirement",{});requireValid(retired.service_removed,"CLEANUP");state.retired??={};state.retired[args.binding]=retired;state.active=null;save();return true;
+    }
+    if(operation==="authority"){
+      requireValid(["controller","reporter","verifier"].includes(role),"ROLE");
+      const request=args.args[0]; const ledger=witnessed("controller");
+      const manager=witnessed("manager");const api=github(await token("verifier"));
+      const runs=await listRuns(api,config.approved_sha);const byTask=new Map(runs.filter(r=>r.app.id===config.config.app_id).map(r=>[r.external_id,r]));
+      const rows=Object.values(ledger.jobs);
+      const measures=new Map();for(const job of rows)for(const entry of Object.values(job.history).flat()){
+        const row=manager.tasks[entry.plan.task_id];if(!row)continue;
+        measures.set(entry.plan.task_id,{token:row.token,reply:{binding:row.binding,state:entry.result?.reason==="PASS"?"finished":"destroyed",
+          first_reason:row.reason,revoked_at:row.revoked_at,isolation:row.proof,inventory:row.inventory,cleanup:row.cleanup,receipt:row.receipt,
+          observation:row.observation,started_at:row.started_at,finished_at:row.finished_at}});
+      }
+      return issueCheckpoint(request,{config:config.config,keys:keys(),now,origin:config.origin,channel:channel(),approvals:approvals(),measures,
+        proposal:r=>rows.find(j=>r.purpose==="audit"?j.key===r.target:r.purpose==="release"?j.request.event==="push"&&j.request.tested_sha===r.target:Object.values(j.history).flat().some(e=>e.plan.task_id===r.target)),
+        reports:{status:gate.status,get:task=>{const r=byTask.get(task);return r?{id:r.id,app:r.app.id,name:r.name,sha:r.head_sha,task_id:r.external_id,status:r.status,conclusion:r.conclusion,summary:digest(r.output.summary)}:undefined;}},
+        applied:()=>witnessed("controller"),recovery:task=>{requireValid(!rows.some(j=>Object.values(j.history).flat().some(e=>e.plan.task_id===task&&e.failureProof!==undefined)),"RECOVERY_UNAVAILABLE");return null;},
+        fault:binding=>{const r=state.retired?.[binding];return r?{binding,cause:r.cause,at:r.revoked_at}:undefined;},
+        schedule:()=>undefined,seal:(domain,record)=>seal("witness",domain,record)});
+    }
+    throw new Error("OPERATION");
+  }
+  function webhook(headers, raw) {
+    enabled();const event=headers["x-github-event"];
+    requireValid(["pull_request","push"].includes(event),"EVENT");
+    const envelope={delivery:headers["x-github-delivery"],event,body:raw.toString("base64"),signature:headers["x-hub-signature-256"]};
+    authenticate(bytes(config.webhook_secret),raw,envelope.signature?.slice(7));
+    receive(envelope,config.config,keys(),now());
+    const prior=state.archive?.[envelope.delivery];requireValid(!prior||digest(prior)===digest(envelope),"REPLAY");
+    if(!prior){channel().capture(envelope,digest(envelope),config.config.deployment);state.inbox??=[];state.inbox.push(envelope);save();}
+    return {accepted:true,duplicate:!!prior};
+  }
+  function control(packet) {
+    enabled();
+    requireValid(["manual","approve","cancel","revoke","retry"].includes(packet.action) && packet.sha===config.approved_sha &&
+      (packet.action==="manual"?packet.subject===null:hex(packet.subject)),"APPROVAL");
+    const record={schema:2,deployment:config.config.deployment,request_id:randomUUID(),action:packet.action,ref:"refs/heads/qqb_main",
+      sha:packet.sha,target_sha:"",expires_at:utc(now()+60000),subject:packet.subject};
+    const envelope={delivery:record.request_id,event:"control",body:Buffer.from(JSON.stringify(record)).toString("base64"),signature:seal("control","control",record)};
+    channel().capture(envelope,digest(envelope),config.config.deployment);state.inbox??=[];state.inbox.push(envelope);save();
+    return {accepted:true,delivery:envelope.delivery};
+  }
+  return {rpc,webhook,grant,control,verifyApp:()=>token("verifier")};
+}
+
+export function intakeServer(config, service) {
+  const server=createServer({key:protectedBytes(config.tls.key),cert:protectedBytes(config.tls.cert),ca:protectedBytes(config.tls.ca),requestCert:true,rejectUnauthorized:false});
+  server.on("request",(req,res)=>{
+    if(req.method!=="POST"||!req.url||!["/webhook","/rpc","/grant","/control"].includes(req.url)){res.writeHead(404).end();return;}
+    let size=0;const chunks=[];
+    req.on("data",c=>{size+=c.length;if(size>16*1024**2)req.destroy();else chunks.push(c);});
+    req.on("end",async()=>{
+      try{
+        let value;
+        if(req.url==="/webhook")value=service.webhook(req.headers,Buffer.concat(chunks));
+        else{
+          const socket=/** @type {import("node:tls").TLSSocket} */ (req.socket);
+          const cert=socket.getPeerCertificate();requireValid(socket.authorized&&cert?.fingerprint256,"TLS_IDENTITY");
+          const role=config.certificates[cert.fingerprint256];requireValid(role,"TLS_ROLE");
+          const packet=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if(req.url==="/control"){requireValid(role==="operator","ROLE");value=service.control(packet);}
+          else if(req.url==="/grant"){requireValid(role==="operator","ROLE");value=service.grant(packet,packet.role);}
+          else{requireValid(packet.role===role&&packet.deployment===config.config.deployment,"ROLE");value=await service.rpc(role,packet.operation,packet.args);}
+        }
+        res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({ok:true,value}));
+      }catch{res.writeHead(403,{"Content-Type":"application/json"}).end('{"ok":false}');}
+    });
+  });
+  return server;
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  const config=JSON.parse(protectedBytes(process.argv[2]).toString());
+  requireValid(config.repository_id===repoId && config.manifest?.native && digest(config.manifest)===config.config.deployment &&
+    config.manifest.app_id===config.config.app_id && config.manifest.installation_id===config.config.installation_id &&
+    process.getuid?.()===0 && process.platform==="darwin" && process.arch==="arm64" &&
+    process.execPath==="/Library/MulticaMac/node" && !process.execArgv.length &&
+    Object.keys(process.env).every(name=>["PATH","LANG","TZ"].includes(name)),"DEPLOYMENT");
+  requireValid(typeof process.setgroups==="function","GROUPS");
+  process.setgroups([]); // Ordinary reporter children must not inherit root supplementary groups.
+  mkdirSync(config.directory,{recursive:true,mode:0o700});
+  const service=holder(config);
+  await service.verifyApp(); // No intake or dispatch before real App provenance.
+  const server=intakeServer(config,service);server.listen(config.port,config.host);
+}

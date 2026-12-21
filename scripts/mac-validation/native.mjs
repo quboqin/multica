@@ -2,12 +2,38 @@
 // records. Candidate output is never a source of isolation or test coverage.
 import { isDeepStrictEqual } from "node:util";
 import { digest, exact, hex, id, limits, policy, requireValid, time } from "./policy.mjs";
+import { commands } from "./policy.mjs";
+
+export const nativePolicy = digest({ kind: "native-exec-wait-v1", policy, commands, seal_ms: 5000, manual_only: true });
+
+export function nativeRun(token, proof, receipt, now) {
+  exact(receipt, "kind schema task_id generation tested_sha input_digest lease_digest image_digest os os_version arch bash_version go_version cwd argv started_at finished_at collected_at duration_ms exit_code signal timed_out reason evidence_digest execution_policy tools_digest approval_digest executable exec_success waited");
+  const command = commands[token.command_id.split("-")[0]];
+  requireValid(receipt.kind === "native-exec-wait-v1" && receipt.execution_policy === nativePolicy &&
+    proof.execution_policy === nativePolicy && receipt.tools_digest === proof.tools_digest &&
+    hex(receipt.approval_digest) && hex(receipt.evidence_digest) && receipt.exec_success === true && receipt.waited === true &&
+    ["task_id", "generation", "tested_sha", "input_digest", "lease_digest", "image_digest"].every((k) => receipt[k] === token[k]) &&
+    receipt.schema === 1 && receipt.os === "darwin" && receipt.arch === "arm64" && receipt.os_version === proof.os_version &&
+    receipt.go_version === "1.27.4" && receipt.bash_version === proof.bash_version && receipt.cwd === command.cwd &&
+    isDeepStrictEqual(receipt.argv, command.argv) && typeof receipt.executable === "string" && receipt.executable.startsWith("/") &&
+    time(token.issued_at) <= time(receipt.started_at) && time(receipt.started_at) <= time(receipt.finished_at) &&
+    time(receipt.finished_at) <= time(receipt.collected_at) && time(receipt.collected_at) <= now &&
+    time(receipt.collected_at) - time(receipt.finished_at) <= 5000 &&
+    receipt.duration_ms === time(receipt.finished_at) - time(receipt.started_at) && typeof receipt.timed_out === "boolean" &&
+    (receipt.exit_code === null || Number.isInteger(receipt.exit_code) && receipt.exit_code >= 0 && receipt.exit_code <= 255) &&
+    (receipt.signal === null || id(receipt.signal) && receipt.signal <= 127) &&
+    (receipt.exit_code === null) !== (receipt.signal === null), "NATIVE_RUN");
+  const passed = receipt.exit_code === 0 && receipt.signal === null && !receipt.timed_out &&
+    time(receipt.collected_at) <= time(token.expires_at);
+  requireValid(receipt.reason === (passed ? "PASS" : "TEST"), "REASON");
+}
 
 export function nativeIsolation(proof, image, token) {
-  exact(proof, "kind image_digest host_arch os arch os_version go_version bash_version bsd_tools binding policy_digest identity_digest site_digest supervisor observer offline private_user no_credentials fresh read_only no_delegation exclusive_identity clean_sentinel");
+  exact(proof, "kind image_digest host_arch os arch os_version go_version bash_version bsd_tools binding policy_digest identity_digest site_digest supervisor observer offline private_user no_credentials fresh read_only no_delegation exclusive_identity clean_sentinel execution_policy tools_digest");
   requireValid(token && proof.kind === "native-v1" && proof.image_digest === image &&
     proof.binding === digest(token) && proof.policy_digest === policy &&
     [proof.identity_digest, proof.site_digest, proof.supervisor, proof.observer].every(hex) &&
+    proof.execution_policy === nativePolicy && hex(proof.tools_digest) &&
     proof.supervisor !== proof.observer && proof.os === "darwin" && proof.arch === "arm64" && proof.host_arch === "arm64" &&
     /^\d+\.\d+(\.\d+)?$/.test(proof.os_version) && proof.go_version === "1.27.4" &&
     /^\d+\.\d+\.\d+$/.test(proof.bash_version) &&
@@ -75,7 +101,7 @@ export function nativeReclamation(token, isolation, resources, processes, indepe
   exact(primary, "schema kind binding generation tested_sha policy_digest identity_digest supervisor_digest observer_digest primary started_at verified_at stop exit_code signal processes_clear writes_removed permit_removed");
   exact(primary.primary, "clear inventory_digest");
   exact(secondary, "clear inventory_digest binding at role");
-  exact(retirement, "binding supervisor observer verified_at service_removed next_clean driver independent");
+  exact(retirement, "binding supervisor observer verified_at service_removed next_clean driver independent revoked_at cause");
   const binding = digest(token);
   requireValid(primary.schema === 1 && primary.kind === "native-processes" && primary.binding === binding &&
     primary.generation === token.generation && primary.tested_sha === token.tested_sha &&
@@ -89,13 +115,14 @@ export function nativeReclamation(token, isolation, resources, processes, indepe
     Number.isSafeInteger(primary.started_at) && primary.started_at >= time(token.issued_at) &&
     Number.isSafeInteger(primary.verified_at) && primary.verified_at <= retirement.verified_at && retirement.verified_at <= now &&
     primary.stop.binding === binding && Number.isSafeInteger(primary.stop.at) && primary.stop.at >= time(token.issued_at) &&
-    ["MISSING", "TIMEOUT", "CANCELLED", "SUPERVISOR", "WITNESS", "WITHDRAWN"].includes(primary.stop.cause), "BINDING");
+    [primary.stop.cause, retirement.cause].every(c => ["MISSING", "TIMEOUT", "CANCELLED", "SUPERVISOR", "WITNESS", "WITHDRAWN", "AUTHORITY_UNAVAILABLE"].includes(c)) &&
+    Number.isSafeInteger(retirement.revoked_at) && time(token.issued_at) <= retirement.revoked_at && retirement.revoked_at <= primary.stop.at, "BINDING");
   const read = (role, at, inventory, evidence) => ({ role, binding, identity_digest: isolation.identity_digest,
     site_digest: isolation.site_digest, at, tasks: 0, unknown: 0, baseline_unchanged: true,
     inventory_digest: inventory, evidence_digest: evidence });
   const proof = { kind: "native-v1", binding, task_id: token.task_id, generation: token.generation, tested_sha: token.tested_sha,
     policy_digest: policy, identity_digest: isolation.identity_digest, site_digest: isolation.site_digest,
-    supervisor: isolation.supervisor, observer: isolation.observer, revoked_at: primary.stop.at, verified_at: retirement.verified_at,
+    supervisor: isolation.supervisor, observer: isolation.observer, revoked_at: retirement.revoked_at, verified_at: retirement.verified_at,
     resources, removed: resources, driver: retirement.driver, independent: retirement.independent, fenced: true, disarmed: true,
     permit_removed: true, writes_removed: true, service_removed: true, next_clean: true,
     primary: read(isolation.supervisor, primary.verified_at, primary.primary.inventory_digest, digest(processes)),
@@ -114,6 +141,7 @@ export function nativeDriver(supervisor, observer) {
   }
   requireValid(typeof observer.list === "function" && typeof observer.read === "function", "CAPABILITY");
   return {
+    nativeExecution: true,
     available: () => supervisor.available(),
     inventory: () => supervisor.inventory(),
     async clone(binding, image) {
@@ -125,14 +153,15 @@ export function nativeDriver(supervisor, observer) {
     },
     start: (binding, input, source) => supervisor.start(binding, input, source),
     observe: (binding, final) => supervisor.observe(binding, final),
-    async fenceAndDestroy(binding, resources) {
-      const value = await supervisor.destroy(binding, resources);
+    async fenceAndDestroy(binding, resources, stop) {
+      const value = await supervisor.destroy(binding, resources, stop);
       requireValid(value.binding === binding && value.native?.binding === binding &&
         value.native.supervisor === supervisor.identity && value.native.observer === observer.identity, "BINDING");
       // Re-read from the independent endpoint, never copy the driver's claim.
       const read = await observer.list(binding);
       const proof = await observer.read(binding);
-      requireValid(isDeepStrictEqual(read, []) && value.native.service_removed === true &&
+      requireValid(value.fenced === true && isDeepStrictEqual(value.removed, resources) &&
+        isDeepStrictEqual(read, []) && value.native.service_removed === true &&
         isDeepStrictEqual(proof, value.native.secondary), "CLEANUP");
       return value;
     },

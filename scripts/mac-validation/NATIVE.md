@@ -1,80 +1,71 @@
 # 原生 Mac 固定任务入口
 
-本地实现待独立 QA、架构及管理员现场验收。没有现场证据时拒绝接单，不以 Linux 测试、进程退出、单组清空或管理员口头确认代替原生核销。原两项正式验证各 0 次；专用 App 回执仍待证。本增量不改保护、Actions、检查来源或发布路径。
+本版供独立 QA、架构和管理员审阅。Darwin 特权运行、mTLS 部署、真实 App 投递及原两命令各为 0 次。MAGI-96 的 `unprovisioned` 配置不是授权。缺真实身份、权限或 site 证据时拒绝启动。本轮不现场安装、执行候选、push、CI 或改变保护。
 
-## 固定范围
+## 固定批准与证据
 
-仅接受 H `83c9e48475c04adb9877e72aabf98a97f7f96d21`，B `7ebe9efc862d37a7615f9548ef94babc1fc0f9fb` 和已有完整 Lease。命令不可由请求覆盖：
+最终完整 SHA、tree、B、Git 对象输入摘要和两命令由外部独立批准；没有自身 SHA 常量。连接器复核 Git 提交、祖先、整树、batch。stage 对同一不可变内存快照验摘要和解包，并核实际加载的 supervisor/helper/client 字节。
 
-- `install-v1`：源码根的 `/bin/bash scripts/install.test.sh`。
-- `processtree-v1`：`server` 中的私有 Go `test ./internal/daemon/processtree/ -v -count=3 -timeout=5m`。
+原测试及断言不改：`bash scripts/install.test.sh` 原 8 项；`server` 中 Go Darwin ARM64 1.27.4 的 `go test ./internal/daemon/processtree/ -v -count=3 -timeout=5m`，原两例各三轮、退出竞争每轮原 1000 次。
 
-`native-supervisor.py` 为一次任务创建会话，降至普通 UID/GID，清附加组、环境及继承句柄，设置私有 HOME/TMP/缓存，拒绝网络和 Mach/XPC 代启动，源码和工具只读。使用已有 Python 标准库及 Darwin SPI，不安装框架。Go 1.27.4 归档在许可前预取，部署端离线校验 SHA256 `91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4`，使用前逐项比对解包工具与归档，拒绝额外文件。源码按 Git blob/tree 重新计算整树，核完整 tree 和输入摘要。
+新证据类型 `native-exec-wait-v1`，策略由 `nativePolicy` 导出。独立 root 监督器在放行前登记 Darwin NOTE_EXEC，核 exec 错误管道，持有原子进程并实际 wait。真实执行和 wait 后才能签收；落盘完成另记完成时间和摘要，只读封存对，窗口为 wait 后 5 秒。receipt 没有 cases，没有逐循环计数或新增逐次探针。VM 的原策略、cases、探针及失败语义保留，不能互换。
 
-两名 root 监督进程都在任务 UID/会话外。观察端独立建会话，先确认任务及基线再释放启动管道；主监督退出或控制断联后仍独立撤许可和清理。两端按实际/有效 UID 并集枚举，审计令牌前后读取，并核启动时间、UID、会话及映像。仅以 `proc_signal_with_audittoken` 发信号，不退化到 PID、进程组或 UID 批杀。TERM 后，对尚存实例 STOP、确认停态、再次枚举新生进程，再逐实例 KILL。不同进程组不影响归属；已经退出的原组长不是清理边界。
+通过另需物理回收：真实 fenced/removed、双端回读、worker/observer wait、许可和可写目录清除、固定服务注销及新空上下文。运行中的认证 poll 才续租；prepare/read/封存回读均不续租。心跳 +90 秒、六小时硬截止和撤销取最早停止点；更早的认证迟到记录仍取最小，清理 +120 秒不能从发现时刻重算。业务原因与停止原因分别保留。
 
-末次实际心跳 +90 秒、硬截止、撤销或监督故障取最早者。墙钟与单调时钟共同限时，原撤销记录只建一次；续租不能复活已到期许可，重新加载也不能覆盖已认领目录。清理窗口沿原停止点 +120 秒，重开及墙钟回拨均不延长。基线漂移、未知会话、实例或映像竞态、权限/信号拒绝均不报清理成功，继续止损可归属目标。许可只释放一次，后续同目录执行因 `claimed.json` 独占创建而拒绝。
+## 一次安装物料
 
-## 真实边界与必须补齐的来源
+未经审定不得执行本节命令。由 dada/管理员在真实身份和权限齐备后一次安装，不要求用户反复操作。全部程序、配置、信任根及祖先 root 所有、不可组/他人写、无符号链接，固定根 `/Library/MulticaMac`：
 
-进程组/会话不是强隔离。该版本只认领本次会话中实际及有效/保存 UID 一致的实例；另建会话或变更身份无法独立归属时，封停、不杀未知、不报通过。不能保证封住外部启动者、账户外代启动或访问隔离时不得批准。基线服务只保护完整实例；不以名称、路径前缀或全 UID 零进程代替服务核验。服务换代也不是自动允许项。
+- 已批准 Node 22.22.3 → node；mac-validation-bootstrap.mjs → bootstrap.mjs；部署公钥 → authority.pem。
+- 根 provider.mjs 原始内容为 `export { connect } from "./bundle/native-connect.mjs";`，原始字节摘要进入 manifest.adapter。
+- bundle 精确 17 个 .mjs：checks/controller/evidence/guest/intake/journal/manager/native/native-connect/native-custodian/objects/policy/provider/runtime/service/store/trust，不含测试。
+- 七个 native-*.py：supervisor/helper/client/stage/prepare/package/launch，放根目录；固定绝对程序路径到 SHA256 的映射进入 manifest.native.files。
+- 各普通角色独立 UID、私有 GID、0700 日志目录。连接配置和 mTLS 私钥 root:该角色私有 GID、0640；保管及 operator 私钥 root 0600。任务身份不属于这些组。
+- 公开 manager socket 目录 owner=manager、group=controller 主 GID、模式 2710，socket 0660；另核内核 UID/GID。目录 setgid 使 socket 继承正确组；manager 私有主 GID 不与 controller 共用。
 
-现场须先由管理员/独立审核建立以下带有效期的实际证据，摘要写入 root 所有的 `site.json`；程序不会生成这些证据或将自声明升级为证据：
+仍使用原 schema 2 部署签名及实际 bootstrap/module/adapter/git/node 摘要。新增 native.files 仅钉住七个程序。含 deployment 的角色配置在 manifest 定稿后生成，不能反向放入同一 manifest 摘要形成自引用。
 
-1. 优先复用 `test` 的独占任务时段、无其他登录和外部启动者。不能保证独占则由管理员在同一次准备中提供非登录、无其他启动者的专用普通 UID；本程序不自行创建账户。
-2. 双端基线，平台签名/服务登记/实例核验，保留正常系统服务。
-3. 当前系统的跨 UID 审计令牌读取、按令牌停止及 SPI 可用性。缺少符号或权限即停。[Apple libproc 私有接口声明](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h)。ABI 取本机 SDK 的 `proc_bsdinfo`、`TASK_AUDIT_TOKEN`，当前代码要求 ARM64、136 字节结构和 8 字令牌；部署仍需实证。
-4. 实际沙箱拒绝网络、个人资料、凭据、管理句柄和外部代启动的合成正反对照。[sandbox-exec / sandbox_init 已弃用](https://keith.github.io/xcode-man-pages/sandbox-exec.1.html)，系统不再支持或策略不能覆盖固定调用链时，停止而不扩大允许表。
-5. 现有受保护测试探针及认证连接。程序不读取测试 stdout/stderr，不从输出或退出 0 生成覆盖计数。没有真实探针及原 5 秒采集证明时，仍为缺证失败。
-
-原始系统接口、沙箱及上述跨身份操作本轮均未执行。便携测试只验证算法与协议，不能代替这些条件。
-
-## 与现有签收链路接线
-
-`native.mjs` 为候选外受信 provider 增加 `nativeDriver`、`nativeReclamation`。原 `guardedDriver`、deadlineOwner、权限撤回、实际 peer 认证、独立见证及 manager 通信保持。此版本不开放公开 CLI、任意命令、自动派工、runner 或常驻入口。现有安装连接器必须从受保护通道提供实际能力；本地测试的替身不部署。
-
-- `plan.json` 精确字段：`schema binding token base_sha policy_digest identity_digest uid gid baseline site_digest source_tree source_digest go_archive_digest program_digest`。`binding` 沿用 JS `digest(token)`；`source_digest` 为原 `token.input_digest`。`image_digest` 在该分支绑定经审批的原生包/工具/策略，不声称它是 VM 镜像。
-- `site.json`：`identity_digest exclusive_until evidence`；`evidence` 恰含 `exclusive_identity no_external_starters protected_services sandbox_denials spi_cross_uid protected_probe` 六项实际证据摘要。有效期必须覆盖原硬截止。不得填占位摘要或拿旧样本追认正式任务。
-- `approval.json` 恰为 `plan_digest program_digest site_digest`，须与独立批准的本代内容一致。Python `digest` 是 UTF-8、按键排序、无空白的 SHA256；Lease binding 保持已有 JS JSON 字段顺序，二者不可混用。
-- root 的 `control.json` 恰为 `binding heartbeat revoked`。只有已认证、未退役的控制端能原子更新它，实际轮询才续心跳，读取不续租。不可交任务账户或日常账户持有这些写能力。
-- `native-supervisor.py` 输出受保护的 `processes.json` 和观察端 `observer.json`；文件内含实际停止、双读及目录核销，标准输出仅给摘要。主监督失联时，单独观察端继续清理但不足以形成双端批准。
-- 连接器独立确认两名监督进程退出、本代 launchd 服务卸载、许可/全部可写状态不存在、新上下文无旧标记后，才形成 `retirement`。用 `nativeReclamation` 校验原始双端字节及退役记录，传给 `nativeDriver`；驱动还从独立端重新读 `secondary` 和空清单，不能复制主端声明。
-- 原生 isolation/inventory/cleanup 有显式 `kind: native-v1`，绑定同任务、完整 SHA、代次、策略、身份、现场证据及两名监督身份。原生证明不含伪造的 `powered_off`、VM 磁盘或介质删除字段。原 VM 条件及失败语义保留；VM/原生证据互换会拒绝。缺原生隔离、单端回执、陈旧/超时/错绑、未知残留均拒绝，不能仅以 native 标记准入。
-
-`processes.json` 本身不是测试 PASS，也不是服务退役证明。只有原受保护覆盖回执及完整原生核销同时成立，原 manager 才批准。真实 IPC、探针、权限撤回及 App 报送仍需原流程独立验收；不新增可绕过它们的自签成功入口。
-
-## 审定后一次管理员准备
-
-本轮只交这些命令供审阅，未暂存、加载或调度任何 Mac 候选。dada/管理员统一执行，不要求用户重复演练。
-
-管理员先将已审 `native-stage.py` 与 `native-supervisor.py` 安装到同一个 root 所有且普通账户不可写的目录，对安装后的实际字节核本交付 SHA256。用受审连接器准备一次 `bundle.tar`，仅含两项固定输入需要的 `source/`、完整离线核验的 `go/`、官方 `go.tar.gz`、`native-supervisor.py` 及上述四份 JSON。全部为普通文件/目录、无符号链接；包的完整 SHA256 与本代 plan 需独立审批。凭据和原日志不进包、不交付。
+保管/真实收件入口：
 
 ```sh
-# REVIEWED_TOOLS / APPROVED_BUNDLE / APPROVED_SHA 由管理端已审记录提供。
-# 暂存拒绝已有代次，不会启动服务。运行前审批及本代租约必须有效。
-sudo /usr/bin/python3 -I -B "$REVIEWED_TOOLS/native-stage.py" "$APPROVED_BUNDLE" "$APPROVED_SHA"
+sudo env -i PATH=/usr/bin:/bin LANG=C TZ=UTC /Library/MulticaMac/node /Library/MulticaMac/bundle/native-custodian.mjs /Library/MulticaMac/holder-config.json
 ```
 
-唯一目标为 `/Library/PrivilegedHelperTools/multica-native/<完整 binding>`，描述文件固定 `xyz.multica.native.<binding>`，`KeepAlive=false`、无自动重派、无 Mach 服务、无原始日志。`AbandonProcessGroup=true` 防止 launchd 的默认进程组回收误止独立观察端。stage 失败留本代失败记录，不复用目录。stage 完成仍需 root 管理端实际核准现场证据、只读工具/源码、身份和包字节。
+启动先核 GitHub /app、installation、限本仓 token 和仓库清单，成功后才监听。POST /webhook 验原始投递字节 HMAC、仓库 1349369744、installation、事件及重复；/grant、/control、/rpc 另验 mTLS 固定证书角色。读写 token 分开申请并核返回权限；写 Checks 须另开 check_writes_enabled。API 依据：[GitHub Apps REST](https://docs.github.com/en/rest/apps/apps)、[installation token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)。本轮未调用真实 App API。
 
-仅当独立 QA/架构允许现场后，由管理员对**这一代**运行：
+holder-config 必填：state、dispatch_enabled、check_writes_enabled、repository_id、config（原 App/installation/image/policy/deployment）、manifest、approved_sha、origin、approved_mirror（tip/pulls）、directory、host/port、tls（key/cert/ca）、certificates（fingerprint256 → role）、private_keys（deployment/control/channel/witness）、app_private_key、webhook_secret、manager_key、roles（每个 uid/gid/directory）、templates（两命令各一个 prepare 配置路径）、native_client 和 prepare 固定程序路径。保管目录 root 0700，holder.json 初始 `{}`。角色目录的 root 祖先中放 root 只读 deployment.json，供见证回读核祖先。真实私钥由持有端提供，不在仓库或附件中。
+
+connections/<role>.json：enabled/role/deployment/client/custodian/public。custodian 指向本角色 root 0640 客户端配置：kind=custodian、uid/gid/role/deployment、url=https://已绑定收件域/rpc、ca/cert/private_key。public 只放原角色要求的 directory/mirror/socket/group 等公开参数，原 provider 按角色收窄能力。
+
+operator.json：state/url/ca/cert/private_key/roles/approved_sha，root 0600。实际子进程挑战经 /grant 换一次最长 60 秒 FD3 签名，bootstrap 再核真实身份及固定 invocation。实际调用者：
 
 ```sh
-sudo /bin/launchctl bootstrap system "/Library/PrivilegedHelperTools/multica-native/$BINDING/service.plist"
+sudo /usr/bin/python3 -I -B /Library/MulticaMac/native-launch.py /Library/MulticaMac/operator.json manager init
+sudo /usr/bin/python3 -I -B /Library/MulticaMac/native-launch.py /Library/MulticaMac/operator.json manager serve
 ```
 
-[launchctl system 域修改需要 root](https://keith.github.io/xcode-man-pages/launchctl.1.html)。不在本阶段执行该命令，不设置免密 sudo。真实控制续租/撤销由原已认证连接器承接；没有连接器就不加载。
+serve 是显式前台服务，由部署端既有服务管理器管理。其他角色沿同一 launcher：controller init 的唯一参数为批准 origin；mirror sync、intake accept、controller tick、reporter report 沿原接口。`native-launch.py ... control manual` 仅生成同一批准 SHA 的签名请求，仍经真实 intake/controller；`control approve|cancel|revoke|retry <subject>` 沿原授权账，不直接执行候选。未审定前不得启动这些入口。
 
-撤销时先经原控制入口关闭再派工/续租，原子写本代 `revoked=true`。等待原 120 秒内双端按实例核销及停止，不通过卸载服务替代任务回收。确证监督端已退、任务及未知清单为空后才 `sudo /bin/launchctl bootout "system/xyz.multica.native.$BINDING"`。独立复查只删除本代服务、本代只读输入/工具及状态目录，查无同代许可/可写目录，再验证新上下文无旧哨兵。任何未知保留封停和原首因，不杀未知服务、不删除/复用未核清目录。
+## 模板与每代权限
 
-## 本地复验
-
-使用 README 的一次性离线低 UID、无宿主挂载环境。便携 Python 可在另一相同隔离配置、预装 Python 的固定本地镜像中运行；不得把这些 Linux 结果写成 Darwin 实测。
+先提供 root 只读完整 Git 源码树、原可执行位、已核官方 Go 包及实际 site.json。Go 包 SHA256 固定 91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4。管理员完成现场权限验收后，各命令一次生成模板：
 
 ```sh
-node --test scripts/mac-validation/native.test.mjs
-python3 scripts/mac-validation/native_supervisor_test.py
-node --test scripts/mac-validation/*.test.mjs
+sudo /usr/bin/python3 -I -B /Library/MulticaMac/native-package.py /Library/MulticaMac/install-package.json /Library/MulticaMac/templates/install.tar
 ```
 
-当前真实跨 UID、动态跨组/原组长先退、清理中再派生、控制退出、原 90/120 秒、外部代启动拒绝、系统服务保留、服务卸载及真实探针均待 dada/管理员在审定后统一验证。若任一必要来源无法提供，该入口保持停用，按确切缺口回交。
+package 配置：reviewed=true、candidate（tested_sha/tree/base_sha/command_id/input_digest/policy_digest）、source/go_archive/site/uid/gid/image_digest/execution_policy/programs。programs 为 supervisor/helper/client 文件名到批准字节 SHA256，程序返回 template_digest 和 tools_digest。源码树重算 Git tree，工具使用前再次核真实摘要。prepare 配置：candidate/template/template_digest/staging/manager_uid/manager_gid/deployment，均 root 只读。不能用占位 site 摘要开启 reviewed。
+
+native-prepare.py <prepare-config> 是保管端的 stdin Lease 入口。arm 仅认领；clone 暂存及注册每租约临时 helper；prepare 不启动候选。只有一次 execute 放行原命令。根 Unix socket 每连接一次性 challenge，HMAC 绑定原始请求、角色、deployment、binding 和操作；核内核 UID/GID、期限、旧代及重放。manager/只读 observer/root custodian 独立凭据；候选无控制句柄或密钥，私有 HOME/TMP/缓存、只读源码/工具、禁止网络及 Mach/XPC 代启动。
+
+两次 proc_listpids 分别清 errno；查询失败为未知，合法空查询才为空。按真实/有效 UID 并集、审计令牌、启动时间、会话及映像核实例，只用 proc_signal_with_audittoken 发信号。原组长先退或另组不解除归属。未知会话、身份漂移、信号拒绝不报通过，不全 UID 批杀。掉线后独立 watchdog 沿原停止点回收；独立进程注销固定 launchd 标签并核控制实例、新空上下文。保管端再次以 root 核退役进程实例已消失及实际 UID 清单，才给最终回执。
+
+## 现场门禁与回退
+
+site.json：identity_digest/exclusive_until/evidence。evidence 精确为 exclusive_identity/no_external_starters/protected_services/sandbox_denials/spi_cross_uid 的真实独立报告摘要。package 的隔离布尔字段依赖这些审定事实，不是自动现场检测结论。SPI/sandbox_init 不可用、权限不足、基线漂移、未知实例或无法封住外部启动者均停止，不扩大允许表。
+
+缺 App/签发身份、HTTPS/mTLS/持有端或 site 时，部署前置是 dada/管理员一次补齐真实身份和审定物料；未启用 webhook 的限仓 App 只是准备。异常写者接管沿原独立退休证明要求冻结；本连接器不按 PID、超时或锁存在自授接管权限，resume 尚未接真实独立退休来源时明确拒绝。
+
+另有具体故障缺口：特权 helper 自身异常死亡后，不能凭缺失的主端记录批准独立服务退役，当前保持冻结，不能宣称已满足全部故障场景的 90/120 秒退役闭环。唯一最小补充选择是在现有保管端审定并接入限同代 binding/内核实例令牌的退休接管，保留双读、旧代拒绝和失败语义；本版不另起常驻回收设施或伪造退休证明。
+
+回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。回退本轮到 C 保留独立日历增量；不得逆掉日历或修改原测试来回退。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。

@@ -17,7 +17,7 @@ const permissions = {
   mirror: ["fetch-public"],
   guest: ["observe"],
 };
-const required = ["checks", "controller", "evidence", "guest", "intake", "journal", "manager", "objects",
+const required = ["checks", "controller", "evidence", "guest", "intake", "journal", "manager", "native", "native-connect", "native-custodian", "objects",
   "policy", "provider", "service", "store", "trust", "runtime"].map((name) => name + ".mjs").sort();
 
 function check(condition) {
@@ -65,6 +65,8 @@ export function approveDeployment({ record, signature }, publicKey, actual, chal
   check(["control", "channel", "witness"].every((name) => manifest.public_keys[name]) &&
     new Set([...keys, publicKey.export({ format: "der", type: "spki" }).toString("hex")]).size === keys.length + 1);
   const deployment = hash(JSON.stringify(manifest));
+  if (manifest.native) check(operation && record.operation &&
+    JSON.stringify(record.operation) === JSON.stringify(operation));
   let invocation;
   if (actual.role === "controller" && operation?.action === "resume") {
     const request = record.invocation;
@@ -75,7 +77,7 @@ export function approveDeployment({ record, signature }, publicKey, actual, chal
       String(request.checkId) === operation.args[1]);
     invocation = Object.freeze({ ...request, deployment, nonce });
   } else check(record.invocation === undefined);
-  return { manifest, deployment, expiry, ...(invocation ? { invocation } : {}) };
+  return { manifest, deployment, expiry, nonce, ...(invocation ? { invocation } : {}) };
 }
 
 // FD 3 carries the independent authority's one-use challenge response. The

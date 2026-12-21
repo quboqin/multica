@@ -3,43 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { digest, commands, limits, policy, utc } from "./policy.mjs";
-import { fixture, memoryWitness } from "./fixture.mjs";
+import { digest, limits, policy, utc } from "./policy.mjs";
+import { memoryWitness } from "./fixture.mjs";
 import { isolation, inventoryDigest, resultOf } from "./manager.mjs";
 import { nativeDriver, nativeTerminal, nativeReclamation } from "./native.mjs";
+import { evidence } from "./native-fixture.mjs";
 import { openManager } from "./service.mjs";
 
-async function evidence() {
-  const f = fixture(["scripts/install.sh"]);
-  const job = await f.submit();
-  await f.step();
-  const { lease: token, plan } = job.history.install[0];
-  const binding = digest(token);
-  const supervisor = digest("native supervisor");
-  const observer = digest("native observer");
-  const identity_digest = digest("exclusive uid");
-  const site_digest = digest("reviewed site");
-  const resources = { kind: "native-v1", permit: digest("permit"), workspace: digest("workspace"), service: digest("service") };
-  const proof = { kind: "native-v1", image_digest: token.image_digest, host_arch: "arm64", os: "darwin", arch: "arm64",
-    os_version: "27.3.0", go_version: "1.27.4", bash_version: "3.2.57", bsd_tools: true, binding, policy_digest: policy,
-    identity_digest, site_digest, supervisor, observer, offline: true, private_user: true, no_credentials: true,
-    fresh: true, read_only: true, no_delegation: true, exclusive_identity: true, clean_sentinel: true };
-  const read = (role) => ({ role, binding, identity_digest, site_digest, at: f.now(), tasks: 0, unknown: 0,
-    baseline_unchanged: true, inventory_digest: digest("same kernel inventory"), evidence_digest: digest(role) });
-  const inventory = { kind: "native-v1", binding, task_id: token.task_id, generation: token.generation, tested_sha: token.tested_sha,
-    policy_digest: policy, identity_digest, site_digest, supervisor, observer, revoked_at: f.now(), verified_at: f.now(),
-    resources, removed: resources, driver: [], independent: [], fenced: true, disarmed: true, permit_removed: true,
-    writes_removed: true, service_removed: true, next_clean: true, primary: read(supervisor), secondary: read(observer) };
-  const receipt = { schema: 1, ...Object.fromEntries(["task_id", "generation", "tested_sha", "input_digest", "lease_digest", "image_digest"].map((key) => [key, token[key]])),
-    os: "darwin", arch: "arm64", os_version: proof.os_version, bash_version: proof.bash_version, go_version: "1.27.4",
-    ...commands.install, started_at: token.issued_at, finished_at: utc(f.now()), collected_at: utc(f.now()), duration_ms: 0,
-    exit_code: 0, signal: null, timed_out: false, reason: "PASS", evidence_digest: digest("protected probe") };
-  const reply = { binding, state: "finished", first_reason: "PASS", revoked_at: f.now(), isolation: proof, inventory,
-    cleanup: { kind: "native-v1", stopped: true, permit_removed: true, writes_removed: true, service_removed: true,
-      no_residue: true, verified_at: utc(f.now()), inventory_digest: inventoryDigest(binding, inventory) }, receipt,
-    started_at: receipt.started_at, finished_at: receipt.finished_at, observation: { execution: "started", exit_code: 0, signal: null } };
-  return { f, token, plan, binding, proof, inventory, resources, reply };
-}
 
 test("native: complete native receipts use task reclamation without VM flags", async () => {
   const e = await evidence();
@@ -91,7 +61,7 @@ test("native: installed driver requires independently authenticated readback", a
   const e = await evidence();
   const primary = { identity: e.proof.supervisor, available() {}, inventory() {}, start() {}, observe() {},
     prepare: async () => ({ binding: e.binding, resources: e.resources, isolation: e.proof }),
-    destroy: async () => ({ binding: e.binding, native: e.inventory }) };
+    destroy: async () => ({ binding: e.binding, native: e.inventory, removed:e.resources, fenced:true }) };
   const secondary = { identity: e.proof.observer, list: async () => ["residue"], read: async () => e.inventory.secondary };
   const driver = nativeDriver(primary, secondary);
   await driver.clone(e.binding, e.token.image_digest);
@@ -113,7 +83,7 @@ test("native: real record shapes require independent bytes and actual service re
     started_at: e.f.now(), verified_at: e.f.now(), stop: { binding: e.binding, at: e.f.now(), cause: "WITHDRAWN", monotonic_at: 123 },
     exit_code: 0, signal: null, processes_clear: true, writes_removed: true, permit_removed: true };
   const retirement = { binding: e.binding, supervisor: e.proof.supervisor, observer: e.proof.observer,
-    verified_at: e.f.now(), service_removed: true, next_clean: true, driver: [], independent: [] };
+    verified_at: e.f.now(), service_removed: true, next_clean: true, driver: [], independent: [], revoked_at:e.f.now(),cause:"WITHDRAWN" };
   const convert = (p = primary, s = secondary, r = retirement) => nativeReclamation(e.token, e.proof, e.resources,
     Buffer.from(JSON.stringify(p)), Buffer.from(JSON.stringify(s)), r, e.f.now());
   assert.equal(convert().kind, "native-v1");
@@ -135,7 +105,7 @@ test("native: manager prepare, execute, poll, cleanup and duplicate refusal use 
     start: async (binding) => { starts++; return { binding, observation: { execution: "started", exit_code: null, signal: null } }; },
     observe: async (binding) => ({ binding, state: "finished", started_at: e.token.issued_at, finished_at: utc(e.f.now()),
       collected_at: utc(e.f.now()), observation: { execution: "started", exit_code: 0, signal: null },
-      timed_out: false, cases: commands.install.cases, evidence_digest: digest("probe") }),
+      timed_out: false, run:e.reply.receipt, evidence_digest: e.reply.receipt.evidence_digest }),
     async fenceAndDestroy(binding, resources) {
       stops.set(binding, { binding, at: e.f.now(), cause: "WITHDRAWN" });
       return { binding, removed: resources, fenced: true, native: e.inventory };

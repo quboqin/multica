@@ -161,6 +161,20 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals, guard = () 
     requireValid(deadlines.valid(binding) === true, "FENCED");
     guard();
   };
+  // A native worker seals wait before withdrawing execution permission. That
+  // withdrawal permits only the already sealed terminal read, never renewal.
+  const ended = async (key) => {
+    guard();
+    requireValid(vm.nativeExecution === true, "FENCED");
+    const fault = deadlines.fault(key);
+    const result = await vm.observe(key, true);
+    requireValid(fault?.binding === key && fault.cause === "WITHDRAWN" && result.binding === key &&
+      result.state === "finished" && result.run?.kind === "native-exec-wait-v1" &&
+      result.run.exec_success === true && result.run.waited === true &&
+      time(result.run.finished_at) <= fault.at && time(result.run.collected_at) <= fault.at, "FENCED");
+    guard();
+    return result;
+  };
   return {
     available: () => vm.available(), inventory: () => vm.inventory(),
     auditInventory: (key) => inventory.list(key),
@@ -184,12 +198,15 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals, guard = () 
     start: async (key, input, source) => {
       live(key);
       const started = await vm.start(key, input, source);
-      live(key);
+      if (vm.nativeExecution && !deadlines.valid(key)) await ended(key);
+      else live(key);
       return started;
     },
     observe: async (key, final = false) => {
+      if (vm.nativeExecution && !deadlines.valid(key)) return ended(key);
       live(key);
       const result = await vm.observe(key, final);
+      if (vm.nativeExecution && !deadlines.valid(key)) return ended(key);
       live(key);
       if (!final && result.binding === key && result.state === "running") {
         guard();
@@ -197,9 +214,10 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals, guard = () 
       }
       return result;
     },
-    fenceAndDestroy: async (key, resources) => {
-      deadlines.fence(key);
-      return vm.fenceAndDestroy(key, resources);
+    fenceAndDestroy: async (key, resources, stop) => {
+      if (vm.nativeExecution) deadlines.fence(key, stop?.cause, stop?.at);
+      else deadlines.fence(key);
+      return vm.fenceAndDestroy(key, resources, stop);
     },
   };
 }

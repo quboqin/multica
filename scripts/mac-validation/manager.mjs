@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import { isDeepStrictEqual } from "node:util";
-import { nativeInventory, nativeIsolation, nativeTerminal } from "./native.mjs";
+import { nativeInventory, nativeIsolation, nativeTerminal, nativeRun } from "./native.mjs";
 import { authenticate, commands, digest, exact, hex, id, limits, requireValid, sha, sign, time, utc } from "./policy.mjs";
 
 /** @import { Source, Plan, Lease, Isolation, Cleanup, Reply, Manager } from "./contracts.js" */
@@ -54,10 +54,10 @@ export function lease(plan, input, now) {
   };
 }
 
-/** @param {Manager} call @param {string} operation @param {Lease} token @param {Source} [source] */
-export async function exchange(call, operation, token, source) {
+/** @param {Manager} call @param {string} operation @param {Lease} token @param {Source} [source] @param {object} [stop] */
+export async function exchange(call, operation, token, source, stop) {
   const nonce = randomBytes(32).toString("hex");
-  const message = { schema: 1, operation, nonce, ...token };
+  const message = { schema: 1, operation, nonce, ...token, ...(stop ? {stop} : {}) };
   const result = await call(message, source);
   requireValid(result.schema === 1 && result.nonce === nonce && result.binding === digest(token), "LEASE");
   return result;
@@ -157,6 +157,12 @@ export function terminalResult(plan, token, reply, now) {
     requireValid(reply.isolation && obs.execution === "started" && obs.exit_code === r.exit_code &&
       obs.signal === r.signal && (r.exit_code !== null || r.signal !== null) &&
       r.started_at === reply.started_at && r.finished_at === reply.finished_at, "OBSERVATION");
+    if (reply.isolation.kind === "native-v1") {
+      nativeRun(token, reply.isolation, r, now);
+      const measured = r.timed_out ? "TIMEOUT" : r.reason;
+      requireValid(first === measured || first !== "PASS" && time(r.finished_at) >= revoked, "REASON");
+      if (first === "PASS") requireValid(time(r.collected_at) <= revoked, "REASON");
+    } else {
     exact(r, "schema task_id generation tested_sha input_digest lease_digest image_digest os os_version arch bash_version go_version cwd argv started_at finished_at collected_at duration_ms exit_code signal timed_out cases reason evidence_digest");
     const fields = /** @type {const} */ (["task_id", "generation", "tested_sha", "lease_digest", "input_digest", "image_digest"]);
     for (const field of fields) {
@@ -176,6 +182,7 @@ export function terminalResult(plan, token, reply, now) {
     requireValid(r.reason === (passed ? "PASS" : "TEST"), "REASON");
     const measured = r.timed_out || end > time(token.expires_at) ? "TIMEOUT" : passed ? "PASS" : "TEST";
     requireValid(first === measured, "REASON");
+    }
   } else {
     requireValid(first !== "PASS", "MISSING");
     if (first === "TEST") requireValid((obs.signal || obs.exit_code) &&
@@ -228,8 +235,14 @@ export function decodeRequest(line, batch, key, image, now) {
       bytes === 0 && batch.length === 0, "STATUS");
     return { operation: "status", nonce: message.nonce, binding: digest(message) };
   }
-  exact(message, "schema operation nonce task_id candidate_key generation tested_sha tree command_id image_digest input_digest lease_digest issued_at expires_at");
-  const { schema, nonce, operation, ...token } = message;
+  exact(message, "schema operation nonce task_id candidate_key generation tested_sha tree command_id image_digest input_digest lease_digest issued_at expires_at"+(message.stop ? " stop" : ""));
+  const { schema, nonce, operation, stop, ...token } = message;
+  if (stop) {
+    exact(stop, "binding cause at");
+    requireValid(operation === "destroy" && stop.binding === digest(token) && Number.isSafeInteger(stop.at) &&
+      time(token.issued_at) <= stop.at && stop.at <= now &&
+      ["CANCELLED", "ISOLATION", "PREPARATION", "MISSING", "TIMEOUT", "CLEANUP"].includes(stop.cause), "FENCE");
+  }
   requireValid(schema === 1 && hex(nonce) && id(token.generation) && hex(token.task_id) &&
     hex(token.candidate_key) && hex(token.lease_digest) && hex(token.image_digest) && hex(token.input_digest) &&
     ["install-v1", "processtree-v1"].includes(token.command_id) &&
@@ -248,7 +261,7 @@ export function decodeRequest(line, batch, key, image, now) {
       digest([token.tree, files, digest(batch)]) === token.input_digest, "INPUT");
   } else requireValid(bytes === 0, "INPUT");
   return {
-    operation, nonce, token, binding: digest(token),
+    operation, nonce, token, stop, binding: digest(token),
     source: execute ? { tree: token.tree, files, batch, input_digest: token.input_digest } : undefined,
   };
 }
