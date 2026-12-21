@@ -66,7 +66,10 @@ export function approveDeployment({ record, signature }, publicKey, actual, chal
     new Set([...keys, publicKey.export({ format: "der", type: "spki" }).toString("hex")]).size === keys.length + 1);
   const deployment = hash(JSON.stringify(manifest));
   if (manifest.native) check(operation && record.operation &&
-    JSON.stringify(record.operation) === JSON.stringify(operation));
+    JSON.stringify(record.operation) === JSON.stringify(operation) && Number.isSafeInteger(actual.pid) &&
+    record.process?.pid===actual.pid && record.process.uid===uid && record.process.ruid===uid && record.process.svuid===uid &&
+    record.process.path===root+"/node" && Array.isArray(record.process.token) && record.process.token.length===8 &&
+    record.process.token.every(n=>Number.isInteger(n)&&n>=0&&n<=0xffffffff) && record.process.token[5]===actual.pid);
   let invocation;
   if (actual.role === "controller" && operation?.action === "resume") {
     const request = record.invocation;
@@ -90,7 +93,7 @@ export async function bootstrap(role, action, args, broker) {
   const modules = {};
   const path = join(root, "bundle");
   for (const name of readdirSync(path).sort()) modules[name] = hash(bytes(join(path, name)));
-  const actual = { role, host: hostname(), uid: process.getuid?.(), node: hash(bytes(process.execPath)),
+  const actual = { role, host: hostname(), uid: process.getuid?.(), pid:process.pid, node: hash(bytes(process.execPath)),
     bootstrap: hash(bytes(root + "/bootstrap.mjs")), git: hash(bytes("/usr/bin/git")),
     adapter: hash(bytes(root + "/provider.mjs")), modules };
   const nonce = randomBytes(32).toString("hex");

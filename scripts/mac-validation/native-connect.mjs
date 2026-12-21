@@ -5,7 +5,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digest, requireValid, time } from "./policy.mjs";
-import { nativeDriver, nativeReclamation } from "./native.mjs";
+import { nativeDriver, nativeReclamation, nativeIsolation, nativeResources } from "./native.mjs";
 import { objects } from "./objects.mjs";
 import { writerSession } from "./journal.mjs";
 
@@ -31,7 +31,7 @@ export function rpcClient(clientFile, credential) {
 }
 
 export function executionEndpoints({ token, isolation, resources, primary, independent, git, approved, now = Date.now,
-  retirement = () => primary("retirement") }) {
+  retirement = () => primary("retirement"), recover = /** @type {((stop:any)=>any)|undefined} */ (undefined) }) {
   let secondary;
   const peer = {
     identity: isolation.observer,
@@ -67,12 +67,19 @@ export function executionEndpoints({ token, isolation, resources, primary, indep
     },
     observe: async (_binding, final) => primary(final ? "read" : "poll", { token }),
     async destroy(binding, removed, stop) {
-      requireValid(binding === digest(token) && digest(resources) === digest(removed) && stop.binding === binding, "BINDING");
-      const reclaimed = primary("destroy", { stop });
-      const observer = independent("observer");
-      requireValid(digest(observer) === digest(reclaimed.observer), "INDEPENDENT");
-      await peer.list();
-      primary("retire");
+      requireValid(binding === digest(token) && (removed === undefined || digest(resources) === digest(removed)) && stop.binding === binding, "BINDING");
+      let reclaimed, observer;
+      try {
+        reclaimed = primary("destroy", { stop });
+        observer = independent("observer");
+        requireValid(digest(observer) === digest(reclaimed.observer), "INDEPENDENT");
+        await peer.list();
+        primary("retire");
+      } catch(error) {
+        if (!recover) throw error;
+        reclaimed = recover(stop);
+        observer = reclaimed.observer;
+      }
       // The independent retirement process removes the service; its root-only
       // record is readable after both protected socket endpoints have exited.
       const until = stop.at + 120000;
@@ -85,12 +92,43 @@ export function executionEndpoints({ token, isolation, resources, primary, indep
         Buffer.from(JSON.stringify(observer)), retired, now());
       secondary = proof.secondary;
       peer.list = async () => { requireValid(retired.service_removed && retired.next_clean, "CLEANUP"); return []; };
-      return { binding, removed, fenced: true, native: proof };
+      return { binding, removed: resources, fenced: true, native: proof, failure:reclaimed.failure };
     },
   };
-  const driver = nativeDriver(supervisor, peer);
+  const driver = Object.assign(nativeDriver(supervisor, peer), {preparation: async (binding) => {
+    nativeIsolation(isolation, token.image_digest, token); nativeResources(resources);
+    requireValid(binding === digest(token), "BINDING");
+    return { resources, isolation };
+  }});
   return { driver, inventoryReader: { list: () => retired ? [] : independent("inventory") },
     fault: () => retired ? { binding: digest(token), at: retired.revoked_at, cause: retired.cause } : primary("fault") ?? undefined };
+}
+
+export function managerEndpoints(invoke, makePorts) {
+  let ports;
+  const install = material => { ports=makePorts(material);return ports; };
+  /** @type {Record<string,any>} */
+  const driver=Object.fromEntries(["start","observe","fenceAndDestroy"].map(name=>[name,(...args)=>{
+    requireValid(ports,"NOT_ARMED");return ports.driver[name](...args);
+  }]));
+  driver.nativeExecution=true;
+  driver.clone=async(binding,image)=>install(invoke("prepare",{binding})).driver.clone(binding,image);
+  driver.preparation=async(binding,token,stop)=>{
+    if(!ports){
+      const result=invoke("abort",{binding,token,stop});
+      if(result.never_claimed===true)return result;
+      install(result.material);
+    }
+    return ports.driver.preparation(binding);
+  };
+  driver.available=async()=>invoke("available");
+  driver.inventory=async()=>ports?ports.driver.inventory():invoke("inventory");
+  const fault=binding=>{try{const value=ports?.fault();if(value)return value;}catch{/* Custody reads the protected stop independently. */}return invoke("fault",{binding})??undefined;};
+  return {driver,inventoryReader:{list:binding=>ports?ports.inventoryReader.list(binding):invoke("inventory")},
+    deadlines:{supervised:true,arm:(binding,token)=>{invoke("arm",{binding,token});ports=undefined;return true;},
+      valid:binding=>invoke("leaseValid",{binding}),renew:binding=>invoke("renew",{binding}),
+      fence:(binding,cause,at)=>invoke("fence",{binding,cause,at}),disarm:binding=>invoke("disarm",{binding}),fault},
+    withdrawals:{check:token=>invoke("withdrawn",{token})}};
 }
 
 // All service operations have real transports. Secrets, TLS identities and the
@@ -128,32 +166,10 @@ export async function connect(role, grant) {
   if (role === "reporter") endpoint.writer = secrets.writer;
   if (role === "intake") endpoint.webhook = Buffer.from(secrets.webhook, "hex");
   if (role === "manager") {
-    let ports;
-    endpoint.driver = Object.fromEntries(["clone", "start", "observe", "fenceAndDestroy"].map((name) => [name, (...args) => {
-      requireValid(ports, "NOT_ARMED"); return ports.driver[name](...args);
-    }]));
-    endpoint.driver.nativeExecution = true;
-    endpoint.driver.clone = async (binding, image) => {
-      const material = invoke("prepare", { binding });
-      ports = executionEndpoints({ ...material, primary: rpcClient(config.client, material.primary),
-        independent: rpcClient(config.client, material.observer), git: objects(config.public.mirror),
-        retirement: () => invoke("retirement", { binding }) });
-      return ports.driver.clone(binding, image);
-    };
-    endpoint.driver.available = async () => invoke("available");
-    endpoint.driver.inventory = async () => ports ? ports.driver.inventory() : invoke("inventory");
-    endpoint.driver.fault = () => ports?.fault();
-    endpoint.inventoryReader = { list: (binding) => ports ? ports.inventoryReader.list(binding) : invoke("inventory") };
-    endpoint.deadlines = { supervised: true, arm: (binding, token) => {
-      invoke("arm", { binding, token });
-      ports = undefined;
-      return true;
-    },
-      valid: (binding) => invoke("leaseValid", { binding }), renew: (binding) => invoke("renew", { binding }),
-      fence: (binding, cause, at) => invoke("fence", { binding, cause, at }),
-      disarm: (binding) => invoke("disarm", { binding }),
-      fault: (binding) => ports?.fault() ?? invoke("fault", { binding }) ?? undefined };
-    endpoint.withdrawals = { check: (token) => invoke("withdrawn", { token }) };
+    Object.assign(endpoint, managerEndpoints(invoke, material => executionEndpoints({ ...material,
+      primary:rpcClient(config.client,material.primary),independent:rpcClient(config.client,material.observer),
+      git:objects(config.public.mirror),retirement:()=>invoke("retirement",{binding:digest(material.token)}),
+      recover:stop=>invoke("recover",{binding:digest(material.token),token:material.token,stop}) })));
     // Client-side Node cannot accept self-reported socket credentials.
     endpoint.peerCredentials = (socket) => JSON.parse(execFileSync("/usr/bin/python3", ["-I", "-B", config.client, "--peer"],
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore", socket._handle.fd], env: { PATH: "/usr/bin:/bin" } }));

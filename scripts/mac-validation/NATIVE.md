@@ -66,6 +66,12 @@ site.json：identity_digest/exclusive_until/evidence。evidence 精确为 exclus
 
 缺 App/签发身份、HTTPS/mTLS/持有端或 site 时，部署前置是 dada/管理员一次补齐真实身份和审定物料；未启用 webhook 的限仓 App 只是准备。异常写者接管沿原独立退休证明要求冻结；本连接器不按 PID、超时或锁存在自授接管权限，resume 尚未接真实独立退休来源时明确拒绝。
 
-另有具体故障缺口：特权 helper 自身异常死亡后，不能凭缺失的主端记录批准独立服务退役，当前保持冻结，不能宣称已满足全部故障场景的 90/120 秒退役闭环。唯一最小补充选择是在现有保管端审定并接入限同代 binding/内核实例令牌的退休接管，保留双读、旧代拒绝和失败语义；本版不另起常驻回收设施或伪造退休证明。
+helper 异常死亡后的独立接管复用现有保管端。认证 manager maintenance 的 recover/abort/fence 请求，由保管端调用 root 只读安装的 `native-helper.py --recover`。stdin 固定为当前 active token、原始 stop 和 manifest 中 helper/supervisor/client 的批准字节摘要；路径只由 binding 派生，不能传任意 PID、目录或命令。回收前核受保护 plan/approval、双控制实例、worker/observer 实例记录。worker 在受保护 gate 放行前留实例记录，监督器在 task gate 前留 observer 和 session 归属。控制实例仅发审计令牌信号，原 SID 内任务由 Reaper 回收，再 fork 独立只读扫描并实际 wait，最后精确 bootout、核实例消失、目录/许可/socket 和空新上下文。
+
+`retiring.json` 独占认领；重投只读原结果或等待原尝试，不能另启第二回收者或重算时限。recovery-processes/observer 是清理记录，不能替代 exec/wait 或产生 PASS。worker 非零退出保存真实 wait 失败与原 stop，helper 继续服务并进入受控退役。
+
+仅认领未准备时，abort 可返回同代 never_claimed 并释放自身占用，旧 binding 不能复活。准备已发起但结果不明时，须由受保护记录独立证明归属；已返回物料但 Git/clone 拒绝时，先将同代物料交清理账再销毁。缺控制/worker/observer 记录、包或 token 不匹配、实例换代、未知任务/基线漂移、回收失败或原 stop+120 秒已过，都保留首次失败并冻结，不删除未知资源。
+
+角色 journal 的故障回读由同一保管端的 `native-helper.py --journal` 提供，只查内核、不发信号。签发 FD3 时核真实 bootstrap PID、UID、受审 Node 字节和审计实例；commit 将同一会话实例与锁 owner、原见证 head 绑定。retired 仅核已捕获原实例确已消失，不按 PID/超时推断；旧 head/异 owner 拒绝，没有独立捕获的历史写者继续冻结。控制账首次 failureProof pending 快照在独立保管账保留，authority 沿原规则回读。resume 原独立调用授权要求未放宽。所有新字节和 bootstrap 的 process 签发字段须重新审定签名。
 
 回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。回退本轮到 C 保留独立日历增量；不得逆掉日历或修改原测试来回退。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。

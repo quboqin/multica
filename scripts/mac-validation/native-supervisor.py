@@ -269,7 +269,7 @@ class Reaper:
         raise RuntimeError(self.first or "CLEANUP_TIMEOUT")
 
 
-def validate_plan(plan, approved):
+def validate_plan(plan, approved, fresh=True):
     fields = "schema binding token base_sha policy_digest identity_digest uid gid baseline site_digest source_tree source_digest go_archive_digest program_digest".split()
     need(set(plan) == set(fields) and plan["schema"] == 1, "PLAN")
     token = plan["token"]
@@ -289,7 +289,7 @@ def validate_plan(plan, approved):
          plan["source_digest"] == token["input_digest"], "INPUT")
     need(type(plan["uid"]) is int and type(plan["gid"]) is int and plan["uid"] > 0 and plan["gid"] > 0, "IDENTITY")
     issued, hard = stamp(token["issued_at"]), stamp(token["expires_at"])
-    need(0 <= time.time() * 1000 - issued < 90000 and hard - issued == 21600000, "DEADLINE")
+    need(0 <= time.time() * 1000 - issued and (not fresh or time.time()*1000-issued < 90000) and hard-issued == 21600000, "DEADLINE")
 
 
 def stamp(value):
@@ -589,6 +589,7 @@ def run(root):
         path.mkdir(mode=0o700)
         os.chown(path, plan["uid"], plan["gid"])
     supervisor, observer = socket.socketpair()
+    create_record(root / "execution-phase.json", {"binding": plan["binding"], "observer_may_exist": True})
     observer_pid = os.fork()
     if observer_pid == 0:
         supervisor.close()
@@ -600,6 +601,15 @@ def run(root):
             fence(root, plan, "SUPERVISOR", int(time.time() * 1000))
             os._exit(1)
     observer.close()
+    until = time.monotonic()+1
+    while time.monotonic() < until:
+        instance = kernel.read(observer_pid)
+        if instance and instance["sid"] == observer_pid:
+            break
+        time.sleep(0.005)
+    else:
+        raise RuntimeError("OBSERVER_INSTANCE")
+    create_record(root / "observer-instance.json", {"binding": plan["binding"], "instance": instance})
     read_gate, write_gate = os.pipe()
     error_read, error_write = os.pipe()
     pid = os.fork()
@@ -628,7 +638,7 @@ def run(root):
                 break
             time.sleep(0.01)
         need(sid is not None, "START_HANDSHAKE")
-        create_record(root / "session.json", {"sid": sid, "binding": plan["binding"]})
+        create_record(root / "session.json", {"sid": sid, "binding": plan["binding"], "instance": current})
         send_message(supervisor, json.dumps({"sid": sid}).encode())
         need(receive_message(supervisor) == b"READY", "OBSERVER")
         clock = LeaseClock(plan["token"])

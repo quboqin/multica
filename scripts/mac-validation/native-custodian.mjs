@@ -21,6 +21,7 @@ export function protectedBytes(path) {
 
 export function holder(config, io = {}) {
   const now = io.now ?? Date.now;
+  const execute=io.execFile??execFileSync;
   const bytes = io.bytes ?? protectedBytes;
   const transport = io.fetch ?? fetch;
   const stateFile = join(config.directory, "holder.json");
@@ -46,8 +47,37 @@ export function holder(config, io = {}) {
   const archive = { put: (id, raw) => { state.archive ??= {}; state.archive[id] = raw; save(); }, get: (id) => state.archive?.[id] };
   const channel = () => deliverySource({ config: config.config, keys: keys(), now, journal: store("deliveries", []),
     archive, approvals: approvals(), seal: (domain, record) => seal("channel", domain, record) });
-  const rootCall = (role, operation, args) => JSON.parse(execFileSync("/usr/bin/python3", ["-I", "-B", config.native_client, config.leases?.[role]??state.active.control],
+  const rootCall = (role, operation, args) => JSON.parse(execute("/usr/bin/python3", ["-I", "-B", config.native_client, config.leases?.[role]??state.active.control],
     { input: JSON.stringify({ operation, args }), encoding: "utf8", maxBuffer: 1048576, timeout: 126000, stdio: ["pipe", "pipe", "ignore"] }));
+  const journalKernel=packet=>JSON.parse(execute("/usr/bin/python3",["-I","-B","/Library/MulticaMac/native-helper.py","--journal"],{
+    input:JSON.stringify({...packet,node_digest:config.manifest.node}),encoding:"utf8",timeout:1500,maxBuffer:16384,stdio:["pipe","pipe","ignore"]}));
+  function journalOwner(role,name) {
+    if(io.lock)return io.lock(role,name);
+    const path=join(config.roles[role].directory,name+".json.lock");const st=lstatSync(path);
+    requireValid(realpathSync(path)===path && st.uid===config.roles[role].uid && !(st.mode&0o077),"LOCK_OWNER");
+    return JSON.parse(readFileSync(path,"utf8"));
+  }
+  function stopLease(active, stop) {
+    requireValid(stop?.binding===active.binding && Number.isSafeInteger(stop.at) && time(active.token.issued_at)<=stop.at && stop.at<=now(),"FENCE");
+    const causes=["WITHDRAWN","WITNESS","SUPERVISOR","MISSING","TIMEOUT","CANCELLED","AUTHORITY_UNAVAILABLE","ISOLATION","PREPARATION","CLEANUP","PASS","TEST"];
+    requireValid(causes.includes(stop.cause),"FENCE");
+    const normalized={binding:active.binding,cause:["ISOLATION","PREPARATION","CLEANUP","PASS","TEST"].includes(stop.cause)?"WITHDRAWN":stop.cause,at:stop.at};
+    if(!active.fault||normalized.at<active.fault.at)active.fault=normalized;
+    save();return active.fault;
+  }
+  function recoverLease(args) {
+    const active=state.active;
+    requireValid(active?.binding===args.binding && digest(args.token)===args.binding && digest(active.token)===args.binding,"LEASE");
+    const stop=stopLease(active,args.stop);
+    const left=stop.at+120000-now();requireValid(left>0,"CLEANUP_TIMEOUT");
+    const programs=Object.fromEntries(["helper","supervisor","client"].map(name=>{
+      const file="native-"+name+".py";const hash=config.manifest.native.files["/Library/MulticaMac/"+file];requireValid(hex(hash),"ARTIFACT");return [file,hash];
+    }));
+    const result=JSON.parse(execute("/usr/bin/python3",["-I","-B","/Library/MulticaMac/native-helper.py","--recover"],{
+      input:JSON.stringify({token:active.token,stop,programs}),encoding:"utf8",timeout:left,maxBuffer:1048576,stdio:["pipe","pipe","ignore"]}));
+    requireValid(result.binding===active.binding && digest(result.material.token)===active.binding,"BINDING");
+    Object.assign(active,result.material,{phase:"prepared"});save();return result;
+  }
   function witnessed(role, name = role) {
     const directory = config.roles[role].directory;
     let raw;
@@ -133,8 +163,9 @@ export function holder(config, io = {}) {
     const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report"],verifier:["verify-push"]};
     requireValid(actions[role]?.includes(operation?.action) && Array.isArray(operation.args) &&
       operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=1,"OPERATION");
-    state.grants??={};state.grants[nonce]={role,operation,at:now()};save();
-    const record={role,nonce,active:true,valid_until:utc(now()+60000),manifest:config.manifest,operation};
+    const instance=config.manifest.native?journalKernel({action:"capture",pid:actual.pid,uid:actual.uid}):undefined;
+    state.grants??={};state.grants[nonce]={role,operation,at:now(),instance};save();
+    const record={role,nonce,active:true,valid_until:utc(now()+60000),manifest:config.manifest,operation,...(instance?{process:instance}:{})};
     return {record,signature:seal("deployment","deployment",record)};
   }
   async function rpc(role, operation, args) {
@@ -142,9 +173,9 @@ export function holder(config, io = {}) {
     if(operation==="open"){
       requireValid(hex(args.nonce) && args.role===role && args.deployment===config.config.deployment && state.grants?.[args.nonce]?.role===role &&
         !state.grants[args.nonce].opened && now()-state.grants[args.nonce].at<=60000,"GRANT");
-      state.grants[args.nonce].opened=true;const id=randomBytes(32).toString("hex"); state.sessions??={};state.sessions[id]={role,active:true};save();return {id};
+      state.grants[args.nonce].opened=true;const id=randomBytes(32).toString("hex"); state.sessions??={};state.sessions[id]={role,active:true,instance:state.grants[args.nonce].instance};save();return {id};
     }
-    const maintenance=role==="manager"&&["head","commit","fault","fence","disarm","retirement","inventory"].includes(operation);
+    const maintenance=role==="manager"&&["head","commit","fault","fence","disarm","retirement","inventory","abort","recover"].includes(operation);
     requireValid(state.sessions?.[args.session]?.role===role && (state.sessions[args.session].active||maintenance),"SESSION");
     if(operation==="valid")return true;
     if(operation==="alert"){state.sessions[args.session].active=false;save();return true;}
@@ -155,10 +186,27 @@ export function holder(config, io = {}) {
       state.versions??={};state.versions[role]??={};
       requireValid((state.heads[role][args.name]??null)===args.previous && digest([args.name,args.record])===args.next &&
         body.previous===args.previous && body.version===(state.versions[role][args.name]??0)+1,"ROLLBACK");
+      if(config.manifest.native){
+        const owner=journalOwner(role,args.name);const instance=state.sessions[args.session].instance;
+        requireValid(instance && owner.pid===instance.pid && typeof owner.id==="string" &&
+          journalKernel({action:"retired",instance,uid:config.roles[role].uid})===false,"JOURNAL_INSTANCE");
+        state.writers??={};state.writers[role]??={};state.writers[role][args.name]??={};
+        state.writers[role][args.name][digest(owner.id)]={owner,instance,head:args.next,deployment:config.config.deployment};
+      }
+      if(role==="controller")for(const job of Object.values(body.state.jobs??{}))for(const entry of Object.values(job.history).flat()){
+        if(entry.failureProof==="pending"){state.recovery??={};state.recovery[entry.plan.task_id]??=structuredClone(entry);}
+      }
       state.versions[role][args.name]=body.version;
       state.heads[role][args.name]=args.next;save();return true;
     }
-    if(operation==="retired")return false; // No retirement by PID or timeout inference.
+    if(operation==="retired"){
+      requireValid(args.name===role || role==="controller"&&args.name==="clock","PARTITION");
+      const row=state.writers?.[role]?.[args.name]?.[digest(args.owner?.id)];
+      if(!row)return false;
+      requireValid(row.deployment===config.config.deployment && digest(row.owner)===digest(args.owner) &&
+        row.head===args.head && state.heads?.[role]?.[args.name]===args.head,"WRITER_BINDING");
+      return journalKernel({action:"retired",instance:row.instance,uid:config.roles[role].uid})===true;
+    }
     if(operation==="tokens")return {reader:["controller","reporter","verifier"].includes(role)?await token(role):undefined,
       writer:role==="reporter"?await token(role,true):undefined,webhook:role==="intake"?bytes(config.webhook_secret).toString("hex"):undefined,
       managerKey:["controller","manager"].includes(role)?bytes(config.manager_key).toString("hex"):undefined};
@@ -177,30 +225,55 @@ export function holder(config, io = {}) {
     if(operation==="withdrawn"){requireValid(role==="manager","ROLE");return approvals().check(args.token);}
     if(operation==="available" || operation==="inventory"){requireValid(role==="manager","ROLE");return operation==="available"?!state.active:state.active?[state.active.resources]:[];}
     if(operation==="arm"){
-      requireValid(role==="manager" && !state.active && args.binding===digest(args.token),"CLAIM");
+      requireValid(role==="manager" && !state.active && !state.retired?.[args.binding] && args.binding===digest(args.token),"CLAIM");
       const approved=config.templates[args.token.command_id]; requireValid(approved,"COMMAND");
       const candidate=JSON.parse(bytes(approved)).candidate;
       requireValid(["tested_sha","tree","input_digest","command_id"].every(k=>args.token[k]===candidate[k]) &&
         candidate.tested_sha===config.approved_sha && now()<time(args.token.issued_at)+90000 && now()<time(args.token.expires_at),"APPROVAL");
-      state.active={binding:args.binding,token:args.token,approved};save();return true;
+      state.active={binding:args.binding,token:args.token,approved,phase:"reserved"};save();return true;
     }
     if(operation==="prepare"){
       requireValid(role==="manager"&&state.active?.binding===args.binding&&!state.active.control&&!state.active.fault,"CLAIM");
       const {token,approved}=state.active;
-      const material=JSON.parse(execFileSync("/usr/bin/python3",["-I","-B",config.prepare,approved],{input:JSON.stringify(token),encoding:"utf8",timeout:24000,stdio:["pipe","pipe","ignore"]}));
-      state.active={...material,binding:args.binding};config.leases={manager:material.control};save();return material;
+      state.active.phase="preparing";save();
+      const material=JSON.parse(execute("/usr/bin/python3",["-I","-B",config.prepare,approved],{input:JSON.stringify(token),encoding:"utf8",timeout:24000,stdio:["pipe","pipe","ignore"]}));
+      state.active={...material,binding:args.binding,phase:"prepared"};config.leases={manager:material.control};save();return material;
+    }
+    if(operation==="recover"){requireValid(role==="manager","ROLE");return recoverLease(args);}
+    if(operation==="abort"){
+      requireValid(role==="manager" && state.active?.binding===args.binding && digest(args.token)===args.binding,"LEASE");
+      const active=state.active;const stop=stopLease(active,args.stop);
+      if(active.phase==="reserved"){
+        state.retired??={};state.retired[args.binding]={...stop,never_claimed:true};state.active=null;save();
+        return {binding:args.binding,never_claimed:true};
+      }
+      if(active.control)return {material:active};
+      const recovered=recoverLease({...args,token:active.token,stop});return {material:recovered.material};
     }
     if(["fault","leaseValid","renew","fence","disarm","retirement"].includes(operation)){
-      requireValid(role==="manager"&&state.active?.binding===args.binding,"LEASE");
+      requireValid(role==="manager","ROLE");
+      if(!state.active && state.retired?.[args.binding]){
+        if(operation==="fault")return {binding:args.binding,cause:state.retired[args.binding].cause,at:state.retired[args.binding].at??state.retired[args.binding].revoked_at};
+        if(operation==="disarm")return true;
+      }
+      requireValid(state.active?.binding===args.binding,"LEASE");
       if(!state.active.control){
-        if(operation==="fence")state.active.fault??={binding:args.binding,cause:args.cause??"WITHDRAWN",at:args.at??now()};
+        if(operation==="fence")stopLease(state.active,{binding:args.binding,cause:args.cause??"WITHDRAWN",at:args.at??now()});
         save();if(operation==="fault")return state.active.fault??null;
         if(operation==="leaseValid"||operation==="renew")return !state.active.fault&&now()<time(state.active.token.issued_at)+90000;
         throw new Error("UNPREPARED");
       }
-      if(operation==="fault")return rootCall("manager","fault",{});
+      if(operation==="fault"){
+        const fault=rootCall("manager","fault",{});const recorded=state.active.fault;
+        return recorded && (!fault || recorded.at<=fault.at)?recorded:fault;
+      }
+      if(state.active.fault && ["leaseValid","renew"].includes(operation))return false;
       if(operation==="leaseValid" || operation==="renew")return rootCall("manager","fault",{})===null;
-      if(operation==="fence")return rootCall("manager","revoke",{stop:{binding:args.binding,cause:args.cause??"WITHDRAWN",at:args.at??now()}});
+      if(operation==="fence"){
+        const stop=stopLease(state.active,{binding:args.binding,cause:args.cause??"WITHDRAWN",at:args.at??now()});
+        try{return rootCall("manager","revoke",{stop});}
+        catch{recoverLease({binding:args.binding,token:state.active.token,stop});return state.active.fault;}
+      }
       if(operation==="retirement")return rootCall("manager","retirement",{});
       const retired=rootCall("manager","retirement",{});requireValid(retired.service_removed,"CLEANUP");state.retired??={};state.retired[args.binding]=retired;state.active=null;save();return true;
     }
@@ -213,13 +286,13 @@ export function holder(config, io = {}) {
       const measures=new Map();for(const job of rows)for(const entry of Object.values(job.history).flat()){
         const row=manager.tasks[entry.plan.task_id];if(!row)continue;
         measures.set(entry.plan.task_id,{token:row.token,reply:{binding:row.binding,state:entry.result?.reason==="PASS"?"finished":"destroyed",
-          first_reason:row.reason,revoked_at:row.revoked_at,isolation:row.proof,inventory:row.inventory,cleanup:row.cleanup,receipt:row.receipt,
+          first_reason:row.reason,fault:row.fault,revoked_at:row.revoked_at,isolation:row.proof,inventory:row.inventory,cleanup:row.cleanup,receipt:row.receipt,
           observation:row.observation,started_at:row.started_at,finished_at:row.finished_at}});
       }
       return issueCheckpoint(request,{config:config.config,keys:keys(),now,origin:config.origin,channel:channel(),approvals:approvals(),measures,
         proposal:r=>rows.find(j=>r.purpose==="audit"?j.key===r.target:r.purpose==="release"?j.request.event==="push"&&j.request.tested_sha===r.target:Object.values(j.history).flat().some(e=>e.plan.task_id===r.target)),
         reports:{status:gate.status,get:task=>{const r=byTask.get(task);return r?{id:r.id,app:r.app.id,name:r.name,sha:r.head_sha,task_id:r.external_id,status:r.status,conclusion:r.conclusion,summary:digest(r.output.summary)}:undefined;}},
-        applied:()=>witnessed("controller"),recovery:task=>{requireValid(!rows.some(j=>Object.values(j.history).flat().some(e=>e.plan.task_id===task&&e.failureProof!==undefined)),"RECOVERY_UNAVAILABLE");return null;},
+        applied:()=>witnessed("controller"),recovery:task=>{const pending=state.recovery?.[task];if(pending)return structuredClone(pending);requireValid(!rows.some(j=>Object.values(j.history).flat().some(e=>e.plan.task_id===task&&e.failureProof!==undefined)),"RECOVERY_UNAVAILABLE");return null;},
         fault:binding=>{const r=state.retired?.[binding];return r?{binding,cause:r.cause,at:r.revoked_at}:undefined;},
         schedule:()=>undefined,seal:(domain,record)=>seal("witness",domain,record)});
     }

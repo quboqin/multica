@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import select
 import signal
 import socket
@@ -57,7 +58,7 @@ class Helper:
         return bytes.fromhex(credential["key"])
 
     def inventory(self):
-        if (self.root / "retirement.json").exists() or not (self.root / "prepared.json").exists():
+        if (self.root / "retirement.json").exists():
             return []
         return [self.resources()]
 
@@ -129,17 +130,28 @@ class Helper:
         n.need(not self.readonly, "READ_ONLY")
         # Staging allocates a service before prepare; a lost caller must not
         # leave that service live until the six-hour command deadline.
-        n.lease_stop(self.root, self.plan, self.clock, require_permit=(self.root / "executed.json").exists())
+        self.collect_worker()
+        n.lease_stop(self.root, self.plan, self.clock, require_permit=(self.root / "started.json").exists())
         if self.fault():
             if not (self.root / "executed.json").exists() and not (self.root / "processes.json").exists():
                 self.unused()
-            if self.worker:
-                pid, status = os.waitpid(self.worker, os.WNOHANG)
-                if pid:
-                    self.worker = None
-                    n.need(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, "WORKER_FAILED")
-            if not self.worker and (self.root / "processes.json").exists():
+            if not self.worker and ((self.root / "processes.json").exists() or (self.root / "worker-failure.json").exists()):
                 self.dispatch("retire", {})
+
+    def collect_worker(self):
+        if not getattr(self, "worker", None):
+            return
+        pid, status = os.waitpid(self.worker, os.WNOHANG)
+        if not pid:
+            return
+        self.worker = None
+        if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0 or not (self.root / "processes.json").exists():
+            if not (self.root / "stop.json").exists():
+                n.lease_stop(self.root, self.plan, self.clock, require_permit=False)
+            n.fence(self.root, {"binding": self.binding}, "SUPERVISOR", int(time.time()*1000))
+            n.create_record(self.root / "worker-failure.json", {"binding": self.binding, "reaped": True,
+                            "exit_code": os.WEXITSTATUS(status) if os.WIFEXITED(status) else None,
+                            "signal": os.WTERMSIG(status) if os.WIFSIGNALED(status) else None})
 
     def dispatch(self, operation, args):
         if self.readonly:
@@ -161,11 +173,15 @@ class Helper:
         if operation == "execute":
             n.need(args["token"] == self.token and (self.root / "prepared.json").exists() and not self.fault(), "LEASE")
             n.create_record(self.root / "executed.json", {"binding": self.binding})
+            gate, release = os.pipe()
             pid = os.fork()
             if pid == 0:
                 try:
                     # No inherited service sockets reach the worker or candidate.
                     os.setsid()
+                    os.close(release)
+                    n.need(os.read(gate, 1) == b"1", "WORKER_GATE")
+                    os.close(gate)
                     for fd in [int(name) for name in os.listdir("/dev/fd") if int(name) > 2]:
                         try:
                             os.close(fd)
@@ -176,18 +192,33 @@ class Helper:
                 except Exception:
                     os._exit(1)
             self.worker = pid
+            os.close(gate)
+            try:
+                kernel = n.Darwin()
+                until = time.monotonic()+1
+                while time.monotonic() < until:
+                    instance = kernel.read(pid)
+                    if instance and instance["sid"] == pid:
+                        break
+                    time.sleep(0.005)
+                else:
+                    raise RuntimeError("WORKER_INSTANCE")
+                n.create_record(self.root / "worker-instance.json", {"binding": self.binding, "instance": instance})
+                os.write(release, b"1")
+            finally:
+                os.close(release)
             until = time.monotonic()+10
             while time.monotonic() < until:
                 if (self.root / "started.json").exists():
                     return {"binding": self.binding, "observation": {"execution": "started", "exit_code": None, "signal": None}}
-                ended, status = os.waitpid(pid, os.WNOHANG)
-                if ended:
-                    self.worker = None
+                self.collect_worker()
+                if not self.worker:
                     raise RuntimeError("NOT_STARTED")
                 time.sleep(0.01)
             raise RuntimeError("START_TIMEOUT")
         if operation in ("poll", "read"):
             n.need(args["token"] == self.token, "LEASE")
+            n.need(not (self.root / "worker-failure.json").exists(), "WORKER_FAILED")
             if (self.root / "execution.json").exists():
                 until = time.monotonic()+5
                 while not (self.root / "wait-seal.json").exists() and time.monotonic() < until:
@@ -214,17 +245,17 @@ class Helper:
                 self.unused()
             deadline = n.cleanup_deadline(n.read_json(self.root / "stop.json"))
             while time.monotonic() < deadline:
-                if self.worker:
-                    pid, status = os.waitpid(self.worker, os.WNOHANG)
-                    if pid:
-                        self.worker = None
-                        n.need(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, "WORKER_FAILED")
+                self.collect_worker()
+                if not self.worker and (self.root / "worker-failure.json").exists() and not (self.root / "processes.json").exists():
+                    self.dispatch("retire", {})
+                    raise RuntimeError("RECOVERY_REQUIRED")
                 if not self.worker and (self.root / "processes.json").exists():
-                    return {"processes": n.read_json(self.root / "processes.json"), "observer": n.read_json(self.root / "observer.json")}
+                    return {"processes": n.read_json(self.root / "processes.json"), "observer": n.read_json(self.root / "observer.json"),
+                            "failure": "SUPERVISOR" if (self.root / "worker-failure.json").exists() else None}
                 time.sleep(0.02)
             raise RuntimeError("CLEANUP_TIMEOUT")
         if operation == "retire":
-            n.need(not self.worker and (self.root / "processes.json").exists() and self.fault(), "CLEANUP")
+            n.need(not self.worker and ((self.root / "processes.json").exists() or (self.root / "worker-failure.json").exists()) and self.fault(), "CLEANUP")
             if not (self.root / "retiring.json").exists():
                 n.create_record(self.root / "retiring.json", {"binding": self.binding})
                 pid = os.fork()
@@ -239,27 +270,106 @@ class Helper:
                         retire(self)
                         os._exit(0)
                     except Exception:
+                        try:
+                            n.create_record(self.root / "recovery-failed.json", {"binding": self.binding, "reason": "RETIREMENT_UNKNOWN"})
+                        except FileExistsError:
+                            pass
                         os._exit(1)
             return {"retiring": True}
         raise RuntimeError("OPERATION")
 
 
-def retire(helper):
+def control_instances(helper):
+    row = n.read_json(helper.root / "control-processes.json")
+    n.need(set(row) == {"processes"} and len(row["processes"]) == 2, "CONTROL_INSTANCES")
+    records = list(row["processes"])
+    for name in ("worker-instance.json", "observer-instance.json"):
+        path = helper.root / name
+        if path.exists():
+            record = n.read_json(path)
+            n.need(record["binding"] == helper.binding, "INSTANCE_BINDING")
+            records.append(record["instance"])
+    if (helper.root / "executed.json").exists():
+        n.need((helper.root / "worker-instance.json").exists(), "WORKER_INSTANCE_UNKNOWN")
+    if (helper.root / "execution-phase.json").exists():
+        n.need((helper.root / "observer-instance.json").exists(), "OBSERVER_INSTANCE_UNKNOWN")
+    for item in records:
+        n.need(item["uid"] == item["ruid"] == item["svuid"] == 0 and len(item["token"]) == 8 and
+               item["pid"] == item["token"][5], "CONTROL_IDENTITY")
+    n.need(len({tuple(x["token"]) for x in records}) == len(records), "DUPLICATE_INSTANCE")
+    return records
+
+
+def recovered_processes(helper, kernel, deadline):
+    root, plan = helper.root, helper.plan
+    session = n.read_json(root / "session.json") if (root / "session.json").exists() else None
+    if session:
+        n.need(session["binding"] == helper.binding and session["sid"] == session["instance"]["pid"] and
+               session["instance"]["uid"] == session["instance"]["ruid"] == session["instance"]["svuid"] == plan["uid"], "SESSION")
+    sid = session["sid"] if session else -1
+    primary = n.Reaper(kernel, plan["uid"], sid, plan["baseline"]).finish(deadline)
+    # A new independent reader never inherits the candidate or control sockets.
+    pid = os.fork()
+    if pid == 0:
+        try:
+            for fd in [int(x) for x in os.listdir("/dev/fd") if int(x) > 2]:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            sample = helper.snapshot()
+            n.need(sample["tasks"] == sample["unknown"] == 0 and sample["baseline_unchanged"], "INDEPENDENT")
+            n.create_record(root / "recovery-observer.json", {"clear": True, "inventory_digest": sample["inventory_digest"],
+                            "binding": helper.binding, "at": sample["at"], "role": "observer"})
+            os._exit(0)
+        except Exception:
+            os._exit(1)
+    while time.monotonic() < deadline:
+        ended, status = os.waitpid(pid, os.WNOHANG)
+        if ended:
+            break
+        time.sleep(0.01)
+    else:
+        # Only this just-forked child; failure is not retirement evidence.
+        instance = kernel.read(pid)
+        n.need(instance and instance["uid"] == 0, "INDEPENDENT_INSTANCE")
+        kernel.send(instance, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        raise RuntimeError("INDEPENDENT_TIMEOUT")
+    n.need(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, "INDEPENDENT_EXIT")
+    observer = n.read_json(root / "recovery-observer.json")
+    n.need(primary["inventory_digest"] == observer["inventory_digest"], "DOUBLE_READ")
+    if (root / "writable").exists():
+        shutil.rmtree(root / "writable")
+    n.need(not (root / "permit").exists() and not (root / "writable").exists(), "RESIDUE")
+    n.create_record(root / "recovery-processes.json", {"schema": 1, "kind": "native-processes", "binding": helper.binding,
+                    "generation": helper.token["generation"], "tested_sha": helper.token["tested_sha"],
+                    "policy_digest": plan["policy_digest"], "identity_digest": plan["identity_digest"],
+                    "supervisor_digest": n.digest(primary), "observer_digest": n.digest(observer), "primary": primary,
+                    "started_at": n.stamp(helper.token["issued_at"]), "verified_at": int(time.time()*1000),
+                    "stop": n.read_json(root / "stop.json"), "exit_code": None, "signal": None,
+                    "processes_clear": True, "writes_removed": True, "permit_removed": True})
+
+
+def retire(helper, recovery=False):
     root, plan = helper.root, helper.plan
     kernel = n.Darwin()
-    control = n.read_json(root / "control-processes.json")
+    control = control_instances(helper)
     deadline = n.cleanup_deadline(n.read_json(root / "stop.json"))
-    # Only this fixed label and the two recorded, just-revalidated instances.
-    for item in control["processes"]:
+    n.need(time.monotonic() < deadline, "CLEANUP_TIMEOUT")
+    for item in control:
         kernel.send(item, signal.SIGTERM)
+    if recovery or not (root / "processes.json").exists():
+        recovered_processes(helper, kernel, deadline)
     label = "system/xyz.multica.native."+helper.binding
     result = subprocess.run(["/bin/launchctl", "bootout", label], stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=max(0.01, deadline-time.monotonic()))
     n.need(result.returncode == 0, "SERVICE_RETIREMENT")
     while time.monotonic() < deadline:
-        left = [x for x in kernel.scan(plan["uid"]) if tuple(x["token"]) not in {tuple(b["token"]) for b in plan["baseline"]}]
-        processes = [kernel.read(x["pid"]) for x in control["processes"]]
-        if not left and not any(x and x["token"] == old["token"] for x, old in zip(processes, control["processes"])):
+        sample = helper.snapshot()
+        processes = [kernel.read(x["pid"]) for x in control]
+        if sample["tasks"] == sample["unknown"] == 0 and sample["baseline_unchanged"] and not any(
+                x and x["token"] == old["token"] for x, old in zip(processes, control)):
             break
         time.sleep(0.01)
     else:
@@ -271,7 +381,7 @@ def retire(helper):
     fresh.rmdir()
     for suffix in ("m", "o"):
         Path("/private/var/run/mc-"+helper.binding+"-"+suffix+".sock").unlink(missing_ok=True)
-    for name in ("processes.json", "observer.json", "execution.json", "wait-seal.json"):
+    for name in ("processes.json", "observer.json", "recovery-processes.json", "recovery-observer.json", "execution.json", "wait-seal.json"):
         path = root / name
         if path.exists():
             os.chown(path, 0, helper.access["manager"]["gid"])
@@ -280,10 +390,75 @@ def retire(helper):
               "observer": helper.runtime["isolation"]["observer"], "verified_at": int(time.time()*1000),
               "service_removed": True, "next_clean": True, "driver": [], "independent": [], "retirer": kernel.read(os.getpid())}
     stop = n.read_json(root / "stop.json")
+    n.need(record["verified_at"] <= stop["at"]+120000, "CLEANUP_TIMEOUT")
     record.update(revoked_at=stop["at"], cause=stop["cause"])
     n.create_record(root / "retirement.json", record)
     os.chown(root / "retirement.json", 0, helper.access["manager"]["gid"])
     os.chmod(root / "retirement.json", 0o640)
+
+
+def takeover(request):
+    n.need(os.geteuid() == 0 and sys.platform == "darwin", "ADMIN")
+    token = request["token"]
+    binding = hashlib.sha256(json.dumps(token, separators=(",", ":")).encode()).hexdigest()
+    root = n.protected(n.PREFIX / binding, True)
+    helper = Helper(root)
+    n.need(helper.token == token and helper.binding == binding, "BINDING")
+    approval = n.read_json(root / "approval.json")
+    n.validate_plan(helper.plan, approval["candidate"], fresh=False)
+    n.need(request["stop"]["binding"] == binding, "FENCE")
+    n.need(approval["plan_digest"] == n.digest(helper.plan) and approval["candidate"]["tested_sha"] == token["tested_sha"] and
+           all(approval["candidate"][k] == token[k] for k in ("tree", "input_digest", "command_id")), "APPROVAL")
+    for name in ("native-helper.py", "native-supervisor.py", "native-client.py"):
+        n.need(hashlib.sha256(n.protected(root / name).read_bytes()).hexdigest() == request["programs"][name] and
+               (root / name).read_bytes() == n.protected(Path(__file__).with_name(name)).read_bytes(), "APPROVED_BYTES")
+    control_instances(helper)  # Missing attribution stops before any signals or claim.
+    control = n.read_json(root / "control.json")
+    at = min(request["stop"]["at"], control["heartbeat"]+90000, n.stamp(token["expires_at"]))
+    cause = "TIMEOUT" if at == n.stamp(token["expires_at"]) else "MISSING" if at == control["heartbeat"]+90000 else request["stop"]["cause"]
+    helper.stop({"binding": binding, "cause": cause, "at": at})
+    deadline = n.cleanup_deadline(n.read_json(root / "stop.json"))
+    n.need(time.monotonic() < deadline, "CLEANUP_TIMEOUT")
+    claim = root / "retiring.json"
+    if claim.exists():
+        n.need(n.read_json(claim)["binding"] == binding, "CLAIM_BINDING")
+    if not (root / "retirement.json").exists() and not claim.exists():
+        n.create_record(claim, {"binding": binding, "takeover": True})
+        try:
+            retire(helper, recovery=True)
+        except Exception as failure:
+            n.create_record(root / "recovery-failed.json", {"binding": binding, "reason": str(failure) if type(failure) is RuntimeError else "RECOVERY_UNKNOWN"})
+            raise
+    n.need(not (root / "recovery-failed.json").exists(), "RECOVERY_FROZEN")
+    while not (root / "retirement.json").exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    n.need((root / "retirement.json").exists(), "RECOVERY_FROZEN")
+    prefix = "recovery-" if (root / "recovery-processes.json").exists() else ""
+    material = {"token": helper.token, "isolation": helper.runtime["isolation"], "resources": helper.resources(),
+                "approved": approval["candidate"], "primary": str(root / "manager-client.json"),
+                "observer": str(root / "observer-client.json"), "control": str(root / "custodian-client.json")}
+    failure = n.read_json(root / "worker-failure.json") if (root / "worker-failure.json").exists() else None
+    n.need(failure is None or failure["binding"] == binding, "FAILURE_BINDING")
+    failed = failure is not None or (root / "executed.json").exists() and not (root / "processes.json").exists()
+    return {"binding": binding, "material": material, "failure": "SUPERVISOR" if failed else None, "processes": n.read_json(root / (prefix+"processes.json")),
+            "observer": n.read_json(root / (prefix+"observer.json"))}
+
+
+def journal_instance(request):
+    n.need(os.geteuid() == 0 and sys.platform == "darwin", "ADMIN")
+    node = n.protected(Path("/Library/MulticaMac/node"))
+    n.need(hashlib.sha256(node.read_bytes()).hexdigest() == request["node_digest"], "APPROVED_NODE")
+    kernel = n.Darwin()
+    if request["action"] == "capture":
+        instance = kernel.read(request["pid"])
+        n.need(instance and instance["uid"] == instance["ruid"] == instance["svuid"] == request["uid"] and
+               instance["path"] == str(node), "JOURNAL_INSTANCE")
+        return instance
+    n.need(request["action"] == "retired", "OPERATION")
+    before = request["instance"]
+    n.need(before["uid"] == before["ruid"] == before["svuid"] == request["uid"] and before["path"] == str(node), "JOURNAL_INSTANCE")
+    current = kernel.read(before["pid"])
+    return current is None or current["token"] != before["token"]
 
 
 def serve(root, readonly=False):
@@ -337,6 +512,13 @@ def serve(root, readonly=False):
 
 if __name__ == "__main__":
     try:
-        serve(Path(sys.argv[1]))
+        if sys.argv[1] == "--journal":
+            print(json.dumps(journal_instance(json.loads(sys.stdin.buffer.read(16385)))))
+        elif sys.argv[1] == "--recover":
+            request = json.loads(sys.stdin.buffer.read(32769))
+            os.setsid()
+            print(json.dumps(takeover(request), separators=(",", ":")))
+        else:
+            serve(Path(sys.argv[1]))
     except Exception:
         sys.exit(1)

@@ -128,6 +128,11 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
         // Fence prevents a late clone or execute from reviving a retired lease.
         const stopped = await driver.fenceAndDestroy(row.binding, row.resources, { binding: row.binding, cause: row.reason, at: row.revoked_at });
         requireValid(stopped.binding === row.binding && row.phase === "revoked", "FENCE");
+        if (row.proof?.kind === "native-v1" && stopped.failure === "SUPERVISOR") {
+          row.fault ??= "SUPERVISOR";
+          if (row.reason === "PASS") row.reason = "SUPERVISOR";
+          save();
+        }
         // The first fence may have been recorded by fenceAndDestroy.
         // Never acknowledge removal on the strength of the VM's flag alone.
         const sealed = driver.fault(row.binding);
@@ -355,6 +360,26 @@ export async function openManager({ directory, witness, driver, now = Date.now, 
           save();
           return { state: "ready", isolation: row.proof };
         } catch {
+          if (driver.preparation && !row.resources) {
+            row.reason = "ISOLATION";
+            row.revoked_at ??= now();
+            save();
+            let prepared;
+            try { prepared = await bounded(driver.preparation(binding, token, {binding,cause:row.reason,at:row.revoked_at}),
+              Math.max(1,row.revoked_at+limits.destroy-now())); }
+            catch { return quarantine(row); }
+            if (prepared.never_claimed === true) {
+              requireValid(prepared.binding === binding && !row.resources && row.observation.execution === "not_started", "BINDING");
+              row.inventory = {never_claimed:true};
+              row.cleanup = {stopped:true,unregistered:true,layer_removed:true,media_removed:true,no_residue:true,
+                inventory_digest:inventoryDigest(binding,row.inventory),verified_at:utc(now())};
+              row.phase="closed";state.active=null;save();
+              terminalResult({...token,scope:token.command_id.split("-")[0]},token,terminal(row),now());
+              throw new Error("ISOLATION");
+            }
+            isolation(prepared.isolation,token.image_digest,token);
+            row.resources=inventory(prepared.resources);row.proof=prepared.isolation;save();
+          }
           await dispose(row, "ISOLATION");
           throw new Error("ISOLATION");
         }

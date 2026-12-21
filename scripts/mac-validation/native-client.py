@@ -124,9 +124,12 @@ def retired(config, request):
     if operation == "inventory":
         return []
     def read(name):
+        if name in ("processes.json", "observer.json") and (root / ("recovery-"+name)).exists():
+            name = "recovery-"+name
         return json.loads(protected(root / name).read_bytes())
+    failed = (root / "worker-failure.json").exists() or (root / "recovery-processes.json").exists() and (root / "executed.json").exists() and not (root / "processes.json").exists()
     if operation == "destroy":
-        return {"processes": read("processes.json"), "observer": read("observer.json")}
+        return {"processes": read("processes.json"), "observer": read("observer.json"), "failure": "SUPERVISOR" if failed else None}
     if operation == "observer":
         return read("observer.json")
     if operation == "snapshot":
@@ -134,6 +137,8 @@ def retired(config, request):
     if operation == "retire":
         return {"retiring": True}
     if operation in ("read", "poll"):
+        if failed:
+            raise RuntimeError("WORKER_FAILED")
         run = read("execution.json")
         seal = read("wait-seal.json")
         if seal["record_digest"] != hashlib.sha256(json.dumps(run,sort_keys=True,separators=(",", ":")).encode()).hexdigest():
@@ -175,6 +180,13 @@ if __name__ == "__main__":
             if not value["ok"]:
                 raise RuntimeError("DENIED")
             value = value["value"]
+        elif request.get("operation") == "fault" and config["role"] == "custodian" and os.geteuid() == 0:
+            path = Path(config["retirement"]).parent / "stop.json"
+            value = json.loads(protected(path).read_bytes()) if path.exists() else None
+            if value:
+                if value["binding"] != config["binding"]:
+                    raise RuntimeError("BINDING")
+                value = {k: value[k] for k in ("binding", "cause", "at")}
         elif request.get("operation") == "retirement" or not Path(config["socket"]).exists():
             value = retired(config, request)
         else:

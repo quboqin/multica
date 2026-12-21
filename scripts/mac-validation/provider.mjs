@@ -177,6 +177,7 @@ export function guardedDriver(vm, deadlines, inventory, withdrawals, guard = () 
   };
   return {
     available: () => vm.available(), inventory: () => vm.inventory(),
+    ...(typeof vm.preparation === "function" ? { preparation:(...args)=>vm.preparation(...args) } : {}),
     auditInventory: (key) => inventory.list(key),
     revoked(token) {
       const value = withdrawals.check(token);

@@ -98,3 +98,25 @@ test("custodian App provenance: actual API identity and selected repo precede sc
   assert.ok(calls.every(c=>c.request.redirect==="error"));
   wrong=true;await assert.rejects(service.verifyApp(),/APP_IDENTITY/);
 });
+
+test('journal fault readback binds the original writer to its witnessed kernel instance',async()=>{
+  let retired=false;
+  const owner={id:'e-test-owned-writer',pid:65000};
+  const instance={pid:owner.pid,uid:61298,ruid:61298,svuid:61298,path:'/Library/MulticaMac/node',token:[0,61298,0,61298,0,65000,0,1]};
+  const {config,actual,open,service,state}=setup({lock:()=>owner,execFile:(_exe,args,options)=>{
+    assert.ok(args.includes('--journal'));
+    const request=JSON.parse(options.input);
+    if(request.action==='capture')return JSON.stringify(instance);
+    assert.deepEqual(request.instance,instance);return JSON.stringify(retired);
+  }});
+  config.manifest.native={files:{}};actual.pid=owner.pid;
+  const session=(await open()).id;
+  const record=JSON.stringify({version:1,previous:null,state:{tasks:{}}});const next=digest(['manager',record]);
+  await service.rpc('manager','commit',{session,name:'manager',previous:null,next,record});
+  const args={session,name:'manager',owner,head:next};
+  assert.equal(await service.rpc('manager','retired',args),false);
+  retired=true;assert.equal(await service.rpc('manager','retired',args),true);
+  await assert.rejects(service.rpc('manager','retired',{...args,head:digest('old')}),/WRITER_BINDING/);
+  assert.equal(await service.rpc('manager','retired',{...args,owner:{id:'uncaptured',pid:65000}}),false);
+  assert.equal(state.writers.manager.manager[digest(owner.id)].head,next);
+});
