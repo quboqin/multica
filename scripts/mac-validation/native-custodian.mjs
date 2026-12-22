@@ -450,7 +450,7 @@ export function intakeServer(config, service) {
           const packet=JSON.parse(Buffer.concat(chunks).toString("utf8"));
           value=await authenticatedRequest(config,service,req.url,socket,packet);
         }
-        res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({ok:true,value}));
+        res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({ok:true,value:value===undefined?null:value}));
       }catch{res.writeHead(403,{"Content-Type":"application/json"}).end('{"ok":false}');}
     });
   });

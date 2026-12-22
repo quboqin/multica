@@ -35,6 +35,10 @@ sudo env -i PATH=/usr/bin:/bin LANG=C TZ=UTC /Library/MulticaMac/node /Library/M
 
 只读核验使用同一受控 HTTPS 入口：`POST /verify-app`，JSON 精确为 `{"deployment":"受审部署摘要"}`，由已登记 verifier 客户端证书访问。证书链及指纹→verifier 由服务端实际 TLS socket 确认，不采信请求头、body 自报角色或自选权限。operator/reporter、错 deployment、多余字段均拒绝。即使 dispatch_enabled=false、check_writes_enabled=false 仍可核验，但 unprovisioned 仍拒绝。服务只申请当前安装、仓库 1349369744 的 metadata:read 短期令牌，独立核 App、安装未暂停、精确权限/事件、返回令牌范围及实际仓库列表；结果只有 deployment/app_id/installation_id/repository_id/repository/permissions/events/token_permissions/expires_at/verified_at，不返回令牌、JWT 或签发材料，不产生 deployment grant。正常 verifier 的独立 Checks 读回与 reporter 的写入接口未合并。现有 Darwin 持有端的平台、root、文件及启动授权边界未放宽，此接口不是云端服务拆分。
 
+HTTPS 成功信封始终包含 value：操作返回 undefined 时明确编码 `{"ok":true,"value":null}`，实际 null/0/false/字符串/对象按原值编码。此约定覆盖 settle 首次及同结果重投、gate.begin 同序列重投、gate.complete 和 gate.freeze，不改业务方法或授权/保存结果。拒绝、保存失败仍沿非 2xx 的 `{"ok":false}`，不能归一为成功。Python 客户端保持原严格读取，缺 value、畸形或拒绝不能被当作成功。
+
+离线传输回归为 `native-https.integration.mjs`，使用真实环回 mTLS、原服务端编码与独立 Python main 进程；fixture 中仅将临时文件的 Linux owner 元数据替换为受保护目录条件，TLS/HTTP/JSON/Python 解码不替换。此测试不能证明生产 root 属主或现场 mTLS 部署。先在独立临时目录用 `python3 scripts/mac-validation/native-https-certs.fixture.py <全新测试目录>` 生成两天有效的自有 CA/服务/角色证书，再以 `MULTICA_TEST_TLS_DIRECTORY=<测试目录> node --test scripts/mac-validation/native-https.integration.mjs` 执行；需要既有 Node/Python3/OpenSSL 工具，仅在获准离线隔离中使用，结束后删除临时测试身份，不传输或复用生产凭据。
+
 Webhook 与 control 共用同一同步收件事务，archive、签名投递账、inbox、accepted 及控制重试的授权/gate 状态在 holder.json 一次原子替换及文件/父目录 fsync 完成后才回 2xx。accepted 绑定 delivery ID、原始 envelope 摘要和投递序号；重投先核同 ID 同内容、原签名投递及语义，已有归档但未完成入队的旧中断会补齐一次。已有 inbox 不重复追加，已确认后出队的投递不因重投再次入队；没有 accepted 的旧快照允许同 ID 安全重放，既有通道仍按 ID 幂等，不宣称跨消费者恰好一次。事务回滚保留 gate 对象身份，避免原授权账引用脱离恢复后的状态。
 
 任何 holder 保存异常均保守标记内存 storage_uncertain 并冻结该进程的后续变更入口，尤其不能把 rename 后父目录 fsync 失败当成“没有落盘”。原子快照可能已包含第一笔回执；即使收件内存已回滚，也不允许同进程接收第二笔、重投、control、grant、变更 RPC 或继续保存来覆盖它。存储恢复只由真正重启从受保护 holder.json 重新加载权威快照完成，没有 RPC 解冻或删除标记的捷径；缺失/损坏快照拒绝启动，孤立临时文件不作成功证据。只读 /verify-app 不写 holder，仍不产生启动或写 Checks 权限。在途原生监督器与原 90/120 秒边界未改。回退保留受保护 holder 状态及独立账本，不能还原旧快照重用投递或 nonce。
