@@ -117,7 +117,7 @@ def launch(config, role, action, arguments):
             control.write(grant)
         # A serving manager intentionally keeps this explicit foreground job.
         # No shell, arbitrary command, secret environment or candidate output.
-        if role == "verifier" and action == "release-session":
+        if role == "verifier" and action in ("release-session", "release-retry"):
             output = release_output(child, arguments)
         else:
             output, _ = child.communicate()

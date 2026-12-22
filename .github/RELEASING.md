@@ -256,7 +256,8 @@ overlapping upgrades; the production job is never cancelled by a newer release.
    unknown authority, changed generations/witness, stale attempts, missing or
    expired receipts even when old GitHub test checks remain green. Actions has
    only contents/actions/checks read, its own artifact runtime upload and the
-   independently approved public `MAC_RELEASE_DEPLOYMENT` binding; it receives
+   independently approved public `MAC_RELEASE_DEPLOYMENT` and exact
+   `MAC_RELEASE_UNTIL` bindings; it receives
    no App key, mTLS, operator or FD3 capability.
 
    **Not deployed or approved for live release.** The exact protected binding,
@@ -264,6 +265,9 @@ overlapping upgrades; the production job is never cancelled by a newer release.
    program/manifest migration, official API assumptions and outstanding live
    acceptance are specified in
    [RELEASE-SESSION.md](../scripts/mac-validation/RELEASE-SESSION.md).
+   The protected `release-retry` entry can start a new attempt only after old
+   owner/reporter retirement and original-ID write reconciliation. It retains
+   history and rechecks current signed authority; it never renews old approval.
    Default missing transport, permission, deployment binding or any real evidence
    fails closed. Do not tag until independent review and actual same-version
    acceptance close those conditions. The old standalone `check-release-ci.mjs`

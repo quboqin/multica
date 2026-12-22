@@ -13,7 +13,7 @@ import { github, summary } from "./mac-validation/checks.mjs";
 import { branch, decide, digest, repoId, utc } from "./mac-validation/policy.mjs";
 import { objects } from "./mac-validation/objects.mjs";
 import { releaseAppId } from "./mac-validation/release.mjs";
-import { publicReader, publishReceipt, readFour, releaseBridge, workflowPath } from "./mac-validation/release-bridge.mjs";
+import { lookupReceipt, publicReader, publishReceipt, readFour, releaseBridge, workflowPath } from "./mac-validation/release-bridge.mjs";
 
 test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigured entry refuse",async t=>{
   const directory=mkdtempSync(join(tmpdir(),"release-entry-")),old=process.cwd(),nativeFetch=globalThis.fetch;
@@ -36,7 +36,7 @@ test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigur
   const pin={head,tag:"v0.10.1",until:utc(Date.now()+300000),workflow_digest:digest(workflow)};
   const repository={id:repoId,full_name:"quboqin/multica",private:false,default_branch:"qqb_main"};
   const run={id:601,run_attempt:1,head_sha:head,event:"push",head_branch:pin.tag,repository,head_repository:repository,path:workflowPath,
-    status:"in_progress",conclusion:null,workflow_id:701,created_at:utc(Date.now()+100),run_started_at:utc(Date.now()+100)};
+    status:"in_progress",conclusion:null,workflow_id:701,created_at:utc(Date.now()).replace(/\.\d{3}Z$/,"Z"),run_started_at:utc(Date.now()).replace(/\.\d{3}Z$/,"Z")};
   const artifacts=[];
   server=createServer(async(req,res)=>{
     try{
@@ -53,7 +53,10 @@ test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigur
       else if(path==="/actions/runs/601/artifacts")value={total_count:artifacts.length,artifacts};
       else if(path===`/commits/${head}/check-runs`)value={total_count:checks.length,check_runs:checks};
       else if(path==="/check-runs" && req.method==="POST"){
-        let raw="";for await(const c of req)raw+=c;value={id:900+checks.length,app:{id:releaseAppId},...JSON.parse(raw)};checks.push(value);
+        let raw="";for await(const c of req)raw+=c;value={id:900+checks.length,app:{id:releaseAppId},conclusion:null,...JSON.parse(raw)};checks.push(value);
+      }else if(path.startsWith('/check-runs/')){
+        value=checks.find(r=>r.id===Number(path.split('/').at(-1)));
+        if(req.method==='PATCH'){let raw='';for await(const c of req)raw+=c;Object.assign(value,JSON.parse(raw));}
       }else throw Error("unexpected fixture path");
       res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(value));
     }catch{res.writeHead(500);res.end("{}");}
@@ -62,15 +65,15 @@ test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigur
   globalThis.fetch=(url,options)=>nativeFetch(String(url).replace("https://api.github.com",`http://127.0.0.1:${server.address().port}`),options);
   process.chdir(directory);
   const reader=github("synthetic-reader"),writer=github("synthetic-reader","synthetic-writer"),api=publicReader(),state={};
-  const bridge=releaseBridge({state,pin,deployment,now:Date.now,guard(){},save(){},current:()=>digest("synthetic-stable-authority"),publicApi:api,
+  const bridge=releaseBridge({state,pin,deployment,now:Date.now,guard(){},save(){},current:()=>digest("synthetic-stable-authority"),publicApi:api,lookup:row=>lookupReceipt(reader,row),
     verify:async()=>({bundle:await readFour(reader,api,objects(directory),head),witness:{sequence:1,head:digest("synthetic-witness")},expires_at:utc(Date.now()+30000)}),
     report:id=>publishReceipt({github:writer,now:Date.now,guard(){}},r=>bridge("reporter",r.method,r.args),id)});
-  await bridge("verifier","open",pin);run.created_at=utc(Date.now());run.run_started_at=run.created_at;
+  await bridge("verifier","open",pin);run.created_at=utc(Date.now()).replace(/\.\d{3}Z$/,"Z");run.run_started_at=run.created_at;
   const env={GITHUB_REPOSITORY:"quboqin/multica",GITHUB_EVENT_NAME:"push",GITHUB_REF:"refs/tags/"+pin.tag,GITHUB_SHA:head,GITHUB_RUN_ID:"601",
-    GITHUB_RUN_ATTEMPT:"1",MAC_RELEASE_DEPLOYMENT:deployment,GH_TOKEN:"synthetic-reader",RUNNER_TEMP:directory,GITHUB_OUTPUT:join(directory,"output")};
+    GITHUB_RUN_ATTEMPT:"1",MAC_RELEASE_DEPLOYMENT:deployment,MAC_RELEASE_UNTIL:pin.until,GH_TOKEN:"synthetic-reader",RUNNER_TEMP:directory,GITHUB_OUTPUT:join(directory,"output")};
   async function upload(){
     const outputs=readFileSync(env.GITHUB_OUTPUT,"utf8").trim().split("\n");const name=outputs.filter(r=>r.startsWith("artifact_name=")).at(-1).slice(14);
-    artifacts.push({id:800+artifacts.length,name,size_in_bytes:202,expired:false,created_at:utc(Date.now()),expires_at:utc(Date.now()+86400000),
+    artifacts.push({id:800+artifacts.length,name,size_in_bytes:202,expired:false,created_at:utc(Date.now()).replace(/\.\d{3}Z$/,"Z"),expires_at:utc(Date.now()+86400000).replace(/\.\d{3}Z$/,"Z"),
       workflow_run:{id:601,repository_id:repoId,head_sha:head}});
     await bridge("verifier","poll",{});
   }

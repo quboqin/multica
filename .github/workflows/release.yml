@@ -56,6 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAC_RELEASE_DEPLOYMENT: ${{ vars.MAC_RELEASE_DEPLOYMENT }}
+          MAC_RELEASE_UNTIL: ${{ vars.MAC_RELEASE_UNTIL }}
         run: node scripts/release-challenge.mjs begin
 
       - name: Publish beginning challenge
@@ -71,6 +72,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAC_RELEASE_DEPLOYMENT: ${{ vars.MAC_RELEASE_DEPLOYMENT }}
+          MAC_RELEASE_UNTIL: ${{ vars.MAC_RELEASE_UNTIL }}
         run: node scripts/release-challenge.mjs read
 
       - name: Publish final challenge
@@ -85,6 +87,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAC_RELEASE_DEPLOYMENT: ${{ vars.MAC_RELEASE_DEPLOYMENT }}
+          MAC_RELEASE_UNTIL: ${{ vars.MAC_RELEASE_UNTIL }}
         run: node scripts/release-challenge.mjs complete
 
       - name: Require Homebrew publisher credentials

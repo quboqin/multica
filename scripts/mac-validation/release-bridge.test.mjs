@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { closeSync, fsyncSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fixture, head, base } from "./fixture.mjs";
 import { github, listRuns } from "./checks.mjs";
 import { verifyCurrentPush, releaseAppId } from "./release.mjs";
-import { branch, digest, repoId, utc } from "./policy.mjs";
+import { branch, digest, repoId, time, utc } from "./policy.mjs";
 import { binding, challenge, checkRun, fourDigest, pages, parseChallenge, publicReader, publishReceipt,
-  readFour, receiptName, releaseBridge, requireReceipt, runReleaseSession, workflowPath } from "./release-bridge.mjs";
+  readFour, receiptName, recoverRelease, lookupReceipt, releaseBridge, requireReceipt, restTime, runReleaseSession, workflowPath } from "./release-bridge.mjs";
 import { waitReceipt } from "../release-challenge.mjs";
 
 // Real loopback HTTP encodes all GitHub-shaped reads and the separate reporter
@@ -21,8 +24,10 @@ async function setup(t) {
   const pin={head,tag:"v0.10.1",until:utc(f.now()+300000),workflow_digest:digest(workflow)};
   const run={id:601,run_attempt:1,event:"push",head_sha:head,head_branch:pin.tag,path:workflowPath,
     repository:{id:repoId},head_repository:{id:repoId},workflow_id:701,status:"in_progress",conclusion:null,
-    created_at:utc(f.now()),run_started_at:utc(f.now())};
-  const artifacts=[],calls=[],state={};let bad=null,closed=false;
+    created_at:utc(f.now()).replace(".000Z","Z"),run_started_at:utc(f.now()).replace(".000Z","Z")};
+  const artifacts=[],calls=[],state={},hooks={},events=[];let bad=null,closed=false,durable={},uncertain=false;
+  const directory=mkdtempSync(join(tmpdir(),"release-decision-")),snapshot=join(directory,"holder.json");
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
   const actions=["ci.yml","mobile-verify.yml"].map((name,i)=>({id:500+i,run_number:1,run_attempt:1,head_sha:head,event:"push",head_branch:"qqb_main",
     repository:{id:repoId,full_name:"quboqin/multica"},path:`.github/workflows/${name}`,status:"completed",conclusion:"success"}));
   const server=createServer(async(req,res)=>{
@@ -45,7 +50,20 @@ async function setup(t) {
       else if(path==="/check-runs" && req.method==="POST"){
         assert.equal(req.headers.authorization,"Bearer synthetic-writer");
         let raw="";for await(const chunk of req)raw+=chunk;
-        value={id:1000+f.runs.length,app:{id:releaseAppId},...JSON.parse(raw)};f.runs.push(value);
+        events.push("POST-queued");
+        if(hooks.createUnknown){req.socket.destroy();return;}
+        value={id:1000+f.runs.length,app:{id:releaseAppId},conclusion:null,...JSON.parse(raw)};f.runs.push(value);
+        if(hooks.createLost){req.socket.destroy();return;}
+      }
+      else if(path.startsWith("/check-runs/")){
+        value=f.runs.find(r=>r.id===Number(path.split("/").at(-1)));
+        if(req.method==="PATCH"){
+          let raw="";for await(const chunk of req)raw+=chunk;
+          assert.equal(JSON.parse(readFileSync(snapshot,"utf8")).pending?.decision?.check_id,value.id);events.push("PATCH-success");
+          if(hooks.completeUnknown){req.socket.destroy();return;}
+          Object.assign(value,JSON.parse(raw));hooks.afterComplete?.();
+          if(hooks.completeLost){req.socket.destroy();return;}
+        }
       }
       else value=await original.get(path+url.search);
       res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(value));
@@ -63,17 +81,28 @@ async function setup(t) {
     return {bundle,witness:{sequence:checkpoint.sequence,head:checkpoint.head},expires_at:checkpoint.expires_at};
   };
   let saveFailure=false;
-  const bridge=releaseBridge({state,pin,deployment:f.config.deployment,now:f.now,guard:()=>f.guard(),publicApi,current:()=>digest(f.state),
-    save(){if(saveFailure)throw new Error("STORAGE_UNCERTAIN");},verify,
-    report:id=>publishReceipt({github:writer,now:f.now,guard:()=>f.guard()},request=>bridge("reporter",request.method,request.args),id)});
+  function makeBridge(owned=state,approved=pin){
+  const b=releaseBridge({state:owned,pin:approved,deployment:f.config.deployment,now:f.now,guard:()=>{if(uncertain)throw Error("STORAGE_UNCERTAIN");f.guard();},publicApi,current:()=>digest(f.state),lookup:row=>lookupReceipt(client,row),
+    save(){
+      if(saveFailure || hooks.failCommit && owned.pending?.decision && !owned.pending.completion_started || hooks.failAck && Object.keys(owned.published??{}).length){uncertain=true;throw new Error("STORAGE_UNCERTAIN");}
+      const fd=openSync(snapshot+".next","w",0o600);try{writeFileSync(fd,JSON.stringify(owned));fsyncSync(fd);}finally{closeSync(fd);}
+      renameSync(snapshot+".next",snapshot);
+      if(hooks.failCommitAfterRename && owned.pending?.decision && !owned.pending.completion_started){uncertain=true;throw Error("DIRECTORY_FSYNC");}
+      const parent=openSync(directory,"r");try{fsyncSync(parent);}finally{closeSync(parent);}
+      durable=JSON.parse(readFileSync(snapshot,"utf8"));if(owned.pending?.decision && !owned.pending.completion_started)events.push("durable-decision");
+    },verify,
+    report:id=>publishReceipt({github:writer,now:f.now,guard:()=>f.guard()},request=>{hooks[request.method]?.();return b("reporter",request.method,request.args);},id)});
+  return b;
+  }
+  const bridge=makeBridge();
   const expected=c=>({deployment:f.config.deployment,repo_id:repoId,ref:branch,head,tag:pin.tag,workflow_digest:pin.workflow_digest,
-    run_id:run.id,attempt:run.run_attempt,phase:c.phase,nonce:c.nonce,artifact_id:artifacts.find(a=>a.name===c.name).id});
-  function upload(c){const a={id:800+artifacts.length,name:c.name,expired:false,size_in_bytes:202,created_at:utc(f.now()),expires_at:utc(f.now()+86400000),
+    run_id:run.id,attempt:run.run_attempt,phase:c.phase,nonce:c.nonce,artifact_id:artifacts.find(a=>a.name===c.name).id,session_until:pin.until});
+  function upload(c){const a={id:800+artifacts.length,name:c.name,expired:false,size_in_bytes:202,created_at:utc(f.now()).replace(".000Z","Z"),expires_at:utc(f.now()+86400000).replace(".000Z","Z"),
     workflow_run:{id:run.id,repository_id:repoId,head_sha:head}};artifacts.push(a);return a;}
   async function begin(){await bridge("verifier","open",pin);const c=challenge(1,"begin");upload(c);await bridge("verifier","poll",{});
     return requireReceipt(await listRuns(client,head),expected(c),f.now());}
   return {f,pin,run,artifacts,actions,state,calls,publicApi,client,bridge,expected,upload,begin,
-    bad:value=>{bad=value;},saveFailure:()=>{saveFailure=true;},isClosed:()=>closed};
+    makeBridge,hooks,events,durable:()=>durable,revoke:()=>{f.guard=()=>{throw Error("REVOKED");};},bad:value=>{bad=value;},saveFailure:()=>{saveFailure=true;},isClosed:()=>closed};
 }
 
 test("HTTP end-to-end: protected authority, two fresh artifacts, fixed reporter, read-only consume",async t=>{
@@ -85,7 +114,7 @@ test("HTTP end-to-end: protected authority, two fresh artifacts, fixed reporter,
   assert.equal(p.before,base);assert.equal(p.four_digest,fourDigest(bundle));assert.equal(s.state.closed,true);
   assert.equal(s.f.runs.filter(r=>r.name===receiptName).length,2);
   assert.ok(s.calls.filter(r=>r.path.startsWith("/actions/")).every(r=>!r.authorization));
-  assert.equal(s.calls.filter(r=>r.method!=="GET").length,2);
+  assert.equal(s.calls.filter(r=>r.method!=="GET").length,4);
   await assert.rejects(s.bridge("verifier","poll",{}),/CLOSED/);
 });
 
@@ -109,9 +138,9 @@ test("two-stage transport refuses "+fault,async t=>{
   if(fault==="disconnect")s.bad("disconnect");
   if(fault==="witness")s.f.onSnapshot=r=>{r.head=digest("changed");};
   if(fault==="save")s.saveFailure();
-  if(["old-attempt","missing"].includes(fault)){
+  if(fault==="missing"){
     const result=await s.bridge("verifier","poll",{});assert.equal(result.waiting,true);
-    let clock=0;await assert.rejects(waitReceipt(s.client,s.expected({...c,name:s.artifacts[0].name}),()=>clock,async ms=>{clock+=ms;},begin),/TIMEOUT|RECEIPT|CHANGED/);
+    let clock=s.f.now();await assert.rejects(waitReceipt(s.client,s.expected({...c,name:s.artifacts[0].name}),()=>clock,async()=>{clock+=300001;},begin),/TIMEOUT|RECEIPT|CHANGED/);
   }else await assert.rejects(s.bridge("verifier","poll",{}));
   assert.equal(s.f.runs.filter(r=>r.name===receiptName).length,1);
 });
@@ -149,4 +178,125 @@ test("missing production connection never authorizes CLI; malformed binding/chal
   assert.throws(()=>parseChallenge("mrv1-1-begin-old"));
   await assert.rejects(pages({get:async()=>({total_count:1,artifacts:[]})},"/artifacts","artifacts"),/PAGE/);
   await assert.rejects(runReleaseSession({now:Date.now},[]),/BINDING/);
+});
+
+test("REST seconds and same-second phases work without weakening signed time",async t=>{
+  const s=await setup(t);s.f.advance(125);const proof=await s.begin();
+  assert.throws(()=>time(s.run.created_at),/TIME/);
+  assert.equal(restTime(s.run.created_at),Date.parse(s.run.created_at));
+  const c=challenge(1,"complete",fourDigest(await readFour(s.client,s.publicApi,s.f.git,head,s.f.now())));
+  const a=s.upload(c);a.created_at=utc(s.f.now()).replace(/\.\d{3}Z$/,"Z");
+  await s.bridge("verifier","poll",{});
+  assert.equal(requireReceipt(s.f.runs,s.expected(c),s.f.now(),proof).artifact_id,a.id);
+  for(const invalid of ["2026-02-30T00:00:00Z","2026-01-01T00:00:00+08:00","2026-01-01T00:00:00.1Z"])assert.throws(()=>restTime(invalid),/REST_TIME/);
+});
+
+test("queued -> in_progress waits within original deadline; wrong binding and terminal refuse",async t=>{
+  const s=await setup(t);s.run.status="queued";s.run.run_started_at=null;
+  await s.bridge("verifier","open",s.pin);
+  assert.deepEqual(await s.bridge("verifier","poll",{}),{waiting:true});assert.equal(s.state.closed,undefined);
+  s.run.status="in_progress";s.run.run_started_at=utc(s.f.now()).replace(".000Z","Z");
+  const c=challenge(1,"begin");s.upload(c);await s.bridge("verifier","poll",{});
+  assert.equal(requireReceipt(s.f.runs,s.expected(c),s.f.now()).phase,"begin");
+  for(let i=0;i<3;i++)assert.equal((await s.bridge("verifier","poll",{})).waiting,true);
+  assert.equal(s.calls.filter(r=>r.path==="" && !r.authorization).length,1);assert.equal(s.calls.filter(r=>r.path.startsWith("/contents/")).length,1);
+  s.run.status="completed";s.run.conclusion="cancelled";await assert.rejects(s.bridge("verifier","poll",{}),/RELEASE_RUN/);
+});
+
+for(const fault of ["failCommit","failCommitAfterRename","createLost","createUnknown","completeLost","completeUnknown","revokeBeforeCommit","revokeAfterCommit","failAck"])
+test("observable two-phase publication order: "+fault,async t=>{
+  const s=await setup(t);
+  if(fault.startsWith("revoke"))s.hooks[fault==="revokeBeforeCommit"?"commit":"decision"]=()=>s.revoke();
+  else s.hooks[fault]=true;
+  const success=["createLost","completeLost"].includes(fault);
+  if(success)await s.begin();else await assert.rejects(s.begin());
+  const writes=s.calls.filter(r=>r.method!=="GET");
+  assert.equal(writes.filter(r=>r.method==="POST").length,1);
+  const checks=s.f.runs.filter(r=>r.name===receiptName);
+  if(["failCommit","failCommitAfterRename","createUnknown","revokeBeforeCommit","revokeAfterCommit"].includes(fault)){
+    assert.equal(checks.some(r=>r.status==="completed"),false);assert.equal(writes.some(r=>r.method==="PATCH"),false);
+  }
+  if(success || fault==="failAck"){
+    assert.equal(checks[0].conclusion,"success");
+    assert.ok(s.events.indexOf("durable-decision")<s.events.indexOf("PATCH-success"));
+    const durable=s.durable();const row=durable.pending??durable.begin;
+    assert.equal(row.decision.check_id,checks[0].id);
+    assert.equal(row.decision.summary_digest,digest(checks[0].output.summary));
+  }
+  if(fault==="completeUnknown"){
+    assert.equal(checks[0].status,"queued");
+    await assert.rejects(recoverRelease({retired:async()=>{},lookup:row=>lookupReceipt(s.client,row)},s.state,s.pin),/WRITE_UNKNOWN/);
+  }
+  if(fault==="createUnknown")await assert.rejects(recoverRelease({retired:async()=>{},lookup:row=>lookupReceipt(s.client,row)},s.state,s.pin),/WRITE_UNKNOWN/);
+});
+
+test("post-commit revocation keeps the durable decision, blocks next phase, and never creates another success",async t=>{
+  const s=await setup(t);s.hooks.afterComplete=()=>s.revoke();await assert.rejects(s.begin(),/REVOKED/);
+  const run=s.f.runs.find(r=>r.name===receiptName);assert.equal(run.conclusion,"success");
+  assert.equal(s.durable().pending?.decision?.check_id??s.durable().begin?.decision?.check_id,run.id);
+  assert.equal(s.calls.filter(c=>c.method==="POST").length,1);
+  // The earlier committed decision is not reclassified as pre-commit failure.
+  assert.equal(s.state.closed,true);
+});
+
+test("safe new session retains records and binds reused run ID to actual new attempt and fresh nonces",async t=>{
+  const s=await setup(t);const oldProof=await s.begin();await s.bridge("verifier","close",{});
+  const old=structuredClone(s.state);let retired=false;
+  const recovery=await recoverRelease({retired:async()=>{retired=true;},lookup:row=>lookupReceipt(s.client,row)},old,s.pin);
+  assert.equal(retired,true);assert.equal(recovery.outcomes[0].id,oldProof.check_run_id);
+  const next={retry:recovery.retry,seen:recovery.seen},bridge=s.makeBridge(next);
+  s.f.advance(125);s.run.run_attempt=2;s.run.created_at="2026-09-01T00:00:00Z";
+  s.run.run_started_at=utc(s.f.now()).replace(/\.\d{3}Z$/,"Z");
+  await bridge("verifier","open",s.pin);
+  const begin=challenge(2,"begin");s.upload(begin);await bridge("verifier","poll",{});
+  const fresh=requireReceipt(s.f.runs,s.expected(begin),s.f.now());
+  assert.notEqual(fresh.session,oldProof.session);assert.notEqual(fresh.nonce,oldProof.nonce);
+  const end=challenge(2,"complete",fourDigest(await readFour(s.client,s.publicApi,s.f.git,head,s.f.now())));
+  s.upload(end);await bridge("verifier","poll",{});
+  assert.equal(requireReceipt(s.f.runs,s.expected(end),s.f.now(),fresh).attempt,2);
+  assert.equal(old.begin.proof.check_run_id,oldProof.check_run_id);assert.equal(next.open,false);
+});
+
+test("retry rejects non-retired instances and changed approved scope",async t=>{
+  const s=await setup(t);await s.begin();await s.bridge("verifier","close",{});
+  await assert.rejects(recoverRelease({retired:async()=>{throw Error("REPORTER_ALIVE");}},s.state,s.pin),/ALIVE/);
+  await assert.rejects(recoverRelease({retired:async()=>{}},s.state,{...s.pin,tag:"v9.9.9"}),/BINDING/);
+});
+
+test("session timeout can start a new bounded generation, but cannot renew expired signed authority",async t=>{
+  const s=await setup(t);s.pin.until=utc(s.f.now()+1000);await s.begin();s.f.advance(1001);
+  await assert.rejects(s.bridge("verifier","poll",{}),/CLOSED/);assert.equal(s.state.open,false);
+  const freshPin={...s.pin,until:utc(s.f.now()+300000)};
+  const recovered=await recoverRelease({retired:async()=>{},lookup:r=>lookupReceipt(s.client,r)},s.state,freshPin);
+  const next={retry:recovered.retry,seen:recovered.seen};
+  s.run.run_attempt=2;s.run.run_started_at=utc(s.f.now()).replace(/\.\d{3}Z$/,"Z");
+  const bridge=s.makeBridge(next,freshPin);await bridge("verifier","open",freshPin);
+  const c=challenge(2,"begin");s.upload(c);await bridge("verifier","poll",{});
+  const expected={...s.expected(c),session_until:freshPin.until};assert.equal(requireReceipt(s.f.runs,expected,s.f.now()).attempt,2);
+  await bridge("verifier","close",{});
+  const old=structuredClone(next),again=await recoverRelease({retired:async()=>{},lookup:r=>lookupReceipt(s.client,r)},old,freshPin);
+  s.f.onSnapshot=r=>{r.expires_at=utc(s.f.now()-1);};
+  await assert.rejects(s.makeBridge({retry:again.retry,seen:again.seen},freshPin)("verifier","open",freshPin));
+  assert.equal(s.f.runs.filter(r=>r.name===receiptName).length,2);
+});
+
+for(const replay of ["old-attempt","old-nonce"])
+test("new generation refuses inherited "+replay,async t=>{
+  const s=await setup(t),old=await s.begin();await s.bridge("verifier","close",{});
+  const recovered=await recoverRelease({retired:async()=>{},lookup:r=>lookupReceipt(s.client,r)},s.state,s.pin);
+  const bridge=s.makeBridge({retry:recovered.retry,seen:recovered.seen});
+  if(replay==="old-nonce")s.run.run_attempt=2;
+  await bridge("verifier","open",s.pin);
+  if(replay==="old-nonce")s.upload(challenge(2,"begin","0".repeat(64),old.nonce));
+  await assert.rejects(bridge("verifier","poll",{}),replay==="old-attempt"?/OLD_ATTEMPT/:/CHANGED/);
+  assert.equal(s.f.runs.filter(r=>r.name===receiptName).length,1);
+});
+
+test("no-receipt waiting uses actual session remainder; an existing witness can only shorten it",async()=>{
+  for(const hasBegin of [false,true]){
+    let clock=Date.parse("2026-12-22T00:00:00.000Z");const start=clock;
+    const expected={head,session_until:utc(clock+60000)};
+    await assert.rejects(waitReceipt({get:async()=>({total_count:0,check_runs:[]})},expected,()=>clock,async ms=>{clock+=ms;},hasBegin?{expires_at:utc(clock+5000)}:undefined),/TIMEOUT/);
+    assert.equal(clock-start,hasBegin?5000:60000);
+  }
 });

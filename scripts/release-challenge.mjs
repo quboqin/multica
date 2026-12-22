@@ -5,12 +5,14 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { github, listRuns } from "./mac-validation/checks.mjs";
-import { branch, digest, hex, id, repoId, requireValid, time, utc } from "./mac-validation/policy.mjs";
-import { challenge, checkRun, fourDigest, pages, readFour, requireReceipt, workflowPath } from "./mac-validation/release-bridge.mjs";
+import { branch, digest, hex, id, repoId, requireValid, time } from "./mac-validation/policy.mjs";
+import { binding, challenge, checkRun, fourDigest, pages, readFour, requireReceipt, restTime, workflowPath } from "./mac-validation/release-bridge.mjs";
 import { objects } from "./mac-validation/objects.mjs";
 
+/** @param {any} client @param {any} expected @param {()=>number} [now] @param {(ms:number)=>Promise<any>} [pause] @param {any} [begin] */
 export async function waitReceipt(client, expected, now=Date.now, pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)), begin=undefined) {
-  const deadline=now()+30000;
+  // This is only a wait bound, never a newly issued authority expiry.
+  const deadline=Math.min(time(expected.session_until),begin?time(begin.expires_at):Infinity);
   while(now()<deadline){
     try{return requireReceipt(await listRuns(client,expected.head),expected,now(),begin);}
     catch(error){if(!(error instanceof Error) || error.message!=="RELEASE_RECEIPT_MISSING")throw error;}
@@ -22,15 +24,16 @@ export async function waitReceipt(client, expected, now=Date.now, pause=ms=>new 
 /** @param {string} mode @param {any} [env] */
 export async function tagChallenge(mode, env=process.env) {
   requireValid(["begin","read","complete"].includes(mode) && env.GITHUB_REPOSITORY==="quboqin/multica" &&
-    env.GITHUB_EVENT_NAME==="push" && env.GITHUB_REF?.startsWith("refs/tags/") && hex(env.MAC_RELEASE_DEPLOYMENT) &&
+    env.GITHUB_EVENT_NAME==="push" && env.GITHUB_REF?.startsWith("refs/tags/") && hex(env.MAC_RELEASE_DEPLOYMENT) && env.MAC_RELEASE_UNTIL &&
     id(Number(env.GITHUB_RUN_ID)) && id(Number(env.GITHUB_RUN_ATTEMPT)) && env.RUNNER_TEMP && env.GITHUB_OUTPUT,"RELEASE_ENV");
   const head=execFileSync("git",["--no-replace-objects","rev-parse","HEAD"],{encoding:"utf8"}).trim();
   requireValid(head===env.GITHUB_SHA,"RELEASE_SHA");
-  const pin={head,tag:env.GITHUB_REF.slice(10),until:utc(Date.now()+300000),workflow_digest:digest(readFileSync(workflowPath))};
+  const pin=binding({head,tag:env.GITHUB_REF.slice(10),until:env.MAC_RELEASE_UNTIL,workflow_digest:digest(readFileSync(workflowPath))},Date.now());
   const client=github(env.GH_TOKEN??"");
   const runId=Number(env.GITHUB_RUN_ID),attempt=Number(env.GITHUB_RUN_ATTEMPT);
   const run=await client.get(`/actions/runs/${runId}`);
-  await checkRun(client,pin,runId,attempt,time(run.created_at),Date.now());
+  const actual=await checkRun(client,pin,runId,attempt,restTime(run.run_started_at??run.created_at),Date.now());
+  requireValid(actual.status==="in_progress","RELEASE_RUN");
   const path=join(env.RUNNER_TEMP,`multica-release-${runId}-${attempt}.json`);
   const persist=(state,first=false)=>writeFileSync(path,JSON.stringify(state),{mode:0o600,flag:first?"wx":"w"});
   const prepare=(phase,four="0".repeat(64))=>{
@@ -47,13 +50,13 @@ export async function tagChallenge(mode, env=process.env) {
   }
   const state=JSON.parse(readFileSync(path,"utf8"));
   requireValid(state.pin.head===head && state.pin.tag===pin.tag && state.pin.workflow_digest===pin.workflow_digest &&
-    state.runId===runId && state.attempt===attempt && state.deployment===env.MAC_RELEASE_DEPLOYMENT &&
+    state.pin.until===pin.until && state.runId===runId && state.attempt===attempt && state.deployment===env.MAC_RELEASE_DEPLOYMENT &&
     !state.consumed && time(state.pin.until)>Date.now() && state.challenge.phase===(mode==="read"?"begin":"complete"),"RELEASE_STATE");
   const artifacts=await pages(client,`/actions/runs/${runId}/artifacts`,"artifacts");
   const matches=artifacts.filter(a=>a.name===state.challenge.name);
   requireValid(matches.length===1 && matches[0].expired===false,"RELEASE_ARTIFACT");
   const expected={deployment:state.deployment,repo_id:repoId,ref:branch,head,tag:pin.tag,workflow_digest:pin.workflow_digest,
-    run_id:runId,attempt,phase:state.challenge.phase,nonce:state.challenge.nonce,artifact_id:matches[0].id};
+    run_id:runId,attempt,phase:state.challenge.phase,nonce:state.challenge.nonce,artifact_id:matches[0].id,session_until:pin.until};
   const proof=await waitReceipt(client,expected,Date.now,undefined,state.begin);
   if(mode==="read"){
     const bundle=await readFour(client,client,objects(process.cwd()),head);

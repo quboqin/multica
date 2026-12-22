@@ -16,17 +16,31 @@ bootstrap 仍严格固定程序清单，新增 `release.mjs`、`release-bridge.m
 
 verifier 在同一受保护进程以真实 services 调 `verifyCurrentPush` 包围四项读取。holder 经原 verifier mTLS RPC 独立重复计算，保存唯一会话后才由 launcher **流式输出精确 ready 记录**。launcher 继续前台持有子进程并以墙钟和单调钟限制截止；发布责任人只有看到 ready 后才可在原批准发布流程中推这一个 tag。失败、失联或超时退出，不把已经输出 ready 当作最终放行。reader、operator、FD3、mTLS、App 私钥及 writer token 均不进入 Actions。
 
-原 release verify 仍只声明 contents/actions/checks read。它还需要独立审签并设置的**公开**仓库变量 `MAC_RELEASE_DEPLOYMENT`（本代部署摘要，不是布尔开关或凭据）；缺失即拒绝。实际 tag/P 必须来自 GitHub 环境和 API，并匹配 checkout；变量本身不能授权。两个官方 `actions/upload-artifact@v4` 步骤使用作业自己的运行时 artifact 通道，没有增加仓库 Actions 写权限。其余发布作业、打包、凭据和依赖保持。
+原 release verify 仍只声明 contents/actions/checks read。它还需要独立审签并设置的**公开**仓库变量 `MAC_RELEASE_DEPLOYMENT`（本代部署摘要）和 `MAC_RELEASE_UNTIL`（与本次受保护配置逐字相同的 UTC 会话截止）；二者都不是布尔开关或凭据，缺失即拒绝。截止只限制等待，不签发权威。实际 tag/P 必须来自 GitHub 环境和 API，并匹配 checkout；变量本身不能授权。两个官方 `actions/upload-artifact@v4` 步骤使用作业自己的运行时 artifact 通道，没有增加仓库 Actions 写权限。其余发布作业、打包、凭据和依赖保持。
 
 ## 两阶段协议
 
 1. `release-challenge.mjs begin` 先核真实运行/attempt、同仓、tag push、P、tag 解引用及本版 workflow；产生随机 nonce。小型 artifact **名称**携 attempt/begin/nonce；内容仅固定无密说明，不作为授权输入。
 2. holder 只读查询公开 GitHub 的真实 run/artifact 元数据，完整稳定分页；核本代固定 workflow 摘要、repo、tag/P、运行、attempt、时序、唯一 nonce、非过期和小尺寸。未完成上传不会产生可接受的 artifact。只查名和元数据，不下载日志或 artifact 内容。
-3. 每个挑战都在 holder 通过原 `verifyCurrentPush` 的新签名见证验证真实 before/P、最新代次、撤销/未知、Check ID 和完整原 summary 摘要；重读两 Actions push run 的 ID/attempt/结论及两 App Check。holder 保存计算所得记录，不能接收调用者指定结论。reporter 的固定 `release-receipt <记录摘要>` 只接受该受保护待报记录，报前再次核当前权威，原两道写门和独立角色仍生效。
+3. 每个挑战都在 holder 通过原 `verifyCurrentPush` 的新签名见证验证真实 before/P、最新代次、撤销/未知、Check ID 和完整原 summary 摘要；重读两 Actions push run 的 ID/attempt/结论及两 App Check。reporter 先创建 **queued、非成功** Check，完整读回唯一 ID。holder 独立重读这个实际 ID 和原摘要，再重核同代、同序列、最新权威和共同期限，把**绑定此 ID 与完整最终 summary digest 的放行决定先持久化**；只有成功获得该决定的 reporter 才能 PATCH 原 ID 为 success。创建/决定提交失败绝不公开成功。完成前再核根账本顺序及期限，先到撤销或账本空窗仍拒绝。原两道写门及独立角色不变。
+
+   POST 或完成响应丢失时仅完整读回/核对原 receipt 和原 ID。创建意图先落盘，不能因找不到结果而再 POST；已发送完成但原 ID 仍非终态属于写入未知。提交后的 delivery/ack 保存失败不重新制造授权，也不把已提交的早先决定谎称为“提交前失败”。`schema:2` 最终回执显式含真实 `check_run_id`；旧 schema1 成功不当作本协议决定。
 4. 标签只读原 App 的回执，读四检查，然后以**新 nonce**提交 complete artifact，其名还绑定规范四项 digest。末次 holder 要求与标签前、begin 同一见证序号/head、同代两项及四项 digest；签名撤销、在途未定、latest/见证变化、错摘要或共同期限已过均拒绝。标签对 complete 回执再核实际 App、部署、repo/ref/tag/P/before、run/attempt、阶段/nonce/artifact ID、两项代次/ID/摘要、见证和共同有效期；本 attempt 只能消费一次。
 5. 原 checkpoint 有效期至多 30 秒。每条回执不超过该期限、会话截止及 begin 共同截止。若四项读回、第二次上传与正式回读无法在共同期限完成，本轮拒绝；不能靠延长原授权或缓存绿灯解决。新 attempt 必须新挑战。传输限流/不可见/超时也拒绝，现场须验证实际延迟和 API 配额，不声称离线已证。
 
-放行的线性化依据是保管端为该末次挑战重新读取的权威序列。此前收到的撤销/未知/代次变化阻断；此后新到的撤销不被描述为永久可撤回的 GitHub 原子事务。回执仅证明本次标签核验时、共同有效期内的状态，不是后续发布期间的永久保证。发布失败/不确定时会话冻结，写入结果不明不重复 POST；重启从 holder 权威快照把未完成会话关闭，不能恢复旧 ready/待报记录或重用 nonce。新审核会话须依正常保管流程处理关闭记录。
+外部 GitHub REST 的整秒时间由独立 `restTime` 严格解析，内部签名 `policy.time` 仍要求规范毫秒 UTC，不放宽。整秒只表明一个秒区间；同秒阶段先后另由真实 run/attempt、新 nonce、单调 artifact ID、阶段及 digest 绑定。queued/waiting/pending/requested 且身份匹配时只在剩余会话内等待；终止、错绑、歧义均拒绝。rerun 用真实 `run_started_at` 和 attempt 绑定，不以整个 run 的首次 created_at 筛掉新 attempt。
+
+无回执等待的上限是实际 `MAC_RELEASE_UNTIL` 与已有 begin expiry 的较早值，不是从每次调用重新加30秒；这不把等待当新鲜见证。holder 等待时只发现一次固定 run ID，以后每轮真实读当前 run/attempt 与完整 artifacts；只在新挑战出现时核完整来源。只有按固定 P 寻址的 workflow **字节**可缓存，repo/workflow 状态、tag、attempt/artifact 和权威仍真实读回。匿名约60次/小时/出口IP；限流/不可见/共同期限不足均拒绝，不能自动换凭据或扩权。
+
+## 失败后的合法新会话
+
+正常关闭、超时、异常和重启都明确 `open=false/closed=true`，保存旧记录。只有原合法 operator/verifier 可通过同一受保护 launcher 启动 **`verifier release-retry <P> <tag> <UTC截止>`**。三参数仍须逐字等于原保管端当前批准的受保护配置；P/tag/受审 workflow 不变。新的会话截止可以重新限定这一个前台等待窗口，但不能修改或延长任何原控制签名、测试授权/租约或证据有效期；新的真实 `verifyCurrentPush` 会再次核其当前是否有效，已失效即拒绝。Actions 的公开截止元数据须匹配这个新会话，不沿用旧值。
+
+重试入口首先按保存的内核实例令牌**真实确认旧 owner 和所有旧 reporter 已退场**，保存实例及核验时刻。reporter 由 holder 记录启动意图、PID、grant 实例和真实 close；仅发送 TERM 不构成退场。无实例且没有可信 close 记录、旧进程仍活或旧 B3 reporter 归属无法证明时拒绝。不能按 PID/名称猜测或删账本。
+
+退场后沿原读通道逐条核旧 pending/决定的唯一原 Check ID/状态/原摘要。未开始写可以核销；只创建非终态且从未发送完成可记为放弃；发送过创建却找不到唯一 ID、发送过完成仍未定态、错误 ID/摘要或重复都保持冻结。实际已完成成功只有匹配**既存持久决定**才可核销，不能把旧 B3 无决定的绿灯补认成新授权。全部保留在 `release_history`，新一代不得继承 ready/回执；只收原 run ID 的实际更大 attempt 和两枚新 nonce，重新核四项与权威，不重打标签或另建 App。
+
+放行点是 holder **决定持久化**的权威序列，不是最后一次 ack。先于决定或完成授权点的撤销/未知/变更拒绝；之后新到的撤销不被描述为可回滚已提交决定的 GitHub 分布式原子事务。两阶段之间撤销仍阻断末次，回执仅证明本次核验时共同期限内的状态，不是后续发布期间的永久保证。
 
 ## 官方接口与尚待现场验收
 

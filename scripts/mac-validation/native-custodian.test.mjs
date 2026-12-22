@@ -88,6 +88,30 @@ test("release publication order rejects a ledger write not yet committed to its 
   assert.equal(state.release.closed,true);
 });
 
+for(const blocker of ["owner","reporter","none"])
+test("protected retry entry proves old instances retired before preserving history: "+blocker,async()=>{
+  const raw=JSON.stringify({state:{jobs:{}}});
+  const {service,config,state,f}=setup({record:()=>raw,execFile:(_file,_args,options)=>{
+    const p=JSON.parse(options.input);return JSON.stringify(p.instance.pid===100?blocker!=="owner":p.instance.pid===200?blocker!=="reporter":false);
+  }});
+  config.check_writes_enabled=true;
+  const pin={head,tag:"v0.10.1",until:new Date(f.now()+300000).toISOString(),workflow_digest:digest("workflow")};config.release=pin;
+  state.sessions={old:{role:"verifier",active:true,instance:{pid:100}},fresh:{role:"verifier",active:true,instance:{pid:300},operation:{action:"release-retry",args:[head,pin.tag,pin.until]}}};
+  state.release={owner:"old",pin,open:false,closed:true,opened:f.now()-1000,closed_at:f.now(),reporters:[{instance:{pid:200},closed:false}]};
+  state.heads={controller:{controller:digest(["controller",raw])},manager:{manager:digest("old raw bytes")}};
+  const invoke=()=>service.rpc("verifier","authority",{session:"fresh",args:[{operation:"release",method:"open",args:pin}]});
+  if(blocker!=="none"){
+    await assert.rejects(invoke(),blocker==="owner"?/OWNER_ALIVE/:/REPORTER_ALIVE/);
+    assert.equal(state.release.owner,"old");assert.equal(state.release_history,undefined);
+  }else{
+    // Retirement passed the actual protected entry. The deliberately unknown
+    // next ledger still refuses to create ready; it cannot inherit old ready.
+    await assert.rejects(invoke(),/ROLLBACK/);
+    assert.equal(state.release_history[0].owner,"old");assert.equal(state.release.owner,"fresh");
+    assert.equal(state.release.closed,true);assert.equal(state.release.open,false);
+  }
+});
+
 test("read-only inspection remains available with dispatch and check writes closed",async()=>{
   const {config,service,calls}=appSetup();config.dispatch_enabled=false;config.check_writes_enabled=false;
   const result=await service.verifyApp();

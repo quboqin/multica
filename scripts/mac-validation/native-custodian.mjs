@@ -12,7 +12,7 @@ import { receive } from "./intake.mjs";
 import { operatorPull } from "./trust.mjs";
 import { objects } from "./objects.mjs";
 import { verifyCurrentPush } from "./release.mjs";
-import { binding as releaseBinding, publicReader, readFour, releaseBridge } from "./release-bridge.mjs";
+import { binding as releaseBinding, lookupReceipt, publicReader, readFour, recoverRelease, releaseBridge } from "./release-bridge.mjs";
 
 export function protectedBytes(path) {
   requireValid(realpathSync(path) === path, "PATH");
@@ -170,6 +170,8 @@ export function holder(config, io = {}) {
   async function runRole(role, action, args) {
     requireValid(role === "reporter" && ["report","release-receipt"].includes(action) && args.length === 1 && hex(args[0]), "ROLE");
     const identity = config.roles[role];
+    /** @type {any} */ const tracked=action==="release-receipt"?{receipt:args[0],at:now(),closed:false,pid:null,instance:null}:null;
+    if(tracked){state.release.reporters??=[];state.release.reporters.push(tracked);save();}
     const child = spawn("/Library/MulticaMac/node", ["/Library/MulticaMac/bootstrap.mjs",role,action,...args], {
       uid:identity.uid,gid:identity.gid,cwd:"/Library/MulticaMac",env:{PATH:"/usr/bin:/bin",LANG:"C",TZ:"UTC"},stdio:["ignore","pipe","ignore","pipe"],
     });
@@ -186,7 +188,9 @@ export function holder(config, io = {}) {
           catch(error){control.end();fail(error);}
         }
       });
-      child.once("error",reject); child.once("close",code=>{clearTimeout(timer);try{if(first)throw first;requireValid(granted&&code===0,"REPORT");resolve(JSON.parse(data));}catch(error){reject(error);}});
+      child.once("error",error=>{first??=error;});
+      child.once("close",code=>{clearTimeout(timer);try{if(tracked){tracked.closed=true;tracked.closed_at=now();save();}if(first)throw first;requireValid(granted&&code===0,"REPORT");resolve(JSON.parse(data));}catch(error){reject(error);}});
+      if(tracked){tracked.pid=child.pid;try{save();}catch(error){fail(error);}}
     });
   }
   function grant(request, expectedRole) {
@@ -194,15 +198,19 @@ export function holder(config, io = {}) {
     requireValid(role===expectedRole && hex(nonce) && !state.grants?.[nonce] && actual.uid===config.manifest.roles[role].uid &&
       actual.host===config.manifest.host && actual.node===config.manifest.node && actual.bootstrap===config.manifest.bootstrap &&
       actual.git===config.manifest.git && actual.adapter===config.manifest.adapter && digest(actual.modules)===digest(config.manifest.modules),"GRANT");
-    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report","release-receipt"],verifier:["verify-push","release-session"]};
+    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report","release-receipt"],verifier:["verify-push","release-session","release-retry"]};
     requireValid(actions[role]?.includes(operation?.action) && Array.isArray(operation.args) &&
-      operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=(operation.action==="release-session"?3:1),"OPERATION");
-    if(operation.action==="release-session"){
+      operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=(["release-session","release-retry"].includes(operation.action)?3:1),"OPERATION");
+    if(["release-session","release-retry"].includes(operation.action)){
       const pin=releaseBinding(config.release,now());
       requireValid(JSON.stringify(operation.args)===JSON.stringify([pin.head,pin.tag,pin.until]),"RELEASE_BINDING");
     }
     if(operation.action==="release-receipt")requireValid(operation.args.length===1 && hex(operation.args[0]),"RELEASE_RECEIPT");
     const instance=config.manifest.native?journalKernel({action:"capture",pid:actual.pid,uid:actual.uid}):undefined;
+    if(operation.action==="release-receipt"){
+      const tracked=state.release?.reporters?.find(r=>r.pid===actual.pid && r.receipt===operation.args[0] && !r.closed);
+      requireValid(tracked && instance,"RELEASE_REPORTER");tracked.instance=instance;
+    }
     state.grants??={};state.grants[nonce]={role,operation,at:now(),instance};save();
     const record={role,nonce,active:true,valid_until:utc(now()+60000),manifest:config.manifest,operation,...(instance?{process:instance}:{})};
     return {record,signature:seal("deployment","deployment",record)};
@@ -359,19 +367,44 @@ export function holder(config, io = {}) {
   }
   // Existing verifier transport and separate reporter identity; no new socket,
   // operator credential or write token is exposed to tag Actions.
-  let releaseHandler;
+  let releaseHandler,releaseOpening=false;
   const oldRelease=state.release;
-  if(oldRelease?.open && !oldRelease.closed){oldRelease.closed=true;save();}
+  if(oldRelease?.open){oldRelease.open=false;oldRelease.closed=true;oldRelease.closed_at??=now();save();}
   async function releaseOperation(role, request, session) {
     exact(request,"operation method args");
-    requireValid(role==="verifier" || role==="reporter" && request.method==="record","ROLE");
+    requireValid(role==="verifier" || role==="reporter" && ["record","creating","commit","decision"].includes(request.method),"ROLE");
     const action=state.sessions[session].operation;
-    requireValid(action?.action===(role==="reporter"?"release-receipt":"release-session"),"ROLE");
+    requireValid(role==="reporter"?action?.action==="release-receipt":["release-session","release-retry"].includes(action?.action),"ROLE");
+    const caller=state.sessions[session].instance;
+    requireValid(caller && journalKernel({action:"retired",instance:caller,uid:config.roles[role].uid})===false,"RELEASE_CALLER_RETIRED");
     if(request.method==="open") {
-      requireValid(!state.release?.open && role==="verifier" && config.check_writes_enabled===true,"RELEASE_ONCE");
+      requireValid(!releaseOpening && role==="verifier" && config.check_writes_enabled===true,"RELEASE_ONCE");
       releaseBinding(config.release,now());
       requireValid(digest(request.args)===digest(config.release),"RELEASE_BINDING");
-      state.release={owner:session};save();
+      releaseOpening=true;
+      try{
+        let recovered;
+        if(state.release){
+          requireValid(action.action==="release-retry","RELEASE_RETRY_REQUIRED");
+          const old=state.release;
+          recovered=await recoverRelease({lookup:async row=>lookupReceipt(github(await token("verifier"),undefined,transport),row),retired:async record=>{
+            const owner=state.sessions[record.owner];
+            requireValid(owner?.instance && journalKernel({action:"retired",instance:owner.instance,uid:config.roles.verifier.uid})===true,"RELEASE_OWNER_ALIVE");
+            /** @type {{owner:any,reporters:any[],verified_at:number}} */
+            const retirement={owner:owner.instance,reporters:[],verified_at:now()};
+            const receipts=[record.pending,record.begin,record.complete].filter(Boolean).map(r=>digest(r.expected));
+            if(!record.reporters && receipts.length)throw new Error("RELEASE_OLD_REPORTER_UNKNOWN");
+            for(const row of record.reporters??[]){
+              requireValid(row.instance?journalKernel({action:"retired",instance:row.instance,uid:config.roles.reporter.uid})===true:row.closed===true,"RELEASE_REPORTER_ALIVE");
+              retirement.reporters.push({instance:row.instance,closed:row.closed,closed_at:row.closed_at});
+            }
+            return retirement;
+          }},old,config.release);
+          old.recovery={...recovered,at:now()};old.open=false;old.closed=true;
+          state.release_history??=[];state.release_history.push(old);save();
+        }else requireValid(action.action==="release-session","RELEASE_NO_PREVIOUS");
+        state.release={owner:session,reporters:[],...(recovered?{retry:recovered.retry,seen:recovered.seen}:{})};releaseHandler=undefined;save();
+      } finally {releaseOpening=false;}
     }
     requireValid(state.release && (role==="reporter"?action.args[0]===request.args.id:state.release.owner===session),"RELEASE_OWNER");
     if(!releaseHandler) {
@@ -382,6 +415,7 @@ export function holder(config, io = {}) {
           journalKernel({action:"retired",instance:owner.instance,uid:config.roles.verifier.uid})===false,"RELEASE_OWNER");
       };
       releaseHandler=releaseBridge({state:state.release,pin:config.release,deployment:config.config.deployment,now,save,guard,publicApi,
+        lookup:async row=>lookupReceipt(github(await token("verifier"),undefined,transport),row),
         // Excludes this read session's own grants/receipts. Includes every
         // authoritative intake/control/ledger/gate/recovery mutation; a stable
         // local order check costs no extra GitHub request or signing ability.

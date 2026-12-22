@@ -119,7 +119,7 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     git.checkMirror(await resolve(client, branch));
     guard();
     if (role === "verifier") {
-      if(action==="release-session")return runReleaseSession(services,args);
+      if(["release-session","release-retry"].includes(action))return runReleaseSession(services,args);
       requireValid(action === "verify-push" && args.length === 1, "ROLE");
       return verifyPush(services, args[0]);
     }
