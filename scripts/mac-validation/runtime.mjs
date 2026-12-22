@@ -12,6 +12,7 @@ import { openManager, listen } from "./service.mjs";
 import { objects, synchronize } from "./objects.mjs";
 import { supervise } from "./guest.mjs";
 import { branch, configCheck, digest, exact, hex, id, requireValid, sha } from "./policy.mjs";
+import { publishReceipt, runReleaseSession } from "./release-bridge.mjs";
 
 const capabilitiesFor = {
   intake: "directory witness webhook capture header read valid",
@@ -118,8 +119,13 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     git.checkMirror(await resolve(client, branch));
     guard();
     if (role === "verifier") {
+      if(action==="release-session")return runReleaseSession(services,args);
       requireValid(action === "verify-push" && args.length === 1, "ROLE");
       return verifyPush(services, args[0]);
+    }
+    if(action==="release-receipt"){
+      requireValid(args.length===1 && hex(args[0]),"RELEASE_RECEIPT");
+      return publishReceipt(services,c.authority,args[0]);
     }
     requireValid(["report", "init"].includes(action), "ROLE");
     const db = journal(c.directory, "reporter", c.witness, action === "init" ? {} : undefined);

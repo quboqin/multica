@@ -16,9 +16,8 @@ check-release-ci 保留精确 P 最新 qqb_main push 的 CI/Mobile Verify 验证
 
 固定公开App ID4739483，区别于安装ID157022661。同名generation必须自1连续且每一相邻Check ID严格递增，独立最新记录须与当前读取一致；缺代/倒序/重复/歧义均拒绝。两项同仓、ref、before/P、tree、deployment和现行policy，重算选测、命中及paths digest。应测仅收success/PASS及执行清理证据；未选仅收可重算的skipped/UNMATCHED。错来源、跨部署冲突、坏信封、缺分页、较新失败/取消/待办拒绝。删除此前误加的统一七日发布硬限；七天原指配置Required Check的近期成功，不是发布失效期。同P较旧但当前权威核验仍有效的记录可读回，未来/倒置时间、真实授权到期/撤销/缺证仍拒绝，不延长原六小时租约和90/120秒。
 
-**剩余明确阻断：标签Actions尚无生产认证的当前权威读回适配。** 原bootstrap固定Darwin/版本/路径/角色并要求FD3批准；native-connect使用本机受保护配置、verifier mTLS、open会话及authority RPC；custodian的/verify-app只验App安装，/rpc需要真实verifier证书和有效会话，现有路由不提供标签端的当前P放行查询。不能把/verify-app成功、JSON文件、Git祖先或GH_TOKEN当该授权。现有CLI默认在读四检查后明确RELEASE_AUTHORITY_UNAVAILABLE，标签verify亦因此失败。只有已有受认证services的内存组合可调用verifyCurrentPush；它未通过任何CLI参数、文件、环境标志或动态插件开放。独立审定一个仅供发布读者、可对P挑战并核最新/撤销/双Check ID及摘要的实际适配前，禁止打标签或切换本候选；本轮不扩建服务、不签发凭据或虚构接口。
-
-release verify 作业只加 contents/actions/checks read。其他发布者的 write 权限、作业及依赖不变，不加入 App 凭据。现有受信保管/签发/同代撤回、原生与 VM 路径和日历不改。
+**发布当前权威接线已成本地候选，尚未生产验收。** 标签前改走受保护 `verifier release-session P tag until`，同进程接真实 services/四项/verifyCurrentPush；holder 独立核真并借公开 GitHub artifact 挑战、原 reporter 固定非 Required 回执连到标签两阶段只读验收。完整参数、根配置/公开部署绑定、bootstrap 两新增模块与 launcher 字节迁移、共同有效期、重启冻结、官方接口依据及现场缺件见 [RELEASE-SESSION.md](./RELEASE-SESSION.md)。独立审定和真实同版正反验收前继续阻断。旧默认 CLI 缺 services 仍失败，不能把静态文件、变量、Git 祖先或旧绿当当前权威。
+release verify 作业只加 contents/actions/checks read。其他发布者的 write 权限、作业及依赖不变，不加入 App 凭据。原签发身份、同代撤回、原生与 VM 测试路径和日历不改；发布会话仅复用原角色与受保护接线。
 
 ## 回退及现场边界
 

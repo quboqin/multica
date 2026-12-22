@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Operator's foreground launcher; one FD3 grant for one pinned bootstrap."""
 import json
+import datetime
 import os
 from pathlib import Path
 import select
@@ -9,6 +10,46 @@ import subprocess
 import sys
 import time
 import urllib.request
+
+
+def release_output(child, arguments):
+    """Only this fixed action streams a validated pre-tag readiness record."""
+    if len(arguments) != 3:
+        raise RuntimeError("RELEASE_BINDING")
+    head, tag, until = arguments
+    deadline = datetime.datetime.fromisoformat(until.replace("Z", "+00:00")).timestamp()
+    left = deadline-time.time()
+    if not 0 < left <= 300:
+        raise RuntimeError("RELEASE_DEADLINE")
+    mono = time.monotonic()+left
+    data = bytearray()
+    records = []
+    total = 0
+    while True:
+        remaining = min(deadline-time.time(), mono-time.monotonic())
+        if remaining <= 0 or not select.select([child.stdout], [], [], remaining)[0]:
+            raise RuntimeError("RELEASE_TIMEOUT")
+        byte = os.read(child.stdout.fileno(), 1)
+        if not byte:
+            break
+        total += 1
+        if total > 65536:
+            raise RuntimeError("RESULT_SIZE")
+        data.extend(byte)
+        if byte == b"\n":
+            record = json.loads(data)
+            data.clear()
+            if not records:
+                if record != {"ready": True, "head": head, "tag": tag, "until": until}:
+                    raise RuntimeError("RELEASE_READY")
+                print(json.dumps(record, separators=(",", ":")), flush=True)
+            elif len(records) != 1 or record != {"phase": "complete", "complete": True}:
+                raise RuntimeError("RELEASE_RESULT")
+            records.append(record)
+    if data or len(records) != 2:
+        raise RuntimeError("RELEASE_RESULT")
+    child.wait(timeout=max(0.001, min(deadline-time.time(), mono-time.monotonic())))
+    return json.dumps(records[-1]).encode()
 
 
 def protected(path):
@@ -76,7 +117,10 @@ def launch(config, role, action, arguments):
             control.write(grant)
         # A serving manager intentionally keeps this explicit foreground job.
         # No shell, arbitrary command, secret environment or candidate output.
-        output, _ = child.communicate()
+        if role == "verifier" and action == "release-session":
+            output = release_output(child, arguments)
+        else:
+            output, _ = child.communicate()
         if len(output) > 65536:
             raise RuntimeError("RESULT_SIZE")
         if child.returncode != 0:

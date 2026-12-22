@@ -241,40 +241,33 @@ overlapping upgrades; the production job is never cancelled by a newer release.
 
 1. Merge the release PR into `qqb_main`; obtain both Actions push workflows and
    both independent App push checks on the actual commit P, not its PR head.
-2. Verify a clean checkout at P. Before creating any tag, the existing authorized
-   deployment operator must invoke the protected `verifier verify-push <P>`
-   through its installed launcher, and the same P must pass
-   `check-release-ci.mjs`. Match the actual authenticated push.before/P and
-   both current Check IDs and exact summary digests; recheck current authority
-   around the GitHub reads. A saved output file is not a current authorization.
+2. Verify a clean checkout at P. The existing authorized operator starts the
+   protected `verifier release-session <P> <tag> <UTC-until>` through its installed
+   launcher. The same protected process composes real services, four read-only
+   checks and `verifyCurrentPush`; custody independently repeats the validation.
+   Only its streamed `ready` permits the release owner to create/push that exact
+   unused tag through the normal approved process, while the verifier stays in
+   the foreground until completion or its bounded deadline. A saved ready file
+   is not authorization. No package.json version bump is required for Desktop.
 
-   ```sh
-   git switch qqb_main
-   git pull --ff-only origin qqb_main
-   git status --short
-   P=$(git rev-parse HEAD)
-   # On the approved deployment, by its already authorized operator:
-   /usr/bin/python3 -I -B /Library/MulticaMac/native-launch.py /Library/MulticaMac/operator.json verifier verify-push "$P"
-   # On the same clean P, with the existing read-only GitHub identity:
-   node scripts/check-release-ci.mjs
-   ```
+   Tag `verify` uses two official v4 artifact-name challenges with fresh nonces,
+   then strictly consumes the original App's separate non-Required receipt on P.
+   The second challenge binds all four read values. It rejects current revocation,
+   unknown authority, changed generations/witness, stale attempts, missing or
+   expired receipts even when old GitHub test checks remain green. Actions has
+   only contents/actions/checks read, its own artifact runtime upload and the
+   independently approved public `MAC_RELEASE_DEPLOYMENT` binding; it receives
+   no App key, mTLS, operator or FD3 capability.
 
-   **Current blocker:** the installed verifier uses the pinned Darwin bootstrap,
-   a signed FD3 session and custodian mTLS. Existing tag Actions have no reviewed
-   read-only transport to its current authority/revocation state. The CLI and
-   tag verify therefore reject `RELEASE_AUTHORITY_UNAVAILABLE` even when all
-   four GitHub checks are green. Its in-process authenticated-services composition
-   is tested, but is not a deployed Actions connection. Do not create/push a tag
-   until a narrowly scoped, independently reviewed current-authority readback
-   adapter exists for both pre-tag and tag verification. Do not copy App keys,
-   signing capabilities, operator credentials or static approval files into
-   Actions, and do not replace this check with an environment flag.
-
-   Only after that blocker and the normal gates are resolved may the authorized
-   release owner choose an unused stable tag and push **only that tag**. No
-   package.json version bump is required for Desktop; packaging derives it from
-   Git. Tag verify repeats the four checks and current authority validation;
-   custodian revocation blocks even if GitHub still shows the old green result.
+   **Not deployed or approved for live release.** The exact protected binding,
+   launch command, five-minute session/30-second common witness boundary,
+   program/manifest migration, official API assumptions and outstanding live
+   acceptance are specified in
+   [RELEASE-SESSION.md](../scripts/mac-validation/RELEASE-SESSION.md).
+   Default missing transport, permission, deployment binding or any real evidence
+   fails closed. Do not tag until independent review and actual same-version
+   acceptance close those conditions. The old standalone `check-release-ci.mjs`
+   without authenticated services remains unable to authorize release.
 
 3. Wait for `release-complete`: it requires CLI/Homebrew, Windows/Linux Desktop,
    images and Helm publishers; validates required asset names, nonempty uploads,

@@ -10,6 +10,9 @@ import { authorizations, deliverySource, issueCheckpoint } from "./evidence.mjs"
 import { github, listRuns, reportGate } from "./checks.mjs";
 import { receive } from "./intake.mjs";
 import { operatorPull } from "./trust.mjs";
+import { objects } from "./objects.mjs";
+import { verifyCurrentPush } from "./release.mjs";
+import { binding as releaseBinding, publicReader, readFour, releaseBridge } from "./release-bridge.mjs";
 
 export function protectedBytes(path) {
   requireValid(realpathSync(path) === path, "PATH");
@@ -165,7 +168,7 @@ export function holder(config, io = {}) {
       token_permissions:requested,expires_at:value.expires_at,verified_at:utc(now())};
   }
   async function runRole(role, action, args) {
-    requireValid(role === "reporter" && action === "report" && args.length === 1 && hex(args[0]), "ROLE");
+    requireValid(role === "reporter" && ["report","release-receipt"].includes(action) && args.length === 1 && hex(args[0]), "ROLE");
     const identity = config.roles[role];
     const child = spawn("/Library/MulticaMac/node", ["/Library/MulticaMac/bootstrap.mjs",role,action,...args], {
       uid:identity.uid,gid:identity.gid,cwd:"/Library/MulticaMac",env:{PATH:"/usr/bin:/bin",LANG:"C",TZ:"UTC"},stdio:["ignore","pipe","ignore","pipe"],
@@ -191,9 +194,14 @@ export function holder(config, io = {}) {
     requireValid(role===expectedRole && hex(nonce) && !state.grants?.[nonce] && actual.uid===config.manifest.roles[role].uid &&
       actual.host===config.manifest.host && actual.node===config.manifest.node && actual.bootstrap===config.manifest.bootstrap &&
       actual.git===config.manifest.git && actual.adapter===config.manifest.adapter && digest(actual.modules)===digest(config.manifest.modules),"GRANT");
-    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report"],verifier:["verify-push"]};
+    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report","release-receipt"],verifier:["verify-push","release-session"]};
     requireValid(actions[role]?.includes(operation?.action) && Array.isArray(operation.args) &&
-      operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=1,"OPERATION");
+      operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=(operation.action==="release-session"?3:1),"OPERATION");
+    if(operation.action==="release-session"){
+      const pin=releaseBinding(config.release,now());
+      requireValid(JSON.stringify(operation.args)===JSON.stringify([pin.head,pin.tag,pin.until]),"RELEASE_BINDING");
+    }
+    if(operation.action==="release-receipt")requireValid(operation.args.length===1 && hex(operation.args[0]),"RELEASE_RECEIPT");
     const instance=config.manifest.native?journalKernel({action:"capture",pid:actual.pid,uid:actual.uid}):undefined;
     state.grants??={};state.grants[nonce]={role,operation,at:now(),instance};save();
     const record={role,nonce,active:true,valid_until:utc(now()+60000),manifest:config.manifest,operation,...(instance?{process:instance}:{})};
@@ -204,7 +212,7 @@ export function holder(config, io = {}) {
     if(operation==="open"){
       requireValid(hex(args.nonce) && args.role===role && args.deployment===config.config.deployment && state.grants?.[args.nonce]?.role===role &&
         !state.grants[args.nonce].opened && now()-state.grants[args.nonce].at<=60000,"GRANT");
-      state.grants[args.nonce].opened=true;const id=randomBytes(32).toString("hex"); state.sessions??={};state.sessions[id]={role,active:true,instance:state.grants[args.nonce].instance};save();return {id};
+      state.grants[args.nonce].opened=true;const id=randomBytes(32).toString("hex"); state.sessions??={};state.sessions[id]={role,active:true,instance:state.grants[args.nonce].instance,operation:state.grants[args.nonce].operation};save();return {id};
     }
     const maintenance=role==="manager"&&["head","commit","fault","fence","disarm","retirement","inventory","abort","recover"].includes(operation);
     requireValid(state.sessions?.[args.session]?.role===role && (state.sessions[args.session].active||maintenance),"SESSION");
@@ -328,7 +336,9 @@ export function holder(config, io = {}) {
     }
     if(operation==="authority"){
       requireValid(["controller","reporter","verifier"].includes(role),"ROLE");
-      const request=args.args[0]; const ledger=witnessed("controller");
+      const request=args.args[0];
+      if(request.operation==="release")return releaseOperation(role,request,args.session);
+      const ledger=witnessed("controller");
       const manager=witnessed("manager");const api=github(await token("verifier"));
       const runs=await listRuns(api,config.approved_sha);const byTask=new Map(runs.filter(r=>r.app.id===config.config.app_id).map(r=>[r.external_id,r]));
       const rows=Object.values(ledger.jobs);
@@ -346,6 +356,53 @@ export function holder(config, io = {}) {
         schedule:()=>undefined,seal:(domain,record)=>seal("witness",domain,record)});
     }
     throw new Error("OPERATION");
+  }
+  // Existing verifier transport and separate reporter identity; no new socket,
+  // operator credential or write token is exposed to tag Actions.
+  let releaseHandler;
+  const oldRelease=state.release;
+  if(oldRelease?.open && !oldRelease.closed){oldRelease.closed=true;save();}
+  async function releaseOperation(role, request, session) {
+    exact(request,"operation method args");
+    requireValid(role==="verifier" || role==="reporter" && request.method==="record","ROLE");
+    const action=state.sessions[session].operation;
+    requireValid(action?.action===(role==="reporter"?"release-receipt":"release-session"),"ROLE");
+    if(request.method==="open") {
+      requireValid(!state.release?.open && role==="verifier" && config.check_writes_enabled===true,"RELEASE_ONCE");
+      releaseBinding(config.release,now());
+      requireValid(digest(request.args)===digest(config.release),"RELEASE_BINDING");
+      state.release={owner:session};save();
+    }
+    requireValid(state.release && (role==="reporter"?action.args[0]===request.args.id:state.release.owner===session),"RELEASE_OWNER");
+    if(!releaseHandler) {
+      const publicApi=publicReader(transport);
+      const guard=()=>{
+        enabled();const owner=state.sessions[state.release.owner];
+        requireValid(owner?.active && owner.role==="verifier" && owner.instance &&
+          journalKernel({action:"retired",instance:owner.instance,uid:config.roles.verifier.uid})===false,"RELEASE_OWNER");
+      };
+      releaseHandler=releaseBridge({state:state.release,pin:config.release,deployment:config.config.deployment,now,save,guard,publicApi,
+        // Excludes this read session's own grants/receipts. Includes every
+        // authoritative intake/control/ledger/gate/recovery mutation; a stable
+        // local order check costs no extra GitHub request or signing ability.
+        current:()=>{guard();return digest([state.heads,witnessed("controller"),witnessed("manager"),state.deliveries,state.approvals,
+          state.accepted,state.gate,state.recovery,state.active,state.retired]);},
+        report:id=>runRole("reporter","release-receipt",[id]),
+        verify:async head=>{
+          guard();const connection=JSON.parse(bytes("/Library/MulticaMac/connections/verifier.json").toString());
+          requireValid(connection.enabled===true && connection.role==="verifier" && connection.deployment===config.config.deployment,"UNPROVISIONED");
+          const git=objects(connection.public.mirror),client=github(await token("verifier"),undefined,transport);
+          /** @type {any} */ let checkpoint;
+          const services={config:config.config,keys:keys(),git,github:client,now,guard,authority:async request=>{
+            const reply=await rpc("verifier","authority",{session:state.release.owner,args:[request]});checkpoint=reply.record;return reply;
+          }};
+          let bundle;
+          await verifyCurrentPush(services,head,async()=>{bundle=await readFour(client,publicApi,git,head,now());return bundle.apps;});
+          guard();requireValid(checkpoint && bundle,"RELEASE_AUTHORITY_UNAVAILABLE");
+          return {bundle,witness:{sequence:checkpoint.sequence,head:checkpoint.head},expires_at:checkpoint.expires_at};
+        }});
+    }
+    return releaseHandler(role,request.method,request.args);
   }
   function webhook(headers, raw) {
     enabled();const event=headers["x-github-event"];

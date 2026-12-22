@@ -18,7 +18,7 @@ const permissions = {
   guest: ["observe"],
 };
 const required = ["checks", "controller", "evidence", "guest", "intake", "journal", "manager", "native", "native-connect", "native-custodian", "objects",
-  "policy", "provider", "service", "store", "trust", "runtime"].map((name) => name + ".mjs").sort();
+  "policy", "provider", "release", "release-bridge", "service", "store", "trust", "runtime"].map((name) => name + ".mjs").sort();
 
 function check(condition) {
   if (!condition) throw new Error("BOOT_DENIED");

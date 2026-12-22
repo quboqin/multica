@@ -48,6 +48,46 @@ function appSetup(overrides={}) {
   return {...instance,calls};
 }
 
+test("release grant is fixed to the protected P/tag/deadline and never a general ref operation",()=>{
+  const {service,config,f,actual,state}=setup();
+  config.release={head,tag:"v0.10.1",until:new Date(f.now()+300000).toISOString(),workflow_digest:digest("workflow")};
+  const operation={action:"release-session",args:[head,config.release.tag,config.release.until]};
+  const grant=op=>service.grant({role:"verifier",nonce:digest(Math.random()),actual:{...actual,uid:config.roles.verifier.uid},operation:op},"verifier");
+  assert.equal(grant(operation).record.operation.action,"release-session");
+  for(const args of [["refs/heads/qqb_main",config.release.tag,config.release.until],[head,"v9.9.9",config.release.until],
+    [head,config.release.tag,new Date(f.now()+299000).toISOString()],[head]])assert.throws(()=>grant({...operation,args}),/BINDING/);
+  assert.equal(Object.keys(state.grants).length,1);
+});
+
+test("release RPC rejects controller, ordinary verifier, arbitrary reporter and unsigned inputs",async()=>{
+  const {service,state}=setup();
+  for(const role of ["controller","verifier","reporter"]){
+    state.sessions??={};state.sessions[role]={role,active:true,operation:{action:role==="verifier"?"verify-push":"report",args:[]}};
+    const request={operation:"release",method:role==="reporter"?"record":"open",args:{id:digest("invented")}};
+    await assert.rejects(service.rpc(role,"authority",{session:role,args:[request]}),/ROLE/);
+  }
+  assert.equal(state.release,undefined);
+});
+
+test("holder restart freezes a persisted pending release rather than replaying its ready or success",()=>{
+  const {config,secrets,f}=setup();const state={release:{open:true,closed:false,pending:{proof:{verdict:"untrusted"}}}};
+  let saved=0;holder(config,{state,now:f.now,bytes:path=>secrets[path],save(){saved++;}});
+  assert.equal(state.release.closed,true);assert.equal(saved,1);
+});
+
+test("release publication order rejects a ledger write not yet committed to its authoritative head",async()=>{
+  // Synthetic kernel reply only; the mismatch must stop before any GitHub or
+  // token call. Raw journal bytes matter in addition to the saved head map.
+  const raw=JSON.stringify({state:{jobs:{}}});
+  const {service,config,state,f}=setup({record:()=>raw,execFile:()=>"false"});
+  config.check_writes_enabled=true;
+  config.release={head,tag:"v0.10.1",until:new Date(f.now()+300000).toISOString(),workflow_digest:digest("workflow")};
+  state.sessions={verifier:{role:"verifier",active:true,instance:{pid:999},operation:{action:"release-session",args:[head,config.release.tag,config.release.until]}}};
+  state.heads={controller:{controller:digest(["controller",raw])},manager:{manager:digest("previous raw bytes")}};
+  await assert.rejects(service.rpc("verifier","authority",{session:"verifier",args:[{operation:"release",method:"open",args:config.release}]}),/ROLLBACK/);
+  assert.equal(state.release.closed,true);
+});
+
 test("read-only inspection remains available with dispatch and check writes closed",async()=>{
   const {config,service,calls}=appSetup();config.dispatch_enabled=false;config.check_writes_enabled=false;
   const result=await service.verifyApp();
