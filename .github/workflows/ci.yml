@@ -582,7 +582,7 @@ jobs:
   # Preserve the existing required-check name while allowing tests, generated
   # SQL verification, and the vulnerability scan to run independently.
   backend:
-    needs: [changes, backend-tests, backend-agent-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, macos-processtree, windows-execenv, script-checks, installer]
+    needs: [changes, backend-tests, backend-agent-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, windows-execenv, script-checks, installer]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -590,7 +590,7 @@ jobs:
       - name: Check backend job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          JOB_SCOPES: '{"backend-tests":"backend","backend-agent-tests":"backend","backend-darwin-vet":"backend","sqlc-check":"sqlc","go-vulnerability-scan":"backend","macos-runtime":"full","macos-processtree":"processtree","windows-execenv":"runtime","script-checks":"scripts","installer":"installer"}'
+          JOB_SCOPES: '{"backend-tests":"backend","backend-agent-tests":"backend","backend-darwin-vet":"backend","sqlc-check":"sqlc","go-vulnerability-scan":"backend","macos-runtime":"full","windows-execenv":"runtime","script-checks":"scripts","installer":"installer"}'
         run: node scripts/ci-scope.mjs gate
 
   windows-execenv:
@@ -928,31 +928,6 @@ jobs:
           go test -race ./internal/daemon/localenv -v -count=1 -timeout=10m
           go test -race ./cmd/multica -v -run 'Autostart|LaunchAgent' -count=1 -timeout=10m
 
-  # MUL-9162: Darwin's kill(-pgid) skips group members that are exiting or
-  # zombies and returns EPERM instead of ESRCH while the group drains, so
-  # processtree treats that EPERM as "nothing left to signal". The branch is
-  # gated on runtime.GOOS, so the ubuntu backend job passes the same tests
-  # without ever reaching it; only a macOS host proves the handling is still
-  # there. Scoped to the package itself (stdlib-only, ~10s at -count=3) so a
-  # macOS runner is charged only to PRs that touch it, plus every full run.
-  # -count=3 because the test lands in the drain window only a few times per
-  # thousand iterations.
-  macos-processtree:
-    needs: changes
-    if: ${{ needs.changes.outputs.processtree == 'true' }}
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "~1.27.4"
-          check-latest: true
-          cache-dependency-path: server/go.sum
-      - name: Test macOS process-group drain handling
-        shell: bash
-        working-directory: server
-        run: go test ./internal/daemon/processtree/ -v -count=3 -timeout=5m
-
   image-budget:
     # Soft gate against the 21.7MB of raw PNG/JPG that MUL-6352 cleared out:
     # a bitmap added or grown past 300KB fails until the PR description says
@@ -981,9 +956,8 @@ jobs:
   installer:
     # Stub-driven shell tests for scripts/install.sh and scripts/install.ps1.
     # Kept off the heavy backend job so installer regressions surface
-    # independently, and exercised on macOS too because the installer targets
-    # macOS/Homebrew and `tar` / `sed` / `mktemp` differ between BSD and GNU
-    # userlands. Windows runs the PowerShell installer's own suite: the two
+    # independently. macOS installation and processtree tests are checked by
+    # the source-bound independent App. Windows runs its own suite: the two
     # installers share one port contract, and neither is covered by the
     # frontend job.
     needs: changes
@@ -991,7 +965,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout

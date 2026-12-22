@@ -15,6 +15,17 @@ merge-ref result or a manual run is not sufficient. `ci-gate` verifies all
 selected CI jobs and only accepts skips for unselected scopes. Mobile Verify
 runs on every `qqb_main` push/PR to make this release check unambiguous.
 
+After the independent Mac cutover, release verification also requires the
+trusted `multica-magic` App (ID 4739483) checks `mac-push-install-v1` and
+`mac-push-processtree-v1` on that exact push commit. It reads every Check page,
+recomputes the App-reported before-to-commit range with local Git objects,
+and validates the scope, policy, latest generation and execution/cleanup
+summary. Selected checks require success; only independently recomputed
+unselected scopes may be skipped. Missing, wrong-source, conflicting, pending,
+cancelled, failed, future or older-than-seven-day results block release.
+PR/manual/scheduled receipts cannot substitute for push receipts. This reader
+does not schedule tests or write Checks.
+
 The release then checks Homebrew publisher credentials, runs Go tests and
 `govulncheck`, and publishes CLI/Homebrew, multi-architecture container images,
 Helm, and Windows/Linux Desktop. macOS Desktop publication is optional and runs
@@ -43,6 +54,14 @@ stages must copy `patches/`, even when a patched package belongs to an omitted a
 2. Enable Actions. Require `ci-gate` and `Mobile Verify`'s `mobile` job for PRs
    (select the actual check names after their first run). Protect `qqb_main`
    against force pushes/deletion; restrict changes to published `v*` tags.
+   Before pushing the cutover commit, preserve strict ruleset 24712889 and its
+   Actions 15368 sources, then independently add and prove the App 4739483
+   sources for `mac-pr-install-v1` and `mac-pr-processtree-v1`. Keep all four
+   checks required. Do not remove the two hosted Mac jobs until the exact
+   preceding candidate has real App receipts and missing-result protection
+   has been demonstrated. The final cutover SHA needs its own fresh approval,
+   independent Mac runs and four Check results; the preceding SHA is not a
+   receipt source. Repeat push verification on the actual merged commit.
 3. Create public `quboqin/homebrew-tap`, initialized with a `main` branch.
    GoReleaser writes `Formula/multica.rb` there; the tap's branch stays `main`.
 4. Create a fine-grained token limited to that tap with Contents read/write.

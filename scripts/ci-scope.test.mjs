@@ -119,6 +119,26 @@ function productionNeeds(gate, outputs) {
   }));
 }
 
+test("independent Mac cutover preserves all other hosted gates and installer coverage", () => {
+  assert.equal(jobs["macos-processtree"], undefined);
+  assert.deepEqual(Object.keys(productionMapping("backend")).sort(), [
+    "backend-tests", "backend-agent-tests", "backend-darwin-vet", "sqlc-check", "go-vulnerability-scan",
+    "macos-runtime", "windows-execenv", "script-checks", "installer",
+  ].sort());
+  assert.deepEqual(Object.keys(productionMapping("ci-gate")).sort(), [
+    "frontend-build", "frontend-test", "frontend-views-test", "frontend-quality", "backend-tests", "backend-agent-tests",
+    "sqlc-check", "go-vulnerability-scan", "macos-runtime", "windows-execenv", "script-checks", "installer", "image-budget",
+  ].sort());
+  assert.match(jobs.installer, /os: \[ubuntu-latest, windows-latest\]/);
+  assert.match(jobs.installer, /fail-fast: false/);
+  assert.match(jobs.installer, /shell: powershell/);
+  assert.match(jobs.installer, /shell: pwsh/);
+  assert.match(jobs["macos-runtime"], /outputs\.full == 'true'/);
+  for (const job of ["backend", "ci-gate", "installer", "macos-runtime"]) {
+    assert.doesNotMatch(jobs[job], /continue-on-error/);
+  }
+});
+
 for (const gate of ["frontend", "backend", "ci-gate"]) {
   test(`production ${gate} gate matches every dependency, condition and scope output`, () => {
     const mapping = productionMapping(gate);
@@ -461,9 +481,9 @@ test("Mac command and coverage changes require a matching policy review", async 
   const { install, processtree } = commands;
   assert.equal(install.cwd, ".");
   assert.ok(jobs.installer.includes("        run: " + install.argv.join(" ") + "\n"));
-  const processJob = jobs["macos-processtree"];
-  assert.ok(processJob.includes("        working-directory: " + processtree.cwd + "\n"));
-  assert.ok(processJob.includes("        run: " + processtree.argv.join(" ") + "\n"));
+  assert.deepEqual(processtree.argv, ["go", "test", "./internal/daemon/processtree/", "-v", "-count=3", "-timeout=5m"]);
+  const supervisor = readFileSync(new URL("./mac-validation/native-supervisor.py", import.meta.url), "utf8");
+  assert.match(supervisor, /"processtree-v1": \("server", \["go\/bin\/go", "test", "\.\/internal\/daemon\/processtree\/",\s*"-v", "-count=3", "-timeout=5m"\]\)/);
 
   const script = readFileSync(new URL("./install.test.sh", import.meta.url), "utf8");
   const entries = script.match(/^test_\w+$/gm);
@@ -481,15 +501,15 @@ test("Mac command and coverage changes require a matching policy review", async 
   ] });
 });
 
-test("both aggregates still require every selected installer and the existing Mac dependencies", () => {
+test("both aggregates still require every selected hosted installer and full Mac runtime", () => {
   const outputs = decideScopes("workflow_dispatch", {});
   for (const gate of ["backend", "ci-gate"]) {
     const mapping = productionMapping(gate);
     const needs = productionNeeds(gate, outputs);
     assert.equal(mapping.installer, "installer");
     assert.equal(mapping["macos-runtime"], "full");
-    if (gate === "backend") assert.equal(mapping["macos-processtree"], "processtree");
-    for (const job of ["installer", "macos-runtime", ...(gate === "backend" ? ["macos-processtree"] : [])]) {
+    assert.equal(mapping["macos-processtree"], undefined);
+    for (const job of ["installer", "macos-runtime"]) {
       assert.equal(needs[job].result, "success");
       assert.throws(() => checkGate({ ...needs, [job]: { result: "failure" } }, mapping), new RegExp(job));
     }
@@ -499,7 +519,8 @@ test("both aggregates still require every selected installer and the existing Ma
   assert.match(installer, /^ {6}fail-fast: false$/m);
   const platforms = field(installer, /^ {8}os: \[(.+)\]$/m).split(", ");
   const steps = installer.split(/^ {6}- /m).slice(1);
-  for (const platform of ["ubuntu", "macos", "windows"]) {
+  assert.deepEqual(platforms, ["ubuntu-latest", "windows-latest"]);
+  for (const platform of ["ubuntu", "windows"]) {
     assert.ok(platforms.some((os) => os.startsWith(platform + "-")));
     const windows = platform === "windows";
     const shells = steps.filter((step) => {

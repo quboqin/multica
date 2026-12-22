@@ -1,0 +1,25 @@
+# 独立 Mac 检查切换候选
+
+本地阶段 B 准备，未启用、未推送，不改变现场 M 的部署或批准。沿 MAGI-97 已审合同，只迁移安装矩阵的 macos-latest 一格及 macos-processtree 作业。Ubuntu、Windows（PowerShell 5.1/7）、macos-runtime full、Darwin vet、其他检查、构建与发布依赖均保留。ci-scope 的 success/skipped 严格判定不变；失败、取消、缺失不能成为成功。
+
+## 同一迁移 PR 的顺序
+
+1. 当前 M 的真实独立两项执行、清场、App 4739483 的两条 PR Check 及独立审定必须先闭合。普通 UID 无密样本、离线夹具、Mac 迁移读回、M 的 CI 其他项成功都不能代替这些事实。
+2. 管理员保存规则快照，在不改变 strict 24712889、Actions 15368 的 ci-gate/mobile 及其他规则的前提下，追加同目标、无 bypass、来源明确的 mac-pr-install-v1 与 mac-pr-processtree-v1（App 4739483）。只读核实际有效规则及合并框。保留旧托管作业的合法新提交须分别证明“缺安装”“缺进程”由对应新 Required Check 阻断；其他失败引起的 blocked 不算证据。拿不到来源绑定或独立缺项阻断实证，禁止继续。
+3. 只有前两步和独立阶段裁决均通过，负责人才能授权把本切换候选的最终完整提交 F 正常同步原 PR42。F 若有任何新改动或基线推进，应重新固定 SHA/tree/input、远端源和 B、有序 merge 双亲及同树、完整差异、批准与部署/模板。M 的回执不属于 F。禁止先推删作业再补规则；本地 patch 可提前评审，不能提前推送或启用。
+4. 对实际 F 重新独立实跑两项并按原代次、原签名/时限和清理验收，由专用 App 报到 F；同一 F 的 PR 事件 Actions 真实产生 ci-gate/mobile。四项都有效、所有保留检查无异常、严格跟上基线、讨论解决并完成评审，才可交合入。先到的两条 Actions 绿色、M 的独立绿色或 synthetic merge 上的检查均不能借用。PR merge ref 若树不一致或 GitHub 实际判定对象不明，保持冻结，不双挂同一回执。
+5. 合入得到实际 P 后，按真实 push before/P 重新选测并取得 mac-push-install-v1、mac-push-processtree-v1 及同 P 的 CI/Mobile Verify push 结果。即使 P 与 F 同树也不是同 SHA。发布责任人先通过本读端，再按既有发布门禁打新标签；标签 verify 再次执行同一校验。缺 push 证据、错误 App/事件/SHA、较新待办或失败、过期均阻断。发布 Actions 只读结果，不派工或写 Mac Checks。
+
+## 读端边界
+
+check-release-ci 保留精确 P 最新 qqb_main push 的 CI/Mobile Verify 验证，复用已有 github/listRuns 的 filter=all 完整分页、objects 的无替换 Git 对象/祖先/diff 以及 policy.decide。新的 release.mjs 读取已存在的 schema2 App 摘要，不新增报送路径。before 来自受信 App 已认证的 push 记录，两项须一致；再由本地 Git 独立验证 before→P 祖先和完整范围。它不是绕过保管端 verifyPush 的新授权或独立现场证明。
+
+固定公开 App ID 4739483，区别于安装 ID 157022661。按最新唯一代次和单调 Check ID 判读，两项同仓、ref、before/P、tree、deployment 和现行 policy，重算选测、命中及 paths digest。应测仅收 success/PASS、真实执行和清理/执行证据摘要；未选仅收可重算的 skipped/UNMATCHED。重复代次、错来源、跨部署冲突、坏信封、缺分页、较新失败/取消/待办拒绝。按 GitHub Check completed_at 限最近七天（MAGI-97 的近期检查窗口），未来时间或顺序错误也拒绝；这不延长任何原任务六小时租约、90/120秒和现场期限。旧成功无法由真实报送端失效时仍冻结，不能只靠本读端年龄限制解锁。
+
+release verify 作业只加 contents/actions/checks read。其他发布者的 write 权限、作业及依赖不变，不加入 App 凭据。现有受信保管/签发/同代撤回、原生与 VM 路径和日历不改。
+
+## 回退及现场边界
+
+阶段裁决前保持 M、旧工作流及原规则现状。追加保护后未合入的回退先证旧门禁完整有效，再由管理员按快照处理增量；不私自删除新必需项。已切换后先冻结合入和发布，维持四项来源保护，经受保护 PR 恢复旧矩阵/作业/依赖与发布校验；PR 和实际 push 真过后才允许撤新检查。旧托管 Mac 无法运行或独立端失联时继续冻结，不临时放宽来源/跳过或强推。
+
+最新用户允许现场跨原22:00吉隆坡排期；实际截止和完整六小时独占由 dada/momo 在现场核实。这个授权不提供本地候选现场准入，也不授权本轮推送、切换、App签发或发布。本轮 CI 准备独立于正在进行的 M 迁移，不重派现场工作。

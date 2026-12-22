@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { github, listRuns } from "./mac-validation/checks.mjs";
+import { requirePushChecks } from "./mac-validation/release.mjs";
+import { objects } from "./mac-validation/objects.mjs";
 
 export function requireSuccessfulRun(runs, sha, workflow) {
   const candidates = runs.filter((run) =>
@@ -17,11 +20,13 @@ export function requireSuccessfulRun(runs, sha, workflow) {
 
 export async function checkReleaseCI() {
   if (process.env.GITHUB_REPOSITORY !== "quboqin/multica") throw new Error("Unexpected repository");
+  const token = process.env.GH_TOKEN;
+  if (!token?.trim()) throw new Error("Missing read token");
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   for (const workflow of ["ci.yml", "mobile-verify.yml"]) {
     const query = new URLSearchParams({ branch: "qqb_main", event: "push", head_sha: sha, per_page: "100" });
     const response = await fetch(`https://api.github.com/repos/quboqin/multica/actions/workflows/${workflow}/runs?${query}`, {
-      headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: "application/vnd.github+json" },
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new Error(`Cannot inspect ${workflow}: HTTP ${response.status}`);
@@ -29,6 +34,12 @@ export async function checkReleaseCI() {
     if (!Array.isArray(data.workflow_runs)) throw new Error("Invalid workflow response");
     console.log(requireSuccessfulRun(data.workflow_runs, sha, workflow));
   }
+  const git = objects(process.cwd());
+  const reports = requirePushChecks(await listRuns(github(token), sha), {
+    head: sha, tree: git.commit(sha).tree,
+    files(before, after) { git.ancestor(before, after); return git.diff(before, after); },
+  });
+  for (const report of reports) console.log(`${report.name}: ${report.conclusion} (${report.id})`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
