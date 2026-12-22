@@ -36,7 +36,11 @@ verifier 在同一受保护进程以真实 services 调 `verifyCurrentPush` 包�
 
 正常关闭、超时、异常和重启都明确 `open=false/closed=true`，保存旧记录。只有原合法 operator/verifier 可通过同一受保护 launcher 启动 **`verifier release-retry <P> <tag> <UTC截止>`**。三参数仍须逐字等于原保管端当前批准的受保护配置；P/tag/受审 workflow 不变。新的会话截止可以重新限定这一个前台等待窗口，但不能修改或延长任何原控制签名、测试授权/租约或证据有效期；新的真实 `verifyCurrentPush` 会再次核其当前是否有效，已失效即拒绝。Actions 的公开截止元数据须匹配这个新会话，不沿用旧值。
 
-重试入口首先按保存的内核实例令牌**真实确认旧 owner 和所有旧 reporter 已退场**，保存实例及核验时刻。reporter 由 holder 记录启动意图、PID、grant 实例和真实 close；仅发送 TERM 不构成退场。无实例且没有可信 close 记录、旧进程仍活或旧 B3 reporter 归属无法证明时拒绝。不能按 PID/名称猜测或删账本。
+重试入口先在 holder 实际 RPC 入口**按代封闭准入并等待所有已受理调用收尾**，再按保存的内核实例令牌**真实确认旧 owner 和所有旧 reporter 已退场**，保存实例及核验时刻。reporter 由 holder 记录启动意图、PID、grant 实例和真实 close；仅发送 TERM 不构成退场。无实例且没有可信 close 记录、旧进程仍活或旧 B3 reporter 归属无法证明时拒绝。不能按 PID/名称猜测或删账本。
+
+holder 持久登记每个已受理 release 调用的固定角色/方法、代、进入及返回标记，不保存原始请求或凭据。旧 verifier 退出不等于其已受理 poll 返回；retry 封闭旧代后不接新调用，等待其在实际剩余截止内全部结束，最终登记未证或超时则拒绝/冻结，不强杀。重启发现未完成调用记录时不能推定已返回，也不能清账继续。
+
+guard、authority 的 owner、保存、查回以及派 reporter 都绑定原代对象。已受理旧调用可以把真实迟返观测保存到原代；封闭后不能新派 reporter，不能转而使用新 owner。只有调用全部收尾且持久登记可信，才核旧实例退场、未知写，并沿原子切换路径归档；子进程close和持久决定/原ID读回仍按原约定，不用退出非零推定未提交。
 
 退场后沿原读通道逐条核旧 pending/决定的唯一原 Check ID/状态/原摘要。未开始写可以核销；只创建非终态且从未发送完成可记为放弃；发送过创建却找不到唯一 ID、发送过完成仍未定态、错误 ID/摘要或重复都保持冻结。实际已完成成功只有匹配**既存持久决定**才可核销，不能把旧 B3 无决定的绿灯补认成新授权。全部保留在 `release_history`。原 run ID 和最高已见 attempt 从本代、继承 retry、历史及回执共同取约束，不能因一代尚未观察到新 attempt 就退回 null；后代只能收紧。被核销的同一旧终态 attempt 可在真实剩余期限等待递增，不发回执；较旧观测和另一 run 拒绝。即使发现更高 attempt 后因本代不允许中途切换而拒绝，该最高观测也先持久保留。新一代不继承 ready/回执，只收原 run 的实际更高 attempt 与两新 nonce，重核四项与权威，不重打标签或另建 App。
 

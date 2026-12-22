@@ -2,12 +2,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createServer } from "node:http";
 import { closeSync, fsyncSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authenticatedRequest, holder } from "./native-custodian.mjs";
 import { fixture, head } from "./fixture.mjs";
-import { digest } from "./policy.mjs";
+import { digest, repoId, utc } from "./policy.mjs";
+import { challenge, workflowPath } from "./release-bridge.mjs";
 
 function setup(overrides={}) {
   const f=fixture();const state={};const secrets={webhook:f.keys.webhook};
@@ -382,3 +385,143 @@ test('journal fault readback binds the original writer to its witnessed kernel i
   assert.equal(await service.rpc('manager','retired',{...args,owner:{id:'uncaptured',pid:65000}}),false);
   assert.equal(state.writers.manager.manager[digest(owner.id)].head,next);
 });
+
+// B6 RPC RACE: production authenticatedRequest -> rpc -> releaseOperation.
+// HTTP and persistence are real; TLS peer and kernel retirement are owned
+// synthetic interfaces, not evidence of Darwin/mTLS or public GitHub access.
+async function raceFixture(t, delayed="run"){
+  const directory=mkdtempSync(join(realpathSync(tmpdir()),"release-rpc-race-")),file=join(directory,"holder.json");
+  const labels=new AsyncLocalStorage(),trace=[],writes=[];let x,server,oldAlive=true,reporterAlive=false,finishFailure=false;
+  let releaseRead,signalRead,readReleased=false;
+  const waiting=new Promise(resolve=>{releaseRead=()=>{readReleased=true;resolve(undefined);};});
+  const readStarted=new Promise(resolve=>{signalRead=resolve;});
+  const raw=JSON.stringify({state:{jobs:{}}});
+  x=setup({now:Date.now,record:()=>raw,execFile:(_file,_args,options)=>{
+    const p=JSON.parse(options.input);trace.push({call:labels.getStore(),pid:p.instance.pid});
+    return JSON.stringify(p.instance.pid===100?!oldAlive:p.instance.pid===300?!reporterAlive:false);
+  },save(){
+    const fd=openSync(file+".next","w",0o600);try{writeFileSync(fd,JSON.stringify(x.state));fsyncSync(fd);}finally{closeSync(fd);}
+    renameSync(file+".next",file);
+    if(finishFailure && Object.values(x.state.release.calls??{}).some(c=>c.method==="poll" && c.completed))throw Error("FINISH_FSYNC");
+    const parent=openSync(directory,"r");try{fsyncSync(parent);}finally{closeSync(parent);}
+    writes.push({owner:x.state.release?.owner,highest:x.state.release?.highest_attempt,calls:Object.values(x.state.release?.calls??{}).map(c=>({method:c.method,completed:c.completed}))});
+  },fetch:(url,options)=>fetch(String(url).replace("https://api.github.com",`http://127.0.0.1:${server.address().port}/github`),options)});
+  x.config.check_writes_enabled=true;x.config.certificates={verifier:"verifier",reporter:"reporter"};
+  x.config.app_private_key="app";x.secrets.app=generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"});
+  const workflow=Buffer.from("fixed release workflow\n"),pin={head,tag:"v0.10.1",until:utc(Date.now()+300000),workflow_digest:digest(workflow)};
+  x.config.release=pin;
+  const started=Date.now(),frame={owner:"old",session:digest("old"),pin:structuredClone(pin),opened:started-100,open:true,closed:false,ready:true,reporters:[],
+    run_id:601,highest_attempt:1,observed_attempt:1};
+  x.state.release=frame;
+  x.state.sessions={old:{role:"verifier",active:true,instance:{pid:100},operation:{action:"release-session",args:[head,pin.tag,pin.until]}},
+    fresh:{role:"verifier",active:true,instance:{pid:200},operation:{action:"release-retry",args:[head,pin.tag,pin.until]}},
+    reporter:{role:"reporter",active:true,instance:{pid:300},operation:{action:"release-receipt",args:[digest("receipt")]}}};
+  x.state.heads={controller:{controller:digest(["controller",raw])},manager:{manager:digest("unknown ledger")}};
+  const run={id:601,run_attempt:delayed==="run"?2:1,event:"push",head_sha:head,head_branch:pin.tag,path:workflowPath,
+    repository:{id:repoId},head_repository:{id:repoId},workflow_id:701,status:"in_progress",conclusion:null,
+    created_at:utc(started-100),run_started_at:utc(started-50)};
+  let checkWrites=0;
+  server=createServer(async(req,res)=>{
+    try{
+      if(req.url==="/rpc"){
+        let body="";for await(const b of req)body+=b;
+        const packet=JSON.parse(body);
+        const value=await labels.run(packet.args.session,()=>authenticatedRequest(x.config,x.service,"/rpc",
+          {authorized:true,getPeerCertificate:()=>({fingerprint256:packet.role})},packet));
+        res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,value}));return;
+      }
+      const url=new URL(req.url,"http://fixture"),path=url.pathname.replace("/github","");let value;
+      if(path.endsWith("/actions/runs/601") && delayed==="run" || path.endsWith("/actions/runs/601/artifacts") && delayed==="artifact"){
+        signalRead();await waiting;
+      }
+      const local=path.replace("/repos/quboqin/multica","");
+      if(path==="/app")value={id:321};
+      else if(path==="/app/installations/654")value={id:654,app_id:321,account:{login:"quboqin"},repository_selection:"selected",suspended_at:null,
+        permissions:{metadata:"read",checks:"write",contents:"read",pull_requests:"read"},events:["push","pull_request"]};
+      else if(path.endsWith("/access_tokens")){
+        let body="";for await(const b of req)body+=b;
+        value={token:"synthetic-read-only",expires_at:utc(Date.now()+3600000),repository_selection:"selected",repositories:[{id:repoId}],permissions:JSON.parse(body).permissions};
+      }else if(path==="/installation/repositories")value={total_count:1,repositories:[{id:repoId,full_name:"quboqin/multica"}]};
+      else if(local===`/commits/${head}/check-runs`)value={total_count:0,check_runs:[]};
+      else if(local==="/check-runs" || local.startsWith("/check-runs/")){checkWrites++;throw Error("NO_REAL_WRITER");}
+      else if(local==="")value={id:repoId,full_name:"quboqin/multica",private:false,default_branch:"qqb_main"};
+      else if(local==="/actions/runs/601" || local===`/actions/runs/601/attempts/${run.run_attempt}`)value=run;
+      else if(local==="/actions/runs/601/artifacts")value={total_count:1,artifacts:[{id:800,name:challenge(1,"begin").name,expired:false,size_in_bytes:200,
+        created_at:utc(started),expires_at:utc(started+86400000),workflow_run:{id:601,repository_id:repoId,head_sha:head}}]};
+      else if(local==="/actions/workflows/701")value={path:workflowPath,state:"active"};
+      else if(local.startsWith("/contents/"))value={type:"file",encoding:"base64",content:workflow.toString("base64")};
+      else if(local.startsWith("/git/ref/"))value={object:{type:"commit",sha:head}};
+      else throw Error("UNEXPECTED_FIXTURE_PATH");
+      res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(value));
+    }catch(error){res.writeHead(403,{"content-type":"application/json"});res.end(JSON.stringify({ok:false,error:error.message}));}
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(async()=>{releaseRead();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));rmSync(directory,{recursive:true,force:true});});
+  async function call(session,method,args={},role="verifier"){
+    const response=await fetch(`http://127.0.0.1:${server.address().port}/rpc`,{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({role,deployment:x.config.config.deployment,operation:"authority",args:{session,args:[{operation:"release",method,args}]}})});
+    const result=await response.json();if(!result.ok)throw Error(result.error);return result.value;
+  }
+  return {x,pin,frame,run,trace,writes,file,call,readStarted,releaseRead,readReleased:()=>readReleased,
+    exitOld:()=>{oldAlive=false;},liveReporter:()=>{reporterAlive=true;frame.reporters.push({instance:{pid:300},closed:false});},
+    finishFailure:()=>{finishFailure=true;},checkWrites:()=>checkWrites};
+}
+
+for(const delayed of ["run","artifact"])
+test("B6 protected delayed "+delayed+" RPC drains before retry switches generation",async t=>{
+  const s=await raceFixture(t,delayed);let retryReturned=false;
+  const old=s.call("old","poll").then(value=>({value}),error=>({error:error.message}));await s.readStarted;s.exitOld();
+  const retry=s.call("fresh","open",s.pin).then(value=>{retryReturned=true;return {value};},error=>{retryReturned=true;return {error:error.message};});
+  await new Promise(resolve=>setTimeout(resolve,20));
+  const before={owner:s.x.state.release.owner,returned:retryReturned};
+  s.releaseRead();const [oldResult,retryResult]=await Promise.all([old,retry]);
+  const archived=s.x.state.release_history.find(r=>r.owner==="old");
+  console.log("PROBE owned-RPC-race "+JSON.stringify({delayed,before,archived_highest:archived?.highest_attempt,
+    old_guard_pids:s.trace.filter(r=>r.call==="old").map(r=>r.pid),check_writes:s.checkWrites()}));
+  assert.deepEqual(before,{owner:"old",returned:false});
+  assert.equal(retryResult.error,"ROLLBACK");assert.ok(oldResult.error);
+  assert.equal(archived.highest_attempt,delayed==="run"?2:1);
+  assert.ok(Object.values(archived.calls).every(c=>c.completed));assert.ok(archived.call_fence.drained_at);
+  assert.equal(s.x.state.release.owner,"fresh");assert.equal(s.x.state.release.retry.attempt,delayed==="run"?2:1);
+  assert.equal(s.x.state.release.reporters.length,0);assert.equal(s.checkWrites(),0);
+  assert.ok(s.trace.filter(r=>r.call==="old").every(r=>r.pid===100));
+  assert.ok(s.writes.some(r=>r.owner==="old" && r.highest===(delayed==="run"?2:1) && r.calls.some(c=>c.completed)));
+});
+
+test("B6 sealed old entry refuses further admitted work while original poll is pending",async t=>{
+  const s=await raceFixture(t);s.liveReporter();
+  const old=s.call("old","poll").catch(error=>error.message);await s.readStarted;s.exitOld();
+  const retry=s.call("fresh","open",s.pin).catch(error=>error.message);
+  await new Promise(resolve=>setTimeout(resolve,20));
+  await assert.rejects(s.call("reporter","record",{id:digest("receipt")},"reporter"),/DRAINING/);
+  s.releaseRead();await old;assert.equal(await retry,"RELEASE_REPORTER_ALIVE");
+  assert.equal(s.x.state.release.owner,"old");assert.equal(s.checkWrites(),0);
+});
+
+test("B6 unresolved call times out under original deadline and freezes until actual completion",async t=>{
+  const s=await raceFixture(t);s.frame.pin.until=utc(Date.now()+70);
+  const old=s.call("old","poll").catch(error=>error.message);await s.readStarted;s.exitOld();
+  await assert.rejects(s.call("fresh","open",s.pin),/CALLS_PENDING/);
+  assert.equal(s.x.state.release.owner,"old");assert.equal(s.x.state.release_history,undefined);
+  assert.equal(s.frame.call_fence.closed,true);assert.equal(Object.values(s.frame.calls).some(c=>!c.completed),true);
+  s.releaseRead();await old;assert.equal(s.checkWrites(),0);
+});
+
+test("B6 an unconfirmed completion save cannot release the retry barrier",async t=>{
+  const s=await raceFixture(t);const old=s.call("old","poll").catch(error=>error.message);await s.readStarted;s.exitOld();
+  const retry=s.call("fresh","open",s.pin).catch(error=>error.message);await new Promise(resolve=>setTimeout(resolve,20));
+  s.finishFailure();s.releaseRead();await old;assert.match(await retry,/CALLS_UNKNOWN|STORAGE_UNCERTAIN/);
+  assert.equal(s.x.state.release.owner,"old");assert.equal(s.x.state.storage_uncertain,true);assert.equal(s.x.state.release_history,undefined);
+});
+
+for(const condition of ["normal","unknown-call","unknown-write"])
+test("B6 protected retry after "+condition+" respects return and original-ID evidence",async t=>{
+  const s=await raceFixture(t);s.exitOld();
+  if(condition==="unknown-call")s.frame.calls={lost:{generation:s.frame.session,role:"verifier",method:"poll",completed:false}};
+  if(condition==="unknown-write")s.frame.pending={expected:{owned:"unknown receipt"},proof:{head},create_started:true};
+  await assert.rejects(s.call("fresh","open",s.pin),condition==="normal"?/ROLLBACK/:condition==="unknown-call"?/CALLS_UNKNOWN/:/WRITE_UNKNOWN/);
+  assert.equal(s.x.state.release.owner,condition==="normal"?"fresh":"old");
+  assert.equal(s.checkWrites(),0);
+  if(condition==="unknown-write")assert.equal(s.frame.pending.create_started,true);
+});
+// END B6 RPC RACE

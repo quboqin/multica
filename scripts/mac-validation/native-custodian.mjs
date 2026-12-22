@@ -167,11 +167,16 @@ export function holder(config, io = {}) {
       repository_id:repoId,repository:"quboqin/multica",permissions:installation.permissions,events:installation.events,
       token_permissions:requested,expires_at:value.expires_at,verified_at:utc(now())};
   }
-  async function runRole(role, action, args) {
+  /** @param {string} role @param {string} action @param {string[]} args @param {any} [generation] */
+  async function runRole(role, action, args, generation=undefined) {
     requireValid(role === "reporter" && ["report","release-receipt"].includes(action) && args.length === 1 && hex(args[0]), "ROLE");
     const identity = config.roles[role];
-    /** @type {any} */ const tracked=action==="release-receipt"?{receipt:args[0],at:now(),closed:false,pid:null,instance:null}:null;
-    if(tracked){state.release.reporters??=[];state.release.reporters.push(tracked);save();}
+    if(action==="release-receipt"){
+      requireValid(generation && state.release===generation && !releaseGate(generation).sealed,"RELEASE_DRAINING");
+    }
+    const saveTracked=()=>generation?saveRelease(generation):save();
+    /** @type {any} */ const tracked=action==="release-receipt"?{generation:generation.session,receipt:args[0],at:now(),closed:false,pid:null,instance:null}:null;
+    if(tracked){generation.reporters??=[];generation.reporters.push(tracked);saveTracked();}
     const child = spawn("/Library/MulticaMac/node", ["/Library/MulticaMac/bootstrap.mjs",role,action,...args], {
       uid:identity.uid,gid:identity.gid,cwd:"/Library/MulticaMac",env:{PATH:"/usr/bin:/bin",LANG:"C",TZ:"UTC"},stdio:["ignore","pipe","ignore","pipe"],
     });
@@ -189,8 +194,8 @@ export function holder(config, io = {}) {
         }
       });
       child.once("error",error=>{first??=error;});
-      child.once("close",code=>{clearTimeout(timer);try{if(tracked){tracked.closed=true;tracked.closed_at=now();save();}if(first)throw first;requireValid(granted&&code===0,"REPORT");resolve(JSON.parse(data));}catch(error){reject(error);}});
-      if(tracked){tracked.pid=child.pid;try{save();}catch(error){fail(error);}}
+      child.once("close",code=>{clearTimeout(timer);try{if(tracked){tracked.closed=true;tracked.closed_at=now();saveTracked();}if(first)throw first;requireValid(granted&&code===0,"REPORT");resolve(JSON.parse(data));}catch(error){reject(error);}});
+      if(tracked){tracked.pid=child.pid;try{saveTracked();}catch(error){fail(error);}}
     });
   }
   function grant(request, expectedRole) {
@@ -209,7 +214,7 @@ export function holder(config, io = {}) {
     const instance=config.manifest.native?journalKernel({action:"capture",pid:actual.pid,uid:actual.uid}):undefined;
     if(operation.action==="release-receipt"){
       const tracked=state.release?.reporters?.find(r=>r.pid===actual.pid && r.receipt===operation.args[0] && !r.closed);
-      requireValid(tracked && instance,"RELEASE_REPORTER");tracked.instance=instance;
+      requireValid(tracked && instance && tracked.generation===state.release.session && !releaseGate(state.release).sealed,"RELEASE_REPORTER");tracked.instance=instance;
     }
     state.grants??={};state.grants[nonce]={role,operation,at:now(),instance};save();
     const record={role,nonce,active:true,valid_until:utc(now()+60000),manifest:config.manifest,operation,...(instance?{process:instance}:{})};
@@ -367,12 +372,60 @@ export function holder(config, io = {}) {
   }
   // Existing verifier transport and separate reporter identity; no new socket,
   // operator credential or write token is exposed to tag Actions.
-  let releaseHandler,releaseOpening=false;
+  let releaseOpening=false;
+  /** @type {WeakMap<object,any>} */ const releaseCalls=new WeakMap();
+  function releaseGate(frame){
+    let gate=releaseCalls.get(frame);
+    if(!gate){
+      gate={sealed:frame.call_fence?.closed===true,pending:new Set(),waiters:new Set(),
+        uncertain:Object.values(frame.calls??{}).some(call=>call.completed!==true)};
+      releaseCalls.set(frame,gate);
+    }
+    return gate;
+  }
+  function saveRelease(frame){
+    requireValid(state.release===frame,"RELEASE_GENERATION");save();
+  }
+  async function admittedRelease(frame,role,method,invoke){
+    const gate=releaseGate(frame);requireValid(!gate.sealed && !gate.uncertain,"RELEASE_DRAINING");
+    const ticket=randomUUID();frame.calls??={};
+    frame.calls[ticket]={generation:frame.session,role,method,entered_at:now(),completed:false};
+    gate.pending.add(ticket);
+    let result,failure,failed=false;
+    try{saveRelease(frame);result=await invoke();}
+    catch(error){failure=error;failed=true;}
+    try{frame.calls[ticket].completed=true;frame.calls[ticket].returned_at=now();saveRelease(frame);}
+    catch(error){gate.uncertain=true;failure=error;failed=true;}
+    finally{gate.pending.delete(ticket);for(const notify of gate.waiters)notify();}
+    if(failed)throw failure;
+    return result;
+  }
+  async function drainRelease(frame){
+    const gate=releaseGate(frame);gate.sealed=true;
+    frame.call_fence??={closed:true,at:now()};frame.call_fence.closed=true;saveRelease(frame);
+    requireValid(!gate.uncertain,"RELEASE_CALLS_UNKNOWN");
+    if(gate.pending.size){
+      const deadline=Math.min(time(frame.pin.until),time(config.release.until));
+      requireValid(now()<deadline,"RELEASE_CALLS_PENDING");
+      await new Promise((resolve,reject)=>{
+        const done=()=>{
+          if(!gate.pending.size || gate.uncertain){clearTimeout(timer);gate.waiters.delete(done);resolve(undefined);}
+        };
+        const timer=setTimeout(()=>{gate.waiters.delete(done);reject(new Error("RELEASE_CALLS_PENDING"));},Math.max(0,deadline-now()));
+        gate.waiters.add(done);done();
+      });
+      requireValid(now()<deadline,"RELEASE_CALLS_PENDING");
+    }
+    requireValid(!gate.uncertain && gate.pending.size===0 &&
+      Object.values(frame.calls??{}).every(call=>call.completed===true),"RELEASE_CALLS_UNKNOWN");
+    frame.call_fence.drained_at=now();saveRelease(frame);
+  }
   const oldRelease=state.release;
   if(oldRelease?.open){oldRelease.open=false;oldRelease.closed=true;oldRelease.closed_at??=now();save();}
   async function releaseOperation(role, request, session) {
     exact(request,"operation method args");
-    requireValid(role==="verifier" || role==="reporter" && ["record","creating","commit","decision"].includes(request.method),"ROLE");
+    requireValid(role==="verifier"?["open","poll","close"].includes(request.method):
+      role==="reporter" && ["record","creating","commit","decision"].includes(request.method),"ROLE");
     const action=state.sessions[session].operation;
     requireValid(role==="reporter"?action?.action==="release-receipt":["release-session","release-retry"].includes(action?.action),"ROLE");
     const caller=state.sessions[session].instance;
@@ -382,11 +435,15 @@ export function holder(config, io = {}) {
       releaseBinding(config.release,now());
       requireValid(digest(request.args)===digest(config.release),"RELEASE_BINDING");
       releaseOpening=true;
-      try{
+    }
+    try{
+      if(request.method==="open"){
         let recovered,archived;
         if(state.release){
           requireValid(action.action==="release-retry","RELEASE_RETRY_REQUIRED");
           const old=state.release;
+          requireValid(old.owner!==session,"RELEASE_OWNER_ALIVE");
+          await drainRelease(old);
           recovered=await recoverRelease({history:state.release_history,lookup:async row=>lookupReceipt(github(await token("verifier"),undefined,transport),row),retired:async record=>{
             const owner=state.sessions[record.owner];
             requireValid(owner?.instance && journalKernel({action:"retired",instance:owner.instance,uid:config.roles.verifier.uid})===true,"RELEASE_OWNER_ALIVE");
@@ -404,40 +461,45 @@ export function holder(config, io = {}) {
         }else requireValid(action.action==="release-session" && !state.release_history?.length,"RELEASE_NO_PREVIOUS");
         const next=releaseGeneration(config.release,now(),session,recovered);
         if(archived)state.release_history=[...(state.release_history??[]),archived];
-        state.release=next;releaseHandler=undefined;save();
-      } finally {releaseOpening=false;}
-    }
-    requireValid(state.release && (role==="reporter"?action.args[0]===request.args.id:state.release.owner===session),"RELEASE_OWNER");
-    if(!releaseHandler) {
-      const publicApi=publicReader(transport);
-      const guard=()=>{
-        enabled();const owner=state.sessions[state.release.owner];
-        requireValid(owner?.active && owner.role==="verifier" && owner.instance &&
-          journalKernel({action:"retired",instance:owner.instance,uid:config.roles.verifier.uid})===false,"RELEASE_OWNER");
-      };
-      releaseHandler=releaseBridge({state:state.release,pin:config.release,deployment:config.config.deployment,now,save,guard,publicApi,
-        lookup:async row=>lookupReceipt(github(await token("verifier"),undefined,transport),row),
-        // Excludes this read session's own grants/receipts. Includes every
-        // authoritative intake/control/ledger/gate/recovery mutation; a stable
-        // local order check costs no extra GitHub request or signing ability.
-        current:()=>{guard();return digest([state.heads,witnessed("controller"),witnessed("manager"),state.deliveries,state.approvals,
-          state.accepted,state.gate,state.recovery,state.active,state.retired]);},
-        report:id=>runRole("reporter","release-receipt",[id]),
-        verify:async head=>{
-          guard();const connection=JSON.parse(bytes("/Library/MulticaMac/connections/verifier.json").toString());
-          requireValid(connection.enabled===true && connection.role==="verifier" && connection.deployment===config.config.deployment,"UNPROVISIONED");
-          const git=objects(connection.public.mirror),client=github(await token("verifier"),undefined,transport);
-          /** @type {any} */ let checkpoint;
-          const services={config:config.config,keys:keys(),git,github:client,now,guard,authority:async request=>{
-            const reply=await rpc("verifier","authority",{session:state.release.owner,args:[request]});checkpoint=reply.record;return reply;
-          }};
-          let bundle;
-          await verifyCurrentPush(services,head,async()=>{bundle=await readFour(client,publicApi,git,head,now());return bundle.apps;});
-          guard();requireValid(checkpoint && bundle,"RELEASE_AUTHORITY_UNAVAILABLE");
-          return {bundle,witness:{sequence:checkpoint.sequence,head:checkpoint.head},expires_at:checkpoint.expires_at};
-        }});
-    }
-    return releaseHandler(role,request.method,request.args);
+        state.release=next;save();
+      }
+      const frame=state.release;
+      requireValid(frame && (role==="reporter"?action.args[0]===request.args.id:frame.owner===session),"RELEASE_OWNER");
+      return await admittedRelease(frame,role,request.method,async()=>{
+        const gate=releaseGate(frame);
+        if(!gate.handler) {
+          const publicApi=publicReader(transport);
+          const guard=()=>{
+            enabled();requireValid(state.release===frame && !gate.sealed,"RELEASE_DRAINING");
+            const owner=state.sessions[frame.owner];
+            requireValid(owner?.active && owner.role==="verifier" && owner.instance &&
+              journalKernel({action:"retired",instance:owner.instance,uid:config.roles.verifier.uid})===false,"RELEASE_OWNER");
+          };
+          gate.handler=releaseBridge({state:frame,pin:frame.pin,deployment:config.config.deployment,now,save:()=>saveRelease(frame),guard,publicApi,
+            lookup:async row=>{requireValid(state.release===frame,"RELEASE_GENERATION");const result=await lookupReceipt(github(await token("verifier"),undefined,transport),row);requireValid(state.release===frame,"RELEASE_GENERATION");return result;},
+            // Excludes this read session's own grants/receipts. Includes every
+            // authoritative intake/control/ledger/gate/recovery mutation; a stable
+            // local order check costs no extra GitHub request or signing ability.
+            current:()=>{guard();return digest([state.heads,witnessed("controller"),witnessed("manager"),state.deliveries,state.approvals,
+              state.accepted,state.gate,state.recovery,state.active,state.retired]);},
+            report:id=>{guard();return runRole("reporter","release-receipt",[id],frame);},
+            verify:async head=>{
+              guard();const connection=JSON.parse(bytes("/Library/MulticaMac/connections/verifier.json").toString());
+              requireValid(connection.enabled===true && connection.role==="verifier" && connection.deployment===config.config.deployment,"UNPROVISIONED");
+              const git=objects(connection.public.mirror),client=github(await token("verifier"),undefined,transport);
+              /** @type {any} */ let checkpoint;
+              const services={config:config.config,keys:keys(),git,github:client,now,guard,authority:async request=>{
+                const reply=await rpc("verifier","authority",{session:frame.owner,args:[request]});checkpoint=reply.record;return reply;
+              }};
+              let bundle;
+              await verifyCurrentPush(services,head,async()=>{bundle=await readFour(client,publicApi,git,head,now());return bundle.apps;});
+              guard();requireValid(checkpoint && bundle,"RELEASE_AUTHORITY_UNAVAILABLE");
+              return {bundle,witness:{sequence:checkpoint.sequence,head:checkpoint.head},expires_at:checkpoint.expires_at};
+            }});
+        }
+        return gate.handler(role,request.method,request.args);
+      });
+    }finally{if(request.method==="open")releaseOpening=false;}
   }
   function webhook(headers, raw) {
     enabled();const event=headers["x-github-event"];
