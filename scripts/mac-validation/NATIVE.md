@@ -31,7 +31,11 @@
 sudo env -i PATH=/usr/bin:/bin LANG=C TZ=UTC /Library/MulticaMac/node /Library/MulticaMac/bundle/native-custodian.mjs /Library/MulticaMac/holder-config.json
 ```
 
-启动先核 GitHub /app、installation、限本仓 token 和仓库清单，成功后才监听。POST /webhook 验原始投递字节 HMAC、仓库 1349369744、installation、事件及重复；/grant、/control、/rpc 另验 mTLS 固定证书角色。读写 token 分开申请并核返回权限；写 Checks 须另开 check_writes_enabled。API 依据：[GitHub Apps REST](https://docs.github.com/en/rest/apps/apps)、[installation token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)。本轮未调用真实 App API。
+启动先核 GitHub /app、installation、限本仓 token 和仓库清单，成功后才监听。启动核验只要求已配置的 provisioned 身份，不要求开启派工。POST /webhook 验原始投递字节 HMAC、仓库 1349369744、installation、事件及重复；/grant、/control、/rpc、/verify-app 另验真实 TLS socket 的证书角色。读写 token 分开申请并核返回权限；写 Checks 须同时开启 dispatch_enabled 和 check_writes_enabled，且仅 reporter 可取写令牌。API 依据：[GitHub Apps REST](https://docs.github.com/en/rest/apps/apps)、[installation token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)。本轮未调用真实 App API。
+
+只读核验使用同一受控 HTTPS 入口：`POST /verify-app`，JSON 精确为 `{"deployment":"受审部署摘要"}`，由已登记 verifier 客户端证书访问。证书链及指纹→verifier 由服务端实际 TLS socket 确认，不采信请求头、body 自报角色或自选权限。operator/reporter、错 deployment、多余字段均拒绝。即使 dispatch_enabled=false、check_writes_enabled=false 仍可核验，但 unprovisioned 仍拒绝。服务只申请当前安装、仓库 1349369744 的 metadata:read 短期令牌，独立核 App、安装未暂停、精确权限/事件、返回令牌范围及实际仓库列表；结果只有 deployment/app_id/installation_id/repository_id/repository/permissions/events/token_permissions/expires_at/verified_at，不返回令牌、JWT 或签发材料，不产生 deployment grant。正常 verifier 的独立 Checks 读回与 reporter 的写入接口未合并。现有 Darwin 持有端的平台、root、文件及启动授权边界未放宽，此接口不是云端服务拆分。
+
+Webhook 的归档、签名投递账、inbox 和 accepted 回执共用 holder.json 一次原子替换及文件/父目录 fsync，完成前不回 2xx。accepted 绑定 delivery ID、原始 envelope 摘要和投递序号；重投先核同 ID 同内容、原签名投递及语义，已有归档但未完成入队的旧中断会补齐一次。已有 inbox 不重复追加，已确认后出队的投递不因重投再次入队；没有 accepted 的旧快照允许同 ID 安全重放，既有通道仍按 ID 幂等，不宣称跨消费者恰好一次。持久化失败返回非 2xx，并恢复本次收件前的内存字段，其他 RPC 看不到未提交投递；同进程重投也必须重新持久化，不能凭内存 accepted 误确认。重启只认原子替换后的完整快照，孤立临时文件不是成功证据；冲突和缺原签名投递的 accepted 均拒绝。回退保留受保护 holder 状态及独立账本，不能还原旧快照重用投递或 nonce。
 
 holder-config 必填：state、dispatch_enabled、check_writes_enabled、repository_id、config（原 App/installation/image/policy/deployment）、manifest、approved_sha、origin、approved_mirror（tip/pulls）、directory、host/port、tls（key/cert/ca）、certificates（fingerprint256 → role）、private_keys（deployment/control/channel/witness）、app_private_key、webhook_secret、manager_key、roles（每个 uid/gid/directory）、templates（两命令各一个 prepare 配置路径）、native_client 和 prepare 固定程序路径。保管目录 root 0700，holder.json 初始 `{}`。角色目录的 root 祖先中放 root 只读 deployment.json，供见证回读核祖先。真实私钥由持有端提供，不在仓库或附件中。
 
@@ -64,7 +68,7 @@ native-prepare.py <prepare-config> 是保管端的 stdin Lease 入口。arm 仅�
 
 site.json：identity_digest/exclusive_until/evidence。evidence 精确为 exclusive_identity/no_external_starters/protected_services/sandbox_denials/spi_cross_uid 的真实独立报告摘要。package 的隔离布尔字段依赖这些审定事实，不是自动现场检测结论。SPI/sandbox_init 不可用、权限不足、基线漂移、未知实例或无法封住外部启动者均停止，不扩大允许表。
 
-缺 App/签发身份、HTTPS/mTLS/持有端或 site 时，部署前置是 dada/管理员一次补齐真实身份和审定物料；未启用 webhook 的限仓 App 只是准备。异常写者接管沿原独立退休证明要求冻结；本连接器不按 PID、超时或锁存在自授接管权限，resume 尚未接真实独立退休来源时明确拒绝。
+复用已安装的 multica-magic；App 注册或安装不是用户待办。实际签发身份、HTTPS/mTLS/持有端或 site 证据未齐时，由交付端补齐并独立审定。只读核验成功不启用 webhook/派工/Checks 写入，也不代表受控启动授权、现场实跑或发布获批。2026-12-21 16:59:48 UTC 的 Mac 验证窗口已结束，本轮离线修复不恢复该窗口。异常写者接管沿原独立退休证明要求冻结；本连接器不按 PID、超时或锁存在自授接管权限，resume 尚未接真实独立退休来源时明确拒绝。
 
 helper 异常死亡后的独立接管复用现有保管端。认证 manager maintenance 的 recover/abort/fence 请求，由保管端调用 root 只读安装的 `native-helper.py --recover`。stdin 固定为当前 active token、原始 stop 和 manifest 中 helper/supervisor/client 的批准字节摘要；路径只由 binding 派生，不能传任意 PID、目录或命令。回收前核受保护 plan/approval、双控制实例、worker/observer 实例记录。worker 在受保护 gate 放行前留实例记录，监督器在 task gate 前留 observer 和 session 归属。控制实例仅发审计令牌信号，原 SID 内任务由 Reaper 回收，再 fork 独立只读扫描并实际 wait，最后精确 bootout、核实例消失、目录/许可/socket 和空新上下文。
 
@@ -78,4 +82,4 @@ helper 异常死亡后的独立接管复用现有保管端。认证 manager main
 
 角色 journal 的故障回读由同一保管端的 `native-helper.py --journal` 提供，只查内核、不发信号。签发 FD3 时核真实 bootstrap PID、UID、受审 Node 字节和审计实例；commit 将同一会话实例与锁 owner、原见证 head 绑定。retired 仅核已捕获原实例确已消失，不按 PID/超时推断；旧 head/异 owner 拒绝，没有独立捕获的历史写者继续冻结。控制账首次 failureProof pending 快照在独立保管账保留，authority 沿原规则回读。resume 原独立调用授权要求未放宽。所有新字节和 bootstrap 的 process 签发字段须重新审定签名。
 
-回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。本轮补丁可单独回退至 E，原生累计增量和日历增量仍分开保留；旧格式在途认领不迁移或猜测成功，须先人工核清。不得逆掉日历或修改原测试来回退。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。
+回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。本轮只读核验/收件补丁可单独回退至 F，此前回收防护和日历增量保留；原生累计增量和日历增量仍分开保留，旧格式在途认领不迁移或猜测成功，须先人工核清。不得逆掉日历、恢复 holder 旧快照或修改原测试来回退。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。

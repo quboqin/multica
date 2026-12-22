@@ -5,7 +5,7 @@ import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, rea
 import { dirname, join } from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { authenticate, configCheck, digest, hex, repoId, requireValid, time, utc } from "./policy.mjs";
+import { authenticate, configCheck, digest, exact, hex, repoId, requireValid, time, utc } from "./policy.mjs";
 import { authorizations, deliverySource, issueCheckpoint } from "./evidence.mjs";
 import { github, listRuns, reportGate } from "./checks.mjs";
 import { receive } from "./intake.mjs";
@@ -26,12 +26,16 @@ export function holder(config, io = {}) {
   const transport = io.fetch ?? fetch;
   const stateFile = join(config.directory, "holder.json");
   const state = io.state ?? JSON.parse(bytes(stateFile).toString());
-  const save = io.save ?? (() => {
+  const persist = io.save ?? (() => {
     const temp = stateFile+"."+randomUUID(); const fd = openSync(temp, "wx", 0o600);
     try { writeFileSync(fd, JSON.stringify(state)); fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(temp, stateFile); const parent = openSync(config.directory, "r");
     try { fsyncSync(parent); } finally { closeSync(parent); }
   });
+  // Webhook capture is synchronous. Its archive/channel/inbox mutations share
+  // the existing atomic holder snapshot, including all nested save requests.
+  let receiving = false;
+  const save = () => { if (!receiving) persist(); };
   const signing = (name) => createPrivateKey(bytes(config.private_keys[name]));
   const publicKeys = () => Object.fromEntries(Object.entries(config.private_keys).filter(([k]) => k !== "deployment")
     .map(([k]) => [k, createPublicKey(signing(k))]));
@@ -97,6 +101,10 @@ export function holder(config, io = {}) {
   async function token(role, write = false) {
     enabled();
     requireValid(["controller", "reporter", "verifier"].includes(role) && (!write || role === "reporter" && config.check_writes_enabled === true), "ROLE");
+    const requested=write?{metadata:"read",checks:"write"}:{metadata:"read",contents:"read",pull_requests:"read",checks:"read"};
+    return (await installationToken(requested)).value.token;
+  }
+  async function installationToken(requested) {
     const seconds = Math.floor(now()/1000);
     const encode = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
     const unsigned = encode({alg:"RS256",typ:"JWT"})+"."+encode({iat:seconds-30,exp:seconds+300,iss:String(config.config.app_id)});
@@ -116,7 +124,6 @@ export function holder(config, io = {}) {
     const granted={metadata:"read",contents:"read",pull_requests:"read",checks:"write"};
     requireValid(Object.keys(installation.permissions).length===4 && Object.entries(granted).every(([k,v])=>installation.permissions[k]===v) &&
       Array.isArray(installation.events) && JSON.stringify([...installation.events].sort())===JSON.stringify(["pull_request","push"]),"APP_SCOPE");
-    const requested=write?{metadata:"read",checks:"write"}:{metadata:"read",contents:"read",pull_requests:"read",checks:"read"};
     const result = await transport("https://api.github.com/app/installations/"+config.config.installation_id+"/access_tokens", {
       method:"POST", redirect:"error", signal:AbortSignal.timeout(10000), headers:{Authorization:"Bearer "+jwt,Accept:"application/vnd.github+json","Content-Type":"application/json"},
       body:JSON.stringify({repository_ids:[repoId],permissions:requested}),
@@ -131,7 +138,17 @@ export function holder(config, io = {}) {
     requireValid(repositories.ok,"TOKEN_SCOPE");const scope=await repositories.json();
     requireValid(scope.total_count===1 && scope.repositories?.length===1 && scope.repositories[0].id===repoId &&
       scope.repositories[0].full_name==="quboqin/multica","TOKEN_SCOPE");
-    return value.token;
+    return {app,installation,value};
+  }
+  async function verifyApp() {
+    requireValid(config.state === "provisioned", "UNPROVISIONED");configCheck(config.config);
+    // Fixed inspection purpose: never return the token or consult dispatch,
+    // deployment signing keys, or the separate Checks write capability.
+    const requested={metadata:"read"};
+    const {app,installation,value}=await installationToken(requested);
+    return {deployment:config.config.deployment,app_id:app.id,installation_id:installation.id,
+      repository_id:repoId,repository:"quboqin/multica",permissions:installation.permissions,events:installation.events,
+      token_permissions:requested,expires_at:value.expires_at,verified_at:utc(now())};
   }
   async function runRole(role, action, args) {
     requireValid(role === "reporter" && action === "report" && args.length === 1 && hex(args[0]), "ROLE");
@@ -322,8 +339,35 @@ export function holder(config, io = {}) {
     const envelope={delivery:headers["x-github-delivery"],event,body:raw.toString("base64"),signature:headers["x-hub-signature-256"]};
     authenticate(bytes(config.webhook_secret),raw,envelope.signature?.slice(7));
     receive(envelope,config.config,keys(),now());
-    const prior=state.archive?.[envelope.delivery];requireValid(!prior||digest(prior)===digest(envelope),"REPLAY");
-    if(!prior){channel().capture(envelope,digest(envelope),config.config.deployment);state.inbox??=[];state.inbox.push(envelope);save();}
+    const fingerprint=digest(envelope),prior=state.archive?.[envelope.delivery];
+    requireValid(!prior||digest(prior)===fingerprint,"REPLAY");
+    const accepted=state.accepted?.[envelope.delivery];
+    requireValid(!accepted || accepted.fingerprint===fingerprint && prior &&
+      state.deliveries?.[accepted.sequence-1]?.record.delivery===envelope.delivery,"RECEIPT");
+    requireValid(!receiving,"RECEIVING");
+    const fields=["archive","deliveries","approvals","inbox","accepted"];
+    const before=Object.fromEntries(fields.filter(key=>Object.hasOwn(state,key)).map(key=>[key,structuredClone(state[key])]));
+    receiving=true;
+    try{
+      // capture repairs an archived intent or returns the original signed
+      // delivery. An archive alone never acknowledges a processable receipt.
+      const row=channel().capture(envelope,fingerprint,config.config.deployment);
+      if(!accepted){
+        state.inbox??=[];
+        const queued=state.inbox.filter(item=>item.delivery===envelope.delivery);
+        requireValid(queued.length<=1 && queued.every(item=>digest(item)===fingerprint),"REPLAY");
+        if(!queued.length)state.inbox.push(envelope);
+        state.accepted??={};state.accepted[envelope.delivery]={fingerprint,sequence:row.record.sequence};
+      }
+      // Persist even an exact duplicate. A failed or uncertain prior save
+      // cannot be acknowledged from an in-memory accepted marker.
+      persist();
+    }catch(error){
+      // Do not expose an uncommitted delivery through another RPC. Preserve
+      // unrelated gate/session/lease objects and their existing references.
+      for(const key of fields){if(Object.hasOwn(before,key))state[key]=before[key];else delete state[key];}
+      throw error;
+    }finally{receiving=false;}
     return {accepted:true,duplicate:!!prior};
   }
   function control(packet) {
@@ -336,13 +380,27 @@ export function holder(config, io = {}) {
     channel().capture(envelope,digest(envelope),config.config.deployment);state.inbox??=[];state.inbox.push(envelope);save();
     return {accepted:true,delivery:envelope.delivery};
   }
-  return {rpc,webhook,grant,control,verifyApp:()=>token("verifier")};
+  return {rpc,webhook,grant,control,verifyApp};
+}
+
+export async function authenticatedRequest(config, service, route, socket, packet) {
+  const cert=socket.getPeerCertificate();requireValid(socket.authorized&&cert?.fingerprint256,"TLS_IDENTITY");
+  const role=config.certificates[cert.fingerprint256];requireValid(role,"TLS_ROLE");
+  if(route==="/verify-app"){
+    requireValid(role==="verifier","ROLE");exact(packet,"deployment");
+    requireValid(packet.deployment===config.config.deployment,"DEPLOYMENT");
+    return service.verifyApp();
+  }
+  if(route==="/control"){requireValid(role==="operator","ROLE");return service.control(packet);}
+  if(route==="/grant"){requireValid(role==="operator","ROLE");return service.grant(packet,packet.role);}
+  requireValid(route==="/rpc" && packet.role===role&&packet.deployment===config.config.deployment,"ROLE");
+  return service.rpc(role,packet.operation,packet.args);
 }
 
 export function intakeServer(config, service) {
   const server=createServer({key:protectedBytes(config.tls.key),cert:protectedBytes(config.tls.cert),ca:protectedBytes(config.tls.ca),requestCert:true,rejectUnauthorized:false});
   server.on("request",(req,res)=>{
-    if(req.method!=="POST"||!req.url||!["/webhook","/rpc","/grant","/control"].includes(req.url)){res.writeHead(404).end();return;}
+    if(req.method!=="POST"||!req.url||!["/webhook","/rpc","/grant","/control","/verify-app"].includes(req.url)){res.writeHead(404).end();return;}
     let size=0;const chunks=[];
     req.on("data",c=>{size+=c.length;if(size>16*1024**2)req.destroy();else chunks.push(c);});
     req.on("end",async()=>{
@@ -351,12 +409,8 @@ export function intakeServer(config, service) {
         if(req.url==="/webhook")value=service.webhook(req.headers,Buffer.concat(chunks));
         else{
           const socket=/** @type {import("node:tls").TLSSocket} */ (req.socket);
-          const cert=socket.getPeerCertificate();requireValid(socket.authorized&&cert?.fingerprint256,"TLS_IDENTITY");
-          const role=config.certificates[cert.fingerprint256];requireValid(role,"TLS_ROLE");
           const packet=JSON.parse(Buffer.concat(chunks).toString("utf8"));
-          if(req.url==="/control"){requireValid(role==="operator","ROLE");value=service.control(packet);}
-          else if(req.url==="/grant"){requireValid(role==="operator","ROLE");value=service.grant(packet,packet.role);}
-          else{requireValid(packet.role===role&&packet.deployment===config.config.deployment,"ROLE");value=await service.rpc(role,packet.operation,packet.args);}
+          value=await authenticatedRequest(config,service,req.url,socket,packet);
         }
         res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({ok:true,value}));
       }catch{res.writeHead(403,{"Content-Type":"application/json"}).end('{"ok":false}');}

@@ -2,7 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { holder } from "./native-custodian.mjs";
+import { closeSync, fsyncSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { authenticatedRequest, holder } from "./native-custodian.mjs";
 import { fixture, head } from "./fixture.mjs";
 import { digest } from "./policy.mjs";
 
@@ -27,6 +30,151 @@ function setup(overrides={}) {
   }
   return {f,state,config,service,open,actual,secrets};
 }
+
+function appSetup(overrides={}) {
+  const calls=[];
+  const instance=setup({fetch:async(url,request)=>{
+    calls.push({url,request});let value;
+    if(url==="https://api.github.com/app")value={id:321};
+    else if(url.endsWith("/app/installations/654"))value={id:654,app_id:321,account:{login:"quboqin"},repository_selection:"selected",suspended_at:null,
+      permissions:{metadata:"read",checks:"write",contents:"read",pull_requests:"read"},events:["push","pull_request"]};
+    else if(url.endsWith("/access_tokens"))value={token:"synthetic-reader",expires_at:new Date(instance.f.now()+3600000).toISOString(),repository_selection:"selected",
+      repositories:[{id:1349369744}],permissions:JSON.parse(request.body).permissions};
+    else value={total_count:1,repositories:[{id:1349369744,full_name:"quboqin/multica"}]};
+    return {ok:true,json:async()=>value};
+  },...overrides});
+  instance.config.app_private_key="app";
+  instance.secrets.app=generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"});
+  return {...instance,calls};
+}
+
+test("read-only inspection remains available with dispatch and check writes closed",async()=>{
+  const {config,service,calls}=appSetup();config.dispatch_enabled=false;config.check_writes_enabled=false;
+  const result=await service.verifyApp();
+  assert.equal(result.repository,"quboqin/multica");assert.equal(result.installation_id,654);
+  assert.equal(JSON.stringify(result).includes("synthetic-reader"),false);
+  const post=calls.find(c=>c.request.method==="POST");
+  assert.deepEqual(JSON.parse(post.request.body),{repository_ids:[1349369744],permissions:{metadata:"read"}});
+});
+
+test("archived delivery without an inbox entry is repaired before acknowledgement",()=>{
+  const {f,state,service}=setup();const original=f.envelope();
+  const envelope={delivery:original.delivery,event:original.event,body:original.body,signature:original.signature};
+  state.archive={[envelope.delivery]:structuredClone(envelope)};
+  const headers={"x-github-event":envelope.event,"x-github-delivery":envelope.delivery,"x-hub-signature-256":envelope.signature};
+  assert.equal(service.webhook(headers,Buffer.from(envelope.body,"base64")).accepted,true);
+  assert.deepEqual(state.inbox,[envelope]);assert.equal(state.deliveries.length,1);
+});
+
+test("read-only route trusts the TLS verifier identity, not requested roles or permissions",async()=>{
+  const {config,service,calls,state}=appSetup();config.dispatch_enabled=false;config.check_writes_enabled=false;
+  config.certificates={reader:"verifier",writer:"reporter",signer:"operator"};
+  const socket=(fingerprint256="reader",authorized=true)=>({authorized,getPeerCertificate:()=>({fingerprint256})});
+  const packet={deployment:config.config.deployment};
+  for(const [peer,body] of [[socket("reader",false),packet],[socket("unknown"),packet],[socket("writer"),packet],
+    [socket("signer"),packet],[socket(),{...packet,role:"verifier"}],[socket(),{...packet,permissions:{checks:"write"}}],
+    [socket(),{deployment:digest("other")} ]]){
+    await assert.rejects(authenticatedRequest(config,service,"/verify-app",peer,body));
+  }
+  assert.equal(calls.length,0);
+  const result=await authenticatedRequest(config,service,"/verify-app",socket(),packet);
+  assert.equal(result.app_id,321);assert.deepEqual(result.token_permissions,{metadata:"read"});assert.equal(state.grants,undefined);
+  for(const route of ["/grant","/control"]){
+    await assert.rejects(authenticatedRequest(config,service,route,socket(),packet),/ROLE/);
+  }
+  await assert.rejects(authenticatedRequest(config,service,"/rpc",socket(),{...packet,role:"reporter",operation:"tokens",args:{}}),/ROLE/);
+  await assert.rejects(service.rpc("verifier","tokens",{}),/UNPROVISIONED/);
+});
+
+for(const dispatch of [false,true])for(const writes of [false,true])test(`Checks token keeps both gates and verifier read separation: ${dispatch}/${writes}`,async()=>{
+  const {config,service,state,calls}=appSetup();config.dispatch_enabled=dispatch;config.check_writes_enabled=writes;
+  state.sessions={reporter:{role:"reporter",active:true},verifier:{role:"verifier",active:true}};
+  const reporter=service.rpc("reporter","tokens",{session:"reporter"});
+  if(dispatch&&writes){assert.equal((await reporter).writer,"synthetic-reader");}
+  else await assert.rejects(reporter,dispatch?/ROLE/:/UNPROVISIONED/);
+  const posted=()=>calls.filter(c=>c.request.method==="POST").map(c=>JSON.parse(c.request.body).permissions);
+  assert.equal(posted().some(p=>p.checks==="write"),dispatch&&writes);
+  calls.length=0;
+  if(dispatch){const result=await service.rpc("verifier","tokens",{session:"verifier"});assert.equal(result.writer,undefined);}
+  else await assert.rejects(service.rpc("verifier","tokens",{session:"verifier"}),/UNPROVISIONED/);
+  assert.equal(posted().some(p=>p.checks==="write"),false);
+});
+
+for(const fault of ["installation","permissions","events","token-permissions","token-repo","actual-repos","expiry"])test("inspection rejects real-source mismatches: "+fault,async()=>{
+  const {f,config,service,calls}=appSetup({fetch:async(url,request)=>{
+    calls.push({url,request});let value;
+    if(url.endsWith("/app"))value={id:321};
+    else if(url.endsWith("/app/installations/654"))value={id:fault==="installation"?999:654,app_id:321,account:{login:"quboqin"},repository_selection:"selected",suspended_at:null,
+      permissions:{metadata:"read",checks:"write",contents:"read",pull_requests:"read",...(fault==="permissions"?{administration:"write"}:{})},events:fault==="events"?["push"]:["push","pull_request"]};
+    else if(url.endsWith("/access_tokens"))value={token:"synthetic-reader",expires_at:new Date(f.now()+(fault==="expiry"?0:3600000)).toISOString(),repository_selection:"selected",
+      repositories:[{id:fault==="token-repo"?1:1349369744}],permissions:{metadata:"read",...(fault==="token-permissions"?{checks:"write"}:{})}};
+    else value={total_count:fault==="actual-repos"?2:1,repositories:[{id:1349369744,full_name:"quboqin/multica"}]};
+    return {ok:true,json:async()=>value};
+  }});
+  config.dispatch_enabled=false;await assert.rejects(service.verifyApp());
+  assert.equal(calls.every(c=>c.request.redirect==="error"),true);
+});
+
+function deliveryPacket(f,patch={}) {
+  const row=f.envelope("pull_request",patch);
+  const envelope={delivery:row.delivery,event:row.event,body:row.body,signature:row.signature};
+  const headers={"x-github-event":row.event,"x-github-delivery":row.delivery,"x-hub-signature-256":row.signature};
+  return {envelope,headers,raw:Buffer.from(row.body,"base64")};
+}
+
+test("receipt commits archive, signed delivery and inbox once; duplicate after consume does not requeue",async()=>{
+  const snapshots=[];const {f,state,service}=setup({save:()=>snapshots.push(structuredClone(state))});
+  const {envelope,headers,raw}=deliveryPacket(f);
+  service.webhook(headers,raw);assert.equal(snapshots.length,1);
+  const saved=snapshots[0];assert.deepEqual(saved.archive[envelope.delivery],envelope);assert.deepEqual(saved.inbox,[envelope]);
+  assert.equal(saved.deliveries.length,1);assert.equal(saved.accepted[envelope.delivery].sequence,1);
+  service.webhook(headers,raw);assert.equal(state.deliveries.length,1);assert.equal(state.inbox.length,1);
+  state.sessions={intake:{role:"intake",active:true}};
+  assert.deepEqual(await service.rpc("intake","read",{session:"intake"}),envelope);
+  service.webhook(headers,raw);assert.equal(state.inbox.length,0);assert.equal(state.deliveries.length,1);
+  const conflict=f.envelope("pull_request",{action:"reopened"},envelope.delivery);
+  const before=JSON.stringify(state);
+  assert.throws(()=>service.webhook({...headers,"x-hub-signature-256":conflict.signature},Buffer.from(conflict.body,"base64")),/REPLAY/);
+  assert.equal(JSON.stringify(state),before);
+});
+
+test("an accepted marker without its original signed channel record cannot acknowledge",()=>{
+  const {f,state,service}=setup();const {envelope,headers,raw}=deliveryPacket(f);
+  service.webhook(headers,raw);state.deliveries=[];
+  assert.ok(state.accepted[envelope.delivery]);assert.throws(()=>service.webhook(headers,raw),/RECEIPT/);
+});
+
+for(const point of ["archive-only","channel-only","queued-no-receipt","before-rename","after-rename"])test("receipt survives interrupted persistence and restart: "+point,t=>{
+  const root=mkdtempSync(join(realpathSync(tmpdir()),"custodian-inbox-"));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const {f,config,secrets}=setup();config.directory=root;
+  const {envelope,headers,raw}=deliveryPacket(f);const file=join(root,"holder.json");
+  const make=(state,save)=>holder(config,{state,now:f.now,bytes:path=>secrets[path],...(save?{save}:{})});
+  let state={};writeFileSync(file,JSON.stringify(state));
+  if(point==="archive-only")state.archive={[envelope.delivery]:envelope};
+  if(point==="channel-only"||point==="queued-no-receipt"){
+    make(state).webhook(headers,raw);delete state.accepted;if(point==="channel-only")state.inbox=[];
+  }
+  if(point.includes("rename")){
+    const failed=make(state,()=>{
+      // Real local file/fsync/rename; deterministic interruption before or
+      // after the atomic holder snapshot replaces its predecessor.
+      const fd=openSync(file+".next","wx",0o600);
+      try{writeFileSync(fd,JSON.stringify(state));fsyncSync(fd);}finally{closeSync(fd);}
+      if(point==="before-rename")throw new Error("INTERRUPTED");
+      renameSync(file+".next",file);throw new Error("ACK_LOST");
+    });
+    assert.throws(()=>failed.webhook(headers,raw),/INTERRUPTED|ACK_LOST/);
+    assert.equal(state.accepted,undefined);assert.equal(state.deliveries,undefined);
+    const live=make(state,()=>{throw new Error("STILL_UNDURABLE");});
+    assert.throws(()=>live.webhook(headers,raw),/STILL_UNDURABLE/); // no in-memory false acknowledgement
+  }else writeFileSync(file,JSON.stringify(state));
+  state=JSON.parse(readFileSync(file,"utf8"));
+  const restarted=make(state);assert.equal(restarted.webhook(headers,raw).accepted,true);
+  assert.deepEqual(state.inbox,[envelope]);assert.equal(state.deliveries.length,1);
+  assert.equal(state.accepted[envelope.delivery].fingerprint,digest(envelope));
+  const persisted=JSON.parse(readFileSync(file,"utf8"));assert.deepEqual(persisted,state);
+  restarted.webhook(headers,raw);assert.equal(state.inbox.length,1);assert.equal(state.deliveries.length,1);
+});
 
 test("custodian raw webhook: original bytes, repo and installation are verified; exact duplicates only",()=>{
   const {f,state,service}=setup();const envelope=f.envelope();const raw=Buffer.from(envelope.body,"base64");
@@ -92,9 +240,9 @@ test("custodian App provenance: actual API identity and selected repo precede sc
   }});
   config.app_private_key="app";
   secrets.app=generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"});
-  assert.equal(await service.verifyApp(),"synthetic-reader");
+  assert.equal((await service.verifyApp()).repository,"quboqin/multica");
   const post=calls.find(c=>c.request.method==="POST");
-  assert.deepEqual(JSON.parse(post.request.body),{repository_ids:[1349369744],permissions:{metadata:"read",contents:"read",pull_requests:"read",checks:"read"}});
+  assert.deepEqual(JSON.parse(post.request.body),{repository_ids:[1349369744],permissions:{metadata:"read"}});
   assert.ok(calls.every(c=>c.request.redirect==="error"));
   wrong=true;await assert.rejects(service.verifyApp(),/APP_IDENTITY/);
 });
