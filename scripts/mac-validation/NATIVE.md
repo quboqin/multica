@@ -78,6 +78,8 @@ sudo /usr/bin/python3 -I -B /Library/MulticaMac/native-package.py /Library/Multi
 
 package 配置：reviewed=true、candidate（tested_sha/tree/base_sha/command_id/input_digest/policy_digest）、source/go_archive/site/uid/gid/image_digest/execution_policy/programs。programs 为 supervisor/helper/client 文件名到批准字节 SHA256，程序返回 template_digest 和 tools_digest。源码树重算 Git tree，工具使用前再次核真实摘要。prepare 配置：candidate/template/template_digest/staging/manager_uid/manager_gid/deployment，均 root 只读。不能用占位 site 摘要开启 reviewed。
 
+沙箱只额外允许读取 `/` 这个目录 vnode，供 Darwin libignition 在进程启动前用作 openat 根；`literal` 不包含任何子路径，也不授予写、执行或 Mach/XPC 权限。部署前须在获准身份用无密系统 Bash/true 验证实际 exec/wait 到 0，并确认清单外执行、受保护读、目录外写、设备写打开、网络和自建 Mach 名查找仍拒绝。异常信号不能当作负例通过。监督器字节改变后须重新核程序/镜像/候选/模板和独立批准；不能沿用旧部署签名或直接覆盖在途监督器。
+
 native-prepare.py <prepare-config> 是保管端的 stdin Lease 入口。arm 仅认领；clone 暂存及注册每租约临时 helper；prepare 不启动候选。只有一次 execute 放行原命令。根 Unix socket 每连接一次性 challenge，HMAC 绑定原始请求、角色、deployment、binding 和操作；核内核 UID/GID、期限、旧代及重放。manager/只读 observer/root custodian 独立凭据；候选无控制句柄或密钥，私有 HOME/TMP/缓存、只读源码/工具、禁止网络及 Mach/XPC 代启动。
 
 两次 proc_listpids 分别清 errno；查询失败为未知，合法空查询才为空。按真实/有效 UID 并集、审计令牌、启动时间、会话及映像核实例，只用 proc_signal_with_audittoken 发信号。原组长先退或另组不解除归属。未知会话、身份漂移、信号拒绝不报通过，不全 UID 批杀。掉线后独立 watchdog 沿原停止点回收；独立进程注销固定 launchd 标签并核控制实例、新空上下文。保管端再次以 root 核退役进程实例已消失及实际 UID 清单，才给最终回执。

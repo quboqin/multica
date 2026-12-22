@@ -328,6 +328,8 @@ def sandbox_profile(root):
     (allow file-read* (subpath "/System/Library") (subpath "/usr/lib")
       (subpath "/usr/share") (subpath "/bin") (subpath "/usr/bin")
       (subpath "/dev") (subpath {q}))
+    ; libignition opens only the root vnode as its openat anchor before main.
+    (allow file-read-data (literal "/"))
     (allow file-write* (subpath "{root}/writable") (literal "/dev/null"))'''
 
 
