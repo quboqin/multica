@@ -1,9 +1,10 @@
 // Read-only release verification. Only the external App schedules and reports.
-import { branch, decide, exact, hex, id, policy, repoId, requireValid, scopes, sha } from "./policy.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { verifyPush } from "./checks.mjs";
+import { branch, decide, digest, exact, hex, id, policy, repoId, requireValid, scopes, sha } from "./policy.mjs";
 
 // Public, independently approved App identity, never the installation ID.
 export const releaseAppId = 4739483;
-export const releaseCheckMaxAge = 7 * 24 * 60 * 60 * 1000;
 const summaryFields = "schema deployment task_id generation repo_id event ref before after tested_sha tree scope hits selected policy_digest paths_digest first_reason decision_digest reason executed cleaned cleanup_digest receipt_digest evidence_digest";
 
 function timestamp(value) {
@@ -38,9 +39,10 @@ export function requirePushChecks(runs, { head, tree, files, now = Date.now() })
     });
     requireValid(new Set(history.map((x) => x.run.id)).size === history.length &&
       new Set(history.map((x) => x.record.generation)).size === history.length, "CHECK_CONFLICT");
-    history.sort((a, b) => b.record.generation - a.record.generation);
-    const latest = history[0];
-    requireValid(latest.run.id === Math.max(...history.map((x) => x.run.id)), "CHECK_ORDER");
+    history.sort((a, b) => a.record.generation - b.record.generation);
+    requireValid(history.every((x, i) => x.record.generation === i + 1 &&
+      (i === 0 || x.run.id > history[i - 1].run.id)), "CHECK_ORDER");
+    const latest = history[history.length - 1];
     requireValid(history.every((x) => x.record.before === latest.record.before &&
       x.record.deployment === latest.record.deployment), "CHECK_CONFLICT");
     return latest;
@@ -54,7 +56,7 @@ export function requirePushChecks(runs, { head, tree, files, now = Date.now() })
       record.selected === expected.selected, "CHECK_SCOPE");
     requireValid(run.status === "completed", "CHECK_PENDING");
     const ended = timestamp(run.completed_at), started = timestamp(run.started_at);
-    requireValid(started <= ended && ended <= now && now - ended <= releaseCheckMaxAge, "CHECK_EXPIRED");
+    requireValid(started <= ended && ended <= now, "CHECK_TIME");
     requireValid(expected.selected ?
       run.conclusion === "success" && record.reason === "PASS" && record.first_reason === "PASS" &&
         record.executed === true && record.cleaned === true && hex(record.cleanup_digest) &&
@@ -62,6 +64,26 @@ export function requirePushChecks(runs, { head, tree, files, now = Date.now() })
       run.conclusion === "skipped" && record.reason === "UNMATCHED" && record.first_reason === "UNMATCHED" &&
         record.executed === false && record.cleaned === false && record.cleanup_digest === null &&
         record.receipt_digest === null && record.evidence_digest === null, "CHECK_RESULT");
-    return { name: run.name, id: run.id, head_sha: head, before: record.before, conclusion: run.conclusion };
+    return { scope: record.scope, name: run.name, id: run.id, generation: record.generation,
+      head_sha: head, before: record.before, conclusion: run.conclusion, summary_digest: digest(run.output.summary) };
   });
+}
+
+// services must come from the existing authenticated verifier capability
+// boundary. No CLI flag, environment variable or serialized report creates it.
+export async function verifyCurrentPush(services, head, readChecks) {
+  requireValid(services && typeof readChecks === "function", "RELEASE_AUTHORITY_UNAVAILABLE");
+  const before = await verifyPush(services, head);
+  const observed = await readChecks();
+  const comparable = scopes.map((scope) => {
+    const matches = observed.filter((r) => r.scope === scope);
+    requireValid(matches.length === 1, "RELEASE_RECORDS");
+    const r = matches[0];
+    requireValid(r.head_sha === head, "RELEASE_SHA");
+    return { scope, check_run_id: r.id, conclusion: r.conclusion, summary_digest: r.summary_digest };
+  });
+  requireValid(observed.length === scopes.length && isDeepStrictEqual(before, comparable), "RELEASE_RECORDS");
+  const after = await verifyPush(services, head);
+  requireValid(isDeepStrictEqual(before, after), "RELEASE_DRIFT");
+  return observed;
 }

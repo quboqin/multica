@@ -56,7 +56,8 @@ test("release CLI path reads the exact local push tree and fails before release 
     return {ok:true,json:async()=>({workflow_runs:[{...run,head_sha:head,path:`.github/workflows/${workflow}`}]})};
   };
   process.chdir(directory);process.env.GITHUB_REPOSITORY="quboqin/multica";process.env.GH_TOKEN="synthetic-read-token";
-  await checkReleaseCI();missing=true;await assert.rejects(checkReleaseCI(),/MISSING_MAC_CHECK/);
+  await assert.rejects(checkReleaseCI(),/RELEASE_AUTHORITY_UNAVAILABLE/);
+  missing=true;await assert.rejects(checkReleaseCI(),/MISSING_MAC_CHECK/);
   assert.ok(requests.some(url=>url.includes("filter=all")));
 });
 

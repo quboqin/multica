@@ -8,13 +8,15 @@
 2. 管理员保存规则快照，在不改变 strict 24712889、Actions 15368 的 ci-gate/mobile 及其他规则的前提下，追加同目标、无 bypass、来源明确的 mac-pr-install-v1 与 mac-pr-processtree-v1（App 4739483）。只读核实际有效规则及合并框。保留旧托管作业的合法新提交须分别证明“缺安装”“缺进程”由对应新 Required Check 阻断；其他失败引起的 blocked 不算证据。拿不到来源绑定或独立缺项阻断实证，禁止继续。
 3. 只有前两步和独立阶段裁决均通过，负责人才能授权把本切换候选的最终完整提交 F 正常同步原 PR42。F 若有任何新改动或基线推进，应重新固定 SHA/tree/input、远端源和 B、有序 merge 双亲及同树、完整差异、批准与部署/模板。M 的回执不属于 F。禁止先推删作业再补规则；本地 patch 可提前评审，不能提前推送或启用。
 4. 对实际 F 重新独立实跑两项并按原代次、原签名/时限和清理验收，由专用 App 报到 F；同一 F 的 PR 事件 Actions 真实产生 ci-gate/mobile。四项都有效、所有保留检查无异常、严格跟上基线、讨论解决并完成评审，才可交合入。先到的两条 Actions 绿色、M 的独立绿色或 synthetic merge 上的检查均不能借用。PR merge ref 若树不一致或 GitHub 实际判定对象不明，保持冻结，不双挂同一回执。
-5. 合入得到实际 P 后，按真实 push before/P 重新选测并取得 mac-push-install-v1、mac-push-processtree-v1 及同 P 的 CI/Mobile Verify push 结果。即使 P 与 F 同树也不是同 SHA。发布责任人先通过本读端，再按既有发布门禁打新标签；标签 verify 再次执行同一校验。缺 push 证据、错误 App/事件/SHA、较新待办或失败、过期均阻断。发布 Actions 只读结果，不派工或写 Mac Checks。
+5. 合入得到实际 P 后，按真实 push before/P 重新选测并取得 mac-push-install-v1、mac-push-processtree-v1 及同 P 的 CI/Mobile Verify push 结果。即使 P 与 F 同树也不是同 SHA。发布责任人实际打标签前须经已有受保护 verifier verify-push P 与本读端，对照真实投递的before/P、独立最新Check ID及原摘要digest，读前/读后核当前授权；标签verify再重读四项及同P当前放行依据。缺当前权威读回、已撤销或旧绿未失效均拒绝，不凭静态文件准入。发布Actions只读结果，不派工或写Mac Checks。
 
 ## 读端边界
 
-check-release-ci 保留精确 P 最新 qqb_main push 的 CI/Mobile Verify 验证，复用已有 github/listRuns 的 filter=all 完整分页、objects 的无替换 Git 对象/祖先/diff 以及 policy.decide。新的 release.mjs 读取已存在的 schema2 App 摘要，不新增报送路径。before 来自受信 App 已认证的 push 记录，两项须一致；再由本地 Git 独立验证 before→P 祖先和完整范围。它不是绕过保管端 verifyPush 的新授权或独立现场证明。
+check-release-ci 保留精确 P 最新 qqb_main push 的 CI/Mobile Verify 验证，复用已有 github/listRuns 的 filter=all 完整分页、objects 的无替换 Git 对象/祖先/diff 以及 policy.decide。release.mjs读取已存在schema2 App摘要并返回摘要digest；verifyCurrentPush在四项读回前后复用原checks.verifyPush，核真实签名投递、最新记录、撤销和各次稳定性，再核两次独立结果与所读Check ID/摘要完全一致。Git祖先本身不能证明实际push.before；该值仍须由受保护原投递及对应摘要核验。
 
-固定公开 App ID 4739483，区别于安装 ID 157022661。按最新唯一代次和单调 Check ID 判读，两项同仓、ref、before/P、tree、deployment 和现行 policy，重算选测、命中及 paths digest。应测仅收 success/PASS、真实执行和清理/执行证据摘要；未选仅收可重算的 skipped/UNMATCHED。重复代次、错来源、跨部署冲突、坏信封、缺分页、较新失败/取消/待办拒绝。按 GitHub Check completed_at 限最近七天（MAGI-97 的近期检查窗口），未来时间或顺序错误也拒绝；这不延长任何原任务六小时租约、90/120秒和现场期限。旧成功无法由真实报送端失效时仍冻结，不能只靠本读端年龄限制解锁。
+固定公开App ID4739483，区别于安装ID157022661。同名generation必须自1连续且每一相邻Check ID严格递增，独立最新记录须与当前读取一致；缺代/倒序/重复/歧义均拒绝。两项同仓、ref、before/P、tree、deployment和现行policy，重算选测、命中及paths digest。应测仅收success/PASS及执行清理证据；未选仅收可重算的skipped/UNMATCHED。错来源、跨部署冲突、坏信封、缺分页、较新失败/取消/待办拒绝。删除此前误加的统一七日发布硬限；七天原指配置Required Check的近期成功，不是发布失效期。同P较旧但当前权威核验仍有效的记录可读回，未来/倒置时间、真实授权到期/撤销/缺证仍拒绝，不延长原六小时租约和90/120秒。
+
+**剩余明确阻断：标签Actions尚无生产认证的当前权威读回适配。** 原bootstrap固定Darwin/版本/路径/角色并要求FD3批准；native-connect使用本机受保护配置、verifier mTLS、open会话及authority RPC；custodian的/verify-app只验App安装，/rpc需要真实verifier证书和有效会话，现有路由不提供标签端的当前P放行查询。不能把/verify-app成功、JSON文件、Git祖先或GH_TOKEN当该授权。现有CLI默认在读四检查后明确RELEASE_AUTHORITY_UNAVAILABLE，标签verify亦因此失败。只有已有受认证services的内存组合可调用verifyCurrentPush；它未通过任何CLI参数、文件、环境标志或动态插件开放。独立审定一个仅供发布读者、可对P挑战并核最新/撤销/双Check ID及摘要的实际适配前，禁止打标签或切换本候选；本轮不扩建服务、不签发凭据或虚构接口。
 
 release verify 作业只加 contents/actions/checks read。其他发布者的 write 权限、作业及依赖不变，不加入 App 凭据。现有受信保管/签发/同代撤回、原生与 VM 路径和日历不改。
 

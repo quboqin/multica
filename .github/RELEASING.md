@@ -22,7 +22,11 @@ recomputes the App-reported before-to-commit range with local Git objects,
 and validates the scope, policy, latest generation and execution/cleanup
 summary. Selected checks require success; only independently recomputed
 unselected scopes may be skipped. Missing, wrong-source, conflicting, pending,
-cancelled, failed, future or older-than-seven-day results block release.
+cancelled, failed, future or reversed-time results block release. Completion
+age alone does not expire an otherwise valid result. Release also requires
+the current protected verifier's authenticated delivery/latest/revocation
+readback to match both Check IDs and exact summary digests before and after
+the GitHub reads. Git ancestry and old green icons cannot prove authorization.
 PR/manual/scheduled receipts cannot substitute for push receipts. This reader
 does not schedule tests or write Checks.
 
@@ -235,18 +239,42 @@ overlapping upgrades; the production job is never cancelled by a newer release.
 
 ## Per-release procedure
 
-1. Merge the release PR into `qqb_main`; wait for both push workflows at that SHA.
-2. Verify a clean checkout at that commit, choose an unused stable tag and push
-   **only that tag**. No package.json version bump is required for Desktop;
-   its packaging wrapper derives the version from Git.
+1. Merge the release PR into `qqb_main`; obtain both Actions push workflows and
+   both independent App push checks on the actual commit P, not its PR head.
+2. Verify a clean checkout at P. Before creating any tag, the existing authorized
+   deployment operator must invoke the protected `verifier verify-push <P>`
+   through its installed launcher, and the same P must pass
+   `check-release-ci.mjs`. Match the actual authenticated push.before/P and
+   both current Check IDs and exact summary digests; recheck current authority
+   around the GitHub reads. A saved output file is not a current authorization.
 
    ```sh
    git switch qqb_main
    git pull --ff-only origin qqb_main
    git status --short
-   git tag -a v0.6.2 -m 'Release v0.6.2'
-   git push origin v0.6.2
+   P=$(git rev-parse HEAD)
+   # On the approved deployment, by its already authorized operator:
+   /usr/bin/python3 -I -B /Library/MulticaMac/native-launch.py /Library/MulticaMac/operator.json verifier verify-push "$P"
+   # On the same clean P, with the existing read-only GitHub identity:
+   node scripts/check-release-ci.mjs
    ```
+
+   **Current blocker:** the installed verifier uses the pinned Darwin bootstrap,
+   a signed FD3 session and custodian mTLS. Existing tag Actions have no reviewed
+   read-only transport to its current authority/revocation state. The CLI and
+   tag verify therefore reject `RELEASE_AUTHORITY_UNAVAILABLE` even when all
+   four GitHub checks are green. Its in-process authenticated-services composition
+   is tested, but is not a deployed Actions connection. Do not create/push a tag
+   until a narrowly scoped, independently reviewed current-authority readback
+   adapter exists for both pre-tag and tag verification. Do not copy App keys,
+   signing capabilities, operator credentials or static approval files into
+   Actions, and do not replace this check with an environment flag.
+
+   Only after that blocker and the normal gates are resolved may the authorized
+   release owner choose an unused stable tag and push **only that tag**. No
+   package.json version bump is required for Desktop; packaging derives it from
+   Git. Tag verify repeats the four checks and current authority validation;
+   custodian revocation blocks even if GitHub still shows the old green result.
 
 3. Wait for `release-complete`: it requires CLI/Homebrew, Windows/Linux Desktop,
    images and Helm publishers; validates required asset names, nonempty uploads,
