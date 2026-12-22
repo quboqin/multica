@@ -28,6 +28,13 @@ test("deployment signature pins code, role, uid, grants, tools and challenge bef
   }
   const verify = (data = seal(record), observed = actual) => approveDeployment(data, issuer.publicKey, observed, nonce, now);
   assert.equal(verify().manifest.policy_digest, policy);
+  const pr42={repo_id:1349369744,pr:42,source_repo_id:1349369744,source_ref:"refs/heads/agent/kiki/4e0050b72484",
+    ref:"refs/heads/qqb_main",head_sha:head,base_sha:base};
+  const pinned={...record,manifest:{...record.manifest,pr42}};
+  assert.deepEqual(verify(seal(pinned)).manifest.pr42,pr42);
+  for(const patch of [{pr:43},{source_repo_id:1},{source_ref:"refs/heads/arbitrary"},{head_sha:"short"},{base_sha:head}]){
+    assert.throws(()=>verify(seal({...pinned,manifest:{...pinned.manifest,pr42:{...pr42,...patch}}})),/BOOT/);
+  }
   for (const change of [{ uid: 2 }, { role: "reporter" }, { adapter: digest("other") },
     ...["guest", "controller", "policy", "manager", "runtime", "provider", "evidence"].map((name) => ({
       modules: { ...modules, [name + ".mjs"]: digest("swapped") },

@@ -497,12 +497,13 @@ async function collect(state, save, services, highWater, deadline) {
     exact(item, "record request signature");
     exact(request, request.action ? "action subject ref tested_sha request authorization" : request.invalidate ?
       "invalidate tested_sha source_repo_id source_ref target" : ({
-        pr: "event ref pr source_repo_id source_ref tested_sha base_sha", push: "event ref before tested_sha",
+        pr: "event ref pr source_repo_id source_ref tested_sha base_sha"+(request.authorization?" request authorization":""), push: "event ref before tested_sha",
         manual: "event ref tested_sha request authorization",
       })[request.event]);
     if (request.authorization) {
       exact(request.authorization, "record signature");
-      exact(request.authorization.record, "schema deployment request_id action ref sha target_sha expires_at subject");
+      exact(request.authorization.record, "schema deployment request_id action ref sha target_sha expires_at subject"+
+        (request.event==="pr"?" repo_id pr source_repo_id source_ref base_sha":""));
       approval(request, services.config, services.keys, time(record.captured_at));
     }
     await stage(state, save, services, item);

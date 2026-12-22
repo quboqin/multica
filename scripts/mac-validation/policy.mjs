@@ -113,7 +113,7 @@ export function configCheck(config) {
 export function task(candidate, scope, generation) {
   const decision = candidate.decisions.find((item) => item.scope === scope);
   requireValid(id(generation) && decision && candidate.policy_digest === policy);
-  const suffix = candidate.request ? "-" + digest(candidate.request).slice(0, 20) : "";
+  const suffix = candidate.request && candidate.event !== "pr" ? "-" + digest(candidate.request).slice(0, 20) : "";
   const name = "mac-" + candidate.event + "-" + scope + "-v1" + suffix;
   const command_id = scope + "-v1";
   const decision_digest = digest([candidate, decision]);

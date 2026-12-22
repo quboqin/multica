@@ -6,6 +6,7 @@ export type Config = {
   installation_id: number
   image_digest: string
   policy_digest: string
+  pr42?: { repo_id:number, pr:number, source_repo_id:number, source_ref:string, ref:string, head_sha:string, base_sha:string }
 }
 export type Scope = "install" | "processtree"
 export type Envelope = { delivery: string, event: string, body: string, signature: string }
@@ -18,7 +19,7 @@ export type Request = {
 export type Pull = {
   number: number, state: string, mergeable: boolean, merge_commit_sha: string, changed_files: number
   base: { repo: { id: number, full_name: string }, ref: string, sha: string }
-  head: { repo: { id: number }, ref: string, sha: string }
+  head: { repo: { id: number, full_name?:string }, ref: string, sha: string }
 }
 export type Git = ReturnType<typeof import("./objects.mjs").objects>
 export type Source = ReturnType<Git["source"]> & { tree: string }

@@ -52,6 +52,18 @@ sudo /usr/bin/python3 -I -B /Library/MulticaMac/native-launch.py /Library/Multic
 
 serve 是显式前台服务，由部署端既有服务管理器管理。其他角色沿同一 launcher：controller init 的唯一参数为批准 origin；mirror sync、intake accept、controller tick、reporter report 沿原接口。`native-launch.py ... control manual` 固定本代批准 SHA 和 qqb_main，仍经真实 intake/controller。相同受审 deployment+SHA 表示一个 manual 意图，服务端导出稳定 delivery/request ID；重试返回原投递，不另造随机请求，不更新已经封存的签名或 60 秒有效期。未提交前保存失败没有可读孤立投递；提交结果不明先冻结，重启后重投从原档案和原签名通道确认，过期的已接收请求仅回原回执，不重新授权。要另起一次测试尝试须沿原 `control retry <subject>` 的审批与代次规则，不能靠重复 manual 换新 ID。`control approve|cancel|revoke|retry <subject>` 沿原授权账，不直接执行候选。旧随机 manual 孤立记录不自动配对或重新签发，须保留供独立复核。未审定前不得启动这些入口。
 
+## 操作人发起固定 PR #42 验证
+
+`manual` 保持原分支语义，不能交付 PR Check。获准时使用同一 operator mTLS 入口的 `control pr42`，无任意 ref/PR 参数；launcher 只发送 action=pr42、批准完整 SHA、subject=null。实际调用形式是 `native-launch.py <operator.json> control pr42`，本轮不得执行。`/control` body 精确为 action/sha/subject，只有既有 operator 证书可调用，verifier 无权签发意图。
+
+受审 schema 2 部署 manifest 可带 `pr42`，精确字段为 repo_id/pr/source_repo_id/source_ref/ref/head_sha/base_sha。repo_id 与 source_repo_id 固定 1349369744、pr 固定 42、source_ref 固定 `refs/heads/agent/kiki/4e0050b72484`、ref 固定 `refs/heads/qqb_main`；head_sha/base_sha 是独立批准且届时远端读回的完整非零 SHA，必须不同。不能把历史 H 或 B 当未来待测版。该对象进入部署签名与 deployment 摘要，bootstrap 验固定范围后传入运行配置，holder-config.config.pr42 必须从同一 manifest 复制，approved_sha/operator.json/候选模板的 head 也须一致。缺该批准对象时 pr42 拒绝，不影响原 manual/push/VM。
+
+持有端创建 schema 3 的 control 签名意图，封存上述仓库/PR/来源/基线、完整 head、deployment、稳定 request_id、原 60 秒期限。此为操作人控制来源，不伪装 pull_request webhook。重复操作沿相同完整绑定返回原投递；同事务保存 archive/channel/inbox/accepted，storage-uncertain 仍冻结，重启后只从权威快照恢复。缺证和过期首次请求不接单，重复已接收只读回原记录而不续签。更换来源或批准对象需重新独立审定，不能拼接旧签名。
+
+intake 验 control 签名及固定批准，候选仍按 event=pr 沿原 PR 路径核 GitHub 仓库 1349369744/quboqin/multica、#42 开放、同仓来源完整 ref 和当前 head、目标及批准基线。来源 branch ref 在 PR 检查前后各独立读回；复用原 PR 双读、可合并性、镜像 `refs/pull/42/head` 与 `/merge`、双亲 [base,head]、与待测 head 同树、Git 完整差异与 API 文件列表校验。闭合/漂移拒绝，合并元数据未知则原队列保留，绝不派工。原审批敏感差异仍须独立 approve；不能以签名请求替代候选审批。
+
+候选保留 operator request ID，和同头 webhook 形成不同来源键；Checks 名仍精确为 `mac-pr-install-v1` 与 `mac-pr-processtree-v1`，不加 manual/request 后缀。见证保留原 control 来源与完整原件语义，reporter/审计按此来源、同 SHA、任务代次、Check ID 和结果核验；同头跨来源冲突沿原规则冻结，不能复用另一来源的绿色结果。是否命中两项仍按原完整差异决定，少一项即停止现场交付，不修改原测试/策略/VM。
+
 ## 模板与每代权限
 
 先提供 root 只读完整 Git 源码树、原可执行位、已核官方 Go 包及实际 site.json。Go 包 SHA256 固定 91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4。管理员完成现场权限验收后，各命令一次生成模板：
@@ -84,4 +96,4 @@ helper 异常死亡后的独立接管复用现有保管端。认证 manager main
 
 角色 journal 的故障回读由同一保管端的 `native-helper.py --journal` 提供，只查内核、不发信号。签发 FD3 时核真实 bootstrap PID、UID、受审 Node 字节和审计实例；commit 将同一会话实例与锁 owner、原见证 head 绑定。retired 仅核已捕获原实例确已消失，不按 PID/超时推断；旧 head/异 owner 拒绝，没有独立捕获的历史写者继续冻结。控制账首次 failureProof pending 快照在独立保管账保留，authority 沿原规则回读。resume 原独立调用授权要求未放宽。所有新字节和 bootstrap 的 process 签发字段须重新审定签名。
 
-回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。本轮储存冻结/manual 事务补丁可单独回退至 G，此前只读核验、回收防护和日历增量保留；原生累计增量和日历增量仍分开保留，旧格式在途认领不迁移或猜测成功，须先人工核清。不得逆掉日历、恢复 holder 旧快照或修改原测试来回退；storage-uncertain 也不能靠降级清除后续写入门禁。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。
+回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。本轮 PR42 绑定补丁可单独回退至 J，此前 storage-uncertain/manual 事务、只读核验、回收防护和日历增量保留；原生累计增量和日历增量仍分开保留。旧版不能解释新 pr42 签名投递，不删账或恢复旧快照来绕过，须先独立核清在途意图。旧格式认领不迁移或猜测成功，不逆掉日历或修改原测试；storage-uncertain 也不能靠降级清除后续写入门禁。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。

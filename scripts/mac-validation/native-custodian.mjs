@@ -9,6 +9,7 @@ import { authenticate, configCheck, digest, exact, hex, repoId, requireValid, ti
 import { authorizations, deliverySource, issueCheckpoint } from "./evidence.mjs";
 import { github, listRuns, reportGate } from "./checks.mjs";
 import { receive } from "./intake.mjs";
+import { operatorPull } from "./trust.mjs";
 
 export function protectedBytes(path) {
   requireValid(realpathSync(path) === path, "PATH");
@@ -392,22 +393,27 @@ export function holder(config, io = {}) {
   }
   function control(packet) {
     enabled();
-    requireValid(["manual","approve","cancel","revoke","retry"].includes(packet.action) && packet.sha===config.approved_sha &&
-      (packet.action==="manual"?packet.subject===null:hex(packet.subject)),"APPROVAL");
+    exact(packet,"action sha subject");
+    requireValid(["manual","pr42","approve","cancel","revoke","retry"].includes(packet.action) && packet.sha===config.approved_sha &&
+      (["manual","pr42"].includes(packet.action)?packet.subject===null:hex(packet.subject)),"APPROVAL");
+    const pr=packet.action==="pr42"?operatorPull(config.config):undefined;
+    if(pr)requireValid(pr.head_sha===config.approved_sha,"PR_BINDING");
     // One manual intent per approved deployment/SHA. An acknowledgement lost
     // across restart must not create another request or renew the old grant.
-    const intent=digest([config.config.deployment,packet.sha,"manual"]).slice(0,32);
-    const delivery=packet.action==="manual"?[intent.slice(0,8),intent.slice(8,12),intent.slice(12,16),intent.slice(16,20),intent.slice(20)].join("-"):randomUUID();
+    const intent=digest(pr?[config.config.deployment,packet.sha,"pr42",pr]:[config.config.deployment,packet.sha,"manual"]).slice(0,32);
+    const delivery=["manual","pr42"].includes(packet.action)?[intent.slice(0,8),intent.slice(8,12),intent.slice(12,16),intent.slice(16,20),intent.slice(20)].join("-"):randomUUID();
     const prior=state.archive?.[delivery];
     if(prior){
       const original=JSON.parse(Buffer.from(prior.body,"base64").toString("utf8"));
       requireValid(prior.event==="control" && prior.delivery===delivery && original.request_id===delivery &&
-        original.deployment===config.config.deployment && original.action==="manual" && original.sha===packet.sha &&
+        original.deployment===config.config.deployment && original.action===packet.action && original.sha===packet.sha &&
         original.ref==="refs/heads/qqb_main" && original.subject===null,"REPLAY");
+      if(pr)requireValid(["repo_id","pr","source_repo_id","source_ref","base_sha"].every(k=>original[k]===pr[k]),"PR_BINDING");
       acceptEnvelope(prior);return {accepted:true,delivery};
     }
-    const record={schema:2,deployment:config.config.deployment,request_id:delivery,action:packet.action,ref:"refs/heads/qqb_main",
-      sha:packet.sha,target_sha:"",expires_at:utc(now()+60000),subject:packet.subject};
+    const record={schema:pr?3:2,deployment:config.config.deployment,request_id:delivery,action:packet.action,ref:"refs/heads/qqb_main",
+      sha:packet.sha,target_sha:"",expires_at:utc(now()+60000),subject:packet.subject,
+      ...(pr?{repo_id:pr.repo_id,pr:pr.pr,source_repo_id:pr.source_repo_id,source_ref:pr.source_ref,base_sha:pr.base_sha}:{})};
     const envelope={delivery:record.request_id,event:"control",body:Buffer.from(JSON.stringify(record)).toString("base64"),signature:seal("control","control",record)};
     acceptEnvelope(envelope);
     return {accepted:true,delivery:envelope.delivery};
@@ -455,6 +461,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const config=JSON.parse(protectedBytes(process.argv[2]).toString());
   requireValid(config.repository_id===repoId && config.manifest?.native && digest(config.manifest)===config.config.deployment &&
     config.manifest.app_id===config.config.app_id && config.manifest.installation_id===config.config.installation_id &&
+    JSON.stringify(config.manifest.pr42??null)===JSON.stringify(config.config.pr42??null) &&
     process.getuid?.()===0 && process.platform==="darwin" && process.arch==="arm64" &&
     process.execPath==="/Library/MulticaMac/node" && !process.execArgv.length &&
     Object.keys(process.env).every(name=>["PATH","LANG","TZ"].includes(name)),"DEPLOYMENT");

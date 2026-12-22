@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { authenticate, branch, configCheck, decide, digest, id, repo, repoId, requireValid, sha, time, utc, exact } from "./policy.mjs";
-import { approval } from "./trust.mjs";
+import { approval, operatorPull } from "./trust.mjs";
 import { safePath } from "./objects.mjs";
 
 /** @import { Config, Envelope, Request, Pull, Git, Client, Services } from "./contracts.js" */
@@ -36,11 +36,15 @@ export function receive(envelope, config, keys, now) {
   }
   const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
   if (control) {
-    exact(data, "schema deployment request_id action ref sha target_sha expires_at subject");
+    exact(data, "schema deployment request_id action ref sha target_sha expires_at subject"+
+      (data.action==="pr42"?" repo_id pr source_repo_id source_ref base_sha":""));
     requireValid(data.request_id === delivery, "AUTHORIZATION");
     const request = { ref: refName(data.ref), tested_sha: sha(data.sha), request: delivery,
       authorization: { record: data, signature } };
-    if (data.action === "manual") {
+    if(data.action==="pr42"){
+      requireValid(data.subject===null,"PR_BINDING");
+      Object.assign(request,{event:"pr",pr:data.pr,source_repo_id:data.source_repo_id,source_ref:data.source_ref,base_sha:data.base_sha});
+    }else if (data.action === "manual") {
       requireValid(data.subject === null);
       Object.assign(request, { event: "manual" });
     } else {
@@ -113,7 +117,7 @@ async function pullFiles(github, number, total, gitFiles) {
 /** @param {Request} request @param {Client} github @param {Git} git @param {string} tip @param {string} tree */
 async function verifyPull(request, github, git, tip, tree) {
   const { pr, tested_sha: head, base_sha: base } = request;
-  requireValid(pr && head && base, "PR");
+  requireValid(pr && head && base && typeof request.source_ref==="string", "PR");
   const get = () => github.get("/pulls/" + pr);
   const pull = await get();
   /** @param {Pull} value */
@@ -126,8 +130,10 @@ async function verifyPull(request, github, git, tip, tree) {
       value.head.repo.id === request.source_repo_id && "refs/heads/" + value.head.ref === request.source_ref, "STALE_PR");
     requireValid(value.mergeable === true && value.merge_commit_sha === pull.merge_commit_sha &&
       value.changed_files === pull.changed_files, "MERGE");
+    if(request.authorization) requireValid(value.head.repo.full_name===repo,"REPOSITORY");
   }
   verify(pull);
+  if(request.authorization) requireValid(await resolve(github,request.source_ref)===head,"STALE_REF");
   const merge = sha(pull.merge_commit_sha);
   const object = git.commit(merge);
   requireValid(isDeepStrictEqual(object.parents, [base, head]) && object.tree === tree, "MERGE");
@@ -135,6 +141,7 @@ async function verifyPull(request, github, git, tip, tree) {
   const files = git.diff(base, head);
   await pullFiles(github, pr, pull.changed_files, files);
   verify(await get());
+  if(request.authorization) requireValid(await resolve(github,request.source_ref)===head,"STALE_REF");
   requireValid(await resolve(github, branch) === base, "STALE_BASE");
   return { merge, files };
 }
@@ -155,6 +162,11 @@ export async function inspect(request, { github, git, config }) {
   let files = [];
   let merge = null;
   if (event === "pr") {
+    if(request.authorization){
+      const p=operatorPull(config);
+      requireValid(request.ref===p.ref && request.tested_sha===p.head_sha && request.pr===p.pr &&
+        request.source_repo_id===p.source_repo_id && request.source_ref===p.source_ref && request.base_sha===p.base_sha,"PR_BINDING");
+    }
     ({ merge, files } = await verifyPull(request, github, git, tip, tree));
   } else if (event === "push") {
     requireValid(request.before, "BEFORE");

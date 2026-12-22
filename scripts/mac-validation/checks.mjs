@@ -130,7 +130,8 @@ async function trusted(services, purpose, target, expectedId = undefined, recove
   if (job.request.event !== "schedule") {
     const { record: header, signature } = record.delivery.proof;
     signed(services.keys.channel, "delivery", header, signature);
-    const event = { pr: "pull_request", push: "push", manual: "control" }[job.request.event];
+    const event = job.request.event==="pr" && job.request.authorization ? "control" :
+      { pr: "pull_request", push: "push", manual: "control" }[job.request.event];
     requireValid(header.semantics === record.delivery.semantics && record.delivery.semantics === digest([header.digest, job.request]), "SEMANTICS");
     requireValid(event && header.event === event && header.delivery === job.delivery &&
       header.deployment === services.config.deployment && hex(header.digest) &&

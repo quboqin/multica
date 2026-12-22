@@ -104,7 +104,7 @@ if __name__ == "__main__":
             raise RuntimeError("UNPROVISIONED")
         if sys.argv[2] == "control":
             print(json.dumps(request(config, "/control", {"action": sys.argv[3], "sha": config["approved_sha"],
-                             "subject": None if sys.argv[3] == "manual" else sys.argv[4]})))
+                             "subject": None if sys.argv[3] in ("manual", "pr42") else sys.argv[4]})))
         else:
             launch(config, sys.argv[2], sys.argv[3], sys.argv[4:])
     except Exception:

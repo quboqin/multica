@@ -65,6 +65,13 @@ export function approveDeployment({ record, signature }, publicKey, actual, chal
   check(["control", "channel", "witness"].every((name) => manifest.public_keys[name]) &&
     new Set([...keys, publicKey.export({ format: "der", type: "spki" }).toString("hex")]).size === keys.length + 1);
   const deployment = hash(JSON.stringify(manifest));
+  if(manifest.pr42){
+    const p=manifest.pr42;
+    check(Object.keys(p).sort().join(" ")==="base_sha head_sha pr ref repo_id source_ref source_repo_id" &&
+      p.repo_id===1349369744 && p.source_repo_id===1349369744 && p.pr===42 && p.ref==="refs/heads/qqb_main" &&
+      p.source_ref==="refs/heads/agent/kiki/4e0050b72484" && p.head_sha!==p.base_sha &&
+      [p.head_sha,p.base_sha].every(v=>typeof v==="string"&&/^[a-f0-9]{40}$/.test(v)&&!/^0+$/.test(v)));
+  }
   if (manifest.native) check(operation && record.operation &&
     JSON.stringify(record.operation) === JSON.stringify(operation) && Number.isSafeInteger(actual.pid) &&
     record.process?.pid===actual.pid && record.process.uid===uid && record.process.ruid===uid && record.process.svuid===uid &&
@@ -103,7 +110,8 @@ export async function bootstrap(role, action, args, broker) {
   const { manifest, deployment } = grant;
   const config = { app_id: manifest.app_id, installation_id: manifest.installation_id,
     policy_digest: manifest.policy_digest, image_digest: manifest.image_digest,
-    fork_association: manifest.fork_association === true, deployment };
+    fork_association: manifest.fork_association === true, deployment,
+    ...(manifest.pr42?{pr42:structuredClone(manifest.pr42)}:{}) };
   configCheck(config);
   check(policy === config.policy_digest && Date.now() < grant.expiry);
   const keys = Object.fromEntries(Object.entries(manifest.public_keys).map(([k, v]) => [k, createPublicKey(v)]));

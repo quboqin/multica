@@ -25,7 +25,7 @@ export function validateJob(job, config, keys) {
   }
   if (job.grant) check(job.grant, "approve", job.key);
   if (job.revocation) check(job.revocation, "revoke", job.key);
-  if (request.event === "manual") approval(request, config, keys, time(job.created_at));
+  if (request.authorization) approval(request, config, keys, time(job.created_at));
   const checkIds = new Set();
   for (const scope of scopes) {
     const entries = job.history[scope];

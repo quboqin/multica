@@ -1,5 +1,14 @@
 import { randomBytes, verify } from "node:crypto";
-import { digest, hex, id, requireValid, time } from "./policy.mjs";
+import { branch, digest, exact, hex, id, repoId, requireValid, sha, time } from "./policy.mjs";
+
+// This is the single reviewed operator PR entry, not a general ref launcher.
+export function operatorPull(config) {
+  const p=config.pr42;
+  exact(p,"repo_id pr source_repo_id source_ref ref head_sha base_sha");
+  requireValid(p.repo_id===repoId && p.source_repo_id===repoId && p.pr===42 && p.ref===branch &&
+    p.source_ref==="refs/heads/agent/kiki/4e0050b72484" && sha(p.head_sha)!==sha(p.base_sha),"PR_BINDING");
+  return p;
+}
 
 // Domain separation is also used for the signed hook headers and operator approvals.
 export function signed(key, domain, body, signature) {
@@ -11,8 +20,17 @@ export function signed(key, domain, body, signature) {
 export function approval(request, config, keys, now) {
   const { record, signature } = request.authorization;
   signed(keys.control, "control", record, signature);
-  requireValid(record.deployment === config.deployment && record.schema === 2 &&
-    record.target_sha === "" && record.action === (request.action ?? request.event) &&
+  const pr=request.event==="pr";
+  if(pr){
+    const p=operatorPull(config);
+    exact(record,"schema deployment request_id action ref sha target_sha expires_at subject repo_id pr source_repo_id source_ref base_sha");
+    requireValid(record.schema===3 && record.action==="pr42" && record.repo_id===p.repo_id && record.pr===p.pr &&
+      record.source_repo_id===p.source_repo_id && record.source_ref===p.source_ref && record.base_sha===p.base_sha &&
+      record.ref===p.ref && record.sha===p.head_sha && request.pr===p.pr && request.source_repo_id===p.source_repo_id &&
+      request.source_ref===p.source_ref && request.base_sha===p.base_sha,"PR_BINDING");
+  }
+  requireValid(record.deployment === config.deployment && record.schema === (pr?3:2) &&
+    record.target_sha === "" && record.action === (pr?"pr42":request.action ?? request.event) &&
     record.sha === request.tested_sha && record.subject === (request.subject ?? null) &&
     record.ref === request.ref && record.request_id === request.request &&
     time(record.expires_at) <= now + 300_000, "AUTHORIZATION");
