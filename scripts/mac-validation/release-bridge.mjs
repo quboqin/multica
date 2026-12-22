@@ -16,11 +16,15 @@ export function restTime(value) {
   const n=Date.parse(value);requireValid(Number.isFinite(n) && new Date(n).toISOString()===(value.includes(".")?value:value.replace("Z",".000Z")),"REST_TIME");return n;
 }
 function notBefore(value, bound) { return restTime(value)+(value.includes(".")?0:999)>=bound; }
-export function runState(run,pin,runId,attempt,opened,now) {
+function runIdentity(run,pin,runId,attempt,now) {
   requireValid(run.id===runId && run.run_attempt===attempt && id(attempt) && run.event==="push" && run.head_sha===pin.head &&
     run.head_branch===pin.tag && run.path===workflowPath && run.repository?.id===repoId && run.head_repository?.id===repoId &&
-    ["queued","in_progress","waiting","pending","requested"].includes(run.status) && run.conclusion===null && id(run.workflow_id),"RELEASE_RUN");
+    id(run.workflow_id),"RELEASE_RUN");
   requireValid(restTime(run.created_at)<=now,"RELEASE_RUN");
+}
+export function runState(run,pin,runId,attempt,opened,now) {
+  runIdentity(run,pin,runId,attempt,now);
+  requireValid(["queued","in_progress","waiting","pending","requested"].includes(run.status) && run.conclusion===null,"RELEASE_RUN");
   if(run.status==="in_progress")requireValid(notBefore(run.run_started_at,opened) && restTime(run.run_started_at)<=now,"RELEASE_RUN");
   return run.status==="in_progress";
 }
@@ -94,6 +98,16 @@ export function parseChallenge(name) {
   return challenge(Number(m[1]),m[2],m[4],m[3]);
 }
 
+// This complete frame is the unit persisted by the holder's atomic switch.
+// ready remains false until actual authority succeeds in this generation.
+/** @param {any} pin @param {number} now @param {string} owner @param {any} [recovered] */
+export function releaseGeneration(pin,now,owner,recovered=undefined) {
+  binding(pin,now);
+  return {owner,pin:structuredClone(pin),session:randomBytes(32).toString("hex"),opened:now,open:true,closed:false,ready:false,reporters:[],
+    highest_attempt:recovered?.retry?.attempt??0,
+    ...(recovered?{retry:recovered.retry,seen:{...recovered.seen},...(recovered.retry?{run_id:recovered.retry.run_id}:{})}:{})};
+}
+
 export async function checkRun(client, pin, runId, attempt, opened, now, cache={}, observed=undefined) {
   const key=digest([pin.head,pin.workflow_digest]);
   const repo=await client.get("");
@@ -159,6 +173,7 @@ export function releaseBridge(io) {
     if(["record","creating","commit","decision"].includes(method)) {
       exact(args,method==="commit"?"id check_id":"id");
       requireValid(role==="reporter" && hex(args.id),"ROLE");guard();
+      requireValid(io.state.ready===true,"RELEASE_NOT_READY");
       const row=io.state.pending;
       requireValid(row && digest(row.expected)===args.id && !io.state.published?.[args.id] &&
         time(row.proof.expires_at)>io.now(),"RELEASE_RECEIPT");
@@ -192,28 +207,44 @@ export function releaseBridge(io) {
     requireValid(role==="verifier" && !busy,"RELEASE_BUSY");busy=true;
     try {
       if(method==="open") {
-        requireValid(!io.state.open && !io.state.session,"RELEASE_ONCE");
         const pin=binding(args,io.now());requireValid(digest(pin)===digest(io.pin),"RELEASE_BINDING");
-        Object.assign(io.state,{open:true,pin,opened:io.now(),session:randomBytes(32).toString("hex")});io.save();
-        const first=await verify();io.state.initial=first;io.save();
+        if(!io.state.session){
+          const inherited={retry:io.state.retry??null,seen:io.state.seen??{}};
+          Object.assign(io.state,releaseGeneration(pin,io.now(),io.state.owner,inherited));io.save();
+        }
+        requireValid(io.state.open && !io.state.closed && io.state.ready===false && digest(io.state.pin)===digest(pin),"RELEASE_ONCE");
+        const first=await verify();io.state.initial=first;io.state.ready=true;io.save();
         return {ready:true,head:pin.head,tag:pin.tag,until:pin.until};
       }
       requireValid(args?.constructor===Object && Object.keys(args).length===0,"FIELDS");
       if(method==="close"){io.guard();io.state.open=false;io.state.closed=true;io.state.closed_at=io.now();io.save();return {closed:true};}
+      requireValid(io.state.ready===true,"RELEASE_NOT_READY");
       guard();
       requireValid(method==="poll","ROLE");
       const s=io.state,pin=s.pin;
-      const runs=s.run_id?[await io.publicApi.get(`/actions/runs/${s.run_id}`)]:await pages(io.publicApi,`/actions/workflows/release.yml/runs?event=push&head_sha=${pin.head}`,"workflow_runs");
+      const bound=s.run_id??s.retry?.run_id;
+      const runs=bound?[await io.publicApi.get(`/actions/runs/${bound}`)]:await pages(io.publicApi,`/actions/workflows/release.yml/runs?event=push&head_sha=${pin.head}`,"workflow_runs");
+      if(bound)requireValid(runs.length===1 && runs[0].id===bound && runs[0].head_branch===pin.tag,"RELEASE_RUN");
       const candidates=runs.filter(r=>r.head_branch===pin.tag);
       requireValid(candidates.length<=1,"RELEASE_CONFLICT");
       if(!candidates.length)return {waiting:true};
       const run=candidates[0];
       const window=s.retry?.started_after??s.opened;
-      const started=runState(run,pin,run.id,run.run_attempt,window,io.now());
       requireValid(!s.retry?.run_id || s.retry.run_id===run.id,"RELEASE_RUN");
-      requireValid(!s.retry?.attempt || run.run_attempt>s.retry.attempt,"RELEASE_OLD_ATTEMPT");
+      runIdentity(run,pin,bound??run.id,run.run_attempt,io.now());
+      requireValid(run.run_attempt>=(s.highest_attempt??0),"RELEASE_OLD_ATTEMPT");
+      if(!s.run_id || run.run_attempt>(s.highest_attempt??0)){
+        s.run_id=run.id;s.highest_attempt=run.run_attempt;io.save();
+      }
+      if(s.retry?.attempt && run.run_attempt<=s.retry.attempt){
+        runIdentity(run,pin,bound,run.run_attempt,io.now());
+        requireValid(run.run_attempt===s.retry.attempt && run.status==="completed" &&
+          ["success","failure","cancelled","timed_out","action_required","neutral","skipped","stale"].includes(run.conclusion),"RELEASE_OLD_ATTEMPT");
+        return {waiting:true}; // reconciled old terminal attempt; no receipt
+      }
+      const started=runState(run,pin,run.id,run.run_attempt,window,io.now());
       requireValid(!s.observed_attempt || run.run_attempt===s.observed_attempt,"RELEASE_NEW_SESSION_REQUIRED");
-      if(!s.run_id){s.run_id=run.id;s.observed_attempt=run.run_attempt;io.save();}
+      if(!s.observed_attempt){s.run_id=run.id;s.observed_attempt=run.run_attempt;io.save();}
       if(!started)return {waiting:true};
       const artifacts=await pages(io.publicApi,`/actions/runs/${run.id}/artifacts`,"artifacts");
       const matches=artifacts.filter(a=>typeof a.name==="string" && a.name.startsWith(`mrv1-${run.run_attempt}-`));
@@ -284,10 +315,27 @@ export async function recoverRelease(io, old, pin) {
     requireValid(observed.status==="completed" || !row.completion_started,"RELEASE_WRITE_UNKNOWN");
     outcomes.push({receipt:digest(row.expected),id:observed.id,state:observed.status,summary_digest:digest(observed.output.summary)});
   }
-  const runId=old.run_id??rows[0]?.expected.run_id;
-  const attempt=old.observed_attempt??old.attempt??rows[0]?.expected.attempt;
+  const records=[...(io.history??[]),old],ids=new Set(),attempts=[],seen={};let startedAfter=0;
+  for(const record of records){
+    requireValid(record.pin && ["head","tag","workflow_digest"].every(k=>record.pin[k]===pin[k]),"RELEASE_BINDING");
+    const facts=[record.retry,{run_id:record.run_id,attempt:record.highest_attempt},{run_id:record.run_id,attempt:record.observed_attempt??record.attempt},
+      ...[record.pending,record.begin,record.complete].filter(Boolean).map(r=>({run_id:r.expected.run_id,attempt:r.expected.attempt}))];
+    for(const fact of facts.filter(Boolean))if(fact.run_id){
+      requireValid(id(fact.run_id),"RELEASE_RUN");ids.add(fact.run_id);
+      if(fact.attempt!==undefined){requireValid(id(fact.attempt),"RELEASE_OLD_ATTEMPT_UNKNOWN");attempts.push(fact.attempt);}
+    }
+    const ended=record.closed_at??0,inherited=record.retry?.started_after??0;
+    requireValid([record.opened,ended,inherited].every(t=>Number.isSafeInteger(t) && t>=0),"RELEASE_TIME");
+    const since=Math.max(record.opened,ended);
+    startedAfter=Math.max(startedAfter,inherited,since);
+    for(const [nonce,artifact] of Object.entries(record.seen??{})){
+      requireValid(seen[nonce]===undefined || seen[nonce]===artifact,"RELEASE_CONFLICT");seen[nonce]=artifact;
+    }
+  }
+  requireValid(ids.size<=1,"RELEASE_CONFLICT");
+  const runId=[...ids][0],attempt=Math.max(0,...attempts);
   requireValid(!runId || id(attempt),"RELEASE_OLD_ATTEMPT_UNKNOWN");
-  return {retirement,outcomes,retry:runId?{run_id:runId,attempt,started_after:old.closed_at??old.opened}:null,seen:{...old.seen}};
+  return {retirement,outcomes,retry:runId?{run_id:runId,attempt,started_after:startedAfter}:null,seen};
 }
 
 export async function publishReceipt(services, authority, receiptId) {

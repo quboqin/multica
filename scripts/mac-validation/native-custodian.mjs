@@ -12,7 +12,7 @@ import { receive } from "./intake.mjs";
 import { operatorPull } from "./trust.mjs";
 import { objects } from "./objects.mjs";
 import { verifyCurrentPush } from "./release.mjs";
-import { binding as releaseBinding, lookupReceipt, publicReader, readFour, recoverRelease, releaseBridge } from "./release-bridge.mjs";
+import { binding as releaseBinding, lookupReceipt, publicReader, readFour, recoverRelease, releaseBridge, releaseGeneration } from "./release-bridge.mjs";
 
 export function protectedBytes(path) {
   requireValid(realpathSync(path) === path, "PATH");
@@ -383,11 +383,11 @@ export function holder(config, io = {}) {
       requireValid(digest(request.args)===digest(config.release),"RELEASE_BINDING");
       releaseOpening=true;
       try{
-        let recovered;
+        let recovered,archived;
         if(state.release){
           requireValid(action.action==="release-retry","RELEASE_RETRY_REQUIRED");
           const old=state.release;
-          recovered=await recoverRelease({lookup:async row=>lookupReceipt(github(await token("verifier"),undefined,transport),row),retired:async record=>{
+          recovered=await recoverRelease({history:state.release_history,lookup:async row=>lookupReceipt(github(await token("verifier"),undefined,transport),row),retired:async record=>{
             const owner=state.sessions[record.owner];
             requireValid(owner?.instance && journalKernel({action:"retired",instance:owner.instance,uid:config.roles.verifier.uid})===true,"RELEASE_OWNER_ALIVE");
             /** @type {{owner:any,reporters:any[],verified_at:number}} */
@@ -400,10 +400,11 @@ export function holder(config, io = {}) {
             }
             return retirement;
           }},old,config.release);
-          old.recovery={...recovered,at:now()};old.open=false;old.closed=true;
-          state.release_history??=[];state.release_history.push(old);save();
-        }else requireValid(action.action==="release-session","RELEASE_NO_PREVIOUS");
-        state.release={owner:session,reporters:[],...(recovered?{retry:recovered.retry,seen:recovered.seen}:{})};releaseHandler=undefined;save();
+          archived={...structuredClone(old),recovery:{...recovered,at:now()},open:false,closed:true};
+        }else requireValid(action.action==="release-session" && !state.release_history?.length,"RELEASE_NO_PREVIOUS");
+        const next=releaseGeneration(config.release,now(),session,recovered);
+        if(archived)state.release_history=[...(state.release_history??[]),archived];
+        state.release=next;releaseHandler=undefined;save();
       } finally {releaseOpening=false;}
     }
     requireValid(state.release && (role==="reporter"?action.args[0]===request.args.id:state.release.owner===session),"RELEASE_OWNER");

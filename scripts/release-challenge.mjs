@@ -64,7 +64,13 @@ export async function tagChallenge(mode, env=process.env) {
     state.begin=proof;state.four_digest=fourDigest(bundle);state.challenge=prepare("complete",state.four_digest);persist(state);
     return {read:true};
   }
+  // The receipt can become visible after an earlier read of this mutable ref.
+  // Re-read using the existing read-only identity at the consumption boundary.
+  const current=await checkRun(client,pin,runId,attempt,restTime(actual.run_started_at),Date.now());
+  requireValid(current.status==="in_progress" && current.workflow_id===actual.workflow_id &&
+    restTime(current.run_started_at)===restTime(actual.run_started_at),"RELEASE_RUN");
   requireValid(proof.four_digest===state.four_digest && state.challenge.four_digest===state.four_digest && time(proof.expires_at)>Date.now(),"RELEASE_CHANGED");
+  requireValid(time(state.begin.expires_at)>Date.now() && time(pin.until)>Date.now(),"RELEASE_EXPIRED");
   // State files alone never authorize: both records were just read from the
   // actual App's Checks API for these fresh, run-scoped artifact challenges.
   state.consumed=true;persist(state);

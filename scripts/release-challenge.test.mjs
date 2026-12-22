@@ -15,7 +15,7 @@ import { objects } from "./mac-validation/objects.mjs";
 import { releaseAppId } from "./mac-validation/release.mjs";
 import { lookupReceipt, publicReader, publishReceipt, readFour, releaseBridge, workflowPath } from "./mac-validation/release-bridge.mjs";
 
-test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigured entry refuse",async t=>{
+async function entry(t){
   const directory=mkdtempSync(join(tmpdir(),"release-entry-")),old=process.cwd(),nativeFetch=globalThis.fetch;
   let server;
   t.after(async()=>{globalThis.fetch=nativeFetch;process.chdir(old);if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}rmSync(directory,{recursive:true,force:true});});
@@ -37,7 +37,7 @@ test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigur
   const repository={id:repoId,full_name:"quboqin/multica",private:false,default_branch:"qqb_main"};
   const run={id:601,run_attempt:1,head_sha:head,event:"push",head_branch:pin.tag,repository,head_repository:repository,path:workflowPath,
     status:"in_progress",conclusion:null,workflow_id:701,created_at:utc(Date.now()).replace(/\.\d{3}Z$/,"Z"),run_started_at:utc(Date.now()).replace(/\.\d{3}Z$/,"Z")};
-  const artifacts=[];
+  const artifacts=[],hooks={};let tagHead=head;
   server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,"http://fixture"),path=url.pathname.replace("/repos/quboqin/multica","");let value;
@@ -49,9 +49,9 @@ test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigur
       }else if(path==="/actions/runs/601" || path==="/actions/runs/601/attempts/1")value=run;
       else if(path==="/actions/workflows/701")value={path:workflowPath,state:"active"};
       else if(path==="/contents/"+workflowPath)value={type:"file",encoding:"base64",content:workflow.toString("base64")};
-      else if(path==="/git/ref/tags/"+pin.tag)value={object:{type:"commit",sha:head}};
+      else if(path==="/git/ref/tags/"+pin.tag){hooks.tagRead?.();value={object:{type:"commit",sha:tagHead}};}
       else if(path==="/actions/runs/601/artifacts")value={total_count:artifacts.length,artifacts};
-      else if(path===`/commits/${head}/check-runs`)value={total_count:checks.length,check_runs:checks};
+      else if(path===`/commits/${head}/check-runs`){hooks.receiptRead?.();value={total_count:checks.length,check_runs:checks};}
       else if(path==="/check-runs" && req.method==="POST"){
         let raw="";for await(const c of req)raw+=c;value={id:900+checks.length,app:{id:releaseAppId},conclusion:null,...JSON.parse(raw)};checks.push(value);
       }else if(path.startsWith('/check-runs/')){
@@ -77,9 +77,34 @@ test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigur
       workflow_run:{id:601,repository_id:repoId,head_sha:head}});
     await bridge("verifier","poll",{});
   }
+  return {env,pin,head,run,checks,hooks,upload,moveTag:sha=>{tagHead=sha;}};
+}
+
+test("actual begin/read/complete entry, real Git and HTTP; replay and unconfigured entry refuse",async t=>{
+  const {env,upload}=await entry(t);
   assert.deepEqual(await tagChallenge("begin",env),{prepared:true});await upload();
   assert.deepEqual(await tagChallenge("read",env),{read:true});await upload();
   assert.deepEqual(await tagChallenge("complete",env),{verified:true});
   await assert.rejects(tagChallenge("complete",env),/STATE/);
   await assert.rejects(tagChallenge("begin",{...env,MAC_RELEASE_DEPLOYMENT:""}),/ENV/);
+});
+
+for(const fault of ["none","tag","attempt","status","expiry"])
+test("B5 final consumption dynamic read: "+fault,async t=>{
+  const s=await entry(t);
+  await tagChallenge("begin",s.env);await s.upload();await tagChallenge("read",s.env);await s.upload();
+  const original=JSON.stringify(s.checks);
+  // First Checks read inside waitReceipt follows the initial tag/run read.
+  s.hooks.receiptRead=()=>{
+    delete s.hooks.receiptRead;
+    if(fault==="tag")s.moveTag("a".repeat(40));
+    if(fault==="attempt")s.run.run_attempt=2;
+    if(fault==="status"){s.run.status="completed";s.run.conclusion="cancelled";}
+    if(fault==="expiry"){
+      s.hooks.tagRead=()=>{delete s.hooks.tagRead;const now=Date.now(),base=Date.now;Date.now=()=>now+30001;t.after(()=>{Date.now=base;});};
+    }
+  };
+  if(fault==="none")assert.deepEqual(await tagChallenge("complete",s.env),{verified:true});
+  else await assert.rejects(tagChallenge("complete",s.env),/RELEASE_TAG|RELEASE_RUN|RELEASE_RECEIPT|RELEASE_CHANGED|RELEASE_EXPIRED/);
+  assert.equal(JSON.stringify(s.checks),original); // all four and both receipts stay green
 });

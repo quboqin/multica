@@ -121,6 +121,56 @@ test("read-only inspection remains available with dispatch and check writes clos
   assert.deepEqual(JSON.parse(post.request.body),{repository_ids:[1349369744],permissions:{metadata:"read"}});
 });
 
+// B5 ATOMIC CASES: actual write/fsync/rename/reload, synthetic kernel identities.
+for(const point of ["before-write","after-file-fsync","after-rename","after-directory-fsync"])
+test("B5 atomic generation restart: "+point,async t=>{
+  const x=setup(),directory=mkdtempSync(join(realpathSync(tmpdir()),"release-switch-"));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const file=join(directory,"holder.json"),raw=JSON.stringify({state:{jobs:{}}});
+  const pin={head,tag:"v0.10.1",until:new Date(x.f.now()+300000).toISOString(),workflow_digest:digest("workflow")};
+  x.config.release=pin;x.config.check_writes_enabled=true;x.config.directory=directory;
+  const action={action:"release-retry",args:[head,pin.tag,pin.until]};
+  const seed={sessions:{old:{role:"verifier",active:true,instance:{pid:100}},first:{role:"verifier",active:true,instance:{pid:300},operation:action},second:{role:"verifier",active:true,instance:{pid:400},operation:action}},
+    heads:{controller:{controller:digest(["controller",raw])},manager:{manager:digest("uncommitted old raw")}},
+    release:{owner:"old",session:digest("old generation"),pin,opened:x.f.now()-1000,open:false,closed:true,ready:false,closed_at:x.f.now(),reporters:[],
+      retry:{run_id:601,attempt:7,started_after:x.f.now()-2000},run_id:601,highest_attempt:7,observed_attempt:7}};
+  writeFileSync(file,JSON.stringify(seed));
+  function make(state,currentPid,fault=false){
+    let tripped=false;
+    return holder(x.config,{state,now:x.f.now,bytes:path=>x.secrets[path],record:()=>raw,
+      execFile:(_file,_args,options)=>JSON.stringify(JSON.parse(options.input).instance.pid!==currentPid),
+      save(){
+        const cut=fault && !tripped && state.release?.owner==="first";
+        const fail=()=>{tripped=true;throw Error("CUT_"+point);};
+        if(cut && point==="before-write")fail();
+        const fd=openSync(file+".next","w",0o600);try{writeFileSync(fd,JSON.stringify(state));fsyncSync(fd);}finally{closeSync(fd);}
+        if(cut && point==="after-file-fsync")fail();
+        renameSync(file+".next",file);
+        if(cut && point==="after-rename")fail();
+        const parent=openSync(directory,"r");try{fsyncSync(parent);}finally{closeSync(parent);}
+        if(cut && point==="after-directory-fsync")fail();
+      }});
+  }
+  const current=JSON.parse(readFileSync(file,"utf8")),service=make(current,300,true);
+  const request=session=>({session,args:[{operation:"release",method:"open",args:pin}]});
+  await assert.rejects(service.rpc("verifier","authority",request("first")),/CUT_/);
+  await assert.rejects(service.rpc("verifier","authority",request("first")),/STORAGE_UNCERTAIN/);
+  const loaded=JSON.parse(readFileSync(file,"utf8"));
+  assert.equal(loaded.release.owner,["before-write","after-file-fsync"].includes(point)?"old":"first");
+  assert.deepEqual(loaded.release.pin,pin);assert.equal(typeof loaded.release.session,"string");assert.equal(loaded.release.opened,x.f.now()-(loaded.release.owner==="old"?1000:0));
+  assert.equal(loaded.release.highest_attempt,7);assert.equal(loaded.release.retry.run_id,601);assert.equal(loaded.release.retry.attempt,7);
+  if(loaded.release.owner==="first"){
+    assert.equal(loaded.release.ready,false);assert.equal(loaded.release_history[0].owner,"old");
+  }
+  const restarted=make(loaded,400);
+  await assert.rejects(restarted.rpc("verifier","authority",request("second")),/ROLLBACK/);
+  assert.equal(loaded.release.owner,"second");assert.equal(loaded.release.ready,false);assert.equal(loaded.release.open,false);
+  assert.equal(loaded.release.retry.attempt,7);assert.equal(loaded.release.run_id,601);
+  assert.ok(loaded.release_history.every(r=>r.pin && r.session && Number.isSafeInteger(r.opened)));
+  assert.equal(loaded.release_history.filter(r=>r.owner==="old").length,1);
+});
+// END B5 ATOMIC CASES
+
 test("archived delivery without an inbox entry is repaired before acknowledgement",()=>{
   const {f,state,service}=setup();const original=f.envelope();
   const envelope={delivery:original.delivery,event:original.event,body:original.body,signature:original.signature};

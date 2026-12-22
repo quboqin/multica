@@ -194,7 +194,7 @@ test("REST seconds and same-second phases work without weakening signed time",as
 test("queued -> in_progress waits within original deadline; wrong binding and terminal refuse",async t=>{
   const s=await setup(t);s.run.status="queued";s.run.run_started_at=null;
   await s.bridge("verifier","open",s.pin);
-  assert.deepEqual(await s.bridge("verifier","poll",{}),{waiting:true});assert.equal(s.state.closed,undefined);
+  assert.deepEqual(await s.bridge("verifier","poll",{}),{waiting:true});assert.equal(s.state.closed,false);
   s.run.status="in_progress";s.run.run_started_at=utc(s.f.now()).replace(".000Z","Z");
   const c=challenge(1,"begin");s.upload(c);await s.bridge("verifier","poll",{});
   assert.equal(requireReceipt(s.f.runs,s.expected(c),s.f.now()).phase,"begin");
@@ -299,4 +299,58 @@ test("no-receipt waiting uses actual session remainder; an existing witness can 
     await assert.rejects(waitReceipt({get:async()=>({total_count:0,check_runs:[]})},expected,()=>clock,async ms=>{clock+=ms;},hasBegin?{expires_at:utc(clock+5000)}:undefined),/TIMEOUT/);
     assert.equal(clock-start,hasBegin?5000:60000);
   }
+});
+
+test("B5 consecutive retry before new observation retains original run and highest attempt",async t=>{
+  const s=await setup(t),first=await s.begin();await s.bridge("verifier","close",{});
+  const history=[structuredClone(s.state)];
+  const recovered=await recoverRelease({retired:async()=>{},lookup:r=>lookupReceipt(s.client,r)},history[0],s.pin);
+  const middle={retry:recovered.retry,seen:recovered.seen},middleBridge=s.makeBridge(middle);
+  s.f.onSnapshot=r=>{r.revoked=true;};await assert.rejects(middleBridge("verifier","open",s.pin));
+  assert.equal(middle.observed_attempt,undefined);delete s.f.onSnapshot;
+  const next=await recoverRelease({history,retired:async()=>{},lookup:r=>lookupReceipt(s.client,r)},middle,s.pin);
+  assert.equal(next.retry.run_id,601);assert.equal(next.retry.attempt,1);
+  const last={retry:next.retry,seen:next.seen},bridge=s.makeBridge(last);
+  await bridge("verifier","open",s.pin);
+  s.run.status="completed";s.run.conclusion="cancelled";
+  assert.deepEqual(await bridge("verifier","poll",{}),{waiting:true});
+  assert.equal(s.f.runs.filter(r=>r.name===receiptName).length,1);
+  s.f.advance(125);s.run.run_attempt=2;s.run.status="in_progress";s.run.conclusion=null;s.run.run_started_at=utc(s.f.now()).replace(/\.\d{3}Z$/,"Z");
+  const begin=challenge(2,"begin");s.upload(begin);await bridge("verifier","poll",{});
+  const proof=requireReceipt(s.f.runs,s.expected(begin),s.f.now());assert.notEqual(proof.nonce,first.nonce);
+  const end=challenge(2,"complete",fourDigest(await readFour(s.client,s.publicApi,s.f.git,head,s.f.now())));
+  s.upload(end);await bridge("verifier","poll",{});assert.equal(requireReceipt(s.f.runs,s.expected(end),s.f.now(),proof).attempt,2);
+  assert.notEqual(end.nonce,first.nonce);assert.equal(last.highest_attempt,2);
+});
+
+for(const fault of ["another-run","lower-attempt","seen-higher-attempt"])
+test("B5 durable retry lower bound refuses "+fault,async t=>{
+  const s=await setup(t);await s.begin();await s.bridge("verifier","close",{});
+  const original=structuredClone(s.state),r=await recoverRelease({retired:async()=>{},lookup:x=>lookupReceipt(s.client,x)},original,s.pin);
+  const middle={retry:r.retry,seen:r.seen},bridge=s.makeBridge(middle);await bridge("verifier","open",s.pin);
+  if(fault==="another-run")s.run.id=602;
+  if(fault==="lower-attempt")s.run.run_attempt=0;
+  if(fault==="seen-higher-attempt"){
+    // The new attempt is genuinely observed queued, then a third attempt
+    // arrives within the same generation. Even the refusal preserves 3.
+    s.run.run_attempt=2;s.run.status="queued";s.run.run_started_at=null;
+    assert.deepEqual(await bridge("verifier","poll",{}),{waiting:true});
+    s.run.run_attempt=3;s.run.status="in_progress";s.run.run_started_at=utc(s.f.now());
+  }
+  await assert.rejects(bridge("verifier","poll",{}));
+  const next=await recoverRelease({history:[original],retired:async()=>{},lookup:x=>lookupReceipt(s.client,x)},middle,s.pin);
+  assert.equal(next.retry.run_id,601);assert.equal(next.retry.attempt,fault==="seen-higher-attempt"?3:1);
+  assert.equal(s.f.runs.filter(x=>x.name===receiptName).length,1);
+});
+
+test("B5 unresolved write survives recovery; committed-success acknowledgement failure stays committed",async t=>{
+  const unknown=await setup(t);unknown.hooks.completeUnknown=true;await assert.rejects(unknown.begin());
+  const snapshot=structuredClone(unknown.durable());const key=snapshot.pending.decision.check_id;
+  await assert.rejects(recoverRelease({retired:async()=>{},lookup:r=>lookupReceipt(unknown.client,r)},snapshot,unknown.pin),/WRITE_UNKNOWN/);
+  assert.equal(snapshot.pending.decision.check_id,key);assert.equal(snapshot.pending.completion_started,true);
+  const committed=await setup(t);committed.hooks.failAck=true;await assert.rejects(committed.begin());
+  const saved=structuredClone(committed.durable()),row=saved.pending;
+  const result=await recoverRelease({retired:async()=>{},lookup:r=>lookupReceipt(committed.client,r)},saved,committed.pin);
+  assert.equal(result.outcomes[0].id,row.decision.check_id);assert.equal(result.outcomes[0].state,"completed");
+  assert.equal(result.outcomes[0].summary_digest,row.decision.summary_digest);
 });

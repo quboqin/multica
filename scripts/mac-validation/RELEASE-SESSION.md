@@ -25,7 +25,7 @@ verifier 在同一受保护进程以真实 services 调 `verifyCurrentPush` 包�
 3. 每个挑战都在 holder 通过原 `verifyCurrentPush` 的新签名见证验证真实 before/P、最新代次、撤销/未知、Check ID 和完整原 summary 摘要；重读两 Actions push run 的 ID/attempt/结论及两 App Check。reporter 先创建 **queued、非成功** Check，完整读回唯一 ID。holder 独立重读这个实际 ID 和原摘要，再重核同代、同序列、最新权威和共同期限，把**绑定此 ID 与完整最终 summary digest 的放行决定先持久化**；只有成功获得该决定的 reporter 才能 PATCH 原 ID 为 success。创建/决定提交失败绝不公开成功。完成前再核根账本顺序及期限，先到撤销或账本空窗仍拒绝。原两道写门及独立角色不变。
 
    POST 或完成响应丢失时仅完整读回/核对原 receipt 和原 ID。创建意图先落盘，不能因找不到结果而再 POST；已发送完成但原 ID 仍非终态属于写入未知。提交后的 delivery/ack 保存失败不重新制造授权，也不把已提交的早先决定谎称为“提交前失败”。`schema:2` 最终回执显式含真实 `check_run_id`；旧 schema1 成功不当作本协议决定。
-4. 标签只读原 App 的回执，读四检查，然后以**新 nonce**提交 complete artifact，其名还绑定规范四项 digest。末次 holder 要求与标签前、begin 同一见证序号/head、同代两项及四项 digest；签名撤销、在途未定、latest/见证变化、错摘要或共同期限已过均拒绝。标签对 complete 回执再核实际 App、部署、repo/ref/tag/P/before、run/attempt、阶段/nonce/artifact ID、两项代次/ID/摘要、见证和共同有效期；本 attempt 只能消费一次。
+4. 标签只读原 App 的回执，读四检查，然后以**新 nonce**提交 complete artifact，其名还绑定规范四项 digest。末次 holder 要求与标签前、begin 同一见证序号/head、同代两项及四项 digest；签名撤销、在途未定、latest/见证变化、错摘要或共同期限已过均拒绝。标签对 complete 回执再核实际 App、部署、repo/ref/tag/P/before、run/attempt、阶段/nonce/artifact ID、两项代次/ID/摘要、见证和共同有效期；本 attempt 只能消费一次。末次回执等待结束后，消费入口还使用原只读身份重新读取当前 tag→P、实际 run/attempt 状态及运行开始点，再核原共同期限，最后才登记 consumed。只移动 tag、旧 P 四项与回执仍绿也拒绝；证明边界止于这些实际读回时刻，不承诺未来变更原子可撤回。
 5. 原 checkpoint 有效期至多 30 秒。每条回执不超过该期限、会话截止及 begin 共同截止。若四项读回、第二次上传与正式回读无法在共同期限完成，本轮拒绝；不能靠延长原授权或缓存绿灯解决。新 attempt 必须新挑战。传输限流/不可见/超时也拒绝，现场须验证实际延迟和 API 配额，不声称离线已证。
 
 外部 GitHub REST 的整秒时间由独立 `restTime` 严格解析，内部签名 `policy.time` 仍要求规范毫秒 UTC，不放宽。整秒只表明一个秒区间；同秒阶段先后另由真实 run/attempt、新 nonce、单调 artifact ID、阶段及 digest 绑定。queued/waiting/pending/requested 且身份匹配时只在剩余会话内等待；终止、错绑、歧义均拒绝。rerun 用真实 `run_started_at` 和 attempt 绑定，不以整个 run 的首次 created_at 筛掉新 attempt。
@@ -38,7 +38,9 @@ verifier 在同一受保护进程以真实 services 调 `verifyCurrentPush` 包�
 
 重试入口首先按保存的内核实例令牌**真实确认旧 owner 和所有旧 reporter 已退场**，保存实例及核验时刻。reporter 由 holder 记录启动意图、PID、grant 实例和真实 close；仅发送 TERM 不构成退场。无实例且没有可信 close 记录、旧进程仍活或旧 B3 reporter 归属无法证明时拒绝。不能按 PID/名称猜测或删账本。
 
-退场后沿原读通道逐条核旧 pending/决定的唯一原 Check ID/状态/原摘要。未开始写可以核销；只创建非终态且从未发送完成可记为放弃；发送过创建却找不到唯一 ID、发送过完成仍未定态、错误 ID/摘要或重复都保持冻结。实际已完成成功只有匹配**既存持久决定**才可核销，不能把旧 B3 无决定的绿灯补认成新授权。全部保留在 `release_history`，新一代不得继承 ready/回执；只收原 run ID 的实际更大 attempt 和两枚新 nonce，重新核四项与权威，不重打标签或另建 App。
+退场后沿原读通道逐条核旧 pending/决定的唯一原 Check ID/状态/原摘要。未开始写可以核销；只创建非终态且从未发送完成可记为放弃；发送过创建却找不到唯一 ID、发送过完成仍未定态、错误 ID/摘要或重复都保持冻结。实际已完成成功只有匹配**既存持久决定**才可核销，不能把旧 B3 无决定的绿灯补认成新授权。全部保留在 `release_history`。原 run ID 和最高已见 attempt 从本代、继承 retry、历史及回执共同取约束，不能因一代尚未观察到新 attempt 就退回 null；后代只能收紧。被核销的同一旧终态 attempt 可在真实剩余期限等待递增，不发回执；较旧观测和另一 run 拒绝。即使发现更高 attempt 后因本代不允许中途切换而拒绝，该最高观测也先持久保留。新一代不继承 ready/回执，只收原 run 的实际更高 attempt 与两新 nonce，重核四项与权威，不重打标签或另建 App。
+
+新代切换前先完成旧实例退场与原 ID 核销，然后一次原子保存完整 `owner/session/pin/opened/ready=false`、继承下限、nonce 记录和旧代归档；不先写 owner-only 半帧。fsync/rename 边界重启只能读到旧代或完整新代。随后真实当前授权验证成功并持久登记，才发 ready；恢复新帧不等于恢复授权。未知写未核销前不能切换，存储未证仍冻结。已经提交且 GitHub 已成功而后置确认失败，仍按持久决定和真实原 ID 对账，不能用非零退出码推定未提交。
 
 放行点是 holder **决定持久化**的权威序列，不是最后一次 ack。先于决定或完成授权点的撤销/未知/变更拒绝；之后新到的撤销不被描述为可回滚已提交决定的 GitHub 分布式原子事务。两阶段之间撤销仍阻断末次，回执仅证明本次核验时共同期限内的状态，不是后续发布期间的永久保证。
 
