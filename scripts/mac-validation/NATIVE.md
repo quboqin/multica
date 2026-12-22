@@ -35,7 +35,9 @@ sudo env -i PATH=/usr/bin:/bin LANG=C TZ=UTC /Library/MulticaMac/node /Library/M
 
 只读核验使用同一受控 HTTPS 入口：`POST /verify-app`，JSON 精确为 `{"deployment":"受审部署摘要"}`，由已登记 verifier 客户端证书访问。证书链及指纹→verifier 由服务端实际 TLS socket 确认，不采信请求头、body 自报角色或自选权限。operator/reporter、错 deployment、多余字段均拒绝。即使 dispatch_enabled=false、check_writes_enabled=false 仍可核验，但 unprovisioned 仍拒绝。服务只申请当前安装、仓库 1349369744 的 metadata:read 短期令牌，独立核 App、安装未暂停、精确权限/事件、返回令牌范围及实际仓库列表；结果只有 deployment/app_id/installation_id/repository_id/repository/permissions/events/token_permissions/expires_at/verified_at，不返回令牌、JWT 或签发材料，不产生 deployment grant。正常 verifier 的独立 Checks 读回与 reporter 的写入接口未合并。现有 Darwin 持有端的平台、root、文件及启动授权边界未放宽，此接口不是云端服务拆分。
 
-Webhook 的归档、签名投递账、inbox 和 accepted 回执共用 holder.json 一次原子替换及文件/父目录 fsync，完成前不回 2xx。accepted 绑定 delivery ID、原始 envelope 摘要和投递序号；重投先核同 ID 同内容、原签名投递及语义，已有归档但未完成入队的旧中断会补齐一次。已有 inbox 不重复追加，已确认后出队的投递不因重投再次入队；没有 accepted 的旧快照允许同 ID 安全重放，既有通道仍按 ID 幂等，不宣称跨消费者恰好一次。持久化失败返回非 2xx，并恢复本次收件前的内存字段，其他 RPC 看不到未提交投递；同进程重投也必须重新持久化，不能凭内存 accepted 误确认。重启只认原子替换后的完整快照，孤立临时文件不是成功证据；冲突和缺原签名投递的 accepted 均拒绝。回退保留受保护 holder 状态及独立账本，不能还原旧快照重用投递或 nonce。
+Webhook 与 control 共用同一同步收件事务，archive、签名投递账、inbox、accepted 及控制重试的授权/gate 状态在 holder.json 一次原子替换及文件/父目录 fsync 完成后才回 2xx。accepted 绑定 delivery ID、原始 envelope 摘要和投递序号；重投先核同 ID 同内容、原签名投递及语义，已有归档但未完成入队的旧中断会补齐一次。已有 inbox 不重复追加，已确认后出队的投递不因重投再次入队；没有 accepted 的旧快照允许同 ID 安全重放，既有通道仍按 ID 幂等，不宣称跨消费者恰好一次。事务回滚保留 gate 对象身份，避免原授权账引用脱离恢复后的状态。
+
+任何 holder 保存异常均保守标记内存 storage_uncertain 并冻结该进程的后续变更入口，尤其不能把 rename 后父目录 fsync 失败当成“没有落盘”。原子快照可能已包含第一笔回执；即使收件内存已回滚，也不允许同进程接收第二笔、重投、control、grant、变更 RPC 或继续保存来覆盖它。存储恢复只由真正重启从受保护 holder.json 重新加载权威快照完成，没有 RPC 解冻或删除标记的捷径；缺失/损坏快照拒绝启动，孤立临时文件不作成功证据。只读 /verify-app 不写 holder，仍不产生启动或写 Checks 权限。在途原生监督器与原 90/120 秒边界未改。回退保留受保护 holder 状态及独立账本，不能还原旧快照重用投递或 nonce。
 
 holder-config 必填：state、dispatch_enabled、check_writes_enabled、repository_id、config（原 App/installation/image/policy/deployment）、manifest、approved_sha、origin、approved_mirror（tip/pulls）、directory、host/port、tls（key/cert/ca）、certificates（fingerprint256 → role）、private_keys（deployment/control/channel/witness）、app_private_key、webhook_secret、manager_key、roles（每个 uid/gid/directory）、templates（两命令各一个 prepare 配置路径）、native_client 和 prepare 固定程序路径。保管目录 root 0700，holder.json 初始 `{}`。角色目录的 root 祖先中放 root 只读 deployment.json，供见证回读核祖先。真实私钥由持有端提供，不在仓库或附件中。
 
@@ -48,7 +50,7 @@ sudo /usr/bin/python3 -I -B /Library/MulticaMac/native-launch.py /Library/Multic
 sudo /usr/bin/python3 -I -B /Library/MulticaMac/native-launch.py /Library/MulticaMac/operator.json manager serve
 ```
 
-serve 是显式前台服务，由部署端既有服务管理器管理。其他角色沿同一 launcher：controller init 的唯一参数为批准 origin；mirror sync、intake accept、controller tick、reporter report 沿原接口。`native-launch.py ... control manual` 仅生成同一批准 SHA 的签名请求，仍经真实 intake/controller；`control approve|cancel|revoke|retry <subject>` 沿原授权账，不直接执行候选。未审定前不得启动这些入口。
+serve 是显式前台服务，由部署端既有服务管理器管理。其他角色沿同一 launcher：controller init 的唯一参数为批准 origin；mirror sync、intake accept、controller tick、reporter report 沿原接口。`native-launch.py ... control manual` 固定本代批准 SHA 和 qqb_main，仍经真实 intake/controller。相同受审 deployment+SHA 表示一个 manual 意图，服务端导出稳定 delivery/request ID；重试返回原投递，不另造随机请求，不更新已经封存的签名或 60 秒有效期。未提交前保存失败没有可读孤立投递；提交结果不明先冻结，重启后重投从原档案和原签名通道确认，过期的已接收请求仅回原回执，不重新授权。要另起一次测试尝试须沿原 `control retry <subject>` 的审批与代次规则，不能靠重复 manual 换新 ID。`control approve|cancel|revoke|retry <subject>` 沿原授权账，不直接执行候选。旧随机 manual 孤立记录不自动配对或重新签发，须保留供独立复核。未审定前不得启动这些入口。
 
 ## 模板与每代权限
 
@@ -82,4 +84,4 @@ helper 异常死亡后的独立接管复用现有保管端。认证 manager main
 
 角色 journal 的故障回读由同一保管端的 `native-helper.py --journal` 提供，只查内核、不发信号。签发 FD3 时核真实 bootstrap PID、UID、受审 Node 字节和审计实例；commit 将同一会话实例与锁 owner、原见证 head 绑定。retired 仅核已捕获原实例确已消失，不按 PID/超时推断；旧 head/异 owner 拒绝，没有独立捕获的历史写者继续冻结。控制账首次 failureProof pending 快照在独立保管账保留，authority 沿原规则回读。resume 原独立调用授权要求未放宽。所有新字节和 bootstrap 的 process 签发字段须重新审定签名。
 
-回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。本轮只读核验/收件补丁可单独回退至 F，此前回收防护和日历增量保留；原生累计增量和日历增量仍分开保留，旧格式在途认领不迁移或猜测成功，须先人工核清。不得逆掉日历、恢复 holder 旧快照或修改原测试来回退。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。
+回退先关收件/新派工，核在途同代清空及固定服务注销，再回退代码和配置；未知/失败目录留待管理员核验。本轮储存冻结/manual 事务补丁可单独回退至 G，此前只读核验、回收防护和日历增量保留；原生累计增量和日历增量仍分开保留，旧格式在途认领不迁移或猜测成功，须先人工核清。不得逆掉日历、恢复 holder 旧快照或修改原测试来回退；storage-uncertain 也不能靠降级清除后续写入门禁。批准、安装、现场两项和检查写均须独立审定，本报告不是现场授权。

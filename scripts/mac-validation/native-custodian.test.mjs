@@ -166,7 +166,7 @@ for(const point of ["archive-only","channel-only","queued-no-receipt","before-re
     assert.throws(()=>failed.webhook(headers,raw),/INTERRUPTED|ACK_LOST/);
     assert.equal(state.accepted,undefined);assert.equal(state.deliveries,undefined);
     const live=make(state,()=>{throw new Error("STILL_UNDURABLE");});
-    assert.throws(()=>live.webhook(headers,raw),/STILL_UNDURABLE/); // no in-memory false acknowledgement
+    assert.throws(()=>live.webhook(headers,raw),/STORAGE_UNCERTAIN/); // reload the authoritative file, never old memory
   }else writeFileSync(file,JSON.stringify(state));
   state=JSON.parse(readFileSync(file,"utf8"));
   const restarted=make(state);assert.equal(restarted.webhook(headers,raw).accepted,true);

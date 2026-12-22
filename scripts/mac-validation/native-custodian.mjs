@@ -26,21 +26,33 @@ export function holder(config, io = {}) {
   const transport = io.fetch ?? fetch;
   const stateFile = join(config.directory, "holder.json");
   const state = io.state ?? JSON.parse(bytes(stateFile).toString());
-  const persist = io.save ?? (() => {
+  let storageUncertain = state.storage_uncertain === true;
+  const storageReady = () => requireValid(!storageUncertain, "STORAGE_UNCERTAIN");
+  const writeSnapshot = io.save ?? (() => {
     const temp = stateFile+"."+randomUUID(); const fd = openSync(temp, "wx", 0o600);
     try { writeFileSync(fd, JSON.stringify(state)); fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(temp, stateFile); const parent = openSync(config.directory, "r");
     try { fsyncSync(parent); } finally { closeSync(parent); }
   });
-  // Webhook capture is synchronous. Its archive/channel/inbox mutations share
+  const persist = () => {
+    storageReady();
+    try { writeSnapshot(); }
+    catch(error) {
+      // Rename may have succeeded. Never overwrite that authoritative file
+      // using rolled-back memory; only restart/reload can resolve the result.
+      storageUncertain = true; state.storage_uncertain = true;
+      throw error;
+    }
+  };
+  // Ingress capture is synchronous. Its archive/channel/inbox mutations share
   // the existing atomic holder snapshot, including all nested save requests.
   let receiving = false;
-  const save = () => { if (!receiving) persist(); };
+  const save = () => { storageReady(); if (!receiving) persist(); };
   const signing = (name) => createPrivateKey(bytes(config.private_keys[name]));
   const publicKeys = () => Object.fromEntries(Object.entries(config.private_keys).filter(([k]) => k !== "deployment")
     .map(([k]) => [k, createPublicKey(signing(k))]));
   const seal = (name, domain, record) => edSign(null, Buffer.from(domain+"\n"+JSON.stringify(record)), signing(name)).toString("hex");
-  const enabled = () => { requireValid(config.state === "provisioned" && config.dispatch_enabled === true, "UNPROVISIONED"); configCheck(config.config); };
+  const enabled = () => { storageReady(); requireValid(config.state === "provisioned" && config.dispatch_enabled === true, "UNPROVISIONED"); configCheck(config.config); };
   const store = (name, initial) => {
     state[name] ??= initial;
     return { state: state[name], current: () => true, save };
@@ -102,7 +114,8 @@ export function holder(config, io = {}) {
     enabled();
     requireValid(["controller", "reporter", "verifier"].includes(role) && (!write || role === "reporter" && config.check_writes_enabled === true), "ROLE");
     const requested=write?{metadata:"read",checks:"write"}:{metadata:"read",contents:"read",pull_requests:"read",checks:"read"};
-    return (await installationToken(requested)).value.token;
+    const result = await installationToken(requested);
+    storageReady();return result.value.token;
   }
   async function installationToken(requested) {
     const seconds = Math.floor(now()/1000);
@@ -339,13 +352,17 @@ export function holder(config, io = {}) {
     const envelope={delivery:headers["x-github-delivery"],event,body:raw.toString("base64"),signature:headers["x-hub-signature-256"]};
     authenticate(bytes(config.webhook_secret),raw,envelope.signature?.slice(7));
     receive(envelope,config.config,keys(),now());
+    return acceptEnvelope(envelope);
+  }
+  function acceptEnvelope(envelope) {
+    storageReady();
     const fingerprint=digest(envelope),prior=state.archive?.[envelope.delivery];
     requireValid(!prior||digest(prior)===fingerprint,"REPLAY");
     const accepted=state.accepted?.[envelope.delivery];
     requireValid(!accepted || accepted.fingerprint===fingerprint && prior &&
       state.deliveries?.[accepted.sequence-1]?.record.delivery===envelope.delivery,"RECEIPT");
     requireValid(!receiving,"RECEIVING");
-    const fields=["archive","deliveries","approvals","inbox","accepted"];
+    const fields=["archive","deliveries","approvals","inbox","accepted","gate"];
     const before=Object.fromEntries(fields.filter(key=>Object.hasOwn(state,key)).map(key=>[key,structuredClone(state[key])]));
     receiving=true;
     try{
@@ -363,9 +380,12 @@ export function holder(config, io = {}) {
       // cannot be acknowledged from an in-memory accepted marker.
       persist();
     }catch(error){
-      // Do not expose an uncommitted delivery through another RPC. Preserve
-      // unrelated gate/session/lease objects and their existing references.
-      for(const key of fields){if(Object.hasOwn(before,key))state[key]=before[key];else delete state[key];}
+      // Control retry capture can also mutate the existing report gate. Keep
+      // its object identity, including when rolling back a failed transaction.
+      for(const key of fields){
+        if(key==="gate"){for(const name of Object.keys(state.gate))delete state.gate[name];Object.assign(state.gate,before.gate);}
+        else if(Object.hasOwn(before,key))state[key]=before[key];else delete state[key];
+      }
       throw error;
     }finally{receiving=false;}
     return {accepted:true,duplicate:!!prior};
@@ -374,10 +394,22 @@ export function holder(config, io = {}) {
     enabled();
     requireValid(["manual","approve","cancel","revoke","retry"].includes(packet.action) && packet.sha===config.approved_sha &&
       (packet.action==="manual"?packet.subject===null:hex(packet.subject)),"APPROVAL");
-    const record={schema:2,deployment:config.config.deployment,request_id:randomUUID(),action:packet.action,ref:"refs/heads/qqb_main",
+    // One manual intent per approved deployment/SHA. An acknowledgement lost
+    // across restart must not create another request or renew the old grant.
+    const intent=digest([config.config.deployment,packet.sha,"manual"]).slice(0,32);
+    const delivery=packet.action==="manual"?[intent.slice(0,8),intent.slice(8,12),intent.slice(12,16),intent.slice(16,20),intent.slice(20)].join("-"):randomUUID();
+    const prior=state.archive?.[delivery];
+    if(prior){
+      const original=JSON.parse(Buffer.from(prior.body,"base64").toString("utf8"));
+      requireValid(prior.event==="control" && prior.delivery===delivery && original.request_id===delivery &&
+        original.deployment===config.config.deployment && original.action==="manual" && original.sha===packet.sha &&
+        original.ref==="refs/heads/qqb_main" && original.subject===null,"REPLAY");
+      acceptEnvelope(prior);return {accepted:true,delivery};
+    }
+    const record={schema:2,deployment:config.config.deployment,request_id:delivery,action:packet.action,ref:"refs/heads/qqb_main",
       sha:packet.sha,target_sha:"",expires_at:utc(now()+60000),subject:packet.subject};
     const envelope={delivery:record.request_id,event:"control",body:Buffer.from(JSON.stringify(record)).toString("base64"),signature:seal("control","control",record)};
-    channel().capture(envelope,digest(envelope),config.config.deployment);state.inbox??=[];state.inbox.push(envelope);save();
+    acceptEnvelope(envelope);
     return {accepted:true,delivery:envelope.delivery};
   }
   return {rpc,webhook,grant,control,verifyApp};
