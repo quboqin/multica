@@ -36,6 +36,56 @@ This regression test uses fake credentials; a signed and notarized macOS build
 is still required to validate the real signing setup. Web Docker dependency
 stages must copy `patches/`, even when a patched package belongs to an omitted app.
 
+## v0.10.1 accepted Mac CI exception
+
+For product PR #41 only, installer (macos-latest) and macos-processtree are
+**未执行、已接受** (not executed; risk accepted). This is not a Mac test pass.
+The [original run 50018370942 attempt 2](https://github.com/quboqin/multica/actions/runs/50018370942/attempts/2)
+retains its cancelled jobs (158320873252 / 158320872559) and failed aggregates.
+[User authorization in MAGI-74](mention://issue/01a24fbd-2bf6-7473-acae-6717a0626e2e),
+comment `01a2a179-029e-7a44-b7c1-135bab9cb67a` (2026-12-23), authorizes this
+single-release workflow change; implementation handoff is MAGI-77 comment
+`01a2a17c-6ad1-7ce7-82a0-28478e4e874b`. Independent QA and architecture review
+of the CI increment remain required.
+
+`scripts/ci-scope.mjs` binds the exception to repository quboqin/multica,
+PR #41, base `7ebe9efc862d37a7615f9548ef94babc1fc0f9fb`, and product candidate
+`07ed89ca23bfbddb76dedfbc0ab0a0ebbc36f274`. Its PR head must be exactly one
+commit on that candidate, changing only ci.yml, ci-scope.mjs, its tests and this
+runbook. The normal PR merge ref must have the base/head parents and the same
+complete tree as the head. The actual merge must use **squash**: the qqb_main
+push must start at the fixed base, and GitHub PR #41 must report that exact
+push SHA as its merged commit. The squash must have the fixed base as its sole
+parent and exactly the reviewed PR head's tree. The push job reads PR metadata
+with its existing read permission and fetches the immutable PR head (also if
+the source branch has been deleted). Failure to read required metadata fails
+scope selection; it cannot grant an exception.
+
+Both events also require the reviewed SHA-256 content fingerprint embedded in
+`releaseException.fingerprint`. In sorted path order, it hashes each of the
+four files' JSON `[path, git mode, byte length]` plus a newline, followed by its
+complete bytes. Only the single fingerprint field in ci-scope.mjs is replaced
+with 64 zeroes when hashing, avoiding self-reference. A replacement head with
+the same parent and paths but different modes or bytes cannot inherit this
+acceptance. Recompute the digest after editing these files and submit the
+exact new head for review; the release executor must squash that reviewed SHA.
+
+Only the derived macos-processtree scope is unselected, and only macos-latest
+is removed from the installer matrix. Ubuntu/Windows installers and all other
+selected dependencies keep their original success requirements, including
+Darwin cross-vet. Actual failures, cancellations, missing results and unexpected
+skips still fail the aggregates. The changes job records the acceptance in its
+summary. Mobile Verify and release.yml are unchanged: both complete push
+workflows for the actual squash SHA must succeed before tagging.
+
+Other PRs, nonmatching trees/ancestry/events, ordinary subsequent pushes,
+scheduled/manual runs and subsequent releases use the original Mac checks.
+There is no version-file or runtime-switch override. Changing the base or
+adding another commit invalidates this binding and requires a new decision;
+do not rebase or add commits expecting the exception to persist. Roll back
+this CI increment by reverting its single commit, which restores normal Mac
+selection. Do not rerun the old attempt or move published tags.
+
 ## One-time GitHub configuration
 
 1. Merge the intended product and pipeline changes into `qqb_main`. Make it the
