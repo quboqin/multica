@@ -36,6 +36,7 @@ import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
 
 interface CommentInputProps {
+  documentComment?: boolean;
   issueId: string;
   /** Resolves true on success, false on failure. The composer keeps the text
    *  (editor locked + button spinning) until this settles, then clears only on
@@ -53,7 +54,7 @@ function steerTopLevelByDefault(task: AgentTask): boolean {
   return !task.trigger_comment_id;
 }
 
-function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotationComposer }: CommentInputProps) {
+function CommentInput({ documentComment, issueId, onSubmit, onAccepted, onEditAnnotation, annotationComposer }: CommentInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
   const sendShortcut = useShortcut("send");
@@ -191,8 +192,10 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
       // recipient this comment no longer addresses: never stop a run on it.
       const previewMatches = triggerPreview.isCurrent && commentTriggerPreviewSignature(content) === commentTriggerPreviewSignature(composedContent);
       const restartTaskIds = previewMatches ? routing.restartTaskIds : [];
-      const triggering = triggerPreview.agents.filter((agent) => !suppressAgentIds.includes(agent.id));
-      const agentGrants = await grantPrompt.ask(triggering);
+      const agentGrants = await grantPrompt.ask(triggerPreview.agents, {
+        suppressAgentIds,
+        refresh: documentComment && !previewMatches ? { issueId, content } : undefined,
+      });
       if (agentGrants === null) return false;
       if (!(await stopRunsBeforeSend(restartTaskIds))) return false;
       // Flush the editor's pending debounce before snapshotting — a late flush

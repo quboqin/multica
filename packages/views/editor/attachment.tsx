@@ -322,7 +322,7 @@ export function Attachment({
   // on deployments that have no signed URL to give — to an object URL built
   // from the authenticated byte fetch. Only the image branch renders a native
   // resource load, so only it opts into that byte fetch.
-  const { url: mediaUrl } = useResignedInlineMedia(
+  const { url: mediaUrl, pending: mediaPending } = useResignedInlineMedia(
     state.attachmentId,
     state.url,
     kind === "image",
@@ -420,7 +420,8 @@ export function Attachment({
     return (
       <>
         <ImageAttachmentView
-          src={mediaUrl}
+          attachmentId={state.attachmentId}
+          src={mediaPending ? "" : mediaUrl}
           linkUrl={shareUrl}
           alt={state.filename}
           uploading={state.uploading}
@@ -499,6 +500,7 @@ function useCopyAttachmentLink() {
 // without depending on the editor stylesheet being imported elsewhere.
 
 interface ImageAttachmentViewProps {
+  attachmentId?: string;
   src: string;
   /**
    * URL handed to the user by Copy Link. Splits from `src` only when `src` is
@@ -521,6 +523,7 @@ interface ImageAttachmentViewProps {
 }
 
 function ImageAttachmentView({
+  attachmentId,
   src,
   linkUrl,
   alt,
@@ -577,6 +580,7 @@ function ImageAttachmentView({
           selected && editable && "image-selected",
           className,
         )}
+        data-document-attachment={attachmentId}
         data-clickable={clickable || undefined}
         data-sized={sized || undefined}
         data-pending={pending || undefined}

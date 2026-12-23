@@ -289,6 +289,14 @@ SELECT EXISTS(SELECT 1 FROM deleted) AS changed,
        COALESCE((SELECT revision FROM bumped_issue), 0)::bigint AS issue_revision,
        COALESCE((SELECT revision FROM bumped_comment), 0)::bigint AS comment_revision;
 
+-- name: DeleteUnboundDocumentCopyUpload :one
+-- A failed/ambiguous copy must never delete an upload adopted by its commit.
+DELETE FROM attachment WHERE attachment.workspace_id=$1 AND attachment.id=$2
+AND issue_id IS NULL AND comment_id IS NULL AND chat_session_id IS NULL
+AND chat_message_id IS NULL AND task_id IS NULL AND source_context_id IS NULL
+AND NOT EXISTS (SELECT 1 FROM document_version_resource vr WHERE vr.workspace_id=attachment.workspace_id AND vr.attachment_id=attachment.id)
+RETURNING url;
+
 -- name: ListAttachmentsByIDs :many
 SELECT * FROM attachment
 WHERE id = ANY(sqlc.arg(attachment_ids)::uuid[]) AND workspace_id = sqlc.arg(workspace_id)

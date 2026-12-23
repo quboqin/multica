@@ -77,6 +77,73 @@ func TestDocumentPrivateAudienceAndRoles(t *testing.T) {
 
 }
 
+func TestDocumentContentScopeTransitions(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	nonmember := dbfx.User(t, "Outside workspace", t.Name()+"@test.local")
+	doc := createTestDocument(t, "")
+	path := "/api/documents/" + doc.ID
+	content := path + "/content"
+	request := func(handler http.HandlerFunc, user, method, url string, input any, status int) {
+		t.Helper()
+		req := withURLParam(newRequestAs(user, method, url, input), "id", doc.ID)
+		testutil.Call(t, middleware.RequireWorkspaceMember(testHandler.Queries)(handler).ServeHTTP, req).Want(status)
+	}
+	// Exercise content writes, not just permission lookups. An old successful
+	// receipt must not bypass current membership or a later role change.
+	check := func(user, role string, rev int) documentCommitInput {
+		t.Helper()
+		read, write := 200, 200
+		switch role {
+		case "none":
+			read, write = 404, 404
+		case "view":
+			write = 403
+		case "edit":
+			request(testHandler.UpdateDocumentAccess, user, "PUT", path+"/access",
+				map[string]any{"scope": "workspace", "scope_role": "edit", "expected_revision": rev}, 403)
+		default:
+			t.Fatal("unknown fixture role")
+		}
+		base := readContent(t, doc.ID)
+		input := contentInput(base, base.Body+" revised")
+		request(testHandler.GetDocumentContent, user, "GET", content, nil, read)
+		request(testHandler.CommitDocumentContent, user, "POST", content+"/commit", input, write)
+		got := readContent(t, doc.ID)
+		if write == 200 {
+			if got.Version != base.Version+1 || got.Body != input.Body {
+				t.Fatal("editor write did not produce exactly one version")
+			}
+		} else if got.Version != base.Version || got.Body != base.Body || got.DocumentRevision != base.DocumentRevision {
+			t.Fatal("denied write changed the document")
+		}
+		return input
+	}
+	check(f.insider, "none", 1)
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": f.insider, "role": "view"}}, 1, 200)
+	check(f.insider, "view", 2)
+	shareDocument(t, doc.ID, "private", "view", nil, []map[string]string{{"user_id": f.insider, "role": "edit"}}, 2, 200)
+	privateWrite := check(f.insider, "edit", 3)
+	shareDocument(t, doc.ID, "project", "view", &f.projectID, nil, 3, 200)
+	check(f.insider, "view", 4)
+	request(testHandler.CommitDocumentContent, f.insider, "POST", content+"/commit", privateWrite, 403)
+	check(f.outsider, "none", 4)
+	check(f.outsideAdmin, "none", 4)
+	shareDocument(t, doc.ID, "project", "edit", &f.projectID, nil, 4, 200)
+	projectWrite := check(f.insider, "edit", 5)
+	removeProjectMemberRow(t, f.projectID, f.insider)
+	request(testHandler.CommitDocumentContent, f.insider, "POST", content+"/commit", projectWrite, 404)
+	check(f.insider, "none", 5)
+	shareDocument(t, doc.ID, "workspace", "view", nil, nil, 5, 200)
+	check(f.outsider, "view", 6)
+	check(nonmember, "none", 6)
+	shareDocument(t, doc.ID, "workspace", "edit", nil, nil, 6, 200)
+	workspaceWrite := check(f.outsider, "edit", 7)
+	check(nonmember, "none", 7)
+	shareDocument(t, doc.ID, "private", "view", nil, nil, 7, 200)
+	request(testHandler.CommitDocumentContent, f.outsider, "POST", content+"/commit", workspaceWrite, 404)
+	check(f.outsider, "none", 8)
+}
+
 func TestDocumentVersionsRestoreAndConflict(t *testing.T) {
 	doc := createTestDocument(t, "")
 	shareDocument(t, doc.ID, "workspace", "view", nil, nil, 1, 200)

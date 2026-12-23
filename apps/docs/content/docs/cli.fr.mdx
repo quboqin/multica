@@ -544,6 +544,32 @@ Les tableaux ci-dessous couvrent toutes les commandes de premier niveau actuelle
 | `update` | — | Mettre à jour le CLI vers la dernière version | |
 | `version` | — | Afficher les informations de version | `--output` (`text` ou `json`) |
 
+L’éditeur de documents web et bureau conserve les brouillons séparément par compte, espace de travail, document et session locale. Les brouillons non synchronisés restent sur l’appareil ; à la réouverture, choisissez un brouillon à récupérer ou téléchargez sa source. Si l’appareil ne peut pas enregistrer vos dernières modifications, choisissez **Télécharger la source** avant de fermer la page. En cas de conflit, vous pouvez continuer à modifier le brouillon fusionné malgré l’avertissement de stockage. La reconnexion ne déclenche pas son envoi. À la réouverture, seul un brouillon antérieur pourrait être disponible. La source structurée (`multica-document:1`) est préservée par l’API de contenu versionné. Les anciennes requêtes `document save` renvoient 412 pour ces documents : utilisez l’éditeur actuel sans supprimer l’en-tête de format ni les identifiants de blocs.
+
+Si vous changez de compte dans un autre onglet, la modification est suspendue dans le premier. Reconnectez-vous au compte initial dans l’autre onglet puis revenez récupérer le brouillon. Les brouillons locaux restent dans le profil du navigateur après déconnexion ou expiration de la session. Sur un appareil partagé, utilisez un profil distinct ou supprimez les brouillons inutiles.
+
+Les modifications disponibles uniquement au téléchargement empêchent la restauration, mais la comparaison reste possible. Téléchargez et vérifiez chaque fichier avant de choisir **Abandonner les modifications non enregistrées** et de confirmer. Le téléchargement seul ne supprime rien.
+
+La récupération crée une copie de travail distincte. Une fois la copie enregistrée, le brouillon d’origine reste disponible tant que vous ne le supprimez pas. Tant qu’il reste un brouillon local, vous pouvez comparer les versions, mais pas les restaurer. Revenez au document pour vérifier vos brouillons. Ne supprimez que ceux dont vous n’avez plus besoin.
+
+Choisissez **Insérer une feuille de calcul** pour ajouter un tableau modifiable. Le Markdown simple passe au format structuré ; les anciens éditeurs peuvent seulement le lire. Sélectionnez une cellule pour modifier sa valeur, sa formule, son type, son format ou ses dimensions. Les insertions et suppressions de lignes et colonnes préservent les identifiants restants et ajustent les références A1 ; supprimer une cellule référencée produit `#REF!`. Les formules prennent en charge l’arithmétique, les références dans une seule feuille et `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `IF`, `ROUND`. Les dates utilisent UTC. Hors ligne, les derniers résultats confirmés restent affichés avec une indication de recalcul en attente, jusqu’à la reconnexion et l’enregistrement. Chaque version enregistrée affiche les résultats calculés à partir de sa propre source.
+
+Choisissez **Insérer un organigramme** ou **Insérer un diagramme UML**. Ajoutez des formes ou des classes, puis faites glisser la poignée droite vers la poignée gauche de la cible. Sélectionnez un élément pour modifier son libellé, ses attributs, ses méthodes ou sa relation. Déplacez les nœuds et leurs poignées de redimensionnement pour ajuster la disposition. Le zoom et la sélection restent locaux ; les versions enregistrées conservent les identifiants et la disposition. L’insertion convertit le Markdown simple au format structuré. **Insérer Mermaid** ajoute un bloc source modifiable avec un aperçu. Les erreurs de syntaxe restent visibles et le source complet reste dans le brouillon local ; corrigez l’erreur avant l’enregistrement sur le serveur.
+
+Quand vous changez de version dans l’historique ou la comparaison, les organigrammes et les diagrammes UML de la version choisie s’ajustent à leur canevas et la sélection précédente est effacée. Les tableaux blancs se recentrent aussi sur le contenu de la version choisie.
+
+Quand un nœud ou une connexion a le focus, appuyez sur **Entrée** pour le sélectionner ou sur **Échap** pour effacer la sélection et fermer les détails.
+
+Si le libellé d’un nœud ou d’une connexion occupe plusieurs lignes, les sauts de ligne que vous ne modifiez pas sont conservés. Le canevas, l’impression et les exports conservent les sauts de ligne et les lignes vides des libellés de connexion.
+
+Le canevas sépare les connexions parallèles de même sens et les boucles sur un même nœud. Sélectionnez un libellé pour consulter la connexion correspondante. L’impression et les exports séparent aussi les connexions entre les mêmes nœuds. L’ajustement du diagramme réserve de la place au-dessus des nœuds pour les boucles.
+
+Dans les attributs et les méthodes d’une classe UML, **Entrée** crée une nouvelle entrée. Modifier le texte conserve les sauts de ligne internes et les autres entrées, y compris les entrées vides.
+
+La suppression d’un nœud supprime aussi ses connexions entrantes et sortantes. Si vous supprimez uniquement une connexion, les deux nœuds restent en place.
+
+En lecture seule, sélectionnez un nœud ou une liaison pour lire son libellé complet. Les attributs et méthodes des classes restent sélectionnables pour la copie. La consultation ne modifie ni la source ni la disposition de l’auteur.
+
 ## Piloter Multica depuis un autre agent de codage
 
 Si l'essentiel de votre travail se passe déjà dans Codex, Claude Code ou Cursor, vous pouvez piloter Multica depuis ces outils au lieu de basculer vers un terminal. Le [skill Multica CLI](https://github.com/multica-ai/multica-cli) apprend à ces agents à utiliser les commandes de cette page en toute sécurité : lire les tâches et les fils de commentaires sans gaspiller de tokens, écrire les commentaires via un fichier, et gérer les effets de bord qu'entraînent les mentions, les changements de statut et les assignations.
@@ -564,3 +590,201 @@ Dans les applications web et bureau, la création d’une relation vers une tabl
 ## Devises, décimales et liens de publication
 
 Dans les tables web et bureau, choisissez **Devise** pour afficher les montants avec deux décimales. Les champs numériques et les formules proposent **Automatique** ou 0 à 10 décimales. Seul l’affichage change ; les valeurs et la précision des calculs sont conservées. Les téléchargements et le journal des modifications du menu Aide ouvrent les [publications de ce fork](https://github.com/quboqin/multica/releases). Les nouveautés présentent ses fonctionnalités et renvoient aux versions correspondantes.
+
+## Partage et modification de documents
+
+Le bouton **Copier le lien** devient disponible une fois le document chargé. Le lien ne donne aucun droit d’accès. Seul le propriétaire du document peut modifier les autorisations via **Partager**.
+
+Sur le Web et dans l’application de bureau, seul le propriétaire du document peut utiliser **Plus d’actions** → **Monter**. Cette option est disponible si un autre document visible du même projet et de même parent précède le document actuel.
+
+Si la liste des projets ne se charge pas lors du partage avec un projet, cliquez sur **Recharger les projets**. Le projet et les droits sélectionnés sont conservés. Si la liste est vide, le sélecteur reste désactivé. Si la liste contient d’autres projets mais pas le projet sélectionné, le sélecteur affiche **Projet sélectionné absent de la liste** et conserve votre choix.
+
+Si les membres de l’espace de travail ne s’affichent pas dans la fenêtre de partage du document, cliquez sur **Réessayer la recherche**. La fenêtre conserve votre recherche et vos modifications de droits sans les enregistrer.
+
+Dans les applications web et de bureau, vous ne pouvez pas modifier les collaborateurs, les droits ou la portée du partage pendant l’enregistrement des paramètres de partage du document. Fermer la boîte de dialogue n’annule pas l’enregistrement. Si vous la rouvrez, l’enregistrement précédent ne fermera pas la nouvelle boîte de dialogue et n’enverra pas vos nouveaux choix.
+
+Si une autre session modifie le partage du document pendant votre saisie, vos modifications ne sont pas enregistrées. Dans l’application web ou de bureau, sélectionnez **Annuler**, puis **Partager**. Vérifiez les droits actuels avant de réappliquer les modifications souhaitées.
+
+Si la connexion est interrompue pendant l’enregistrement, la modification a peut-être déjà pris effet. L’application vérifie à nouveau les droits sans renvoyer vos modifications. Sélectionnez **Annuler**, puis **Partager** pour vérifier les accès avant de réessayer.
+
+Si vous rouvrez le partage avant la fin de la vérification, le formulaire peut afficher les anciens paramètres. Si des paramètres plus récents sont détectés, un message vous en avertit et vos choix sont conservés. Sélectionnez **Annuler**, puis **Partager** pour consulter les droits actuels.
+
+Si plusieurs membres de l’espace de travail portent le même nom, vérifiez l’adresse e-mail sous le nom de la personne avant de modifier ses droits ou de la retirer du partage.
+
+Si une personne sélectionnée ne figure pas dans la liste des membres de l’espace de travail, le formulaire affiche son identifiant et conserve votre sélection. Vérifiez cet identifiant avant de retirer la personne du partage. Vous pouvez aussi annuler sans enregistrer.
+
+Vous pouvez ajouter jusqu’à 200 collaborateurs à titre individuel par document. Au-delà, retirez-en avant d’enregistrer. Le propriétaire et les personnes ayant accès uniquement via un projet ou l’espace de travail ne comptent pas dans cette limite.
+
+Si plusieurs projets portent le même nom, leur identifiant apparaît sous leur nom dans la fenêtre de partage. Avant d’enregistrer, vérifiez que l’identifiant correspond à celui du lien du projet.
+
+Utilisez `/view` pour insérer une référence à une vue enregistrée. Les personnes qui modifient le document doivent avoir accès à la vue et, le cas échéant, à sa collection. Si la vue devient indisponible, l’éditeur masque son nom et ses résultats et permet de remplacer la référence. Le mode lecture seule et l’aperçu des versions affichent la référence.
+
+**Insérer PlantUML** ajoute une source modifiable et un aperçu PNG produit par votre moteur privé. Hors ligne ou en cas d’erreur, la source reste conservée et une nouvelle tentative est possible. Chaque version historique utilise sa propre source. Compose fixe PlantUML 1.2026.10 par empreinte, avec SANDBOX, réseau interne, système de fichiers en lecture seule et mémoire limitée à 512 MiB. Pour une API autonome, `PLANTUML_URL` doit viser une instance privée avec la même isolation, jamais un service public. Chaque processus API accepte un rendu simultané, avec un délai de 10 secondes : source de 2 MiB maximum, PNG de 8 MiB / 16 millions de pixels maximum. Toute redistribution conserve la licence GPL et les [sources correspondantes](https://github.com/plantuml/plantuml-server/tree/v1.2026.10).
+
+Après une modification du code PlantUML, l’éditeur attend la fin de la tentative d’enregistrement automatique avant de demander un nouvel aperçu. Pour confirmer une restauration, attendez que les aperçus PlantUML en cours dans ce document soient terminés. Le rendu et la validation se partagent un seul emplacement.
+
+Le service PlantUML de Compose partage un créneau entre analyse et rendu PNG. Chaque requête possède un groupe Java/Graphviz arrêté après 9 secondes ; le délai API reste de 10 secondes. Une saturation renvoie 503 et un dépassement 504, sans modifier la source. Utilisez le même tag de publication (`MULTICA_IMAGE_TAG`) pour `multica-plantuml`, `multica-mermaid` et le backend : les images PlantUML standard ne fournissent pas l’analyse sémantique requise. Les deux services restent privés, sans montage hôte ni port publié, avec 512 Mio chacun. L’image PlantUML contient les sources GPL modifiées, le patch et la licence ; celle de Mermaid conserve les licences des dépendances verrouillées. La mise à niveau télécharge les quatre images applicatives/d’analyse avant d’arrêter les écritures. Le backend attend des services d’analyse sains, puis la version commune est conservée après validation de l’application. Les anciens répertoires de publication et sauvegardes d’environnement restent disponibles pour une restauration décidée par l’opérateur.
+
+Le serveur regroupe les diagrammes du document final par langage et appelle chaque analyseur privé une seule fois. La limite de 1 000 éléments reste individuelle. Le délai de 9 secondes couvre le lot entier. Un délai plus court imposé par l’appelant reste applicable.
+
+Quand une image du document nécessite une authentification, l’éditeur réserve son emplacement pendant la récupération d’une URL signée ou le téléchargement authentifié de l’image.
+
+**Insérer un tableau blanc** permet de modifier une scène Excalidraw. Les formes, textes, dessins et références de pièces jointes sont enregistrés avec le document ; zoom et sélection restent locaux. Utilisez **Ajouter une image** pour la téléverser avant d’enregistrer sa référence. Le dessin hors ligne reste dans le brouillon ; les images nécessitent une connexion. L’historique utilise la scène de chaque version. Les applications web et de bureau incluent les polices, y compris CJK.
+
+Si la tâche d’origine est supprimée, le document conserve les images pour les modifications et l’historique. Les personnes ayant uniquement un accès en lecture ne peuvent consulter que les images de la version actuelle.
+
+Lorsque vous ajoutez une image, le texte le plus récent du tableau blanc est conservé, y compris les signes dollar. Si vous supprimez le tableau blanc avant la fin du téléversement, l’image ne sera pas insérée.
+
+Si une modification dépasse 2 Mio ou contient temporairement des identifiants de blocs invalides, le brouillon local complet reste disponible via **Télécharger la source**, même après réouverture du document. Une source invalide ne peut être enregistrée ni copiée ; corrigez-la avant de la soumettre à nouveau.
+
+Pour commenter le contenu, activez d’abord les commentaires de contenu dans un document Markdown simple. Sélectionnez du texte ou cliquez sur une image, un diagramme ou une cellule, puis commentez la sélection avec le formulaire existant. Le commentaire racine conserve une cible, héritée par les réponses. Le document doit être enregistré avant d’attacher la cible. Les cibles en attente restent sur l’appareil par compte, espace de travail et document. Les cibles supprimées ou ambiguës conservent leur discussion, mais la localisation est désactivée. Restaurer la même identité stable réactive la localisation. En lecture seule, les commentaires renvoient au document enregistré. Si l’accès est refusé ou si le document est introuvable, vous ne pouvez plus rejoindre le passage depuis une ancienne copie.
+
+En cas de conflit, **Remplacer par le brouillon** demande de confirmer la version enregistrée. Une nouvelle modification du serveur arrête le remplacement et conserve le brouillon local. Annuler conserve aussi le brouillon. Comparez à nouveau ou enregistrez un brouillon fusionné. La fusion manuelle utilise la version affichée dans la comparaison. Si quelqu’un modifie à nouveau le même paragraphe, votre brouillon est conservé. Comparez la dernière version et ajustez la fusion avant de réessayer. Si l’appareil a enregistré le conflit, la récupération du brouillon rouvre le panneau de résolution. Revenir à l’onglet ne renvoie pas la modification refusée. Dans l’historique, activez **Comparer les versions enregistrées** et choisissez chaque version séparément. La comparaison exclut les brouillons actifs, indique les ajouts et suppressions, et détecte les changements de source des formules, formats et diagrammes. **Différence suivante** parcourt les blocs modifiés.
+
+**Enregistrer une copie privée** crée un document privé indépendant avec une copie des images et fichiers lisibles, sans commentaires, partage ni exécutions. Une réponse perdue conserve le brouillon ; une nouvelle tentative reprend la même copie. La navigation suit la réussite. Les modifications saisies pendant la copie restent dans le brouillon original ; **Ouvrir la copie** permet de consulter la copie enregistrée.
+
+Si le serveur refuse explicitement un contenu de copie invalide ou trop volumineux, le brouillon complet reste disponible. Corrigez-le avant de créer une nouvelle copie privée ; la reprise du contenu refusé sans modification est désactivée. Une réponse perdue entraîne toujours la reprise de la même copie, même si vous avez continué à écrire.
+
+Si votre appareil ne peut pas enregistrer le brouillon pendant la copie, téléchargez la source avant de fermer la page. Les dernières modifications peuvent exister uniquement sur cette page. Une fois le stockage local rétabli, relancez la même demande si la copie n’a pas été confirmée. En cas de refus, corrigez le brouillon et créez une nouvelle copie.
+
+Si votre accès devient limité à la lecture, récupérez le brouillon local pour le lire, le télécharger ou en enregistrer une copie privée ; il ne peut pas remplacer la source. La copie exige toujours un accès en lecture. Un refus après révocation conserve le brouillon. Une actualisation des droits hors ligne ou après une panne réseau temporaire ne ferme pas le document et ne le considère pas comme supprimé.
+
+Si le document devient inaccessible après un échec de l’enregistrement local, choisissez **Télécharger la source** dans l’alerte avant de quitter ou de recharger la page. Si l’alerte affiche plusieurs versions, repérez-les par leur date et téléchargez-les séparément. Enregistrer de nouvelles modifications ne les envoie pas. La liste de récupération contient uniquement les brouillons enregistrés sur cet appareil.
+
+Si le document est supprimé ou que vous perdez l’accès, rouvrez son lien avec le même compte dans le même espace de travail, depuis le navigateur ou l’application de bureau d’origine. Repérez le brouillon local par sa date et son heure et choisissez **Télécharger la source**. Vous ne pouvez ni remplacer le document ni créer de copie privée.
+
+**Activer les liens de section stables** attribue une identité aux titres existants. Après enregistrement, renommer ou déplacer un titre conserve sa cible dans le plan ; le dupliquer crée une nouvelle identité. Les documents structurés prennent en charge les niveaux 1 à 6 et les titres identiques. Cette activation convertit un document Markdown simple au format source structuré.
+
+Le plan exclut le texte des formules complètes, y compris celles qui se ferment sur la même ligne que leur expression. Un `$$` sans fermeture reste du texte et ne masque pas les titres suivants. L’attribution de liens de section préserve la source des formules.
+
+Dans une formule complète de premier niveau, le texte ressemblant à un marqueur de bloc reste du contenu de la formule : il ne scinde pas le bloc et ne crée pas une nouvelle identité. Les marqueurs hors de la formule doivent toujours avoir des identités valides et uniques.
+
+Les blocs balisés Mermaid ou PlantUML à l’intérieur d’une formule complète de premier niveau ouverte par `$$` en début de ligne restent du texte de formule, y compris dans le document enfant d’une colonne. Ils ne sont pas soumis à l’analyse des diagrammes ; les blocs hors formule restent validés comme diagrammes.
+
+Une formule complète reconnue par l’éditeur après un seul caractère en début de paragraphe (par exemple `中$$`) suit les mêmes règles : son contenu ne crée ni blocs, ni titres, ni diagrammes source, et les longues formules restent intactes pendant l’édition.
+
+Dans les citations et les éléments de liste à puces indentés par des espaces, les deux délimiteurs `$$` doivent rester dans le même conteneur. Les blocs balisés dans une formule complète restent du texte de formule ; un délimiteur dans un autre élément ou hors de la citation ne peut pas la fermer.
+
+Les flèches du plan replient chaque section ; **Plus d’actions → Replier toutes les sections / Déplier toutes les sections** agit sur tout le document. **Rechercher dans le document** (Ctrl/Cmd+F avec le focus dans le document) parcourt les blocs de texte correspondants et ouvre temporairement leurs sections parentes. Échap ou **Fermer la recherche** rétablit les replis précédents. Le repli ne modifie pas la source et ne crée pas de version. L’impression du navigateur déplie les sections et masque navigation et activité, sans modifier les replis à l’écran. Les feuilles natives impriment toutes les cellules, avec numéros de ligne et en-têtes répétés ; les tableaux larges sont répartis par groupes de colonnes. Les diagrammes utilisent la source complète, indépendamment du déplacement ou du zoom. Attendez la fin des aperçus avant d’imprimer ; une image indisponible ou périmée est remplacée par un état, jamais par l’ancienne image.
+
+**Insérer des colonnes** ajoute deux colonnes modifiables. Chaque colonne conserve ses blocs et son identité ; les flèches déplacent la colonne entière sans recréer son contenu. L’enregistrement, la lecture et la restauration d’une version conservent leur ordre. Sur un écran étroit et à l’impression, elles suivent l’ordre de lecture. Insérer une feuille de calcul ou d’autres colonnes lorsque la sélection est dans une colonne les place à l’intérieur.
+
+Sélectionnez du texte enregistré dans un seul bloc (4 Ko maximum), un agent et un code de langue cible (`en`, `zh`), puis **Traduire la sélection**. Seule la sélection est envoyée à une nouvelle exécution en lecture seule. Original et traduction apparaissent côte à côte, sans modification du document ni commentaire, même en cas d’échec ou d’annulation. Seul le demandeur disposant encore d’un accès en lecture peut récupérer le résultat. Une nouvelle tentative nécessite une nouvelle autorisation. Un ancien runtime ne prenant pas en charge cette fonction refuse la traduction.
+
+Les autorisations accordées dans un commentaire de document ne concernent qu’une exécution. Une nouvelle tentative ou une exécution enfant nécessite sa propre autorisation explicite. Dès qu’une exécution se termine, échoue ou est annulée, son jeton cesse de fonctionner, sans attendre sa suppression. Les autres exécutions actives conservent leurs droits d’accès permanents actuels.
+
+Une pièce jointe référencée par une version enregistrée ne peut pas être supprimée individuellement (409), même si elle a été retirée du texte actuel. Conservez les ressources nécessaires à l’historique lorsque vous gérez les fichiers.
+
+Après la suppression de la tâche d’origine, vous pouvez toujours télécharger les fichiers des versions du document auxquelles vous avez accès. En lecture seule, seuls les fichiers de la version actuelle sont accessibles.
+
+Si l’accès est refusé lors de l’actualisation, la vue en lecture seule masque le document enregistré. Un refus d’accès à la liste des versions ou à une version affichée masque l’aperçu et annule toute confirmation de restauration en attente. Les brouillons locaux restent sur l’appareil.
+
+Pour relancer la restauration, annulez d’abord la demande de confirmation en cours. Si le document change pendant la confirmation, le serveur refuse la restauration et la demande de confirmation se ferme. Comparez la version sélectionnée à la plus récente avant de relancer la restauration.
+
+Si la connexion est interrompue après confirmation, la restauration a peut-être réussi. Avant de réessayer, vérifiez dans la liste la dernière version et sa version d’origine.
+
+Si la liste des versions ne se charge pas ou ne se met pas à jour, cliquez sur **Actualiser les versions**. Votre sélection est conservée. Une fois la liste chargée, vous pouvez consulter une version avant de la restaurer.
+
+Si une nouvelle sauvegarde fait sortir la version sélectionnée de la liste, elle reste affichée dans la comparaison. Cliquez sur **Versions antérieures** pour la retrouver dans la liste.
+
+Si les versions antérieures ne se chargent pas, cliquez à nouveau sur **Versions antérieures**. L’aperçu actuel reste ouvert.
+
+Si l’aperçu ne se charge pas, sélectionnez **Recharger l’aperçu** pour réessayer sans changer de version.
+
+Si le chargement de la version de droite échoue, cliquez sur **Recharger la version de droite**. Les deux versions sélectionnées restent les mêmes.
+
+Après la suppression de la tâche ou du commentaire d’origine, les ressources conservées restent lisibles selon les droits du document qui les référence. L’accès en lecture seule ne donne pas accès aux ressources présentes uniquement dans l’historique. Les anciens fichiers manquants sont signalés, sans être recréés.
+
+La lecture de documents et les commentaires par un Plugin respectent les droits actuels du membre vérifié. Les identifiants d’installation seuls ne donnent pas accès aux documents. La modification générique des tâches par Plugin refuse les écritures de documents (412) : utilisez le point de terminaison de contenu versionné. Les transcriptions de traduction sont réservées au demandeur qui dispose encore du droit de lecture.
+
+Pour ajouter un paragraphe à une tâche ou à un élément de liste à puces, laissez une ligne vide et décalez le paragraphe de deux espaces. Le retrait est conservé après enregistrement et réouverture du document.
+
+Dans une liste numérotée, alignez les lignes suivantes sur le texte après le numéro. Par exemple, insérez trois espaces sous `9.` et quatre sous `10.`. Les espaces supplémentaires sont conservés à l’enregistrement.
+
+Pour reprendre un élément après une liste numérotée imbriquée, laissez une ligne vide et alignez le paragraphe, la citation ou le titre qui suit sur le texte de l’élément parent. Pour insérer un bloc de code dans l’élément parent, alignez les deux délimiteurs sur le texte de cet élément. Indentez le code par rapport au délimiteur d’ouverture. Les titres dans les éléments de liste ne figurent pas dans le plan du document. Lors de l’exportation, les diagrammes Mermaid et PlantUML dans les citations sont aussi convertis en images.
+
+Dans une liste à puces imbriquée dans une liste numérotée, alignez les lignes suivantes sur le texte après la puce. Pour forcer un saut de ligne, terminez la ligne précédente par deux espaces.
+
+Pour ajouter des paragraphes à un élément de liste numérotée, laissez une ligne vide avant chaque paragraphe et alignez-le sur le texte de l’élément. Les paragraphes suivants resteront ainsi du texte après enregistrement et réouverture du document.
+
+Dans une liste numérotée, alignez les délimiteurs du bloc de code sur le texte de l’élément. Les retraits supplémentaires dans le code sont conservés après enregistrement et réouverture du document.
+
+Dans une liste, placez la fiche de fichier sur une ligne distincte. Alignez la ligne suivante sur le texte de l’élément pour qu’elle en fasse partie, même dans une colonne. Dans une liste de tâches, placez la fiche sur une ligne en retrait sous le texte de la tâche. Dans le ZIP Markdown, `document.md` conserve l’état des cases à cocher et la hiérarchie des sous-tâches.
+
+**Exporter le document** télécharge la dernière version enregistrée en DOCX, PDF ou Markdown ZIP sans modifier le brouillon local. Le PDF utilise le convertisseur Office privé. Le ZIP contient une copie de lecture, la source intacte, les fichiers réels et un manifeste de contrôle. Les ressources manquantes ou les contenus non pris en charge arrêtent l’export et sont listés. Les liens vers des pièces jointes nécessitent actuellement Markdown ZIP. La copie de lecture conserve le nom de chaque fichier, y compris dans les listes et les citations. Les exemples de fiches dans le code restent du texte brut. Les fichiers distincts portant le même nom ont chacun leur propre lien relatif. Les sections et colonnes sont exportées intégralement dans l’ordre de lecture, même si elles sont repliées à l’écran. Les feuilles natives conservent les valeurs affichées confirmées, les styles, les bordures et les proportions des colonnes. La hauteur enregistrée des lignes sert de minimum pour ne pas couper le texte renvoyé à la ligne. Les cellules fusionnées des tableaux HTML sont conservées. Le texte barré GFM, l’état des cases à cocher et l’alignement des tableaux sont également conservés. Les feuilles larges sont réparties en plages de colonnes imprimables dans DOCX/PDF, avec numéros de ligne et en-têtes répétés. Le texte des diagrammes natifs revient à la ligne selon sa largeur mesurée ; cette mise en page de lecture ne modifie pas la scène enregistrée.
+
+Sous un élément marqué par une lettre ou un chiffre romain comme `a.` ou `IV)`, alignez le numéro du sous-élément ou le signe de citation sur le début du texte parent. Le Markdown standard réserve les listes ordonnées aux chiffres arabes. La version de lecture du ZIP conserve donc le marqueur après une puce. Le fichier source reste intact. Dans une citation imbriquée, répétez le marqueur de citation devant la clôture du bloc de code pour afficher le diagramme. Pour un sous-élément marqué par une lettre ou un chiffre romain, laissez une ligne vide avant le premier sous-élément et alignez son marqueur sur le texte parent. Appliquez la même règle au troisième niveau. Après une citation, alignez le nouveau marqueur sur le précédent pour rester au même niveau. Sous une puce ou une tâche commençant par `- `, décalez le marqueur du sous-élément de deux espaces. La case à cocher ne compte pas dans le retrait. Laissez une ligne vide avant une sous-liste qui commence par `10.` et avant une citation qui revient au niveau du parent. Gardez ce même espacement pour revenir à un titre, un bloc de code délimité ou une équation en bloc dans le parent. Après une ligne vide dans un élément numéroté, comptez le retrait à partir du début de son texte. Quatre espaces supplémentaires ouvrent un bloc de code. Une tabulation après le numéro avance au prochain taquet, fixé toutes les quatre colonnes depuis le début de la ligne, retrait du parent compris. Comptez tout l’écart jusqu’à quatre colonnes. Au-delà, seule une colonne compte pour le retrait de la liste. Même dans un élément numéroté `a.` ou `IV)`, les lignes du bloc qui commencent par `>`, `#`, `-`, `1.` ou `a.` restent du code.
+
+Dans une citation d’un élément numéroté, faites précéder chaque ligne du bloc de code de `>`, y compris les deux délimiteurs. Laissez une ligne vide sans `>` avant une autre citation. Pour les diagrammes Mermaid et PlantUML, alignez chaque `>` sur le texte de l’élément. Après le numéro, une tabulation avance au prochain taquet, placé toutes les quatre colonnes.
+
+Lors de l’export, les blocs Mermaid et PlantUML placés dans une formule complète en mode bloc restent du texte. Les diagrammes hors de la formule sont toujours convertis en images. Cette règle vaut aussi pour les blocs en retrait avec tabulation dans les listes alphabétiques ou en chiffres romains. Chaque occurrence d’un même diagramme conserve sa place.
+
+L’ouverture de la fenêtre d’export conserve les aperçus PlantUML des blocs et des colonnes du document. Les diagrammes du fichier exporté sont générés séparément à partir de la version enregistrée.
+
+Si le moteur PlantUML privé est occupé, l’export réessaie au maximum deux fois, à deux secondes d’intervalle. Annuler interrompt les nouvelles tentatives en attente ; les autres erreurs de rendu peuvent être réessayées manuellement.
+
+Sur mobile, ouvrez **Plus → Documents**, touchez **+** et saisissez un titre pour créer un document. Sur Android, si la création échoue, vous pouvez modifier le titre et réessayer sans le ressaisir.
+
+Sur mobile, les documents Markdown ordinaires restent modifiables depuis la page du document. Les formats structurés nouveaux ou inconnus affichent leur source en lecture seule ; utilisez le Web ou le bureau pour consulter et modifier tout le contenu. Si le format change pendant la saisie, l’enregistrement est bloqué et le texte reste à l’écran pour être copié avant de quitter la page. Les liens d’édition de tâche ne permettent pas d’enregistrer un document : ouvrez sa page.
+
+Si l’application détecte une déconnexion avant l’envoi, vous pouvez continuer à écrire sur cet écran. Une fois la connexion rétablie, touchez de nouveau **Enregistrer**. Copiez le texte à conserver avant de quitter l’éditeur.
+
+Si la connexion est interrompue après l’envoi, le serveur peut déjà avoir enregistré vos modifications. L’application demande à nouveau le document et la liste sans renvoyer vos modifications. Copiez votre texte avant de le remplacer par la dernière version.
+
+Si vous perdez l’accès au document, sa page masque le titre et le bouton de modification. Le texte non enregistré reste uniquement dans l’éditeur ouvert. Vous pourrez l’enregistrer une fois le droit de modification rétabli. Lorsque vous retrouvez l’accès, la page du document actualise la liste des pièces jointes pour afficher les images ajoutées entre-temps.
+
+Dans un document Markdown ordinaire, l’application mobile demande un lien temporaire pour charger chaque image protégée et vérifie de nouveau vos droits lorsque vous touchez l’image pour l’agrandir. Un lien émis avant la révocation de vos droits peut rester valide jusqu’à son expiration.
+
+Après avoir touché **Enregistrer**, vous pouvez fermer l’éditeur sans que cela annule nécessairement l’enregistrement. Une fois le document enregistré, l’application actualise sa fiche et la liste sans fermer l’écran ouvert entre-temps.
+
+Si le document est supprimé pendant que vous le modifiez, vos modifications restent visibles dans l’éditeur, mais vous ne pouvez plus les enregistrer. Elles sont perdues à la fermeture de l’éditeur.
+
+En cas de conflit Markdown ordinaire, **Remplacer la saisie par la dernière version** supprime explicitement la saisie actuelle et charge la version enregistrée. Si cette version utilise un format structuré, la saisie est conservée.
+
+Si l’application détecte une déconnexion pendant le chargement de la dernière version, votre saisie reste à l’écran. La reconnexion ne la remplace pas. Touchez à nouveau **Enregistrer** pour traiter le conflit.
+
+Chaque diagramme natif de flux ou UML est limité à 1 000 nœuds et connexions au total. Un tableau blanc accepte 1 000 éléments actifs ; les éléments supprimés conservés pour annulation sont exclus. Au-delà, le brouillon local complet est conservé avec un avertissement ; enregistrement, remplacement, copie et restauration de la version trop grande sont refusés. Réduisez les éléments puis enregistrez. La même limite par diagramme vaut dans les colonnes imbriquées.
+
+L’enregistrement du contenu vérifie les blocs Mermaid et PlantUML avec l’analyseur sémantique privé, y compris le Markdown simple et les colonnes imbriquées. Au-delà de 1 000 éléments, ou si la source est invalide ou non prise en charge, l’enregistrement est refusé et le brouillon local conservé. Une indisponibilité permet une nouvelle tentative. Si la version enregistrée change pendant l’analyse, résolvez le conflit avant de réessayer. Une mutation déjà réussie renvoie son reçu initial.
+
+Sur le Web et le bureau, les aperçus Mermaid des documents et les exports d’images vérifient le nombre d’éléments avant la mise en page. En cas de dépassement ou de comptage impossible, une erreur apparaît et la source complète reste disponible pour correction ou copie. Un aperçu annulé ou remplacé par une nouvelle saisie ne remplace pas le diagramme actuel. Le serveur vérifie toujours indépendamment le document final lors de l’enregistrement.
+
+Chaque nouveau candidat à l’enregistrement ou à la copie privée vérifie tous les blocs Mermaid et PlantUML, y compris le Markdown ordinaire et le contenu des colonnes. Le brouillon complet est d’abord conservé localement. L’API d’analyse PlantUML vérifie le droit de lecture du document et ne révèle jamais l’adresse du service privé. Une nouvelle saisie annule les vérifications périmées. Les requêtes déjà envoyées sont rejouées avec leur identifiant initial, sans nouvelle vérification préalable, pour récupérer une réponse de succès perdue. Le serveur valide toujours indépendamment le candidat final fusionné.
+
+Si le serveur refuse explicitement un contenu invalide ou trop volumineux, le brouillon local complet reste disponible et les tentatives automatiques cessent jusqu’à sa modification. La correction est enregistrée avec une nouvelle requête ; une sauvegarde sans accusé de réception reprend la requête initiale. Un remplacement explicite refusé demande une nouvelle confirmation.
+
+La création d’une copie privée et la restauration d’une version appliquent la même validation Mermaid et PlantUML. Une copie refusée supprime les ressources temporaires clonées ; le document original et son historique restent intacts. Réessayer une copie déjà réussie renvoie le reçu initial sans appeler l’analyseur. La restauration revérifie la révision courante après l’analyse et refuse d’écraser une modification concurrente.
+
+La création d’un document contenant Mermaid ou PlantUML exécute la même validation sémantique avant la transaction. L’appartenance est revérifiée avant l’insertion ; une perte d’accès pendant l’analyse refuse la création sans créer de document.
+
+Même si vous modifiez uniquement le titre avec `multica document save --title`, le serveur refuse une révision du corps obsolète. Le changement de titre crée une version dans l’historique sans modifier `document_revision`. Pour modifier un contenu structuré, utilisez l’éditeur web ou de bureau.
+
+Les mises à jour de documents héritées avec `expected_document_revision` valident aussi le Markdown final après fusion des médias du canal. L’analyse ne conserve pas la transaction d’écriture ; toute modification des droits, de la révision ou du contenu fusionné rejette l’écriture obsolète. La modification en lot du corps des documents reste indisponible : utilisez la commande de sauvegarde versionnée.
+
+Les médias ajoutés à un document depuis un canal, ou remplaçant un emplacement réservé, appliquent la même validation Mermaid et PlantUML au contenu final. Si les droits, le document ou l’intention de téléversement changent pendant l’analyse, la liaison est refusée. Un refus conserve le contenu et les ressources existants ; une réussite enregistre ensemble le contenu, les pièces jointes et les ressources de version.
+
+Les écritures PlantUML nécessitent l’image privée contenant le modèle, construite avec `Dockerfile.plantuml`, à l’adresse `PLANTUML_URL`. Un moteur PNG seul ne peut pas valider l’enregistrement ; conservez le brouillon local et réessayez lorsque l’analyseur privé est disponible.
+
+Dans les diagrammes Regex et EBNF de PlantUML, chaque littéral fusionné ou classe de caractères compte pour un élément. Chaque opération compte une fois, avec une liaison par opérande. Répéter une expression 1 000 fois ne crée pas 1 000 copies. Chaque règle EBNF compte une fois, avec une liaison supplémentaire si elle a une expression à droite. Corrigez les erreurs de syntaxe avant d’enregistrer.
+
+Dans un diagramme d’activité PlantUML, chaque chemin qui mène à une activité compte pour une liaison, même si plusieurs sauts utilisent la même étiquette. Les étiquettes ne comptent pas comme éléments. Une boucle composée uniquement d’étiquettes et de sauts empêche de déterminer le nombre d’éléments et bloque l’enregistrement du document.
+
+Dans les listes numérotées indentées avec des espaces, les formules complètes dans un bloc ultérieur de l’élément conservent les blocs de diagramme comme texte de formule. Le premier segment de texte est analysé comme un paragraphe : placer `$$` juste après le numéro ne crée pas à lui seul une formule de bloc. Chaque nouvel élément numéroté a sa propre portée de formule.
+
+Les blocs de code délimités indentés de un à trois espaces conservent leur contenu et leur langage après modification et enregistrement, y compris les blocs de code effectivement analysés dans les listes numérotées.
+
+Le texte littéral `$$` en début de paragraphe est échappé à l’enregistrement pour éviter qu’il ne devienne une formule absorbant le bloc de code suivant à la réouverture. Les blocs de formule existants conservent leur expression.
+
+Le contenu des colonnes utilisant des fins de ligne CRLF interprète les blocs de code comme avec LF, y compris dans les listes numérotées. Ouvrir un document sans le modifier conserve les octets de la source originale.
+
+À l’ouverture du Markdown, l’éditeur conserve `$$` comme texte littéral dans le code en ligne délimité par des accents graves appariés. Le code peut couvrir plusieurs lignes du même paragraphe. Un délimiteur isolé ne masque pas les formules ou diagrammes qui suivent.
+
+Si le code en début de paragraphe commence par `$$`, la sauvegarde utilise un délimiteur composé de davantage d’accents graves pour préserver le texte du code et la formule qui suit. Les expressions des formules existantes restent inchangées.
+
+Les lignes de continuation d’une liste numérique peuvent être moins indentées que la largeur du marqueur. Les formules complètes reconnues dans ces blocs conservent leurs clôtures de code comme texte de formule ; un nouvel élément numéroté ou un bloc extérieur termine cette portée.
+
+Les lignes de continuation des listes numériques acceptent aussi les tabulations, seules ou mêlées aux espaces. Les clôtures dans une formule complète de ces blocs restent du texte de formule ; le premier paragraphe et les clôtures hors formule suivent toujours l’interprétation normale du code.
+
+Les marqueurs alphabétiques et romains reconnus par l’éditeur (par exemple `a.`, `Z)` et `IV)`) appliquent les mêmes contrôles aux diagrammes des blocs de continuation, y compris avec des tabulations. Le code Mermaid et PlantUML réel est validé ; les clôtures dans une formule complète restent du texte de formule. Les éléments adjacents gardent des portées distinctes. Pour un diagramme inséré directement dans un élément de liste, alignez les deux délimiteurs avec le texte de l’élément. Une citation après le délimiteur de fin reste en dehors du diagramme.
+
+Le code envoyé à l’analyse conserve l’indentation issue de l’analyse des listes et citations par l’éditeur. Les continuations numériques, les listes typées avec tabulations dans une liste à puces et les listes typées citées gardent leurs règles d’espacement respectives ; les éléments voisins et les diagrammes extérieurs restent validés séparément.

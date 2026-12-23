@@ -12,7 +12,7 @@ import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 
 | 부분 | 실행하는 항목 | 설치 위치 |
 |---|---|---|
-| **Multica 서비스** | Web, API, PostgreSQL | Docker가 설치된 컴퓨터 |
+| **Multica 서비스** | Web, API, PostgreSQL 및 비공개 미리보기 서비스 | Docker가 설치된 컴퓨터 |
 | **실행 컴퓨터** | Multica 데몬과 AI 코딩 도구 | 개발자가 실제로 작업하는 컴퓨터 |
 
 두 부분을 같은 컴퓨터에 둘 수도 있고 분리할 수도 있습니다. 자체 호스팅으로 대체하는 것은 Multica Cloud 부분뿐입니다.
@@ -38,6 +38,8 @@ Multica는 Compose v2인 `docker compose`를 사용합니다. 이전 `docker-com
 
 실행 컴퓨터에는 Claude Code, Codex, Cursor 같은 [AI 코딩 도구](/providers)가 하나 이상 설치되어 로그인된 상태여야 합니다. Multica CLI는 5단계에서 설치합니다.
 
+PlantUML용 512 MiB와 Office 변환기용 1 GiB를 추가 확보하세요. 서비스를 비공개로 유지하고 [비공개 렌더링 설정](https://github.com/quboqin/multica/blob/qqb_main/SELF_HOSTING.md#private-diagram-rendering)을 따르세요.
+
 <Steps>
 <Step>
 
@@ -58,7 +60,7 @@ make selfhost
 
 1. `.env.example`에서 `.env` 생성
 2. `JWT_SECRET`, PostgreSQL 비밀번호, `MULTICA_VCS_SECRET_KEY`(자체 호스팅 Git 연동 암호화 키)를 임의 생성
-3. PostgreSQL, Multica backend, Multica frontend 이미지 pull
+3. PostgreSQL, Multica backend/frontend, Gotenberg, PlantUML 이미지 pull
 4. persistent data volume 생성 및 세 컨테이너 시작
 5. backend가 health check에 응답할 때까지 대기
 

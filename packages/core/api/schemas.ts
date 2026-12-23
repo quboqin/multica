@@ -1,3 +1,4 @@
+import { DocumentAnchorResponseSchema } from "../documents/anchors";
 import { z } from "zod";
 import { normalizeIssueStatusCategory } from "../issues/config/status";
 import type {
@@ -1185,6 +1186,8 @@ export const ChatMessagesPageSchema = z.object({
 // empty-string default does not silently break any persistence path.
 export const AttachmentResponseSchema = z.object({
   id: z.string(),
+  issue_id: z.string().nullable().optional().catch(undefined),
+  uploader_type: z.string().optional().catch(undefined),
   url: z.string(),
   download_url: z.string(),
   // Forced-attachment ("download button") URL — credential-free and, unlike
@@ -1261,6 +1264,7 @@ const CommentSupplementReceiptsSchema = z.array(z.unknown()).optional().catch(un
   }));
 
 const TimelineEntrySchema = z.object({
+  document_anchor: DocumentAnchorResponseSchema.optional().catch(undefined),
   type: z.string(),
   id: z.string(),
   actor_type: z.string(),
@@ -1484,6 +1488,7 @@ export const EMPTY_CREATE_FEEDBACK_RESPONSE: CreateFeedbackResponse = {
 };
 
 export const CommentSchema = z.object({
+  document_anchor: DocumentAnchorResponseSchema.optional().catch(undefined),
   id: z.string(),
   issue_id: z.string(),
   author_type: z.string(),
@@ -1698,6 +1703,7 @@ export const CommentSubIssueTaskResponseSchema = z.object({
 export const IssueSchema = z.object({
   kind: z.string().catch("task").default("task"),
   document_revision: z.number().int().positive().default(1),
+  document_format: z.number().int().nonnegative().catch(-1).default(0),
   document_owner_id: z.string().optional(),
   id: z.string(),
   workspace_id: z.string(),

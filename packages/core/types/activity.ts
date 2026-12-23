@@ -8,6 +8,7 @@ export interface AssigneeFrequencyEntry {
 }
 
 export interface TimelineEntry {
+  document_anchor?: import("../documents/anchors").DocumentAnchorResponse;
   type: "activity" | "comment";
   id: string;
   actor_type: string;

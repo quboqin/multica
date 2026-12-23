@@ -150,6 +150,7 @@ test("An agent owner can connect and disconnect WeChat as a workspace member", a
       { waitUntil: "domcontentloaded" },
     );
     await expect(page.getByRole("link", { name: "WeChat Assistant" })).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL(new RegExp(`/${workspace.slug}/settings\\?tab=channels$`));
     await page.screenshot({
       path: testInfo.outputPath("weixin-connected.png"),
       fullPage: true,

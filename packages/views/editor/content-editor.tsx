@@ -30,11 +30,13 @@
  * bidirectional Markdown ↔ ProseMirror JSON conversion.
  */
 
+import { markDocumentEvent, startDocumentMeasure } from "@multica/core/documents/performance";
 import {
   forwardRef,
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -58,6 +60,14 @@ import type { MentionItem } from "./extensions/mention-suggestion";
 import type { IssueIdentifierResolver } from "./extensions/issue-identifier-autolink";
 import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command-suggestion";
 import { createEditorExtensions } from "./extensions";
+import type { DocumentViewSource } from "../documents/document-view-source";
+import { documentFormat } from "@multica/core/documents/source";
+import { parseDocumentEditorSource } from "./extensions/document-source";
+import { insertDocumentExcalidraw } from "./extensions/document-excalidraw";
+import { insertDocumentColumns } from "./extensions/document-columns";
+import { insertDocumentSheet } from "./extensions/document-sheet";
+import { insertDocumentDiagram, insertDocumentMermaid, insertDocumentPlantUML } from "./extensions/document-diagram";
+import { restoreDocumentSelection } from "./utils/document-selection";
 import {
   uploadAndInsertFile,
   insertUploadPlaceholder,
@@ -93,7 +103,7 @@ import "./styles/index.css";
  *  draft that opens with an empty line is the same content as one that does
  *  not. (The old regex left one such newline behind for the same reason.) */
 function normalizeMarkdown(md: string): string {
-  return md.trim();
+  return documentFormat(md) !== 0 ? md : md.trim();
 }
 
 /** `normalizeMarkdown` applied to the live editor's serialized content. */
@@ -123,9 +133,32 @@ function isInNodeViewChrome(target: HTMLElement): boolean {
   return wrapper !== null && !(content !== null && wrapper.contains(content));
 }
 
+// A document starts empty while its source is parsed. Loading that source
+// (or adopting a server update) must never make the placeholder undoable.
+// emitUpdate alone only suppresses the update callback.
+function loadContent(
+  editor: Editor,
+  documentMode: boolean,
+  ...args: Parameters<Editor["commands"]["setContent"]>
+) {
+  if (!documentMode) return editor.commands.setContent(...args);
+  return editor.chain().setMeta("addToHistory", false).setContent(...args).run();
+}
+
+// Link and attachment preprocessing can change offsets before Tiptap sees the text.
+function chunkRanges(source: DocumentViewSource | undefined, markdown: string, scope: string | undefined) {
+  return source && source.scope === scope && !source.readOnly && source.body === markdown
+    ? source.markdownRanges : undefined;
+}
+
 // Types
 
 interface ContentEditorBaseProps {
+  documentMode?: boolean;
+  documentSource?: DocumentViewSource;
+  documentReadingScope?: string;
+  /** Called only when a source becomes this editor's base, after dirty guards. */
+  onContentAdopt?: (source: string) => void;
   ariaLabel?: string;
   /**
    * `baseMarkdown` is the last authoritative controlled value this editor
@@ -263,6 +296,12 @@ type ContentEditorValueProps =
 type ContentEditorProps = ContentEditorBaseProps & ContentEditorValueProps;
 
 interface ContentEditorRef {
+  insertDocumentExcalidraw: () => boolean;
+  insertDocumentSheet: () => boolean;
+  insertDocumentColumns: () => boolean;
+  insertDocumentDiagram: (kind: "flowchart" | "uml") => boolean;
+  insertDocumentMermaid: () => boolean;
+  insertDocumentPlantUML: () => boolean;
   getMarkdown: () => string;
   clearContent: () => void;
   focus: () => void;
@@ -284,9 +323,7 @@ interface ContentEditorRef {
    * long documents.
    */
   focusAtAnchor: (anchor: TextAnchor) => void;
-  /** Drop focus from the editor. Used by `useComposerSubmit`'s
-   *  `afterAccepted: "blur"` on surfaces where a send ends the turn, so the
-   *  composer stops reading as "still writing". */
+  /** Drop focus after an accepted send only while the composer is still empty. */
   blur: () => void;
   uploadFile: (file: File) => void;
   /** True when file uploads are still in progress. */
@@ -378,6 +415,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
   function ContentEditor(
     {
       defaultValue,
+      documentMode = false,
+      documentSource,
+      documentReadingScope,
+      onContentAdopt,
       ariaLabel,
       value,
       onUpdate,
@@ -415,6 +456,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const pendingBaseRef = useRef<string | null>(null);
     const onUpdateRef = useRef(onUpdate);
     const onDraftChangeRef = useRef(onDraftChange);
+    const onContentAdoptRef = useRef(onContentAdopt);
+    onContentAdoptRef.current = onContentAdopt;
+    const documentSourceRef = useRef(documentSource);
+    documentSourceRef.current = documentSource;
     const onSubmitRef = useRef(onSubmit);
     const onEnterRef = useRef(onEnter);
     const onBlurRef = useRef(onBlur);
@@ -570,13 +615,15 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     };
 
     const initialMarkdown = value ?? defaultValue ?? "";
-    const initialContent = initialMarkdown
+    const mountStructured = documentMode && documentFormat(initialMarkdown) !== 0;
+    const initialContent = mountStructured ? initialMarkdown : initialMarkdown
       ? // One-shot read: the editor preprocesses its initial document once at
         // load. Unlike the readonly renderer it does not need to re-run when
         // the CDN config lands later — the user's own edits drive the document
         // from here on.
         preprocessMarkdown(initialMarkdown, {
           cdnDomain: configStore.getState().cdnDomain,
+          allowIndentedCards: !documentMode,
         })
       : "";
     // With `immediatelyRender: false` the Tiptap instance is created after
@@ -589,7 +636,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const caretPlacedRef = useRef(false);
     // Large markdown is parsed in chunks to dodge marked's O(n²) tokenizer (see
     // parseMarkdownChunked). Small docs stay on the single-parse fast path.
-    const mountChunked = initialContent.length > MARKDOWN_CHUNK_THRESHOLD;
+    const mountChunked = !mountStructured && initialContent.length > MARKDOWN_CHUNK_THRESHOLD;
+    const mountDeferred = mountStructured || mountChunked;
 
     const editor = useEditor({
       immediatelyRender: false,
@@ -598,17 +646,21 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       onCreate: ({ editor: ed }) => {
         // For large docs we mount empty (below) and parse in chunks here, so the
         // O(n²) marked tokenizer never sees the whole document at once.
-        if (mountChunked) {
+        if (mountStructured && ed.markdown) {
+          const parsed = parseDocumentEditorSource(initialContent, (body) => ed.markdown!.parse(body), documentSourceRef.current);
+          const finish = startDocumentMeasure("editor-set-content");
+          try { loadContent(ed, documentMode, parsed, { emitUpdate: false }); } finally { finish(); }
+        } else if (mountChunked) {
           const manager = (
             ed.storage as { markdown?: { manager?: MarkdownManagerLike } }
           ).markdown?.manager;
           if (manager) {
-            ed.commands.setContent(
-              parseMarkdownChunked(manager, initialContent),
+            loadContent(ed, documentMode,
+              parseMarkdownChunked(manager, initialContent, undefined, chunkRanges(documentSourceRef.current, initialContent, documentReadingScope)),
               { emitUpdate: false },
             );
           } else {
-            ed.commands.setContent(initialContent, {
+            loadContent(ed, documentMode, initialContent, {
               emitUpdate: false,
               contentType: "markdown",
             });
@@ -619,18 +671,27 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // repair it so the mounted editor has a real cursor in the list.
         repairEmptyListItems(ed);
         lastEmittedRef.current = normalizeEditorMarkdown(ed);
+        onContentAdoptRef.current?.(initialMarkdown);
+        if (documentMode && markDocumentEvent("editor-initialized")) {
+          // Two frames give the initialized DOM a paint opportunity, not a GPU completion signal.
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (!ed.isDestroyed && ed.view.dom.isConnected) markDocumentEvent("editor-paint");
+          }));
+        }
         if (focusOnReadyRef.current) {
           focusOnReadyRef.current = false;
           ed.commands.focus("end");
         }
       },
-      content: mountChunked ? "" : initialContent,
-      contentType: mountChunked
+      content: mountDeferred ? "" : initialContent,
+      contentType: mountDeferred
         ? undefined
         : initialMarkdown
           ? "markdown"
           : undefined,
       extensions: createEditorExtensions({
+        documentMode,
+        documentReadingScope,
         placeholder: () => placeholderRef.current,
         queryClient,
         onSubmitRef,
@@ -655,6 +716,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       }),
       onUpdate: ({ editor: ed }) => {
         if (!onUpdateRef.current || lastEmittedRef.current === null) return;
+        const document = ed.state.doc;
         const markdown = normalizeEditorMarkdown(ed);
         // Node initialization and presentation attributes may emit updates
         // without changing serialized content. They are not user drafts.
@@ -662,7 +724,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         pendingBaseRef.current = documentBaseRef.current;
         onDraftChangeRef.current?.(markdown, documentBaseRef.current);
         if (flushPendingOnUnmountRef.current) {
-          pendingFlushRef.current = normalizeEditorMarkdown(ed);
+          pendingFlushRef.current = ed.state.doc === document ? markdown : normalizeEditorMarkdown(ed);
         }
         if (debounceRef.current) clearTimeout(debounceRef.current);
         debounceRef.current = setTimeout(() => {
@@ -734,6 +796,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     useEffect(() => {
       quickActionMenuListeners.current.forEach((refresh) => refresh());
     }, [quickActionMenu]);
+
+    useLayoutEffect(() => {
+      if (documentMode && editor && !editor.isDestroyed && editor.view.dom?.isConnected) markDocumentEvent("editor-commit");
+    }, [documentMode, editor]);
 
     // Signal hosts that the deferred editor instance now exists. Fired from a
     // passive effect (not `onCreate`) so it runs after the commit in which
@@ -812,6 +878,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       (markdown: string) => {
         if (!editor || editor.isDestroyed) return;
         documentBaseRef.current = normalizeMarkdown(markdown);
+        onContentAdoptRef.current?.(markdown);
         const before = normalizeEditorMarkdown(editor);
 
         // A controlled host commonly echoes the exact Markdown this editor
@@ -820,9 +887,11 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // example `dev.de` used to become a link during a debounce pause).
         if (normalizeMarkdown(markdown) === before) return;
 
-        const incoming = markdown
+        const structured = documentMode && documentFormat(markdown) !== 0;
+        const incoming = structured ? markdown : markdown
           ? preprocessMarkdown(markdown, {
               cdnDomain: configStore.getState().cdnDomain,
+              allowIndentedCards: !documentMode,
             })
           : "";
         const incomingNormalized = normalizeMarkdown(incoming);
@@ -840,12 +909,14 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
             ? (editor.storage as { markdown?: { manager?: MarkdownManagerLike } })
                 .markdown?.manager
             : undefined;
-        if (manager) {
-          editor.commands.setContent(parseMarkdownChunked(manager, incoming), {
+        if (structured && editor.markdown) {
+          loadContent(editor, documentMode, parseDocumentEditorSource(incoming, (body) => editor.markdown!.parse(body), documentSourceRef.current), { emitUpdate: false });
+        } else if (manager) {
+          loadContent(editor, documentMode, parseMarkdownChunked(manager, incoming, undefined, chunkRanges(documentSourceRef.current, incoming, documentReadingScope)), {
             emitUpdate: false,
           });
         } else {
-          editor.commands.setContent(incoming, {
+          loadContent(editor, documentMode, incoming, {
             emitUpdate: false,
             contentType: "markdown",
           });
@@ -857,7 +928,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // position 0 after ProseMirror replaces the document.
         if (!repairEmptyListItems(editor, { from, to })) {
           const docSize = editor.state.doc.content.size;
-          editor.commands.setTextSelection({
+          if (documentMode) restoreDocumentSelection(editor, { from, to });
+          else editor.commands.setTextSelection({
             from: Math.min(from, docSize),
             to: Math.min(to, docSize),
           });
@@ -865,7 +937,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
 
         lastEmittedRef.current = normalizeEditorMarkdown(editor);
       },
-      [editor],
+      [editor, documentMode, documentReadingScope],
     );
 
     // Sync explicit external `value` changes into the editor. `defaultValue`
@@ -878,53 +950,61 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     useEffect(() => {
       if (!editor || editor.isDestroyed || value === undefined) return;
 
-      const previousValue = lastSyncedValueRef.current;
-      lastSyncedValueRef.current = value;
+      const sync = () => {
+        const previousValue = lastSyncedValueRef.current;
+        lastSyncedValueRef.current = value;
 
-      // The initial value was already parsed through useEditor's
-      // `content` option (or in onCreate for the chunked path). Comparing that
-      // source Markdown to Tiptap's canonical serialization can differ even
-      // when they represent the same document, and used to cause an immediate
-      // second full parse. Only later prop changes belong to this sync effect.
-      if (value === previousValue) return;
+        // The initial value was already parsed through useEditor's
+        // `content` option (or in onCreate for the chunked path). Comparing that
+        // source Markdown to Tiptap's canonical serialization can differ even
+        // when they represent the same document, and used to cause an immediate
+        // second full parse. Only later prop changes belong to this sync effect.
+        if (value === previousValue) return;
 
-      // Guard 0: never clobber an in-flight upload. An external `value`
-      // change can arrive mid-upload — e.g. chat lazy-creates a session on the
-      // first file upload, which flips `activeSessionId` → the draft key →
-      // `value`. If we `setContent` over a document that still holds an
-      // `uploading` image/fileCard node, that node is wiped and the upload's
-      // finalize can no longer find it (the file vanishes, leaving an empty
-      // `!file[name]()`). Like the dirty guards below, an uploading node is
-      // local state that an external sync must not overwrite.
-      //
-      // NOTE: this (like every guard here) SKIPS the sync permanently for this
-      // value — `lastSyncedValueRef` has already advanced, so the effect will
-      // not re-run for it. A host that must still land this content once the
-      // block clears has to say so explicitly, via `adoptContent`.
-      if (hasUploadingNode(editor)) return;
+        // Guard 0: never clobber an in-flight upload. An external `value`
+        // change can arrive mid-upload — e.g. chat lazy-creates a session on the
+        // first file upload, which flips `activeSessionId` → the draft key →
+        // `value`. If we `setContent` over a document that still holds an
+        // `uploading` image/fileCard node, that node is wiped and the upload's
+        // finalize can no longer find it (the file vanishes, leaving an empty
+        // `!file[name]()`). Like the dirty guards below, an uploading node is
+        // local state that an external sync must not overwrite.
+        //
+        // NOTE: this (like every guard here) SKIPS the sync permanently for this
+        // value — `lastSyncedValueRef` has already advanced, so the effect will
+        // not re-run for it. A host that must still land this content once the
+        // block clears has to say so explicitly, via `adoptContent`.
+        if (hasUploadingNode(editor)) return;
 
-      const current = normalizeEditorMarkdown(editor);
-      // "Dirty" = user has local edits not yet flushed through the debounced
-      // `onUpdate`. `lastEmittedRef` is advanced only after a debounce fire,
-      // so a divergence means the editor holds unsaved bytes.
-      const isDirty =
-        lastEmittedRef.current !== null && current !== lastEmittedRef.current;
+        const current = normalizeEditorMarkdown(editor);
+        // "Dirty" = user has local edits not yet flushed through the debounced
+        // `onUpdate`. `lastEmittedRef` is advanced only after a debounce fire,
+        // so a divergence means the editor holds unsaved bytes.
+        const isDirty =
+          lastEmittedRef.current !== null && current !== lastEmittedRef.current;
 
-      // Guard 1: focused AND dirty — protect bytes the user is actively
-      // typing. Focused-but-clean falls through: applying setContent is safe
-      // (no user input to lose) and necessary, because onBlur has no replay
-      // mechanism and a focused clean editor would otherwise drop this sync
-      // permanently.
-      if (editor.isFocused && isDirty) return;
+        // Guard 1: focused AND dirty — protect bytes the user is actively
+        // typing. Focused-but-clean falls through: applying setContent is safe
+        // (no user input to lose) and necessary, because onBlur has no replay
+        // mechanism and a focused clean editor would otherwise drop this sync
+        // permanently.
+        if (editor.isFocused && isDirty) return;
 
-      // Guard 2: unfocused-but-dirty — blur happened but the debounce window
-      // (debounceMs, 1500ms for description) hasn't flushed yet. The pending
-      // onUpdate will reach the server and the cache will reconcile; skipping
-      // here avoids overwriting unsaved local edits.
-      if (isDirty) return;
+        // Guard 2: unfocused-but-dirty — blur happened but the debounce window
+        // (debounceMs, 1500ms for description) hasn't flushed yet. The pending
+        // onUpdate will reach the server and the cache will reconcile; skipping
+        // here avoids overwriting unsaved local edits.
+        if (isDirty) return;
 
-      applyExternalContent(value);
-    }, [value, editor, applyExternalContent]);
+        applyExternalContent(value);
+      };
+      if (!documentMode) { sync(); return; }
+      // React NodeViews may flush synchronously. Leave the effect before
+      // creating them, and recheck dirty/upload guards at execution time.
+      let cancelled = false;
+      queueMicrotask(() => { if (!cancelled && !editor.isDestroyed) sync(); });
+      return () => { cancelled = true; };
+    }, [value, editor, documentMode, applyExternalContent]);
 
     // Sync external `placeholder` changes into the mounted editor.
     // The Placeholder extension is configured with a getter over `placeholderRef`
@@ -985,7 +1065,18 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         editor.commands.focus(posFromAnchor(editor.state.doc, anchor));
       },
       blur: () => {
-        editor?.commands.blur();
+        // useComposerSubmit already deferred to the next frame. Tiptap's blur
+        // queues another frame and clears the window selection even if the
+        // user has since started the next reply or moved to another editor.
+        if (!editor || editor.isDestroyed || !editor.isEmpty) return;
+        const view = editor.view;
+        if (view.composing || !view.hasFocus()) return;
+        view.dom.blur();
+        // Safari may leave a caret behind. Only clear our own selection.
+        const selection = view.dom.ownerDocument.getSelection();
+        if (selection && view.dom.contains(selection.anchorNode) && view.dom.contains(selection.focusNode)) {
+          selection.removeAllRanges();
+        }
       },
       uploadFile: (file: File) => {
         if (!editor || !onUploadFileRef.current) return;
@@ -1008,6 +1099,12 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         });
         return true;
       },
+      insertDocumentExcalidraw: () => !!editor && !editor.isDestroyed && insertDocumentExcalidraw(editor),
+      insertDocumentColumns: () => !!editor && !editor.isDestroyed && insertDocumentColumns(editor, (body) => parseDocumentEditorSource(body, (markdown) => editor.markdown!.parse(markdown))),
+      insertDocumentSheet: () => !!editor && !editor.isDestroyed && insertDocumentSheet(editor),
+      insertDocumentDiagram: (kind) => !!editor && !editor.isDestroyed && insertDocumentDiagram(editor,kind),
+      insertDocumentPlantUML: () => !!editor && !editor.isDestroyed && insertDocumentPlantUML(editor),
+      insertDocumentMermaid: () => !!editor && !editor.isDestroyed && insertDocumentMermaid(editor),
       insertText: (text: string) => {
         if (!editor || editor.isDestroyed) return false;
         insertDictation(editor, text, caretPlacedRef.current);

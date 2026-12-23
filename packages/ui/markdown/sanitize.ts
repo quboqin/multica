@@ -32,6 +32,10 @@ export const markdownSanitizeSchema: Options = {
   },
   attributes: {
     ...defaultSchema.attributes,
+    ...Object.fromEntries(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((tag) => [tag, [
+      ...(defaultSchema.attributes?.[tag] ?? []),
+      ['dataDocumentHeadingId', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i],
+    ]])),
     div: [
       ...(defaultSchema.attributes?.div ?? []),
       'dataType',

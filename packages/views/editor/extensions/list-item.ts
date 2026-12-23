@@ -1,8 +1,12 @@
-import { type Editor, InputRule } from "@tiptap/core";
-import { ListItem, TaskItem } from "@tiptap/extension-list";
+import { type Editor, InputRule, type JSONContent } from "@tiptap/core";
+import { getListMarker, ListItem, TaskItem } from "@tiptap/extension-list";
 import { sinkListItem as pmSinkListItem } from "@tiptap/pm/schema-list";
 import { type Command, TextSelection } from "@tiptap/pm/state";
 import type { NodeType } from "@tiptap/pm/model";
+import type { Blockquote, ListItem as MarkdownItem } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { readingLists } from "../../documents/reading-lists";
+import { isSourceDiagram } from "./ordered-list";
 
 /**
  * Tab indent that also works for a multi-item selection whose first item is the
@@ -120,7 +124,152 @@ function listItemKeymap(editor: Editor, name: string) {
   };
 }
 
+function canInterruptParagraph(list: JSONContent) {
+  return getListMarker(list.attrs?.type, (list.attrs?.start ?? 1) - 1) === "1. ";
+}
+
+function resumesParent(block?: JSONContent) {
+  return block?.type === "blockquote" || block?.type === "heading" ||
+    block?.type === "codeBlock" || block?.type === "blockMath";
+}
+
+function needsListBreak(child: JSONContent, next?: JSONContent) {
+  if (child.type !== "orderedList") return false;
+  // Only "1." can interrupt a paragraph. Keep compact sublists unless
+  // the parent resumes after the sublist.
+  return !canInterruptParagraph(child) || next?.type === "paragraph" || resumesParent(next);
+}
+
+// The task and bullet parsers consume two columns from continuation
+// paragraphs. The configured three-column indent otherwise adds one space
+// on each save until the paragraph becomes indented code.
+const renderListItem: NonNullable<typeof ListItem.config.renderMarkdown> = (node, helpers, context) => {
+  const render = node.type === "taskItem"
+    ? TaskItem.config.renderMarkdown!
+    : ListItem.config.renderMarkdown!;
+  if (context.parentType === "orderedList") {
+    const firstBlock = node.content?.[1];
+    const firstDiagram = firstBlock?.type === "codeBlock" && isSourceDiagram(firstBlock.attrs?.language);
+    return render(node, {
+      ...helpers,
+      renderChildren(children, separator) {
+        // Only the first paragraph bypasses Tiptap's block indentation.
+        // Use the emitted marker, including renumbering across 9. and 10.
+        const value = helpers.renderChildren(children, separator);
+        if (!value.includes("\n")) return value;
+        const attrs = context.meta?.parentAttrs;
+        const prefix = getListMarker(attrs?.type, (attrs?.start || 1) - 1 + context.index);
+        return value.replaceAll("\n", "\n" + " ".repeat(prefix.length));
+      },
+      renderChild(child, index) {
+        const value = helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
+        // Only a numeric 1 can interrupt a paragraph. Alphabetic and Roman
+        // lists can also start at index zero, so check the emitted marker.
+        if (child.type === "orderedList" && node.content?.[index - 1]?.type === "paragraph" &&
+            !canInterruptParagraph(child)) return "\n" + value;
+        // Adjacent quote markers without a blank line form a single quote.
+        if (child.type === "blockquote" && node.content?.[index - 1]?.type === "blockquote") return "\n" + value;
+        if (!firstDiagram || index !== 1) return value;
+        // Offset only the shared column of a first diagram, never relative
+        // indentation in newly written code.
+        const lines = value.split("\n");
+        const body = lines.slice(1, -1);
+        if (body.some(line => line && !line.startsWith(" "))) return value;
+        return [lines[0], ...body.map(line => line.slice(1)), lines.at(-1)].join("\n");
+      },
+    }, context);
+  }
+  if (
+    context.parentType !== "bulletList" &&
+    !node.content?.some((child, index, blocks) =>
+      index > 0 && (child.type === "paragraph" || needsListBreak(child, blocks[index + 1])),
+    )
+  ) {
+    return render(node, helpers, context);
+  }
+
+  // Tiptap renders each child before indenting its lines. Only change
+  // the indentation for blocks that must align with the bullet text.
+  let useContentColumn = false;
+  return render(node, {
+    ...helpers,
+    renderChildren(children, separator) {
+      // The first paragraph bypasses indent(). Align both soft and hard
+      // breaks with the text after "- " before an outer list adds its prefix.
+      const value = helpers.renderChildren(children, separator);
+      return context.parentType === "bulletList" ? value.replaceAll("\n", "\n  ") : value;
+    },
+    renderChild(child, index) {
+      // The checkbox is not part of the two-column bullet prefix.
+      const separate = needsListBreak(child, node.content?.[index + 1]);
+      const previous = node.content?.[index - 1];
+      const returnBlock = previous?.type === "orderedList" && resumesParent(child);
+      useContentColumn = child.type === "paragraph" || separate || returnBlock;
+      const value = helpers.renderChild?.(child, index) ?? helpers.renderChildren([child]);
+      // An explicit break ends the inner list before the next parent block.
+      if ((separate && previous?.type === "paragraph") || returnBlock) return "\n" + value;
+      return value;
+    },
+    indent: (line) => (useContentColumn ? "  " + line : helpers.indent(line)),
+  }, context);
+};
+
+// Marked expands every tab in a bullet's child lines, even inside code.
+// The enclosing item still has the original bytes. Require the same list,
+// item and block positions and an exact expansion match before restoring.
+function restoreChildCodeTabs(raw: string, children: JSONContent[]) {
+  if (!children.some(child => child.type === "orderedList")) return;
+  const outer = fromMarkdown(readingLists(raw).body).children[0];
+  if (outer?.type !== "list" || outer.ordered || outer.children.length !== 1) return;
+  const blocks = outer.children[0]!.children;
+  if (blocks.length !== children.length) return;
+  blocks.forEach((list, i) => {
+    const nested = children[i]!;
+    if (list.type !== "list" || !list.ordered || nested.type !== "orderedList" ||
+        list.children.length !== nested.content?.length) return;
+    list.children.forEach((item, j) => {
+      const parsed = nested.content![j]!.content;
+      if (parsed) restoreCodeTabs(item, parsed);
+    });
+  });
+}
+
+function restoreCodeTabs(source: MarkdownItem | Blockquote, parsed: JSONContent[]) {
+  if (source.children.length !== parsed.length) return;
+  source.children.forEach((code, index) => {
+    const block = parsed[index]!;
+    if (code.type === "blockquote" && block.type === "blockquote" && block.content) {
+      restoreCodeTabs(code, block.content);
+      return;
+    }
+    if (code.type !== "code" || !code.value.includes("\t") || isSourceDiagram(code.lang ?? null)) return;
+    if (block.type !== "codeBlock" || (block.attrs?.language ?? null) !== (code.lang ?? null) ||
+        block.content?.length !== 1) return;
+    const text = block.content[0]!;
+    if (text.text === code.value.replaceAll("\t", "    ")) text.text = code.value;
+  });
+}
+
 export const PatchedListItem = ListItem.extend({
+  parseMarkdown(token, helpers) {
+    // A tight first line can be tokenized as inline text even when a later
+    // paragraph sends the entire item through Tiptap's block parser.
+    const first = token.tokens?.[0];
+    if (first?.type === "text" && first.tokens?.length && token.tokens?.some((t) => t.type === "paragraph")) {
+      token = {
+        ...token,
+        tokens: [{ ...first, type: "paragraph" }, ...token.tokens.slice(1)],
+      };
+    }
+    const parsed = ListItem.config.parseMarkdown!(token, helpers);
+    if (token.raw?.includes("\t") && /^ {0,3}[-+*][ \t]/.test(token.raw) && !Array.isArray(parsed) && parsed.content) {
+      restoreChildCodeTabs(token.raw, parsed.content);
+    }
+    return parsed;
+  },
+
+  renderMarkdown: renderListItem,
+
   addKeyboardShortcuts() {
     return listItemKeymap(this.editor, this.name);
   },
@@ -141,6 +290,8 @@ export const PatchedListItem = ListItem.extend({
  * sibling items in the same list are left untouched (lift then re-wrap).
  */
 export const PatchedTaskItem = TaskItem.extend({
+  renderMarkdown: renderListItem,
+
   addKeyboardShortcuts() {
     return listItemKeymap(this.editor, this.name);
   },

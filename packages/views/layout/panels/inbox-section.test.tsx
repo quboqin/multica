@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   archiveCompleted: vi.fn(),
   markRead: vi.fn(),
   markUnread: vi.fn(),
+  deleteInbox: vi.fn(() => Promise.resolve()),
   snooze: vi.fn(() => Promise.resolve()),
   unsnooze: vi.fn(() => Promise.resolve()),
 }));
@@ -55,6 +56,7 @@ vi.mock("@multica/core/inbox/mutations", () => ({
   useArchiveCompletedInbox: () => ({ mutateAsync: async () => (await state.archiveCompleted()) ?? { count: 1 } }),
   useMarkInboxRead: () => ({ mutate: state.markRead }),
   useMarkInboxUnread: () => ({ mutate: state.markUnread }),
+  useDeleteInbox: () => ({ mutateAsync: state.deleteInbox, isPending: false }),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),
@@ -159,6 +161,7 @@ beforeEach(() => {
     state.archiveCompleted,
     state.markRead,
     state.markUnread,
+    state.deleteInbox,
   ]) {
     spy.mockReset();
   }
@@ -168,6 +171,23 @@ beforeEach(() => {
 });
 
 describe("InboxSection", () => {
+  it("keeps the sidebar row until its shared delete confirmation succeeds", async () => {
+    renderSection([item({ id: "n-delete", title: "Failed notification", type: "quick_create_failed" })]);
+    fireEvent.contextMenu(rows()[0]!, { clientX: 120, clientY: 160 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete notification?" });
+    expect(state.deleteInbox).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(rows()).toHaveLength(1);
+    expect(state.deleteInbox).not.toHaveBeenCalled();
+    fireEvent.contextMenu(rows()[0]!, { clientX: 120, clientY: 160 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(state.deleteInbox).toHaveBeenCalledWith("n-delete"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+
   it("lists read and unread notifications, one row per issue, newest first", () => {
     renderSection([
       item({ id: "n1", issue_id: "issue-a", title: "Older issue", read: true, created_at: "2026-11-09T08:00:00Z" }),

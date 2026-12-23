@@ -11,8 +11,162 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bindCommentAgentGrant = `-- name: BindCommentAgentGrant :execrows
+UPDATE comment_agent_grant SET binding_state='bound', bound_task_id=$4, bound_at=now()
+WHERE comment_id=$1 AND agent_id=$2 AND workspace_id=$3
+AND binding_state IN ('recorded','deferred') AND bound_task_id IS NULL
+`
+
+type BindCommentAgentGrantParams struct {
+	CommentID   pgtype.UUID `json:"comment_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	BoundTaskID pgtype.UUID `json:"bound_task_id"`
+}
+
+func (q *Queries) BindCommentAgentGrant(ctx context.Context, arg BindCommentAgentGrantParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bindCommentAgentGrant,
+		arg.CommentID,
+		arg.AgentID,
+		arg.WorkspaceID,
+		arg.BoundTaskID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const closeDeferredCommentAgentGrant = `-- name: CloseDeferredCommentAgentGrant :exec
+UPDATE comment_agent_grant SET binding_state='closed', closure_reason='continuation_rejected'
+WHERE workspace_id=$1 AND comment_id=$2 AND agent_id=$3 AND deferred_from_task_id=$4
+AND binding_state='deferred' AND bound_task_id IS NULL
+`
+
+type CloseDeferredCommentAgentGrantParams struct {
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	CommentID          pgtype.UUID `json:"comment_id"`
+	AgentID            pgtype.UUID `json:"agent_id"`
+	DeferredFromTaskID pgtype.UUID `json:"deferred_from_task_id"`
+}
+
+func (q *Queries) CloseDeferredCommentAgentGrant(ctx context.Context, arg CloseDeferredCommentAgentGrantParams) error {
+	_, err := q.db.Exec(ctx, closeDeferredCommentAgentGrant,
+		arg.WorkspaceID,
+		arg.CommentID,
+		arg.AgentID,
+		arg.DeferredFromTaskID,
+	)
+	return err
+}
+
+const closeUnboundCommentAgentGrants = `-- name: CloseUnboundCommentAgentGrants :exec
+UPDATE comment_agent_grant SET binding_state='closed', closure_reason='not_dispatched'
+WHERE workspace_id=$1 AND comment_id=$2 AND binding_state='recorded' AND bound_task_id IS NULL
+`
+
+type CloseUnboundCommentAgentGrantsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+}
+
+func (q *Queries) CloseUnboundCommentAgentGrants(ctx context.Context, arg CloseUnboundCommentAgentGrantsParams) error {
+	_, err := q.db.Exec(ctx, closeUnboundCommentAgentGrants, arg.WorkspaceID, arg.CommentID)
+	return err
+}
+
+const createDocumentRunGrant = `-- name: CreateDocumentRunGrant :exec
+INSERT INTO document_run_grant(workspace_id,issue_id,task_id,agent_id,source_kind,source_comment_id,permission,granted_by)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+`
+
+type CreateDocumentRunGrantParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	TaskID          pgtype.UUID `json:"task_id"`
+	AgentID         pgtype.UUID `json:"agent_id"`
+	SourceKind      string      `json:"source_kind"`
+	SourceCommentID pgtype.UUID `json:"source_comment_id"`
+	Permission      string      `json:"permission"`
+	GrantedBy       pgtype.UUID `json:"granted_by"`
+}
+
+func (q *Queries) CreateDocumentRunGrant(ctx context.Context, arg CreateDocumentRunGrantParams) error {
+	_, err := q.db.Exec(ctx, createDocumentRunGrant,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.TaskID,
+		arg.AgentID,
+		arg.SourceKind,
+		arg.SourceCommentID,
+		arg.Permission,
+		arg.GrantedBy,
+	)
+	return err
+}
+
+const deferCommentAgentGrant = `-- name: DeferCommentAgentGrant :execrows
+UPDATE comment_agent_grant
+SET binding_state='deferred', deferred_from_task_id=$4, deferred_thread_id=$5, deferred_head_sha=$6
+WHERE comment_id=$1 AND agent_id=$2 AND workspace_id=$3
+AND binding_state='recorded' AND bound_task_id IS NULL
+`
+
+type DeferCommentAgentGrantParams struct {
+	CommentID          pgtype.UUID `json:"comment_id"`
+	AgentID            pgtype.UUID `json:"agent_id"`
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	DeferredFromTaskID pgtype.UUID `json:"deferred_from_task_id"`
+	DeferredThreadID   pgtype.UUID `json:"deferred_thread_id"`
+	DeferredHeadSha    string      `json:"deferred_head_sha"`
+}
+
+func (q *Queries) DeferCommentAgentGrant(ctx context.Context, arg DeferCommentAgentGrantParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deferCommentAgentGrant,
+		arg.CommentID,
+		arg.AgentID,
+		arg.WorkspaceID,
+		arg.DeferredFromTaskID,
+		arg.DeferredThreadID,
+		arg.DeferredHeadSha,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteDocumentRunGrants = `-- name: DeleteDocumentRunGrants :exec
+DELETE FROM document_run_grant WHERE workspace_id=$1 AND issue_id=$2
+`
+
+type DeleteDocumentRunGrantsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) DeleteDocumentRunGrants(ctx context.Context, arg DeleteDocumentRunGrantsParams) error {
+	_, err := q.db.Exec(ctx, deleteDocumentRunGrants, arg.WorkspaceID, arg.IssueID)
+	return err
+}
+
+const deleteDocumentTaskGrant = `-- name: DeleteDocumentTaskGrant :exec
+DELETE FROM document_run_grant WHERE workspace_id=$1 AND task_id=$2 AND issue_id=$3
+`
+
+type DeleteDocumentTaskGrantParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) DeleteDocumentTaskGrant(ctx context.Context, arg DeleteDocumentTaskGrantParams) error {
+	_, err := q.db.Exec(ctx, deleteDocumentTaskGrant, arg.WorkspaceID, arg.TaskID, arg.IssueID)
+	return err
+}
+
 const getCommentAgentGrant = `-- name: GetCommentAgentGrant :one
-SELECT comment_id, agent_id, workspace_id, issue_id, permission, granted_by, granted_at FROM comment_agent_grant WHERE comment_id=$1 AND agent_id=$2 AND workspace_id=$3
+SELECT comment_id, agent_id, workspace_id, issue_id, permission, granted_by, granted_at, binding_state, bound_task_id, deferred_from_task_id, deferred_thread_id, deferred_head_sha, bound_at, closure_reason FROM comment_agent_grant WHERE comment_id=$1 AND agent_id=$2 AND workspace_id=$3
 `
 
 type GetCommentAgentGrantParams struct {
@@ -32,14 +186,95 @@ func (q *Queries) GetCommentAgentGrant(ctx context.Context, arg GetCommentAgentG
 		&i.Permission,
 		&i.GrantedBy,
 		&i.GrantedAt,
+		&i.BindingState,
+		&i.BoundTaskID,
+		&i.DeferredFromTaskID,
+		&i.DeferredThreadID,
+		&i.DeferredHeadSha,
+		&i.BoundAt,
+		&i.ClosureReason,
 	)
 	return i, err
 }
 
+const getDocumentRunGrant = `-- name: GetDocumentRunGrant :one
+SELECT workspace_id, issue_id, task_id, agent_id, source_kind, source_comment_id, permission, granted_by, granted_at FROM document_run_grant WHERE workspace_id=$1 AND task_id=$2 AND issue_id=$3
+`
+
+type GetDocumentRunGrantParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) GetDocumentRunGrant(ctx context.Context, arg GetDocumentRunGrantParams) (DocumentRunGrant, error) {
+	row := q.db.QueryRow(ctx, getDocumentRunGrant, arg.WorkspaceID, arg.TaskID, arg.IssueID)
+	var i DocumentRunGrant
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.AgentID,
+		&i.SourceKind,
+		&i.SourceCommentID,
+		&i.Permission,
+		&i.GrantedBy,
+		&i.GrantedAt,
+	)
+	return i, err
+}
+
+const lockCommentAgentGrant = `-- name: LockCommentAgentGrant :one
+SELECT comment_id, agent_id, workspace_id, issue_id, permission, granted_by, granted_at, binding_state, bound_task_id, deferred_from_task_id, deferred_thread_id, deferred_head_sha, bound_at, closure_reason FROM comment_agent_grant WHERE comment_id=$1 AND agent_id=$2 AND workspace_id=$3 FOR UPDATE
+`
+
+type LockCommentAgentGrantParams struct {
+	CommentID   pgtype.UUID `json:"comment_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) LockCommentAgentGrant(ctx context.Context, arg LockCommentAgentGrantParams) (CommentAgentGrant, error) {
+	row := q.db.QueryRow(ctx, lockCommentAgentGrant, arg.CommentID, arg.AgentID, arg.WorkspaceID)
+	var i CommentAgentGrant
+	err := row.Scan(
+		&i.CommentID,
+		&i.AgentID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.Permission,
+		&i.GrantedBy,
+		&i.GrantedAt,
+		&i.BindingState,
+		&i.BoundTaskID,
+		&i.DeferredFromTaskID,
+		&i.DeferredThreadID,
+		&i.DeferredHeadSha,
+		&i.BoundAt,
+		&i.ClosureReason,
+	)
+	return i, err
+}
+
+const supersedeDocumentTaskIntents = `-- name: SupersedeDocumentTaskIntents :exec
+UPDATE comment_agent_grant SET binding_state='superseded', closure_reason='new_trigger'
+WHERE workspace_id=$1 AND bound_task_id=$2 AND binding_state='bound'
+`
+
+type SupersedeDocumentTaskIntentsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	BoundTaskID pgtype.UUID `json:"bound_task_id"`
+}
+
+func (q *Queries) SupersedeDocumentTaskIntents(ctx context.Context, arg SupersedeDocumentTaskIntentsParams) error {
+	_, err := q.db.Exec(ctx, supersedeDocumentTaskIntents, arg.WorkspaceID, arg.BoundTaskID)
+	return err
+}
+
 const upsertCommentAgentGrant = `-- name: UpsertCommentAgentGrant :exec
-INSERT INTO comment_agent_grant(comment_id,agent_id,workspace_id,issue_id,permission,granted_by)
-VALUES($1,$2,$3,$4,$5,$6)
-ON CONFLICT (comment_id,agent_id) DO UPDATE SET permission=EXCLUDED.permission,granted_by=EXCLUDED.granted_by,granted_at=now()
+INSERT INTO comment_agent_grant(comment_id,agent_id,workspace_id,issue_id,permission,granted_by,binding_state)
+VALUES($1,$2,$3,$4,$5,$6,'recorded')
+ON CONFLICT (comment_id,agent_id) DO NOTHING
 `
 
 type UpsertCommentAgentGrantParams struct {

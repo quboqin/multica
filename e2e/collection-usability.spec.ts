@@ -20,13 +20,13 @@ test("deletes views, reorders siblings, expands trees, filters blanks and create
     await create("records", { title: "Grandchild", parent_id: child.id });
     const beta = await create("records", { title: "Beta" });
     const slug = await loginAsDefault(page);
-    await page.goto(`/${slug}/collections/${table.id}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/${slug}/collections/${table.id}`);
     await expect(page.getByRole("button", { name: "Rename Grandchild", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("collection-expanded.png"), fullPage: true });
 
     await page.getByRole("button", { name: "Move Beta", exact: true }).dragTo(page.getByRole("button", { name: "Rename Alpha", exact: true }).locator("xpath=ancestor::tr"), { targetPosition: { x: 180, y: 3 } });
     await expect.poll(async () => (await api.cortexRequest(`${root}/records?parent_id=root&sort_by=position&sort_dir=asc`)).body.records.map((row: { id: string }) => row.id)).toEqual([beta.id, alpha.id]);
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.reload();
     await expect(page.locator('tbody tr').filter({ has: page.getByRole("button", { name: /^Rename / }) }).first()).toContainText("Beta");
 
     await page.getByRole("button", { name: "Stage: Alpha", exact: true }).click();

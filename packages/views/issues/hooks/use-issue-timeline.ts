@@ -77,6 +77,7 @@ function applyCommentSnapshot(
       return acceptsCommentRevision(entry, comment)
         ? {
             ...commentToTimelineEntry(comment),
+            document_anchor: comment.document_anchor ?? entry.document_anchor,
             actor_name: entry.actor_name,
             actor_avatar_url: entry.actor_avatar_url,
           }
@@ -343,10 +344,10 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   // on success — so a slow send no longer leaves the box full next to an
   // already-posted comment, and a failed send keeps the draft.
   const submitComment = useCallback(
-    async (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[], agentGrants?: CommentAgentGrant[]): Promise<string | false> => {
+    async (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[], agentGrants?: CommentAgentGrant[], documentAnchor?: import("@multica/core/documents/anchors").DocumentAnchor): Promise<string | false> => {
       if (!content.trim() || !userId) return false;
       try {
-        const comment = await createComment({ content, attachmentIds, suppressAgentIds, steerTaskIds, agentGrants });
+        const comment = await createComment({ content, attachmentIds, suppressAgentIds, steerTaskIds, agentGrants, documentAnchor });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {

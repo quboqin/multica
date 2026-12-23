@@ -1,11 +1,11 @@
 "use client";
 
 import { useMemo } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { selectRecentVisits, useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { recentTasksOptions } from "@multica/core/issues/queries";
 import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { agentListOptions } from "@multica/core/workspace/queries";
@@ -30,13 +30,7 @@ export function useRecentItems(open: boolean): RecentItem[] {
   const recentIssues = useRecentIssuesStore(selectRecentIssues(wsId));
   const recentVisits = useRecentVisitsStore(selectRecentVisits(wsId));
 
-  // Resolve each recent issue via its cached detail entry. Recent items are
-  // typically already in the detail cache because the user has opened them;
-  // if not, this triggers a lookup per id so Recent never depends on whether
-  // the issue falls inside the paginated list cache.
-  const issueQueries = useQueries({
-    queries: open ? recentIssues.map((item) => issueDetailOptions(wsId, item.id)) : [],
-  });
+  const { data: tasks } = useQuery(recentTasksOptions(wsId, open ? recentIssues.map(item => item.id) : []));
   const wants = (type: string) => open && recentVisits.some((v) => v.type === type);
   const { data: projects } = useQuery({ ...projectListOptions(wsId), enabled: wants("project") });
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: wants("agent") });
@@ -45,8 +39,8 @@ export function useRecentItems(open: boolean): RecentItem[] {
   return useMemo(() => {
     if (!open) return [];
     const items: RecentItem[] = [];
-    recentIssues.forEach((entry, index) => {
-      const issue = issueQueries[index]?.data;
+    recentIssues.forEach((entry) => {
+      const issue = tasks?.find(task => task.id === entry.id);
       if (issue) items.push({ type: "issue", id: issue.id, visitedAt: entry.visitedAt, issue });
     });
     for (const visit of recentVisits) {
@@ -66,5 +60,5 @@ export function useRecentItems(open: boolean): RecentItem[] {
       }
     }
     return items.sort((a, b) => b.visitedAt - a.visitedAt).slice(0, MAX_RECENT);
-  }, [agents, autopilots, issueQueries, open, projects, recentIssues, recentVisits]);
+  }, [agents, autopilots, tasks, open, projects, recentIssues, recentVisits]);
 }

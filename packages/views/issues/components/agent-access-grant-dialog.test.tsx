@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
@@ -49,8 +50,8 @@ function Harness({ onAnswer }: { onAnswer: (grants: unknown) => void }) {
   const prompt = useAgentAccessGrantPrompt();
   return (
     <div>
-      <button onClick={() => prompt.ask([blocked]).then(onAnswer)}>ask</button>
-      <button onClick={() => prompt.ask([fine]).then(onAnswer)}>ask-fine</button>
+      <button onClick={() => prompt.ask([blocked], { suppressAgentIds: [] }).then(onAnswer)}>ask</button>
+      <button onClick={() => prompt.ask([fine], { suppressAgentIds: [] }).then(onAnswer)}>ask-fine</button>
       {prompt.dialog}
     </div>
   );
@@ -58,7 +59,11 @@ function Harness({ onAnswer }: { onAnswer: (grants: unknown) => void }) {
 
 it("skips the dialog when nothing needs granting and otherwise waits for the answer", async () => {
   const answers: unknown[] = [];
-  renderWithI18n(<Harness onAnswer={(g) => answers.push(g)} />);
+  renderWithI18n(
+    <QueryClientProvider client={new QueryClient()}>
+      <Harness onAnswer={(g) => answers.push(g)} />
+    </QueryClientProvider>,
+  );
   await act(async () => { fireEvent.click(screen.getByText("ask-fine")); });
   expect(answers).toEqual([[]]);
   expect(screen.queryByTestId("agent-access-grant-dialog")).toBeNull();

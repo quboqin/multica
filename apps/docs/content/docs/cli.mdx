@@ -587,6 +587,32 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `update` | — | Update the CLI to the latest version | |
 | `version` | — | Print version information | `--output` (`text` or `json`) |
 
+The document editor on web and desktop saves drafts separately for each account, workspace, document and local session. Unsynced drafts remain on the device; after reopening, choose a draft to recover or download its source. If the device cannot save the latest changes, use **Download source** before closing the page. During a conflict, you can keep editing the merge while the storage warning is visible. Reconnecting won’t submit it automatically. Reopening the document may only recover an earlier draft. Structured source (`multica-document:1`) is preserved by the versioned content endpoint. Legacy `document save` requests receive 412 for these documents; use the current editor and never remove the format header or block IDs to force a save.
+
+Switching accounts in another tab stops editing in the old tab. Switch back to the original account in the other tab, then return to recover the draft. Signing out or letting a session expire leaves local drafts in that browser profile. On shared devices, use a separate profile or discard drafts you no longer need.
+
+Edits available only for download also block version restores. You can still compare versions. Download each edit and check the file before choosing **Discard unsaved edits** and confirming. Downloading alone keeps the edits on this page.
+
+Recovering a draft creates a separate working copy. Once you save that copy, the original remains available for recovery until you discard it. While any local draft remains, you can compare versions but cannot restore one. Return to the document to review your drafts. Only discard drafts you no longer need.
+
+Choose **Insert calculation sheet** to add an editable sheet to a document. This upgrades plain Markdown to the structured format; older editors can only read it. Select a cell to edit its value or formula, or change its type, formatting and dimensions. Row and column changes preserve the remaining cell identities and update A1 references; deleting a referenced cell produces `#REF!`. Formulas support arithmetic, single-sheet references and `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `IF`, `ROUND`. Dates use UTC. Offline edits keep the last confirmed results visibly marked as pending calculation until reconnecting and saving. Saved versions display results calculated from their own source.
+
+Choose **Insert flowchart** or **Insert UML diagram** to add an editable diagram. Add shapes or classes, drag the right connection handle to a target’s left handle, and select an element to edit its label, class fields/methods or relationship. Drag nodes and their selected resize handles to adjust the layout. Zoom and selection stay local; saved versions preserve diagram identities and layout. Plain Markdown upgrades to structured source on insertion. **Insert Mermaid** adds an editable source block with a preview. Syntax errors remain visible and the complete source stays in the local draft; fix the error before saving it to the server.
+
+When you switch versions in history or comparison view, each flowchart and UML diagram in the newly selected version fits its canvas and clears the previous selection. Whiteboards also recenter on the contents of the selected version.
+
+When a node or connection has keyboard focus, press **Enter** to select it or **Escape** to clear the selection and close its details.
+
+If a node or connection already has a multiline label, you can edit it without losing its line breaks. The canvas, print view, and exports keep line breaks in connection labels, including blank lines.
+
+On the canvas, parallel connections in the same direction and multiple loops on one node have separate paths. Select a label to inspect its connection. Print and export also separate connections between the same nodes. Fitting the diagram reserves space above the nodes for loops.
+
+In UML class fields and methods, pressing **Enter** starts a new entry. Editing text preserves existing line breaks within an entry and leaves other entries, including empty ones, intact.
+
+Deleting a node also removes its incoming and outgoing connections. Deleting a connection keeps both nodes.
+
+In read-only mode, select a node or edge to read its full label. Class fields and methods remain selectable for copying; inspecting them does not change the source or authored layout.
+
 ## Driving Multica from another coding agent
 
 If most of your work already happens inside Codex, Claude Code, or Cursor, you can operate Multica from there instead of switching to a terminal. The [Multica CLI skill](https://github.com/multica-ai/multica-cli) teaches those agents to drive the commands on this page safely: reading issues and comment threads without burning tokens, writing comments through a file, and handling the side effects that mentions, status changes, and assignments carry.
@@ -624,3 +650,201 @@ In the web and desktop apps, creating a relation to a table enables **Create rev
 ## Currency, decimal places and release links
 
 In web and desktop tables, choose **Currency** for amounts displayed with two decimal places. Numeric and formula fields offer **Automatic** or 0–10 decimal places. Formatting changes the display while preserving stored values and calculation precision. The Help menu’s desktop download and change log open [this fork’s releases](https://github.com/quboqin/multica/releases); **What’s new** lists this fork’s features with links to their release tags.
+
+## Sharing and editing documents
+
+**Copy link** becomes available when the document loads. The link doesn’t grant access. Only the document owner can use **Share** to change permissions.
+
+In the web and desktop apps, only the document owner can use **More actions** → **Move up**. It’s available when another visible document with the same parent and project precedes this one.
+
+When sharing with a project, select **Retry loading projects** if the list fails to load. Your selection and permission level stay in the dialog. If the list loads but has no projects, the picker stays disabled. If the list contains other projects but omits the selected one, the picker shows **Selected project not listed** and keeps your selection.
+
+If workspace members don’t load in the document sharing dialog, select **Retry member lookup**. Your search and permission changes stay in the dialog. Retrying won’t save them.
+
+In the web and desktop apps, you can’t change collaborators, permissions, or the sharing scope while document sharing settings are being saved. Closing the dialog doesn’t cancel the save. If you reopen it, the earlier save won’t close the new dialog or submit your new choices.
+
+If another session changes document sharing while you edit, your changes won’t be saved. In the web or desktop app, select **Cancel**, then **Share**. Review the latest permissions and reapply any changes you still want.
+
+If the connection drops while you save, the change may already have taken effect. The app checks permissions again without resending your changes. Select **Cancel**, then **Share** to check who has access before trying again.
+
+If you reopen Share before the check finishes, the form may show earlier settings. When it detects a newer version, it warns you and keeps your choices. Cancel and reopen Share to see the current permissions.
+
+When workspace members have the same name, check the email address below the collaborator’s name before changing permissions or removing them.
+
+If a selected collaborator is missing from the workspace member list, the form shows their user ID and keeps your selection. Check the ID before removing anyone. You can also cancel without saving.
+
+You can add up to 200 individual collaborators per document. If you select more, remove some before saving. The owner and people with access only through a project or workspace don’t count toward this limit.
+
+If several projects have the same name, the sharing dialog shows each project’s ID under its name. Check the ID against the project link before saving.
+
+Use `/view` to embed a saved view by reference. Document editors need access to the view and, for a collection view, to the collection itself. If the view becomes unavailable, the editor hides its name and results and lets you replace the reference. Read-only documents and version previews show the reference.
+
+**Insert PlantUML** adds editable source and a PNG preview from your private renderer. Offline, invalid or failed renders keep the source and offer a retry. Saved versions render their own source. The self-hosted Compose service pins PlantUML 1.2026.10 by digest, uses SANDBOX with an internal network, a read-only filesystem and 512 MiB memory. Standalone APIs set `PLANTUML_URL` to a private instance with the same isolation; never use a public renderer. Requests allow one render per API process, time out after 10 seconds, and reject source above 2 MiB or PNG output above 8 MiB / 16 million pixels. When redistributing the renderer, retain its GPL license and [matching source](https://github.com/plantuml/plantuml-server/tree/v1.2026.10).
+
+When you edit PlantUML, the editor waits for the autosave attempt to finish before requesting a new preview. During a version restore, you can confirm once this document’s active PlantUML previews finish. Rendering and validation share a single slot.
+
+The Compose PlantUML service shares one slot for analysis and PNG rendering across API processes. Each request has its own Java/Graphviz process group, killed after 9 seconds; the API deadline remains 10 seconds. Busy requests return 503 and deadlines return 504 without changing source. Use the matching `multica-plantuml` and `multica-mermaid` images with the backend release tag (`MULTICA_IMAGE_TAG`); stock PlantUML images do not include the required semantic analysis endpoint. Both analysis services run privately without host mounts or published ports, with 512 MiB each. The PlantUML image includes the modified GPL sources, patch and license; the Mermaid image retains its locked dependency licenses. Upgrades pull all four application/analysis images before stopping writers, wait for healthy analysis dependencies, and persist the same release tag after application checks. Previous release directories and environment backups remain available for operator-directed recovery.
+
+For each final document, the server sends one batch per diagram language to its private analyzer. Each diagram retains its own 1,000-element limit. The nine-second worker deadline covers the entire batch, and a shorter request deadline still applies.
+
+When a document image needs authentication, the editor shows a placeholder while it gets a signed URL or downloads the image with your credentials.
+
+**Insert whiteboard** opens an editable Excalidraw scene. Shapes, text, drawings and image attachment IDs are saved with the document; zoom and selection remain local. Use **Add image** to upload a picture before saving its reference. Offline drawing remains in the local draft, while images require an upload connection. Reading and restoring history uses that version’s scene. Web and desktop package the canvas fonts, including CJK fonts, locally.
+
+If the issue that supplied an image is deleted, the document keeps the image for later edits and version history. Viewers can only access images from the current version.
+
+When you add an image, the editor keeps the latest whiteboard text, including dollar signs. If you remove the whiteboard before the upload finishes, the image is not inserted.
+
+If an edit exceeds 2 MiB or temporarily contains invalid block identities, the complete local draft remains available through **Download source**, including after reopening the document. Invalid source cannot be saved or copied; repair it before submitting it again.
+
+For content comments, first enable content comments on a plain Markdown document. Select text or click an image, diagram, or cell, then choose **Comment on selection** and use the existing comment composer. The root comment keeps one target; replies inherit it. The document must save before the target can be attached. Pending targets stay on the device under the current account, workspace, and document until sent or removed. Deleted or ambiguous targets keep their discussion but disable **Locate source**; restoring the same stable target makes it locatable again. In read-only mode, comments point to the saved document. If access is denied or the document is no longer available, you can’t jump to the target from an older copy.
+
+In document conflicts, **Replace with draft** asks you to confirm the saved version. If the server changes again, replacement stops and keeps the local draft. Cancel leaves the draft untouched. Use **Compare latest version** before retrying or edit and save a merged draft. A manual merge uses the version shown in the comparison. If someone edits the same paragraph again, your draft stays available. Compare the latest version and update your merge before saving again. If the device saved the conflict, recovering the draft reopens the conflict panel. Switching back to the tab won’t resend the rejected edit. In **Versions**, enable **Compare saved versions** and select either saved version independently. The comparison excludes live drafts, shows added/deleted placeholders and detects source changes such as formulas, formatting, and diagrams. **Next difference** moves through changed blocks.
+
+**Save private copy** creates a separate private document with independent copies of readable image and file resources. It does not copy comments, sharing, or runs. A lost response keeps the draft; retry resumes the same copy. Navigation follows success. If you type while copying, those newer edits remain in the original draft and the copy has a separate **Open copy** action.
+
+If the server explicitly refuses invalid or over-limit copy content, the complete draft remains available. Repair it before starting a new private copy; retrying an unchanged refused copy is disabled. A lost response still retries the same copy, even if you have since typed more.
+
+If the device cannot save the draft while you copy it, download the source before closing the page. The latest edits may exist only on this page. Once local storage works again, retry an unconfirmed copy to retrieve the original result. For a refused copy, correct the draft and save a new copy.
+
+If your access changes to view-only, recover your local draft to read, download, or save a private copy; it cannot overwrite the source. Copying requires current read access. If access is revoked, a failed copy preserves the draft. Refreshing permissions while offline or after a temporary network failure keeps the document open; it is not treated as deleted.
+
+If the document becomes unavailable after your device fails to save an edit, choose **Download source** in the warning before you leave or reload the page. If the warning lists several edits, download each one by time. Saving a new edit won’t submit them. The recovery list contains only drafts saved on this device.
+
+If the document is deleted or you lose access, reopen its link with the same account in the same workspace and browser or desktop app. Choose **Download source** next to the time of a draft saved on this device. You can’t overwrite the document or make a private copy without access.
+
+**Enable stable section links** assigns identities to existing headings. After saving, renaming or moving a heading keeps its outline target; duplicating a heading creates a new identity. Structured documents support levels 1–6, including repeated titles. Enabling this upgrades a plain Markdown document to the structured source format.
+
+The outline excludes text inside a complete display formula, including formulas that close on the same line as their expression. An unmatched `$$` stays literal text and does not hide later headings. Assigning section links preserves formula source.
+
+In a complete top-level display formula, text that looks like a document block marker remains formula content; it does not split the block or introduce another block identity. Markers outside the formula still require valid, unique identities.
+
+Fences labelled Mermaid or PlantUML inside a complete top-level formula whose opening `$$` starts a line remain formula text, including in a column’s child document. They are not submitted as diagram source; fences outside the formula still undergo diagram validation.
+
+A complete formula recognized by the editor after a single leading character (for example `中$$` at the start of a paragraph) follows the same rules: its contents do not create document blocks, headings, or source diagrams, and long formulas stay intact during editing.
+
+With space-indented block quotes and unordered list items, the opening and closing `$$` must stay inside the same container. Complete formulas there also keep diagram-looking fences as formula text; a delimiter in another item or outside the quote cannot close them.
+
+Use the arrows beside outline headings to fold individual sections, or **More actions → Collapse all sections / Expand all sections** for the whole document. **Find in document** (Ctrl/Cmd+F while focused in the document) moves through matching text blocks and temporarily opens their ancestor sections. Escape or **Close search** restores the previous folds. Folding does not change the source or create a version. Browser printing expands sections and omits navigation and activity; returning to the screen preserves the folds. Native sheets print all cells with row numbers and repeated column headings; wide sheets print in column ranges. Diagram printouts use the complete source instead of the current pan or zoom. Wait for diagram previews to finish before printing; unavailable or outdated images show a status instead of an older picture.
+
+**Insert columns** adds two editable columns. Each column keeps its own blocks and identity; the arrows move a whole column without recreating its contents. Saving, reading and restoring a version retain the column order. On narrow screens and in print, columns appear in reading order. Inserting a calculation sheet or another column layout while a column is selected places it inside that column.
+
+Select saved text within a single block (up to 4 KB), choose an agent and a target language code such as `en` or `zh`, then **Translate selection**. Only the selected text is sent to a fresh read-only run. Original and translation appear side by side; success, failure and cancellation do not change the document or post a comment. The requester must still have read access to retrieve results. Retry starts a newly authorized run. The runtime must support document translation; an older runtime rejects this action.
+
+Document comment grants belong to one run. A retry or child run needs its own explicit grant. When a run completes, fails or is cancelled, its task token stops authenticating immediately, even before token cleanup; another active run can still use its current standing access.
+
+An attachment referenced by a saved document version cannot be deleted individually (409), even after removing it from the latest body. Keep the saved version’s resources available when managing files.
+
+If the original issue is deleted, you can still download the file from a saved document version you can access. View-only access covers files in the current version.
+
+If a refresh denies access, the read-only view hides the saved document. If access to the version list or a displayed version is denied, the preview is hidden and any pending restore confirmation is canceled. Local drafts stay on the device.
+
+To start a new restore while a confirmation is open, cancel the current confirmation first. If the document changes while you are confirming a restore, the server rejects the restore and the confirmation closes. Compare the selected version with the latest one before starting the restore again.
+
+If you lose the connection after confirming, the restore may have succeeded. Check the latest version and its source in the version list before trying again.
+
+If the version list fails to load or refresh, select **Refresh versions**. Any existing selection stays in place. Once the list loads, you can preview a version before restoring it.
+
+If a new save moves a selected version off the list, the comparison still shows that version. Select **Older versions** to find it in the list again.
+
+If older versions fail to load, select **Older versions** again. Your current preview stays open.
+
+If the preview fails to load, select **Retry preview** to reload the selected version.
+
+If the right version fails to load, select **Retry right version** to reload it without changing either selection.
+
+After the source task or comment is deleted, retained version resources remain readable through the referencing document’s permissions. View-only access cannot read resources that exist only in history. Missing legacy files are reported rather than recreated.
+
+Plugin document reads and comments use the verified member’s current document permissions. Installation credentials alone do not grant document access. The generic Plugin issue patch endpoint rejects document writes (412); save through the versioned document content endpoint. Translation transcripts remain limited to their requester with current read access.
+
+To add another paragraph to a task or bullet, leave a blank line and indent the paragraph by two spaces. Saving and reopening the document preserves that indentation.
+
+In a numbered list, align continuation lines with the item text. For example, use three spaces under `9.` and four under `10.`. Any extra spaces you type are preserved when you save.
+
+After a nested numbered list, leave a blank line and align the next paragraph, block quote, or heading with the parent item’s text to continue that item. For a code block in the parent item, align both fences with the parent text. Indent the code relative to the opening fence. Headings within list items stay out of the document outline. When you export, Mermaid and PlantUML diagrams inside block quotes are also rendered as images.
+
+When a bullet list is nested under a numbered item, align continuation lines with the text after the bullet. End a line with two spaces to force a line break.
+
+To add paragraphs to a numbered item, leave a blank line before each paragraph and align it with the item text. This also keeps later paragraphs from turning into code when you save and reopen the document.
+
+For fenced code in a numbered list, align both fences with the item text. Extra indentation inside the code is preserved when you save and reopen the document.
+
+In a list, put a file card on its own line. Indent the next line to keep it in the same item, including inside a column. For a checklist, put the card on an indented line below the task text. The Markdown ZIP preserves checkbox states and nested tasks in `document.md`.
+
+**Export document** downloads the latest saved version as DOCX, PDF, or Markdown ZIP; local drafts stay untouched. PDF uses the private Office converter. The ZIP includes a reading copy, lossless source, actual resource files, and a checksum manifest. Missing or unsupported content stops the export with a list to fix. File attachment links currently require Markdown ZIP. The reading copy preserves file names in lists and quotes, too. File card syntax inside code remains literal text. Different files with the same name have separate relative links. Sections and columns export in full reading order, independent of screen folds. Native sheets retain confirmed display values, cell formatting, borders, and relative column widths; saved row heights act as minimums so wrapped text remains visible. HTML table merges are preserved. GFM strikethrough, checklist state, and table alignment are retained. Wide native sheets are split into printable column ranges in DOCX/PDF, with row numbers and repeated column headers. Native diagram text wraps to measured widths; expanded reading layouts do not change the saved scene.
+
+For a lettered or Roman-numbered item such as `a.` or `IV)`, align a nested numbered list or a quote with the start of the item text. The ZIP reading copy uses a bullet and keeps the original label because standard Markdown supports only numeric ordered lists. The source file keeps your original Markdown. In a nested quote, repeat the quote marker on the closing fence so the reader can display the diagram. For a lettered or Roman subitem, leave a blank line before the first child and align its marker with the parent text. Repeat this alignment at the third level. After a quote, align the next item with the previous marker to keep them at the same level. Under a bullet or a task starting with `- `, indent the child marker by two spaces. The checkbox does not count toward the indent. Leave a blank line before a sublist that starts at `10.` and before a quote that returns to the parent item. The same spacing applies when returning to a heading, fenced code block or display equation in the parent item. After a blank line in a numbered item, count indentation from the start of the item text. Four extra spaces start an indented code block. Count up to four columns after the marker. A tab advances to the next four-column stop from the start of the line, including any parent indentation. If the gap exceeds four columns, only one counts toward the list indent. Even in items numbered `a.` or `IV)`, the block preserves lines starting with `>`, `#`, `-`, `1.`, or `a.` as code.
+
+In a quote inside a numbered item, start every line of a fenced code block with `>`, including both fences. Leave a blank line without `>` before a separate quote. For Mermaid and PlantUML diagrams, align these markers with the item text. A tab after the list number advances to the next four-column tab stop.
+
+In document exports, Mermaid and PlantUML fences inside a complete display formula remain literal text. A diagram outside the formula is still rendered as an image. This also applies to tab-indented blocks in alphabetic and Roman numeral lists. Each occurrence of a diagram keeps its place, even when the source is identical.
+
+Opening the export dialog keeps existing PlantUML previews in document blocks and columns in place. The export renders the saved version separately.
+
+If the private PlantUML renderer is busy, export retries up to twice at two-second intervals. Cancel stops pending retries; other rendering errors remain available for manual retry.
+
+On mobile, open **More → Documents**, tap **+**, and enter a title to create a document. On Android, if creation fails, you can edit the title and try again without retyping it.
+
+On mobile, ordinary Markdown documents remain editable from the document page. Documents using a new or unknown structured format show their source read-only; use web or desktop to view and edit the full content. If the format changes while editing, saving is blocked and current input stays on screen for copying before leaving. Generic issue edit links cannot save documents; open the document page instead.
+
+If the app detects that you’re offline before it sends a save request, you can keep editing on this screen. Reconnect and tap **Save** again. Copy any edits you want to keep before leaving.
+
+If the connection drops after the request was sent, the server may already have saved your changes. The app requests the latest document and list without resending your edits. Copy your input before replacing it with the latest version.
+
+If you lose access, the document page hides the title and Edit button. Unsaved input stays on the open editing screen only. You can save again once edit access returns. When access returns, the document page refreshes the attachment list so it can show images added while you had no access.
+
+For protected images in ordinary Markdown documents, the mobile app requests a temporary link when the image loads and checks access again when you tap to enlarge it. A link issued before access was revoked may still work until it expires.
+
+Closing the editor after tapping **Save** may still allow the save to finish. When it succeeds, the app refreshes the document and list without closing the screen you opened next.
+
+If the document is deleted while you’re editing it, you can still see your changes on that screen, but you can’t save them. Closing the editor discards them.
+
+For an ordinary Markdown conflict, **Replace input with latest version** explicitly discards the current input and loads the saved version. If that version uses a structured format, input is preserved instead.
+
+If the app detects a disconnection while loading the latest version, it keeps your input on this screen. Reconnecting won’t replace it. Tap **Save** again to revisit the conflict.
+
+Each native flowchart or UML diagram allows up to 1,000 nodes and connections combined. A whiteboard allows 1,000 active elements; deleted elements retained for undo do not count. Above the limit, the editor retains the complete local draft and shows a warning; saving, replacing, copying and restoring an oversized version are refused. Remove elements and save again. Nested columns have the same per-diagram limit.
+
+Document content commits validate Mermaid and PlantUML fences with the private semantic analyzer, including plain Markdown and nested columns. More than 1,000 elements refuses the save; invalid or unsupported source also keeps the local draft. An unavailable analyzer is retryable. If the saved version changes during analysis, resolve the conflict before retrying. A successful save retried with the same mutation returns its original receipt.
+
+On web and desktop, document Mermaid previews and image exports check the element count before layout. Over-limit or uncountable diagrams show an error and retain the complete source for repair or copying. Cancelled or superseded previews cannot replace the current diagram. Saving still requires independent server validation of the final document.
+
+New save and private-copy candidates also check all Mermaid and PlantUML fences, including ordinary Markdown and column children. The complete draft is saved locally first. PlantUML analysis uses a document-read-authorized API; private service addresses are never exposed. Editing cancels obsolete checks. An already sent request replays its original identity without another preflight, so a lost success response remains recoverable. The server independently validates the final merged candidate.
+
+When the server explicitly rejects invalid or oversized content, the complete local draft remains available and automatic retries stop until you edit it. A repaired save uses a new request; an unacknowledged save still retries the original request. A refused explicit replacement requires confirmation again.
+
+Private-copy creation and version restoration use the same Mermaid and PlantUML validation. A rejected copy removes its temporary cloned resources; the original document and saved history remain unchanged. A successful copy retry returns the original receipt without requiring the analyzer. Restoration checks the current revision again after analysis and rejects concurrent edits.
+
+Creating a document containing Mermaid or PlantUML runs the same semantic validation before the write transaction. Membership is checked again before insertion; losing access during analysis rejects creation without creating a document.
+
+Even when you change only the title with `multica document save --title`, the server rejects a stale body revision. A successful rename creates a history entry and leaves `document_revision` unchanged. Use the web or desktop editor to change structured content.
+
+Legacy document updates with `expected_document_revision` also validate the final Markdown after channel media is merged. Analysis runs without holding the write transaction; changes to access, the document revision, or the merged body reject the stale write. Batch document-body updates remain unavailable; use the versioned document save command.
+
+Channel media appended to or substituted into a document uses the same Mermaid and PlantUML validation on the final body. If access, the document or the upload intent changes during analysis, the binding is refused. Rejected bindings leave the existing body and saved resources unchanged; successful bindings save the body, attachments and version resources together.
+
+PlantUML writes require the model-enabled private image built with `Dockerfile.plantuml` at `PLANTUML_URL`. A PNG-only renderer cannot validate saves; keep the local draft and retry after the private analyzer is available.
+
+In PlantUML Regex and EBNF diagrams, a merged literal or character class counts as one element. Each operation counts once, plus one connection per operand. Repeating an expression 1,000 times does not create 1,000 copies. Each EBNF rule counts once, plus one connection if it has a right-hand expression. Correct any invalid rule before saving.
+
+In PlantUML activity diagrams, each path to an activity counts as a separate connection, even when several jumps share a label. Labels add no elements. If a cycle contains only labels and jumps, the element count is unknown and you cannot save the document.
+
+In space-indented numbered lists, complete formulas in a later block of an item keep diagram fences as formula text. The first text segment of an item is parsed as a paragraph; putting `$$` directly after the number does not by itself create a block formula. A new numbered item starts a separate formula scope.
+
+Code fences indented by one to three spaces retain their code and language when editing and saving, including actual code blocks inside numbered lists.
+
+Paragraph text beginning with literal `$$` is escaped when saved, so it cannot turn into a formula and absorb a following code block on reload. Existing formula blocks keep their expression.
+
+Column content with CRLF line endings parses code blocks the same way as LF content, including code in numbered lists. Opening a document without editing preserves the original source bytes.
+
+When opening Markdown, the editor treats `$$` inside matching inline code delimiters as literal text. A code span can wrap within a paragraph. Unmatched backticks leave later formulas and diagrams visible.
+
+When a paragraph starts with inline code whose text begins with `$$`, saving uses a longer backtick delimiter to preserve the code text and any following formula. Existing formula expressions are unchanged.
+
+Numeric list continuation lines may use fewer spaces than the marker width. Complete formulas in those continuation blocks still keep diagram fences as formula text; a new numbered item or an outside block ends the scope.
+
+Numeric list continuation lines may also use tabs, including mixed spaces and tabs. Complete formulas in those continuation blocks keep their fences as formula text; the first paragraph and fences outside the formula still follow ordinary code parsing.
+
+Alphabetic and Roman list markers recognized by the editor (for example, `a.`, `Z)`, and `IV)`) use the same source-diagram checks in continuation blocks, including tab indentation. Real Mermaid and PlantUML code is validated; fences inside a complete formula remain formula text. Adjacent items keep separate formula scopes. For a diagram directly inside a list item, align both fences with the item text. A quote after the closing fence stays outside the diagram.
+
+Code passed to diagram analysis retains the indentation produced by the editor’s list and quote parsing. Numeric list continuation, tab-indented typed lists inside bullet items, and quoted typed lists keep their distinct whitespace rules; neighboring items and outside diagrams remain independently validated.

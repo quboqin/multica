@@ -2,9 +2,9 @@
 
 import { collectionFieldType, formatCollectionNumber } from "@multica/core/collections";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import type { ColumnDef, ColumnSizingState } from "@tanstack/react-table";
+import type { CellContext, ColumnDef, ColumnSizingState } from "@tanstack/react-table";
 import { ChevronRight, GripVertical, Loader2, Maximize2, Plus, Trash2 } from "@multica/ui/icons";
 import {
   collectionRecordOptions,
@@ -76,6 +76,17 @@ export interface CollectionTableActions {
   onAddField: (anchor: Element | null) => void;
   onReorderField: (activeId: string, overId: string) => void;
   onOpenRecord: (recordId: string) => void;
+}
+
+interface CollectionCellMeta {
+  renderCollectionCell: (context: CellContext<CollectionRecord, unknown>) => ReactNode;
+}
+
+// TanStack renders cell functions as React component types. Keep that type
+// stable when live queries replace column callbacks, so editors retain drafts.
+function CollectionCell(context: CellContext<CollectionRecord, unknown>) {
+  const meta = context.column.columnDef.meta as CollectionCellMeta;
+  return meta.renderCollectionCell(context);
 }
 
 /**
@@ -365,8 +376,8 @@ export function CollectionTable({
               onDeleteOption={actions.canManage && commands.deleteOption ? (id) => commands.deleteOption(field.id, id) : undefined}
               open={editing === key}
               onOpenChange={(open) => setEditing(open ? key : null)}
-              onChange={(value) =>
-                void commands.setField(row.original, field.id, value)
+              onChange={(value, expectedValue) =>
+                void commands.setField(row.original, field.id, value, expectedValue)
               }
               relation={{ link: commands.linkRecord, unlink: commands.unlinkRecord }}
               className={cn(field.type !== "checkbox" && "px-4")}
@@ -404,7 +415,14 @@ export function CollectionTable({
       header: () => <input type="checkbox" aria-label={t($=>$.cortex_bulk.select_page)} checked={selectionRows.current.length>0 && selectionRows.current.every(r=>actions.selection!.rows.some(s=>s.id===r.id))} onChange={e=>selectionRows.current.forEach(r=>actions.selection!.toggle(r,e.target.checked))}/>,
       cell: ({row}) => <input type="checkbox" aria-label={t($=>$.cortex_bulk.select_row,{title:row.original.title})} checked={actions.selection!.rows.some(r=>r.id===row.original.id)} onChange={e=>actions.selection!.toggle(row.original,e.target.checked)}/>
     }] : [];
-    return [...selectionColumns, titleColumn, ...fieldColumns, addColumn];
+    return [...selectionColumns, titleColumn, ...fieldColumns, addColumn].map((column) => {
+      if (typeof column.cell !== "function") return column;
+      return {
+        ...column,
+        cell: CollectionCell,
+        meta: { ...column.meta, renderCollectionCell: column.cell },
+      };
+    });
   }, [titleName, fields, actions, commands, editing, renaming, t, hierarchical, wsId, collectionId, canCreate, canMove, multiline, query.group_mode]);
 
   const total = pages.data?.pages[0]?.total ?? 0;

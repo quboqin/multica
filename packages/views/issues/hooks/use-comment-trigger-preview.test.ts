@@ -7,6 +7,7 @@ import type { CommentTriggerPreviewAgent } from "@multica/core/types";
 import {
   commentTriggerPreviewSignature,
   isNoteCommentDraft,
+  previewDocumentRecipients,
   useCommentTriggerPreview,
 } from "./use-comment-trigger-preview";
 
@@ -58,6 +59,39 @@ describe("useCommentTriggerPreview", () => {
   afterEach(() => {
     vi.useRealTimers();
     previewCommentTriggers.mockReset();
+  });
+
+  it("shares only the in-flight preview for the submitted mention set", async () => {
+    const client = new QueryClient();
+    const content = `[@Kim](mention://agent/${kimAgent.id})`;
+    let finish!: (value: { agents: CommentTriggerPreviewAgent[] }) => void;
+    previewCommentTriggers.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    renderHook(() => useCommentTriggerPreview({ issueId: "doc", content }), { wrapper });
+    await advancePreviewDebounce();
+    const submitted = previewDocumentRecipients(client, { issueId: "doc", content });
+    expect(previewCommentTriggers).toHaveBeenCalledTimes(1);
+    finish({ agents: [kimAgent] });
+    expect(await submitted).toEqual([kimAgent]);
+
+    previewCommentTriggers.mockResolvedValueOnce({ agents: [waltAgent] });
+    expect(await previewDocumentRecipients(client, { issueId: "doc", content, parentId: "reply" }))
+      .toEqual([waltAgent]);
+    expect(previewCommentTriggers).toHaveBeenLastCalledWith("doc", content, "reply");
+  });
+
+  it("skips notes and plain root comments but checks implicit reply targets and squads", async () => {
+    const client = new QueryClient();
+    const resolve = (content: string, parentId?: string) =>
+      previewDocumentRecipients(client, { issueId: "doc", content, parentId });
+    expect(await resolve("plain comment")).toEqual([]);
+    expect(await resolve(`/note [@Kim](mention://agent/${kimAgent.id})`, "thread")).toEqual([]);
+    expect(previewCommentTriggers).not.toHaveBeenCalled();
+    previewCommentTriggers.mockResolvedValueOnce({ agents: [waltAgent] });
+    expect(await resolve("reply", "thread")).toEqual([waltAgent]);
+    previewCommentTriggers.mockRejectedValueOnce(new Error("unavailable"));
+    await expect(resolve(`[@Team](mention://squad/${kimAgent.id})`)).rejects.toThrow("unavailable");
   });
 
   it("debounces preview and sends the latest content for an unchanged signature", async () => {

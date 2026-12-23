@@ -1,0 +1,85 @@
+import { expect, test } from "@playwright/test";
+import { createTestApi } from "./helpers";
+import { TestApiClient } from "./fixtures";
+import { documentBlock, documentFence, documentSourceHeader } from "../packages/core/documents/source";
+import { addDiagramEdge, addDiagramNode, createDiagram, readDiagram, updateDiagramEdge, updateDiagramNode } from "../packages/core/documents/diagram";
+
+test.use({ viewport: { width: 1280, height: 900 }, actionTimeout: 20000, screenshot: "only-on-failure", trace: "retain-on-failure" });
+test("a reader inspects complete narrow UML labels and class details by pointer and keyboard without saving", async ({ page }, info) => {
+  test.setTimeout(120000);
+  const api = await createTestApi();
+  const reader = new TestApiClient();
+  try {
+    const label = "完整窄节点标签 Complete class label with several words\nand a second line beyond the authored node";
+    const fields = ["+ completeFirstField: string", "+ 第二个完整字段: number"];
+    const methods = ["+ completeMethod(argument: string): void"];
+    let raw = addDiagramNode(createDiagram("uml"), "class", label);
+    const nodeId = readDiagram(raw).nodes[0]!.id;
+    raw = updateDiagramNode(raw, nodeId, { width: 100, height: 70, fields, methods });
+    raw = addDiagramEdge(raw, nodeId, nodeId, "inheritance");
+    const edgeId = readDiagram(raw).edges[0]!.id;
+    const edgeLabel = "Complete relationship label\n第二行连线标签";
+    raw = updateDiagramEdge(raw, edgeId, { label: edgeLabel });
+    const body = documentSourceHeader + "\n\n" + documentBlock(readDiagram(raw).id, documentFence("multica-diagram", raw));
+    const doc = await api.createIssue("Read complete narrow diagrams", { kind: "doc", description: "" });
+    const base = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    const saved = await api.cortexRequest(`/api/documents/${doc.id}/content/commit`, "POST", {
+      mutation_id: crypto.randomUUID(), base_version: base.version,
+      expected_document_revision: base.document_revision, document_format: 1, body,
+    });
+    expect(saved.status).toBe(200);
+    const identity = await reader.login(`diagram-reader-${crypto.randomUUID()}@multica.ai`, "Diagram reader");
+    await api.addTestWorkspaceMember(doc.workspace_id, identity.user.id);
+    const workspace = (await api.getWorkspaces()).find((row: { id: string }) => row.id === doc.workspace_id)!;
+    reader.setWorkspaceId(doc.workspace_id);
+    reader.setWorkspaceSlug(workspace.slug);
+    await reader.markUserOnboarded();
+    const access = await api.cortexRequest(`/api/documents/${doc.id}/access`, "PUT", {
+      scope: "private", scope_role: "view", expected_revision: 1,
+      collaborators: [{ user_id: identity.user.id, role: "view" }],
+    });
+    expect(access.status).toBe(200);
+    await page.addInitScript((token) => {
+      localStorage.setItem("multica_token", token!);
+      localStorage.setItem("multica:chat:isOpen", "false");
+    }, reader.getToken());
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith(`/documents/${doc.id}/content/commit`)) writes.push(request.url());
+    });
+    await page.goto(`/${workspace.slug}/documents/${doc.id}`);
+    const canvas = page.locator('[data-native-diagram="uml"]');
+    const node = canvas.locator(`.react-flow__node[data-id="${nodeId}"]`);
+    await expect(node).toBeVisible({ timeout: 60000 });
+    const authoredPosition = await node.getAttribute("style");
+    await node.focus();
+    await node.press("ArrowRight");
+    await expect(node).toHaveAttribute("style", authoredPosition!);
+    await node.click();
+    for (const [name, value] of [["Label", label], ["Fields", fields.join("\n")], ["Methods", methods.join("\n")]]) {
+      const field = canvas.getByRole("textbox", { name, exact: true });
+      await expect(field).toHaveValue(value!);
+      await expect(field).toHaveAttribute("readonly", "");
+    }
+    await canvas.getByRole("textbox", { name: "Methods", exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("readonly-class-details.png") });
+    const edge = canvas.locator(`.react-flow__edge[data-id="${edgeId}"]`);
+    await edge.focus();
+    await edge.press("Enter");
+    const complete = canvas.getByRole("textbox", { name: "Label", exact: true });
+    await expect(complete).toHaveValue(edgeLabel);
+    await expect(canvas.getByText("Relationship: Inheritance", { exact: true })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Delete selected" })).toHaveCount(0);
+    await expect(canvas.locator(".react-flow__resize-control")).toHaveCount(0);
+    await complete.scrollIntoViewIfNeeded();
+    await expect(complete).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("readonly-edge-details.png") });
+    const current = (await api.cortexRequest(`/api/documents/${doc.id}/content`)).body;
+    expect(current.body).toBe(saved.body.body);
+    expect(current.version).toBe(saved.body.version);
+    expect(writes).toEqual([]);
+  } finally {
+    await reader.cleanup();
+    await api.cleanup();
+  }
+});

@@ -17,8 +17,15 @@ Deploy Multica on your own infrastructure in minutes.
 | **Backend** | REST API + WebSocket server | Go (single binary) |
 | **Frontend** | Web application | Next.js 16 |
 | **Database** | Primary data store | PostgreSQL 17 (`pgcrypto` + `pg_trgm`) |
+| **PlantUML** | Private document diagram previews | Pinned Java renderer, SANDBOX, 512 MiB limit |
 
 Each user who runs AI agents locally also installs the **`multica` CLI** and runs the **agent daemon** on their own machine.
+
+### Private diagram rendering
+
+Compose includes a PlantUML service on an internal network shared only with the API. Keep its pinned image digest, SANDBOX profile, read-only root and temporary filesystem, and do not mount credentials or expose its HTTP port. The API uses `PLANTUML_URL` and proxies only PNG generation after checking document access. Standalone and Kubernetes deployments must provide the same private isolation; there is no public rendering fallback. API requests use one render slot per process and a 10-second deadline; stopping an HTTP request is not a guarantee that the JVM has stopped computing. Monitor renderer saturation before scaling API replicas.
+
+Reserve 512 MiB for PlantUML in addition to the existing 1 GiB Office converter. Rendering is derived: errors leave the document source editable. When redistributing the image, retain the [GPL license and matching server source](https://github.com/plantuml/plantuml-server/tree/v1.2026.10), plus the bundled components’ license/source obligations. Generated images do not change the document’s license.
 
 ## Anonymous Deployment Telemetry
 

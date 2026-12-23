@@ -27,7 +27,9 @@ test("members can delete their own shared project while keeping its issues", asy
       localStorage.setItem("multica:chat:isOpen", "false");
     }, token);
 
-    await page.goto(`/${workspace.slug}/projects/${otherProject.id}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/${workspace.slug}/projects`);
+    await expect(page.getByRole("button", { name: /new project/i }).first()).toBeVisible();
+    await page.goto(`/${workspace.slug}/projects/${otherProject.id}`);
     await page.getByRole("button", { name: otherProject.title, exact: true }).click({ timeout: 30000 });
     await expect(page.getByRole("menuitem", { name: "Copy link", exact: true })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Delete project", exact: true })).toHaveCount(0);

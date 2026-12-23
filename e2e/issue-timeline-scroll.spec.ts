@@ -3,7 +3,8 @@ import { createTestApi, loginAsDefault } from "./helpers";
 
 async function readingPosition(page: Page, commentId?: string) {
   return page.evaluate((id) => {
-    const container = document.querySelector<HTMLElement>('[data-tab-scroll-root^="main:"]')!;
+    const container = document.querySelector<HTMLElement>('[data-tab-scroll-root^="main:"]');
+    if (!container) return null;
     const c = container.getBoundingClientRect();
     const comment = id
       ? container.querySelector<HTMLElement>(`#comment-${id}`)
@@ -44,7 +45,11 @@ test("Inbox restores the current reply after leaving a virtualized long thread",
     await api.seedCommentNotification(issue.id, targetId, title);
     await page.goto(`/${slug}/inbox`);
     const notification = page.getByText(title, { exact: true }).first();
-    await notification.click();
+    await Promise.all([
+      page.waitForURL(new RegExp(`/issues/${issue.identifier}#comment-${targetId}$`)),
+      notification.click(),
+    ]);
+    await expect(page.getByText("Long discussion root", { exact: true }).first()).toBeVisible();
     const target = page.locator(`#comment-${targetId}`);
     await expect(target).toBeVisible();
     await expect.poll(() => readingPosition(page, targetId).then((p) => p?.mounted)).toBe(true);
@@ -53,7 +58,7 @@ test("Inbox restores the current reply after leaving a virtualized long thread",
 
     const leaveAndReturn = async () => {
       await page.locator(`a[href="/${slug}/issues"]`).first().click();
-      await expect(page).toHaveURL(new RegExp(`/${slug}/issues`));
+      await expect(page).toHaveURL(new RegExp(`/${slug}/issues$`));
       await page.goBack();
     };
     const expectRestored = async (position: { id: string; offset: number }) => {
@@ -80,7 +85,7 @@ test("Inbox restores the current reply after leaving a virtualized long thread",
     await leaveAndReturn();
     await expectRestored(reading);
     await page.locator(`a[href="/${slug}/issues"]`).first().click();
-    await expect(page).toHaveURL(new RegExp(`/${slug}/issues`));
+    await expect(page).toHaveURL(new RegExp(`/${slug}/issues$`));
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.goBack();
     await expectRestored(reading);
@@ -155,7 +160,11 @@ test("scrolling up a virtualized long thread keeps the reading position steady",
 
     // 1. Land on a reply deep in the thread from Inbox, then read upward.
     await page.goto(`/${slug}/inbox`);
-    await page.getByText(title, { exact: true }).first().click();
+    await Promise.all([
+      page.waitForURL(new RegExp(`/issues/${short.issue.identifier}#comment-${targetId}$`)),
+      page.getByText(title, { exact: true }).first().click(),
+    ]);
+    await expect(page.getByText("Long discussion root", { exact: true }).first()).toBeVisible();
     await expect(page.locator(`#comment-${targetId}`)).toBeVisible();
     await expect.poll(() => readingPosition(page, targetId).then((p) => p?.mounted && p.visible)).toBe(true);
     await page.waitForTimeout(1000);
@@ -164,7 +173,11 @@ test("scrolling up a virtualized long thread keeps the reading position steady",
     expect.soft(fromInbox.filter((s) => Math.abs(s) > 2), `Inbox landing shifts: ${fromInbox}`).toEqual([]);
 
     // 2. Open the issue normally, go to the end of the discussion, read upward.
-    await page.goto(`/${slug}/issues/${mixed.issue.id}`);
+    await Promise.all([
+      page.waitForResponse((response) => response.ok()
+        && new URL(response.url()).pathname === `/api/issues/${mixed.issue.id}/timeline`),
+      page.goto(`/${slug}/issues/${mixed.issue.identifier}`),
+    ]);
     await expect(page.getByText("Long discussion root")).toBeVisible();
     const toEnd = () => page.evaluate(() => {
       const c = document.querySelector<HTMLElement>('[data-tab-scroll-root^="main:"]')!;
@@ -183,7 +196,7 @@ test("scrolling up a virtualized long thread keeps the reading position steady",
   }
 });
 
-test("Inbox landing survives a comment that arrives while it is still aligning", async ({ page }) => {
+test("Inbox landing survives a comment that arrives while it is still aligning", async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const api = await createTestApi();
@@ -212,7 +225,10 @@ test("Inbox landing survives a comment that arrives while it is still aligning",
     // that cancelled the alignment for good, or aligned a replaced row that
     // measured as zero and scrolled the detail back to the top.
     for (const delay of [0, 120, 240, 360]) {
-      await page.getByText(title, { exact: true }).first().click();
+      await Promise.all([
+        page.waitForURL(new RegExp(`/issues/${issue.identifier}#comment-${targetId}$`)),
+        page.getByText(title, { exact: true }).first().click(),
+      ]);
       await page.locator(`[data-tab-scroll-root="main:${issue.id}"]`).waitFor();
       await page.waitForTimeout(delay);
       await api.createComment(issue.id, `Arrived after ${delay}ms`, first.id);
@@ -222,7 +238,13 @@ test("Inbox landing survives a comment that arrives while it is still aligning",
         stable = p?.mounted && p.visible ? stable + 1 : 0;
         return stable;
       }, { message: `landing after a ${delay}ms update`, timeout: 10_000, intervals: [200] }).toBeGreaterThanOrEqual(5);
-      await page.getByText("Another notification", { exact: true }).first().click();
+      if (delay === 120) {
+        await page.screenshot({ path: testInfo.outputPath("replayed-notification.png"), animations: "disabled" });
+      }
+      await Promise.all([
+        page.waitForURL(new RegExp(`/issues/${other.identifier}#comment-`)),
+        page.getByText("Another notification", { exact: true }).first().click(),
+      ]);
       await expect(page.getByText("Other comment")).toBeVisible();
     }
   } finally {

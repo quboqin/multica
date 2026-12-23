@@ -193,7 +193,7 @@ export function CollectionRecordPanel({
                         open={editing === field.id}
                         onOpenChange={(open) => setEditing(open ? field.id : null)}
                         onSaveDate={(value, reminder) => commands.setDate(record, field.id, value, reminder)}
-                        onChange={(value) => void commands.setField(record, field.id, value)}
+                        onChange={(value, expectedValue) => void commands.setField(record, field.id, value, expectedValue)}
                         className="rounded-sm"
                       />
                     </dd>

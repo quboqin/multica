@@ -1,0 +1,69 @@
+{
+  "candidate": "candidate\r\n中文😀",
+  "diagrams": [
+    {
+      "BlockID": "first",
+      "Language": "mermaid",
+      "Body": "﻿flowchart LR\r\nA-->B",
+      "Index": 1
+    },
+    {
+      "BlockID": "second",
+      "Language": "plantuml",
+      "Body": "@startuml\nA -> B\n@enduml",
+      "Index": 2
+    },
+    {
+      "BlockID": "third",
+      "Language": "mermaid",
+      "Body": "﻿flowchart LR\r\nA-->B",
+      "Index": 3
+    },
+    {
+      "BlockID": "empty",
+      "Language": "mermaid",
+      "Body": "",
+      "Index": 4
+    }
+  ],
+  "parts": [
+    {
+      "language": "mermaid",
+      "framesHex": "0000000100000016efbbbf666c6f776368617274204c520d0a412d2d3e420000000300000016efbbbf666c6f776368617274204c520d0a412d2d3e420000000400000000",
+      "response": {
+        "protocol": "document-source-batch-v1",
+        "contract": "diagram-elements-v1",
+        "parser": "mermaid@11.14.0",
+        "candidateHash": "dbfc7574eb185495fa225fe383f230c21930bbb3d2d213cf74371986c8a4eb0e",
+        "batchHash": "e5d3d6b1938b4d77d48c6af55fec53afff21f92eeebff022a8007bb8c7b6f567",
+        "subsetHash": "f752910a18b0f643d50639ab4a89f5770189ddb8300530abcf0784ae1d953c30",
+        "totalItems": 4,
+        "assignedItems": 3,
+        "processedItems": 3,
+        "coverageHash": "249b32437769773d5e039c43410e582dc9b386c4f941c658f399025aab5a3f8f",
+        "status": "complete",
+        "maxCount": 3,
+        "maxIndex": 1
+      }
+    },
+    {
+      "language": "plantuml",
+      "framesHex": "0000000200000018407374617274756d6c0a41202d3e20420a40656e64756d6c",
+      "response": {
+        "protocol": "document-source-batch-v1",
+        "contract": "diagram-elements-v1",
+        "parser": "plantuml@1.2026.10+semantic-model.34",
+        "candidateHash": "dbfc7574eb185495fa225fe383f230c21930bbb3d2d213cf74371986c8a4eb0e",
+        "batchHash": "e5d3d6b1938b4d77d48c6af55fec53afff21f92eeebff022a8007bb8c7b6f567",
+        "subsetHash": "389ed3d42c0c1dc19ee76438a1db2fd93052ebf0cd17969ee3e1d986678087a5",
+        "totalItems": 4,
+        "assignedItems": 1,
+        "processedItems": 1,
+        "coverageHash": "38537327032beacab4b437f8f36c1c4d68477d537f600784b8710e8739a1be33",
+        "status": "complete",
+        "maxCount": 3,
+        "maxIndex": 2
+      }
+    }
+  ]
+}

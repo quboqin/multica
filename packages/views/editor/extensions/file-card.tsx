@@ -17,17 +17,21 @@
 import { Node, mergeAttributes } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
-import { FILE_CARD_URL_PATTERN } from "@multica/ui/markdown";
+import { parseFileCardLine } from "@multica/ui/markdown/file-cards";
 import { escapeMarkdownLabel } from "../utils/escape-markdown-label";
+import { paragraphBlockStart } from "./paragraph-math";
 import { Attachment } from "../attachment";
 
-// Backslash is excluded from the label char class so "\x" runs can only be
-// consumed by \\. — overlapping alternatives backtrack in 2^n ways (ReDoS,
-// GitHub #4881).
-const FILE_CARD_MARKDOWN_RE = new RegExp(
-  `^!file\\[((?:\\\\.|[^\\]\\\\])*)\\]\\((${FILE_CARD_URL_PATTERN.source})\\)`,
-);
+function* cardLines(paragraph: string) {
+  for (const match of paragraph.slice(1).matchAll(/(?<=\n)!file\[[^\r\n]*/g)) {
+    if (parseFileCardLine(match[0].trimEnd())) yield match;
+  }
+}
 
+const starts = new WeakMap<object, number>();
+function cardStart(this: { lexer: object }) {
+  return starts.get(this.lexer) ?? -1;
+}
 
 // React NodeView — thin wrapper, all rendering lives in <Attachment>
 
@@ -105,24 +109,42 @@ export const FileCardExtension = Node.create({
     ];
   },
 
+  // Structured document blocks can go directly through marked. Its start
+  // callback sees src.slice(1), missing a possible opening backtick.
+  onBeforeCreate() {
+    const marked = this.editor.storage.markdown?.manager.instance;
+    if (!marked || marked.defaults.extensions?.startBlock?.includes(cardStart)) return;
+    marked.use({ extensions: [{
+      name: "fileCard",
+      level: "block",
+      start: cardStart,
+      tokenizer(src) {
+        const rules = marked.Lexer.rules;
+        const paragraph = rules.block.gfm.paragraph.exec(src)?.[0];
+        starts.set(this.lexer, paragraph?.includes("!file[")
+          ? paragraphBlockStart(paragraph, rules.inline.gfm, cardLines(paragraph))
+          : -1);
+        return undefined;
+      },
+    }] });
+  },
+
   // Markdown: custom !file[name](url) syntax for unambiguous roundtrip.
   // Standard [name](url) is indistinguishable from regular links — the old
   // regex-based CDN hostname matching in preprocessFileCards was fragile.
   markdownTokenizer: {
     name: "fileCard",
     level: "block" as const,
-    start(src: string) {
-      return src.search(/^!file\[/m);
+    start() {
+      // The lexer-aware callback above handles paragraph interruption.
+      return -1;
     },
     tokenize(src: string) {
-      const match = src.match(FILE_CARD_MARKDOWN_RE);
-      if (!match) return undefined;
-      const filename = (match[1] ?? "").replace(/\\([[\]\\()])/g, "$1");
-      return {
-        type: "fileCard",
-        raw: match[0],
-        attributes: { filename, href: match[2] },
-      };
+      if (!src.startsWith("!file[")) return undefined;
+      const raw = /^[^\r\n]+/.exec(src)![0];
+      const card = parseFileCardLine(raw.trimEnd());
+      if (!card) return undefined;
+      return { type: "fileCard", raw, attributes: card };
     },
   },
   parseMarkdown: (token: any, helpers: any) => {

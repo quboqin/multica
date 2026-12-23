@@ -19,13 +19,15 @@ vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copyTextMock }));
 
 const mermaidRenderMock = vi.hoisted(() => vi.fn());
 const mermaidInitializeMock = vi.hoisted(() => vi.fn());
+const mermaidModelMock = vi.hoisted(() => vi.fn());
 vi.mock("mermaid", () => ({
-  default: { initialize: mermaidInitializeMock, render: mermaidRenderMock },
+  default: { initialize: mermaidInitializeMock, render: mermaidRenderMock, mermaidAPI: { getDiagramFromText: mermaidModelMock } },
 }));
 
 const MOCK_SVG = '<svg viewBox="0 0 1000 500"><g><text>mock diagram</text></g></svg>';
 
 import { MermaidDiagram } from "./mermaid-diagram";
+import { DocumentRenderContext } from "../documents/document-render-context";
 
 const CHART = "graph LR\n  A[Start] --> B[Done]";
 const VIEWPORT = { width: 800, height: 400 };
@@ -53,6 +55,7 @@ beforeEach(() => {
   mermaidRenderMock.mockReset();
   mermaidRenderMock.mockResolvedValue({ svg: MOCK_SVG });
   mermaidInitializeMock.mockClear();
+  mermaidModelMock.mockReset().mockResolvedValue({ type: "flowchart-v2", text: "", db: { getVertices: () => new Map(), getSubGraphs: () => [], getEdges: () => [] } });
   copyTextMock.mockClear();
   Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
     configurable: true,
@@ -141,6 +144,25 @@ async function expectViewerStaysClosed() {
 }
 
 describe("MermaidDiagram theme changes", () => {
+  it("prepares document print SVG in the same render and removes it when source changes", async () => {
+    mermaidRenderMock.mockImplementationOnce(async (_id: string, _source: string, container: HTMLElement) => {
+      expect(container.isConnected).toBe(true);
+      expect(container).toHaveAttribute("data-document-render-measure");
+      return { svg: MOCK_SVG };
+    });
+    const wrap = (chart: string) => <DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws" }}><MermaidDiagram chart={chart} /></DocumentRenderContext.Provider>;
+    const view = render(wrap(CHART));
+    await findFrame();
+    expect(document.querySelector("[data-document-render-measure]")).toBeNull();
+    const image = () => document.querySelector<HTMLImageElement>("[data-document-print-graphic] img");
+    expect(decodeURIComponent(image()!.src)).toContain("mock diagram");
+    let finish!: (value: { svg: string }) => void;
+    mermaidRenderMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    view.rerender(wrap("graph LR\nC --> D"));
+    expect(image()).toBeNull();
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish({ svg: MOCK_SVG }));
+  });
   it(
     "keeps the viewer open and preserves zoom when the theme flips",
     async () => {
@@ -560,4 +582,30 @@ describe("MermaidDiagram error state", () => {
       expect(copyTextMock).toHaveBeenCalledWith(CHART);
     });
   });
+});
+
+it("retains complete document source after capacity rejection and previews a repaired diagram", async () => {
+  mermaidModelMock.mockResolvedValueOnce({ type: "flowchart-v2", text: "", db: {
+    getVertices: () => new Map(Array.from({ length: 1001 }, (_, i) => [String(i), { id: String(i) }])),
+    getSubGraphs: () => [], getEdges: () => [],
+  } });
+  const source = "flowchart LR\n" + Array.from({ length: 1001 }, (_, i) => `n${i}`).join("\n");
+  const wrap = (chart: string) => <DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws" }}><MermaidDiagram chart={chart} /></DocumentRenderContext.Provider>;
+  const view = render(wrap(source));
+  await screen.findByText(/exceeds 1,000 elements/);
+  expect(mermaidRenderMock).not.toHaveBeenCalled();
+  expect(document.querySelector(".mermaid-diagram-error code")?.textContent).toBe(source);
+  fireEvent.click(screen.getByRole("button", { name: /copy/i }));
+  expect(copyTextMock).toHaveBeenCalledWith(source);
+  view.rerender(wrap(CHART));
+  await findFrame();
+  expect(screen.queryByText(/exceeds 1,000 elements/)).toBeNull();
+});
+
+it("does not render an uncountable document model as zero elements", async () => {
+  mermaidModelMock.mockResolvedValueOnce({ type: "future-family", text: CHART, db: {} });
+  render(<DocumentRenderContext.Provider value={{ documentId: "doc", workspaceId: "ws" }}><MermaidDiagram chart={CHART} /></DocumentRenderContext.Provider>);
+  await screen.findByText(/element count cannot be determined/);
+  expect(mermaidRenderMock).not.toHaveBeenCalled();
+  expect(document.querySelector(".mermaid-diagram-error code")?.textContent).toBe(CHART);
 });

@@ -14,6 +14,10 @@
   "read_only": "只读",
   "load_failed": "加载失败，请重试。",
   "save_failed": "保存失败，请重试。",
+  "document_replace_offline": "网络已断开，当前输入未被替换。联网后请点按“保存”，再次处理冲突。",
+  "document_save_offline": "网络已断开，更改尚未发送。请联网后再次保存，或在离开前复制当前输入。",
+  "document_save_unconfirmed": "无法确认保存结果。当前输入仍在此页，离开前请先复制。",
+  "document_conflict": "已保存的版本有变化。加载最新版本会替换当前输入。",
   "conflict": "内容已在别处更改。你的编辑仍在，请查看最新版本后重试。",
   "saved": "已保存",
   "cancel": "取消",
@@ -25,5 +29,10 @@
   "untitled": "无标题",
   "fields": "字段",
   "true": "是",
-  "false": "否"
+  "false": "否",
+  "unsupported_document": "此文档使用新版格式，当前仅显示只读源码。请在网页或桌面端查看和编辑完整内容。",
+  "unsupported_document_draft": "移动端无法保存此格式。输入仍保留在当前页面，请离开前复制，并在网页或桌面端继续。",
+  "document_editor_required": "请从文档页面编辑。输入仍保留在当前页面，请离开前复制。",
+  "open_document": "打开文档",
+  "replace_input_with_latest": "用最新版本替换输入"
 }

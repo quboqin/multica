@@ -816,6 +816,15 @@ class ApiClient {
     );
   }
 
+  async getAttachment(id: string, opts?: { signal?: AbortSignal }): Promise<Attachment | null> {
+    return this.fetchValidated(
+      `/api/attachments/${encodeURIComponent(id)}`,
+      AttachmentSchema.nullable(),
+      null,
+      { ...opts, endpoint: "GET /api/attachments/:id" },
+    );
+  }
+
   // Active tasks for an issue (status in queued/dispatched/running). Returns
   // the inner `tasks` array directly — handler wraps it in `{ tasks: [] }`
   // (server/internal/handler/daemon.go:1866) so the response object survives

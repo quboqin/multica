@@ -232,7 +232,7 @@ describe("scalar property editing sessions", () => {
     // user-event does not emulate implicit Enter submission for number inputs.
     if (type === "number") fireEvent.submit(input.closest("form")!);
     else await userEvent.type(input, "{Enter}");
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(submitted);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(submitted, initial ?? null);
     await waitFor(() => expect(input).not.toBeInTheDocument());
   });
 
@@ -243,7 +243,7 @@ describe("scalar property editing sessions", () => {
     showValue(remote);
     await userEvent.type(input, "{Enter}");
     if (remote === undefined) expect(onChange).not.toHaveBeenCalled();
-    else expect(onChange).toHaveBeenCalledExactlyOnceWith(undefined);
+    else expect(onChange).toHaveBeenCalledExactlyOnceWith(undefined, "original");
     await waitFor(() => expect(input).not.toBeInTheDocument());
   });
 });

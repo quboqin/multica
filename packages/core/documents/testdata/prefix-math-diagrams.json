@@ -1,0 +1,522 @@
+[
+  {
+    "name": "prefix-0-lf",
+    "body": " $$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-0-crlf",
+    "body": " $$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-1-lf",
+    "body": "Before\n $$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-1-crlf",
+    "body": "Before\r\n $$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-2-lf",
+    "body": "Before\n\n $$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-2-crlf",
+    "body": "Before\r\n\r\n $$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-3-lf",
+    "body": "\\$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-3-crlf",
+    "body": "\\$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-4-lf",
+    "body": "Before\n\\$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-4-crlf",
+    "body": "Before\r\n\\$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-5-lf",
+    "body": "Before\n\n\\$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-5-crlf",
+    "body": "Before\r\n\r\n\\$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-6-lf",
+    "body": "x$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-6-crlf",
+    "body": "x$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-7-lf",
+    "body": "Before\nx$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-7-crlf",
+    "body": "Before\r\nx$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-8-lf",
+    "body": "Before\n\nx$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-8-crlf",
+    "body": "Before\r\n\r\nx$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-9-lf",
+    "body": "中$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-9-crlf",
+    "body": "中$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-10-lf",
+    "body": "Before\n中$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-10-crlf",
+    "body": "Before\r\n中$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-11-lf",
+    "body": "Before\n\n中$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-11-crlf",
+    "body": "Before\r\n\r\n中$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-12-lf",
+    "body": "é$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-12-crlf",
+    "body": "é$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-13-lf",
+    "body": "Before\né$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-13-crlf",
+    "body": "Before\r\né$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-14-lf",
+    "body": "Before\n\né$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-14-crlf",
+    "body": "Before\r\n\r\né$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-15-lf",
+    "body": "😀$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-15-crlf",
+    "body": "😀$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-16-lf",
+    "body": "Before\n😀$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-16-crlf",
+    "body": "Before\r\n😀$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-17-lf",
+    "body": "Before\n\n😀$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-17-crlf",
+    "body": "Before\r\n\r\n😀$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-18-lf",
+    "body": "xx$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-18-crlf",
+    "body": "xx$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-19-lf",
+    "body": "Before\nxx$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-19-crlf",
+    "body": "Before\r\nxx$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-20-lf",
+    "body": "Before\n\nxx$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-20-crlf",
+    "body": "Before\r\n\r\nxx$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-21-lf",
+    "body": "  $$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-21-crlf",
+    "body": "  $$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-22-lf",
+    "body": "Before\n  $$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-22-crlf",
+    "body": "Before\r\n  $$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-23-lf",
+    "body": "Before\n\n  $$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-23-crlf",
+    "body": "Before\r\n\r\n  $$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-24-lf",
+    "body": "\\\\$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-24-crlf",
+    "body": "\\\\$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-25-lf",
+    "body": "Before\n\\\\$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-25-crlf",
+    "body": "Before\r\n\\\\$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-26-lf",
+    "body": "Before\n\n\\\\$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-26-crlf",
+    "body": "Before\r\n\r\n\\\\$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-27-lf",
+    "body": "`$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-27-crlf",
+    "body": "`$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-28-lf",
+    "body": "Before\n`$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-28-crlf",
+    "body": "Before\r\n`$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-29-lf",
+    "body": "Before\n\n`$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-29-crlf",
+    "body": "Before\r\n\r\n`$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-30-lf",
+    "body": "#$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-30-crlf",
+    "body": "#$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-31-lf",
+    "body": "Before\n#$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-31-crlf",
+    "body": "Before\r\n#$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-32-lf",
+    "body": "Before\n\n#$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-32-crlf",
+    "body": "Before\r\n\r\n#$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "prefix-33-lf",
+    "body": "\t$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-33-crlf",
+    "body": "\t$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-34-lf",
+    "body": "Before\n\t$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-34-crlf",
+    "body": "Before\r\n\t$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-35-lf",
+    "body": "Before\n\n\t$$\nx\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nz\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "prefix-35-crlf",
+    "body": "Before\r\n\r\n\t$$\r\nx\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\nz\r\n$$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  }
+]

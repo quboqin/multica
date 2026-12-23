@@ -20,7 +20,7 @@ test("shows four real row heights, wraps text and saves the setting for grouped 
     const child = await create("records", { title: "Confirm receipt", parent_id: row.id, fields: { [notes.id]: text, [stage.id]: stage.config.options[0].id } });
     await create("records", { title: "Next subscription", fields: { [notes.id]: text, [stage.id]: stage.config.options[1].id } });
     const slug = await loginAsDefault(page);
-    await page.goto(`/${slug}/collections/${table.id}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/${slug}/collections/${table.id}`);
     const parentRow = page.locator(`[data-collection-record="${row.id}"]`);
     const childRow = page.locator(`[data-collection-record="${child.id}"]`);
     await expect(childRow).toBeVisible();
@@ -52,7 +52,7 @@ test("shows four real row heights, wraps text and saves the setting for grouped 
     await page.getByRole("button", { name: "Save view", exact: true }).last().click();
     await expect(page.getByRole("tab", { name: "Tall rows", exact: true })).toBeVisible();
     await page.evaluate(() => localStorage.removeItem("data-view-preferences"));
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.reload();
     await page.getByRole("tab", { name: "Tall rows", exact: true }).click();
     await expect(parentRow).toBeVisible();
     await expect(page.locator('[data-row-height="extra_high"]')).toHaveCount(1);
@@ -90,7 +90,7 @@ test("deletes selected single and multi options, including the last option, then
       [fields[1].id]: fields[1].config.options.map((option: { id: string }) => option.id),
     } });
     const slug = await loginAsDefault(page);
-    await page.goto(`/${slug}/collections/${table.id}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/${slug}/collections/${table.id}`);
     for (const field of fields) {
       const cell = page.getByRole("button", { name: `${field.name}: Example row`, exact: true });
       await cell.click();
@@ -120,7 +120,7 @@ test("deletes selected single and multi options, including the last option, then
       await expect(cell).toContainText(`New ${field.name}`);
       await page.keyboard.press("Escape");
     }
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.reload();
     await expect(page.getByRole("button", { name: "Status: Example row", exact: true })).toContainText("New Status");
     await expect(page.getByRole("button", { name: "Tags: Example row", exact: true })).toContainText("New Tags");
     await page.screenshot({ path: info.outputPath("options-recreated-after-empty-catalog.png"), animations: "disabled" });

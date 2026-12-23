@@ -12,6 +12,7 @@ import { WebNavigationProvider } from "@/platform/navigation";
 import { WebScrollRestorationProvider } from "@/platform/scroll-restoration";
 import {
   setLoggedInCookie,
+  restoreLoggedInCookie,
   clearLoggedInCookie,
 } from "@/features/auth/auth-cookie";
 import { detectWebOS } from "@/platform/client-os";
@@ -90,6 +91,7 @@ export function WebProviders({
           wsUrl={wsUrl || deriveWsUrl()}
           cookieAuth={cookieAuth}
           onLogin={setLoggedInCookie}
+          onSessionRestored={restoreLoggedInCookie}
           onLogout={clearLoggedInCookie}
           identity={identity}
           locale={locale}

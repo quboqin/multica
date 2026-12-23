@@ -1,6 +1,7 @@
 "use client";
 
 import { refreshDataSource } from "../data-source";
+import { forgetWebDocument } from "../documents/web-document-session";
 import { weixinKeys } from "../weixin/queries";
 
 
@@ -1285,10 +1286,19 @@ export function useRealtimeSync(
         const { document_id } = payload;
         const wsId = getCurrentWsId();
         if (!wsId) return;
+        forgetWebDocument(qc, wsId, document_id);
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("multica:document-access", { detail: document_id }));
         // Remove cached bodies before refetch: former readers receive this event too.
         void qc.resetQueries({ queryKey: issueKeys.detail(wsId, document_id) });
         void qc.resetQueries({ queryKey: issueKeys.timeline(document_id) });
-        void qc.resetQueries({ queryKey: ["documents", wsId] });
+        // Lists and derived projections may contain the revoked document.
+        // Preserve only the independent editor snapshots of other documents.
+        void qc.resetQueries({
+          queryKey: ["documents", wsId],
+          predicate: ({ queryKey: key }) => !(key.length === 4 &&
+            (key[2] === "content" || key[2] === "access") &&
+            typeof key[3] === "string" && key[3] !== document_id),
+        });
         void qc.resetQueries({ queryKey: issueKeys.attachments(document_id) });
         void qc.resetQueries({ queryKey: issueKeys.tasks(document_id) });
         void qc.resetQueries({ queryKey: agentTasksKeys.all(wsId) });

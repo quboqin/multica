@@ -80,6 +80,10 @@ Use the existing helpers rather than rebuilding request or subscription plumbing
 
 ## Verification
 
+The optional fixed-candidate Android/iOS native document diagnostic is documented in
+[`e2e/mobile/README.md`](../../e2e/mobile/README.md). Its hosted-runner-only test plugin
+uses an isolated app identity and loopback API; keep it out of normal app builds.
+
 From the repository root:
 
 ```bash

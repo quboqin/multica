@@ -4,9 +4,8 @@ import { createTestApi, loginAsDefault, openAccountMenu } from "./helpers";
 
 // Web search answers from the local search index once it has synced
 // (MUL-7754): results match server search, follow writes made elsewhere, and
-// no server search request is sent while typing.
-
-const SEARCH_PLACEHOLDER = "Type a command or search...";
+// no task/project search request is sent while typing. Documents have their
+// own audience and stay out of the workspace index; they are searched online.
 
 function isSearchIndexChanges(res: Response): boolean {
   return res.url().includes("/api/search-index/changes") && res.ok();
@@ -14,11 +13,11 @@ function isSearchIndexChanges(res: Response): boolean {
 
 async function openSearch(page: Page) {
   await page.keyboard.press("ControlOrMeta+k");
-  await expect(page.getByPlaceholder(SEARCH_PLACEHOLDER)).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Command bar", exact: true })).toBeVisible();
 }
 
 async function search(page: Page, query: string) {
-  const input = page.getByPlaceholder(SEARCH_PLACEHOLDER);
+  const input = page.getByRole("combobox", { name: "Command bar", exact: true });
   await input.fill("");
   await input.fill(query);
 }
@@ -58,10 +57,18 @@ test.describe("Local search index", () => {
     const commented = await api.createIssue("unrelated title");
     await api.createComment(commented.id, `${token} release plan in one comment`);
     await api.createComment(spread.id, "another remark");
+    const document = await api.createIssue(`${token} secure appendix`, { kind: "doc" });
 
     const serverSearches: string[] = [];
+    const documentSearches: string[] = [];
     page.on("request", (req) => {
-      if (/\/api\/(issues|projects)\/search/.test(req.url())) serverSearches.push(req.url());
+      const url = new URL(req.url());
+      if (!/^\/api\/(issues|projects)\/search$/.test(url.pathname)) return;
+      if (url.pathname === "/api/issues/search" && url.searchParams.get("kind") === "doc") {
+        documentSearches.push(req.url());
+      } else {
+        serverSearches.push(req.url());
+      }
     });
 
     const synced = page.waitForResponse(isSearchIndexChanges, { timeout: 45_000 });
@@ -93,6 +100,9 @@ test.describe("Local search index", () => {
     await search(page, `${token} fresh`);
     await expect(page.getByRole("option").filter({ hasText: `${token} fresh arrival` })).toHaveCount(0);
 
+    await search(page, `${token} secure`);
+    await expect(page.getByRole("option").filter({ hasText: document.title })).toBeVisible();
+    expect(documentSearches.length).toBeGreaterThan(0);
     expect(serverSearches).toEqual([]);
   });
 

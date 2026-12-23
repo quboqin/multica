@@ -97,12 +97,11 @@ test("renders assistant quick actions and sends the hidden prompt", async ({
     const token = api.getToken();
     if (!token) throw new Error("E2E token missing");
     await page.addInitScript(
-      ({ authToken, activeSessionId }) => {
+      (authToken) => {
         localStorage.setItem("multica_token", authToken);
-        localStorage.setItem("multica:chat:activeSessionId", activeSessionId);
         localStorage.setItem("multica:chat:isOpen", "false");
       },
-      { authToken: token, activeSessionId: sessionId },
+      token,
     );
 
     await page.setViewportSize({ width: 1440, height: 960 });

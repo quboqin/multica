@@ -1,3 +1,4 @@
+import { stageAuthRequest, type StageAuthEvent } from "../scripts/stage-auth-request.mjs";
 /**
  * TestApiClient — lightweight API helper for E2E test data setup/teardown.
  *
@@ -5,6 +6,7 @@
  */
 
 import "./env";
+import type { APIRequestContext } from "@playwright/test";
 import pg from "pg";
 
 // `||` (not `??`) so an empty `NEXT_PUBLIC_API_URL=` in .env still falls
@@ -46,6 +48,9 @@ export interface TestTableIssue {
 }
 
 export class TestApiClient {
+  // Native image requests use the browser's cookie jar, not the API bearer header.
+  constructor(private readonly browserSession?: APIRequestContext) {}
+
   private token: string | null = null;
   private workspaceSlug: string | null = null;
   private workspaceId: string | null = null;
@@ -57,7 +62,7 @@ export class TestApiClient {
   private seededIssueIds: string[] = [];
   private createdPropertyIds: string[] = [];
 
-  async login(email: string, name: string) {
+  async login(email: string, name: string, onRateLimitWait?: (milliseconds: number) => void, onAuthEvent?: (event: StageAuthEvent) => void) {
     const client = new pg.Client(DATABASE_URL);
     await client.connect();
     try {
@@ -66,11 +71,12 @@ export class TestApiClient {
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
 
       // Step 1: Send verification code
-      const sendRes = await fetch(`${API_BASE}/auth/send-code`, {
+      const send = () => fetch(`${API_BASE}/auth/send-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
+      const sendRes = onRateLimitWait ? await stageAuthRequest(send, onRateLimitWait, undefined, onAuthEvent) : await send();
       if (!sendRes.ok) {
         throw new Error(`send-code failed: ${sendRes.status}`);
       }
@@ -88,15 +94,7 @@ export class TestApiClient {
       const code = configuredDevCode || result.rows[0].code;
 
       // Step 3: Verify code to get JWT
-      const verifyRes = await fetch(`${API_BASE}/auth/verify-code`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code }),
-      });
-      if (!verifyRes.ok) {
-        throw new Error(`verify-code failed: ${verifyRes.status}`);
-      }
-      const data = await verifyRes.json();
+      const data = await this.verify(email, code);
 
       this.token = data.token;
       this.email = email;
@@ -115,6 +113,28 @@ export class TestApiClient {
     } finally {
       await client.end();
     }
+  }
+
+  private async verify(email: string, code: string) {
+    if (this.browserSession) {
+      const response = await this.browserSession.post("/auth/verify-code", {
+        data: { email, code },
+        maxRedirects: 0,
+      });
+      try {
+        if (!response.ok()) throw new Error(`verify-code failed: ${response.status()}`);
+        return await response.json();
+      } finally {
+        await response.dispose();
+      }
+    }
+    const response = await fetch(`${API_BASE}/auth/verify-code`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, code }),
+    });
+    if (!response.ok) throw new Error(`verify-code failed: ${response.status}`);
+    return response.json();
   }
 
   async getWorkspaces(): Promise<TestWorkspace[]> {
@@ -241,6 +261,9 @@ export class TestApiClient {
       method: "POST",
       body: JSON.stringify({ title, ...opts }),
     });
+    if (!res.ok) {
+      throw new Error(`create issue failed: ${res.status} ${await res.text()}`);
+    }
     const issue = await res.json();
     this.createdIssueIds.push(issue.id);
     return issue;
