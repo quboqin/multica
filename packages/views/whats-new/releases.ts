@@ -33,6 +33,19 @@ export interface WhatsNewRelease extends ReleaseStamp {
 export const WHATS_NEW_DECK_SINCE = "0.9.12";
 
 export const WHATS_NEW_RELEASES: WhatsNewRelease[] = [
+  {
+    version: "0.10.2", date: "2026-12-23",
+    highlights: [{ id: "document-editing-updates", icon: Table2, hero: COLLECTIONS_HERO, copy: {
+      en: { title: "Document editing updates", body: "What's new now includes the document editing features released in v0.10.1. Open a document to arrange content in columns and add native tables with formulas." },
+      "zh-Hans": { title: "文档编辑功能更新", body: "新功能面板已补齐 v0.10.1 的文档编辑更新说明。打开文档，即可使用分栏布局、原生表格和表格公式。" },
+      "zh-Hant": { title: "文件編輯功能更新", body: "新功能面板已補齊 v0.10.1 的文件編輯更新說明。開啟文件，即可使用分欄版面配置、原生表格和表格公式。" },
+      fr: { title: "Nouveautés de l’éditeur de documents", body: "Le panneau des nouveautés inclut désormais les fonctions d’édition de documents de la v0.10.1. Ouvrez un document pour organiser le contenu en colonnes et ajouter des tableaux natifs avec des formules." },
+      es: { title: "Novedades del editor de documentos", body: "El panel de novedades ya incluye las funciones de edición de documentos de la v0.10.1. Abra un documento para organizar el contenido en columnas y añadir tablas nativas con fórmulas." },
+      ja: { title: "ドキュメント編集機能の更新", body: "新機能パネルに v0.10.1 のドキュメント編集機能の説明を追加しました。ドキュメントを開くと、段組みレイアウトや数式付きのネイティブテーブルを利用できます。" },
+      ko: { title: "문서 편집 기능 업데이트", body: "새로운 기능 패널에 v0.10.1의 문서 편집 기능 안내를 추가했습니다. 문서를 열어 내용을 단으로 배치하고 수식이 포함된 기본 표를 추가하세요." },
+      ru: { title: "Обновления редактора документов", body: "В панели новинок теперь описаны функции редактирования документов из v0.10.1. Откройте документ, чтобы разместить содержимое в колонках и добавить встроенные таблицы с формулами." },
+    }}],
+  },
   { version: "0.9.13", date: "2026-12-03", highlights: [{ id: "visible-option-grouping", icon: Table2, hero: COLLECTIONS_HERO, copy: {
     en: { title: "Grouping setting stays in view", body: "Open Group, choose a multi-select field, and enable Group by individual options at the bottom of the menu. The switch stays visible while you scroll the fields." },
     "zh-Hans": { title: "分组开关始终可见", body: "打开分组，选择多选字段，在菜单底部开启“按单个选项分组”。滚动字段列表时，开关始终可见。" },
