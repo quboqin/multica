@@ -79,7 +79,7 @@ summary. Mobile Verify and release.yml are unchanged: both complete push
 workflows for the actual squash SHA must succeed before tagging.
 
 Other PRs, nonmatching trees/ancestry/events, ordinary subsequent pushes,
-scheduled/manual runs and subsequent releases use the original Mac checks.
+manual runs and subsequent releases use the original Mac checks.
 There is no version-file or runtime-switch override. Changing the base or
 adding another commit invalidates this binding and requires a new decision;
 do not rebase or add commits expecting the exception to persist. Roll back
