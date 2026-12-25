@@ -5,7 +5,7 @@ import { dirname, join, matchesGlob, posix, sep } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import { checkGate, decideScopes, filters, matchesReleaseException, releaseException } from "./ci-scope.mjs";
+import { checkGate, decideScopes, filters, matchesReleaseException, releaseException, scheduleException } from "./ci-scope.mjs";
 
 // The filters use only literal paths, * and **; Node's matcher exercises those
 // against realistic changes, including files removed or renamed by a PR.
@@ -285,7 +285,7 @@ test("the CLI writes real Actions outputs and exits nonzero on a failed gate", (
   assert.match(gate.stderr, /backend-tests/);
 });
 
-test("the release exception binds the PR merge ref and actual squash using real git trees", async (t) => {
+for (const binding of [releaseException, scheduleException]) test(`PR #${binding.pr} exception verifies the merge tree and limits push scope`, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ci-release-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const root = join(dir, "repo");
@@ -305,16 +305,17 @@ test("the release exception binds the PR merge ref and actual squash using real 
   const base = commit([], { "README.md": "base" }, "base");
   const candidate = commit([base], { "product.txt": "accepted product" }, "product");
   // Historical data and its expected digest must not follow the working tree.
+  const expectedFingerprint = "d8a4b89c19bee0c3ab7693dc93ea5e5befaa587f094264aa337b847dab3fb44d";
   const reviewedFiles = {
     ".github/workflows/ci.yml": "name: Historical CI fixture\n",
-    "scripts/ci-scope.mjs": `export const releaseException = {\n  fingerprint: "${"0".repeat(64)}",\n};\n`,
+    "scripts/ci-scope.mjs": `export const releaseException = {\n  fingerprint: "${expectedFingerprint}",\n};\n`,
     "scripts/ci-scope.test.mjs": "// Historical CI tests fixture\n",
     ".github/RELEASING.md": "Historical release notes fixture.\n",
   };
   const head = commit([candidate], reviewedFiles, "CI");
   const tree = rawGit("rev-parse", `${head}^{tree}`);
   const merge = rawGit("commit-tree", tree, "-p", base, "-p", head, "-m", "PR test merge");
-  const squash = rawGit("commit-tree", tree, "-p", base, "-m", "squash PR41");
+  const squash = rawGit("commit-tree", tree, "-p", base, "-m", "squash");
   const later = rawGit("commit-tree", tree, "-p", squash, "-m", "ordinary later push");
   const docsLater = commit([squash], {
     ".github/RELEASING.md": reviewedFiles[".github/RELEASING.md"] + "Next release.\n",
@@ -332,41 +333,39 @@ test("the release exception binds the PR merge ref and actual squash using real 
       assert.deepEqual(args, ["fetch", "--no-tags", "origin", head]);
       return "";
     }
-    const translated = args.map((arg) => arg.replaceAll(releaseException.base, base).replaceAll(releaseException.candidate, candidate));
+    const translated = args.map((arg) => arg.replaceAll(binding.base, base).replaceAll(binding.candidate, candidate));
     const output = execFileSync("git", translated, { cwd: root, env, encoding: "utf8" });
     // Blob contents must remain byte-for-byte intact for fingerprinting.
     return args[0] === "show" && args[1].includes(":") ? output
-      : output.replaceAll(base, releaseException.base).replaceAll(candidate, releaseException.candidate);
+      : output.replaceAll(base, binding.base).replaceAll(candidate, binding.candidate);
   };
   // Bind only a temporary copy of the current implementation to test data;
   // production keeps its reviewed digest and exposes no override parameter.
-  const expectedFingerprint = "d8a4b89c19bee0c3ab7693dc93ea5e5befaa587f094264aa337b847dab3fb44d";
   const modulePath = join(dir, "implementation/scripts/ci-scope.mjs");
   mkdirSync(dirname(modulePath), { recursive: true });
   mkdirSync(join(dir, "implementation/.github"));
   const source = readFileSync(new URL("./ci-scope.mjs", import.meta.url), "utf8");
-  const field = /^  fingerprint: "[0-9a-f]{64}",$/gm;
-  assert.equal([...source.matchAll(field)].length, 1);
-  writeFileSync(modulePath, source.replace(field, `  fingerprint: "${expectedFingerprint}",`));
+  assert.equal(source.split(binding.fingerprint).length, 2);
+  writeFileSync(modulePath, source.replace(binding.fingerprint, expectedFingerprint));
   writeFileSync(join(dir, "implementation/.github/ci-paths.json"), JSON.stringify(filters));
   const { matchesReleaseException: matchesHistorical } = await import(pathToFileURL(modulePath).href);
-  const pr = { number: 41, head: { sha: head, repo: { full_name: releaseException.repository } },
-    base: { sha: releaseException.base, ref: "qqb_main", repo: { full_name: releaseException.repository } },
+  const pr = { number: binding.pr, head: { sha: head, repo: { full_name: binding.repository } },
+    base: { sha: binding.base, ref: "qqb_main", repo: { full_name: binding.repository } },
     merged: true, merge_commit_sha: squash };
-  const context = { eventName: "pull_request", repository: releaseException.repository, sha: merge,
-    event: { number: 41, pull_request: pr } };
+  const context = { eventName: "pull_request", repository: binding.repository, sha: merge,
+    event: { number: binding.pr, pull_request: pr } };
   const push = { ...context, eventName: "push", sha: squash,
-    event: { ref: "refs/heads/qqb_main", before: releaseException.base, after: squash,
+    event: { ref: "refs/heads/qqb_main", before: binding.base, after: squash,
       forced: false, created: false, deleted: false } };
   const dependencies = { runGit, readPR: async () => pr };
   assert.equal(await matchesHistorical(context, dependencies), true);
-  assert.equal(await matchesHistorical(push, dependencies), true);
+  if (binding === releaseException) assert.equal(await matchesHistorical(push, dependencies), true);
   await t.test("same parent and paths with different CI bytes cannot inherit acceptance", async () => {
     const swappedPR = { ...pr, head: { ...pr.head, sha: swapped }, merge_commit_sha: swappedSquash };
     const deps = { readPR: async () => swappedPR,
       runGit: (...args) => args[0] === "fetch" ? "" : runGit(...args) };
     assert.equal(await matchesHistorical({ ...context, sha: swappedMerge,
-      event: { number: 41, pull_request: swappedPR } }, deps), false);
+      event: { number: binding.pr, pull_request: swappedPR } }, deps), false);
     assert.equal(await matchesHistorical({ ...push, sha: swappedSquash,
       event: { ...push.event, after: swappedSquash } }, deps), false);
   });
@@ -397,9 +396,19 @@ test("the release exception binds the PR merge ref and actual squash using real 
         { ...pr, head: { ...pr.head, sha: changedProduct } },
         { ...pr, base: { ...pr.base, sha: squash } },
         { ...pr, head: { ...pr.head, repo: { full_name: "other/repository" } } },
-      ].map((pull_request) => ({ ...context, event: { number: 41, pull_request } })),
+      ].map((pull_request) => ({ ...context, event: { number: binding.pr, pull_request } })),
     ]) assert.equal(await matchesHistorical(input, dependencies), false);
   });
+  if (binding === scheduleException) {
+    await t.test("the schedule change runs both Mac checks on its own squash push", async () => {
+      const accepted = await matchesHistorical(push, { runGit, readPR: () => { throw new Error("unexpected API call"); } });
+      assert.equal(accepted, false);
+      const scopes = decideScopes("push", filterFiles([".github/workflows/ci.yml"]), accepted);
+      assert.equal(scopes.macos_processtree, "true");
+      assert.ok(JSON.parse(scopes.installer_os).includes("macos-latest"));
+    });
+    return;
+  }
   await t.test("push must be the actual GitHub squash of the reviewed complete tree", async () => {
     for (const event of [
       { ...push.event, forced: true }, { ...push.event, created: true },

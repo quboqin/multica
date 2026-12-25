@@ -458,6 +458,7 @@ jobs:
           ref: ${{ github.sha }}
           filters: .github/ci-paths.json
 
+      # ci-scope verifies the pinned PR tree before narrowing the Mac jobs.
       - name: Decide
         id: decide
         env:

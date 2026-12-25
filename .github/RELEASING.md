@@ -36,6 +36,24 @@ This regression test uses fake credentials; a signed and notarized macOS build
 is still required to validate the real signing setup. Web Docker dependency
 stages must copy `patches/`, even when a patched package belongs to an omitted app.
 
+## PR #44 only · CI schedule removal
+
+[MAGI-114](mention://issue/01a2abb0-084c-7b79-bf03-35e0e1f89133) comment
+`01a2abce-93a2-7d72-9ad7-d0009051a2b9` accepts the two unexecuted Mac jobs
+for this PR after [run 51733750378](https://github.com/quboqin/multica/actions/runs/51733750378)
+could not acquire hosted runners. The original failure remains on record.
+Only this PR's test merge omits `macos-processtree` and the `macos-latest`
+installer. Neither job counts as passed. The Ubuntu and Windows installers,
+Darwin vet, remaining gates and Mobile Verify retain their normal requirements.
+
+`scheduleException` pins quboqin/multica#44 to `qqb_main` base
+`0165bce24beebb6fbdeb8b26491b3fdc9ccb38fa` and candidate
+`08ba51f689b946f3a856170847c9258844d72c9e`. It uses the same single-commit,
+four-file fingerprint and merge-tree checks described below, normalizing only
+its own fingerprint. A different base, extra commit or changed content restores
+ordinary selection. The exception never applies to a push, including #44's
+merge, or to manual runs or other PRs. No branch protection changes are needed.
+
 ## v0.10.1 accepted Mac CI exception
 
 For product PR #41 only, installer (macos-latest) and macos-processtree are

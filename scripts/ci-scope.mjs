@@ -14,19 +14,34 @@ export const releaseException = Object.freeze({
   files: [".github/workflows/ci.yml", "scripts/ci-scope.mjs", "scripts/ci-scope.test.mjs", ".github/RELEASING.md"],
 });
 
+// MAGI-114 covers the PR test merge only. Its qqb_main push runs normal CI.
+export const scheduleException = Object.freeze({
+  repository: "quboqin/multica",
+  pr: 44,
+  base: "0165bce24beebb6fbdeb8b26491b3fdc9ccb38fa",
+  candidate: "08ba51f689b946f3a856170847c9258844d72c9e",
+  fingerprint: "f776668bf0bea5e0e1341f37d5af839a9de0ef65a70e9f2251bb5b56b58b08aa",
+  files: releaseException.files,
+});
+
+function bindingFor({ eventName, event }) {
+  return eventName === "pull_request" && event.number === scheduleException.pr
+    ? scheduleException : releaseException;
+}
+
 const git = (...args) => execFileSync("git", args);
 const shaPattern = /^[0-9a-f]{40}$/;
 
-export function releaseFingerprint(head, runGit = git) {
+export function releaseFingerprint(head, runGit = git, binding = releaseException) {
   const fingerprint = createHash("sha256");
-  for (const file of [...releaseException.files].sort()) {
+  for (const file of [...binding.files].sort()) {
     const [entry, path] = runGit("ls-tree", head, "--", file).toString().trim().split("\t");
     const [mode, type] = entry.split(" ");
     if (path !== file || type !== "blob") return undefined;
     let content = Buffer.from(runGit("show", `${head}:${file}`));
     if (file === "scripts/ci-scope.mjs") {
       // Normalize only the embedded digest field, preserving all other bytes.
-      const field = /^  fingerprint: "[0-9a-f]{64}",$/gm;
+      const field = new RegExp(`^  fingerprint: "${binding.fingerprint}",$`, "gm");
       const source = content.toString("utf8");
       if ([...source.matchAll(field)].length !== 1) return undefined;
       content = Buffer.from(source.replace(field, `  fingerprint: "${"0".repeat(64)}",`));
@@ -51,7 +66,7 @@ async function readReleasePR() {
 // exactly one CI-only commit on the accepted product candidate.
 export async function matchesReleaseException(context, { runGit = git, readPR = readReleasePR } = {}) {
   const { eventName, event, repository, sha } = context;
-  const binding = releaseException;
+  const binding = bindingFor(context);
   if (repository !== binding.repository || !shaPattern.test(sha ?? "")) return false;
   let pr;
   if (eventName === "pull_request") {
@@ -73,7 +88,7 @@ export async function matchesReleaseException(context, { runGit = git, readPR = 
   if (parents(head) !== binding.candidate) return false;
   const files = runGit("diff", "--name-only", "--no-renames", binding.candidate, head).toString().trim().split("\n");
   if (!files.includes(".github/workflows/ci.yml") || files.some((file) => !binding.files.includes(file))) return false;
-  if (releaseFingerprint(head, runGit) !== binding.fingerprint) return false;
+  if (releaseFingerprint(head, runGit, binding) !== binding.fingerprint) return false;
   if (runGit("rev-parse", `${sha}^{tree}`).toString().trim() !== runGit("rev-parse", `${head}^{tree}`).toString().trim()) return false;
   // Only the normal PR test merge and the single-parent squash are accepted.
   const expected = eventName === "push" ? binding.base : `${binding.base} ${head}`;
@@ -132,15 +147,20 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   try {
     switch (process.argv[2]) {
       case "decide": {
-        const acceptedRelease = await matchesReleaseException({
+        const context = {
           eventName: process.env.EVENT_NAME,
           event: process.env.GITHUB_EVENT_PATH ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")) : {},
           repository: process.env.GITHUB_REPOSITORY,
           sha: process.env.GITHUB_SHA,
-        });
+        };
+        const acceptedRelease = await matchesReleaseException(context);
         const outputs = decideScopes(process.env.EVENT_NAME, JSON.parse(process.env.FILTER_RESULTS), acceptedRelease);
         if (acceptedRelease) {
-          const summary = "v0.10.1 PR #41: installer (macos-latest) / macos-processtree — 未执行、已接受.\n"
+          const summary = bindingFor(context) === scheduleException
+            ? "MAGI-114 PR #44 only: installer (macos-latest) / macos-processtree — 未执行、已接受。合并后恢复常规检查。\n"
+            + "Original run: https://github.com/quboqin/multica/actions/runs/51733750378\n"
+            + "Authorization: MAGI-114 comment 01a2abce-93a2-7d72-9ad7-d0009051a2b9.\n"
+            : "v0.10.1 PR #41: installer (macos-latest) / macos-processtree — 未执行、已接受.\n"
             + "Original failure: https://github.com/quboqin/multica/actions/runs/50018370942/attempts/2\n"
             + "Authorization: MAGI-74 comment 01a2a179-029e-7a44-b7c1-135bab9cb67a; see .github/RELEASING.md.\n";
           console.log(summary);
