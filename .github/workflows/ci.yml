@@ -5,8 +5,6 @@ on:
     branches: [qqb_main]
   pull_request:
     branches: [qqb_main]
-  schedule:
-    - cron: "23 3 * * *"
   workflow_dispatch:
     inputs:
       target_sha:
@@ -409,8 +407,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # PRs and main pushes use the same paths. Scheduled/manual runs validate all
-  # scopes, including platform stress tests, without charging every merge for them.
+  # PRs and main pushes use the same paths. Dispatch with an empty target_sha
+  # to validate all scopes, including platform stress tests.
   changes:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_sha == '' }}
     runs-on: ubuntu-latest
@@ -460,6 +458,7 @@ jobs:
           ref: ${{ github.sha }}
           filters: .github/ci-paths.json
 
+      # ci-scope verifies the pinned PR tree before narrowing the Mac jobs.
       - name: Decide
         id: decide
         env:
@@ -1264,14 +1263,14 @@ jobs:
         # backend job still covers the untagged and Unix arms.
         run: go test -race ./pkg/agent -v -run 'TestCursorBackground|TestCaptureCursorBackground' -count=1 -timeout=5m
 
-  # The daily macOS runtime runner, and the only place the darwin-only code
+  # The macOS runtime runner is the only place the darwin-only code
   # runs (backend-darwin-vet only type-checks it). It began with
   # cursor_background_process_darwin.go, which signals a process group through
   # XNU's per-process unique identity so a recycled PID cannot redirect a kill,
   # and the two tests pinning that are `//go:build darwin`. Windows keeps its
   # arm as a step in windows-execenv, but macOS has no sibling job to join,
   # and this covers one integration's background shell rather than the shared
-  # launch path every agent uses. So the daily full run carries it instead of
+  # launch path every agent uses. So the manual full run carries it instead of
   # charging every backend merge for a macOS runner; `full` also means the
   # stress counts below are now the only finalization pass, replacing the
   # single-count merge variant.

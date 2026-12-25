@@ -13,7 +13,7 @@ The independent standard `ubuntu-latest` job checks out the workflow source
 and candidate separately with read-only permissions. It records workflow ref,
 workflow SHA, implementation checkout SHA, target SHA, candidate checkout SHA
 and event SHA. The event SHA is not assumed to be a PR merge or target SHA.
-No normal PR/push/schedule gate depends on this job. An empty `target_sha` still
+No normal PR or push gate depends on this job. An empty `target_sha` still
 runs normal CI; the default nonempty-target mode remains the Web diagnostic.
 
 The job does not restore Go build/test caches. It records Go, Git and its helper

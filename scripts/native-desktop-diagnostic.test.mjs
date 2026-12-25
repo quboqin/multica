@@ -260,7 +260,7 @@ test('public evidence omits auth from logs and raw Playwright errors and attachm
 
 test('optional workflow keeps source independent from fixed candidate and uses only standard runners', () => {
   const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
-  assert.deepEqual(Object.keys(workflow.on), ['push', 'pull_request', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual(Object.keys(workflow.on), ['push', 'pull_request', 'workflow_dispatch']);
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.native_platform.options, ['ubuntu-latest', 'windows-latest', 'macos-latest']);
   const job = workflow.jobs['native-desktop-diagnostic'];
   assert.deepEqual(job.permissions, { contents: 'read' });
