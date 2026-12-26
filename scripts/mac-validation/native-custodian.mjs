@@ -59,8 +59,8 @@ export function holder(config, io = {}) {
   const seal = (name, domain, record) => edSign(null, Buffer.from(domain+"\n"+JSON.stringify(record)), signing(name)).toString("hex");
   const enabled = () => {
     storageReady(); requireValid(config.state === "provisioned" && config.dispatch_enabled === true, "UNPROVISIONED"); configCheck(config.config);
-    requireValid(digest(config.manifest.adoption ?? null) === digest(config.config.adoption?.record ?? null) &&
-      (!config.adoption_plan || config.manifest.adoption), "ADOPTION_DEPLOYMENT");
+    requireValid(digest(config.manifest?.adoption ?? null) === digest(config.config.adoption?.record ?? null) &&
+      (!config.adoption_plan || config.manifest?.adoption), "ADOPTION_DEPLOYMENT");
     if (config.config.adoption) requireValid(config.config.app_id === 4739483 &&
       config.config.installation_id === 157022661, "ADOPTION_APP_IDENTITY");
   };
