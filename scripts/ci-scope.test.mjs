@@ -449,17 +449,17 @@ for (const binding of [releaseException, scheduleException]) test(`PR #${binding
   });
 });
 
-test("the accepted release removes only the two Mac jobs; every other failure still fails its gate", () => {
+test("the historical release exception cannot exempt any remaining hosted dependency after Mac cutover", () => {
   const regular = decideScopes("pull_request", filterFiles([".github/workflows/ci.yml"]));
   const accepted = decideScopes("pull_request", filterFiles([".github/workflows/ci.yml"]), true);
   assert.deepEqual({ ...accepted, macos_processtree: regular.macos_processtree, installer_os: regular.installer_os }, regular);
   assert.deepEqual(JSON.parse(regular.installer_os), ["ubuntu-latest", "macos-latest", "windows-latest"]);
-  const matrixOutput = field(jobs.installer, /^        os: \$\{\{ fromJSON\(needs\.changes\.outputs\.(\w+)\) \}\}$/m);
-  assert.deepEqual(JSON.parse(accepted[matrixOutput]), ["ubuntu-latest", "windows-latest"]);
+  assert.deepEqual(JSON.parse(accepted.installer_os), ["ubuntu-latest", "windows-latest"]);
   const backend = productionNeeds("backend", accepted);
-  assert.equal(backend["macos-processtree"].result, "skipped");
+  assert.equal(backend["macos-processtree"], undefined);
   for (const gate of ["backend", "ci-gate"]) {
     const needs = productionNeeds(gate, accepted);
+    assert.deepEqual(needs, productionNeeds(gate, regular));
     checkGate(needs, productionMapping(gate));
     for (const [job, state] of Object.entries(needs)) {
       if (job === "changes" || state.result !== "success") continue;
@@ -468,8 +468,8 @@ test("the accepted release removes only the two Mac jobs; every other failure st
       }
     }
   }
-  backend["macos-processtree"].result = "failure";
-  assert.throws(() => checkGate(backend, productionMapping("backend")), /macos-processtree/);
+  backend["macos-processtree"] = { result: "failure" };
+  assert.throws(() => checkGate(backend, productionMapping("backend")), /Unchecked dependency: macos-processtree/);
 });
 
 // A Go test that reads a repository file outside server/ only runs on a PR
