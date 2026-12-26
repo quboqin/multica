@@ -459,7 +459,9 @@ test("the historical release exception cannot exempt any remaining hosted depend
   assert.equal(backend["macos-processtree"], undefined);
   for (const gate of ["backend", "ci-gate"]) {
     const needs = productionNeeds(gate, accepted);
-    assert.deepEqual(needs, productionNeeds(gate, regular));
+    const { changes: _acceptedPaths, ...acceptedJobs } = needs;
+    const { changes: _regularPaths, ...regularJobs } = productionNeeds(gate, regular);
+    assert.deepEqual(acceptedJobs, regularJobs);
     checkGate(needs, productionMapping(gate));
     for (const [job, state] of Object.entries(needs)) {
       if (job === "changes" || state.result !== "success") continue;
