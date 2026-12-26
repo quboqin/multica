@@ -1,5 +1,7 @@
 # 原生 Mac 固定任务入口
 
+MAGI-118二次交付以 [ADOPTION.md](./ADOPTION.md) 为当前协议；受保护模块现为20项（新增adoption.mjs），7个原生程序不变。以下保留原native/VM与发布接线背景，旧窗口、旧部署批准及旧多轮安排不能复用。
+
 MAGI-118 当前候选、现场入口及一轮实测的模型限制见 [HANDOFF.md](./HANDOFF.md)。本轮没有新的现场准入或真实 Mac/App 回执；下述旧窗口与历史回报不可复用。
 
 本版供独立 QA、架构和管理员审阅。Darwin 特权运行、mTLS 部署、真实 App 投递及原两命令各为 0 次。MAGI-96 的 `unprovisioned` 配置不是授权。缺真实身份、权限或 site 证据时拒绝启动。本轮不现场安装、执行候选、push、CI 或改变保护。

@@ -1,5 +1,7 @@
 # Release runbook
 
+PR #42 单轮 Mac 迁移的当前合同及标签前/内权威要求见 [ADOPTION.md](../scripts/mac-validation/ADOPTION.md)。新schema3必须明确executed_sha=C与subject_sha=P；本轮仅离线待审，不据候选或旧例外发版。采用模式下源approved_sha保持C，release pin及实际push/tag绑定P。
+
 ## Normal release
 
 Release this fork from a reviewed commit on `qqb_main` in `quboqin/multica`,

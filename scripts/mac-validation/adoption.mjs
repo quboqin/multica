@@ -176,7 +176,7 @@ export function adoptionAuthority(io) {
       if (method === "complete") { requireValid(row.decision, "ADOPTION_UNCOMMITTED"); row.completion_started = true; io.save(); }
       return structuredClone(row);
     }
-    requireValid(role === "verifier" && !busy, "ADOPTION_BUSY"); busy = true;
+    requireValid((role === "verifier" || role === "controller" && method === "verify") && !busy, "ADOPTION_BUSY"); busy = true;
     try {
       if (method === "seal") {
         requireValid(args?.constructor === Object && Object.keys(args).length === 0, "FIELDS"); const p = guard();

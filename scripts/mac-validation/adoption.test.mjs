@@ -110,6 +110,8 @@ test("real Git C/N1/N2/F/merge objects; one sealed execution, explicit per-targe
   assert.equal(s.runs.find(r => r.head_sha === s.n2).name, "mac-pr-install-v1");
   await assert.rejects(s.engine("verifier", "verify", { subject: s.n1, event: "pr" }));
   const f = await s.engine("verifier", "verify", { subject: s.f, event: "pr" }); assert.equal(f.reports.length, 2);
+  assert.equal((await s.engine("controller", "verify", { subject: s.f, event: "pr" })).reports.length, 2);
+  await assert.rejects(s.engine("controller", "publish", { subject: s.f, event: "pr" }));
   s.stage(s.f, true); await s.engine("verifier", "publish", { subject: s.p, event: "push" });
   const reads = () => requirePushChecks(s.runs.filter(r => r.head_sha === s.p),
     { head: s.p, tree: s.sourceTree, files: (b, h) => s.git.diff(b, h), now: s.now() });
