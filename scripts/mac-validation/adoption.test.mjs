@@ -208,7 +208,7 @@ test("actual Actions prepare/consume entry selects the approved evaluation subje
   s.revoke(); await assert.rejects(s.engine("verifier", "ci", { subject: s.f, event: "pr", run_id: 123 }));
 });
 
-for (const failure of ["save_decision", "post_unknown", "patch_unknown", "revoke_before_completion"]) {
+for (const failure of ["save_decision", "post_unknown", "patch_unknown", "revoke_before_completion", "approval_changed"]) {
   test("publication preserves original ID and blocks " + failure, async t => {
     const s = fixture(t); await s.engine("verifier", "seal", {}); s.stage(s.f);
     const writer = s.api.write;
@@ -216,9 +216,13 @@ for (const failure of ["save_decision", "post_unknown", "patch_unknown", "revoke
     if (failure === "post_unknown") s.api.write = async (_p, m) => { if (m === "POST") throw new Error("lost create"); };
     if (failure === "patch_unknown") s.api.write = async (p, m, data) => { if (m === "PATCH") throw new Error("lost completion"); return writer(p, m, data); };
     if (failure === "revoke_before_completion") { const report = s.io.report; s.io.report = id => { s.revoke(); return report(id); }; }
+    if (failure === "approval_changed") {
+      const approval = s.io.approval; const report = s.io.report;
+      s.io.report = id => { s.io.approval = (...args) => ({ ...approval(...args), independent_digest: digest("new approval") }); return report(id); };
+    }
     const engine = adoptionAuthority(s.io);
     // Reporter must use this exact holder instance and its store.
-    s.io.report = ((report) => id => failure === "revoke_before_completion" ? report(id) : publishAdoption(
+    s.io.report = ((report) => id => ["revoke_before_completion", "approval_changed"].includes(failure) ? report(id) : publishAdoption(
       { github: s.api, now: s.now, guard() {}, lookup: s.io.lookup }, (m, a) => engine("reporter", m, a), id))(s.io.report);
     await assert.rejects(engine("verifier", "publish", { subject: s.f, event: "pr" }));
     assert.equal(s.runs.filter(r => r.conclusion === "success").length, 0);

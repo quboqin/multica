@@ -184,6 +184,8 @@ export function adoptionAuthority(io) {
       requireValid(activation.value === row.proof.activation_digest && activation.until >= time(row.proof.expires_at), "ADOPTION_CHANGED");
       if (row.ci) requireValid(digest(await io.ci(row.proof.subject_sha, row.proof.event, row.ci.run_id)) === digest(row.ci), "ADOPTION_CI_CHANGED");
       requireValid(row.stamp === live.stamp && row.proof.target_digest === args.id &&
+        row.proof.target_approval_digest === live.target.approval_digest &&
+        time(row.proof.expires_at) <= time(live.target.approval_expires_at) &&
         time(row.proof.expires_at) > io.now(), "ADOPTION_CHANGED");
       if (method === "creating") { requireValid(!row.create_started, "ADOPTION_WRITE_UNKNOWN"); row.create_started = true; io.save(); }
       if (method === "commit") {
@@ -224,7 +226,7 @@ export function adoptionAuthority(io) {
         const proof = { schema: 1, kind: "current-ci-authority-v1", repo_id: repoId, deployment: p.deployment,
           executed_sha: p.executed_sha, subject_sha: args.subject, event: args.event, ...ci,
           checks_digest: digest(reports), source_digest: digest(saved), activation_digest: activation,
-          revocation_head: stamp, target_digest: key, issued_at: utc(io.now()),
+          target_approval_digest: target.approval_digest, revocation_head: stamp, target_digest: key, issued_at: utc(io.now()),
           expires_at: utc(Math.min(time(p.expires_at), time(target.approval_expires_at), activationProof.until, io.now() + 30000)), check_run_id: null };
         io.state.rows ??= {};
         requireValid(!Object.values(io.state.rows).some(r => r.ci?.nonce === ci.nonce), "ADOPTION_CI_REPLAY");
