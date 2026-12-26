@@ -7,7 +7,7 @@ import { objects } from "./objects.mjs";
 import { branch, digest, policy, repo, repoId, utc } from "./policy.mjs";
 import { adoptionAuthority, publishAdoption, publishWithdrawal } from "./adoption.mjs";
 
-export function fixture(t) {
+export function fixture(t, initialNow = Date.UTC(2026, 11, 26, 10)) {
   const directory = mkdtempSync(join(tmpdir(), "adoption-")); t.after(() => rmSync(directory, { recursive: true, force: true }));
   const env = { PATH: process.env.PATH, GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid",
     GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid" };
@@ -34,7 +34,7 @@ export function fixture(t) {
     raw(["update-ref", "refs/pull/42/merge", trials[current]]);
   }
   stage(c);
-  const runs = []; let count = 1000, now = Date.UTC(2026, 11, 26, 10), revoked = false, changed = false, captures = 0;
+  const runs = []; let count = 1000, now = initialNow, revoked = false, changed = false, captures = 0;
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const plan = { schema: 1, repo_id: repoId, pr: 42, source_ref: "refs/heads/agent/kiki/4e0050b72484",
     base_sha: base, executed_sha: c, nodes: [n1, n2, f], tree: sourceTree, input_digest: git.source(sourceTree).input_digest,

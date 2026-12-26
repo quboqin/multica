@@ -46,7 +46,9 @@ export async function targetObject(io, p, subject, event) {
     requireValid([p.executed_sha, ...p.nodes].includes(head) && [head, pr.merge_commit_sha].includes(subject), "ADOPTION_TARGET");
     const request = { event: "pr", ref: branch, pr: 42, source_repo_id: repoId,
       source_ref: p.source_ref, tested_sha: head, base_sha: p.base_sha };
+    requireValid(await resolve(io.github, p.source_ref) === head, "ADOPTION_SOURCE_REF");
     const result = await inspect(request, io);
+    requireValid(await resolve(io.github, p.source_ref) === head, "ADOPTION_SOURCE_REF");
     requireValid(result.candidate.base_sha === p.base_sha && result.candidate.merge_sha === pr.merge_commit_sha,
       "ADOPTION_MERGE");
     // An exact, externally approved evaluation subject is mandatory. A run's
@@ -68,7 +70,7 @@ export async function targetObject(io, p, subject, event) {
   requireValid(pr.number === 42 && pr.state === "closed" && pr.merged === true && pr.merge_commit_sha === subject &&
     pr.head?.sha === final && pr.base?.ref === "qqb_main" && pr.base.repo.id === repoId &&
     pr.head.repo.id === repoId && "refs/heads/" + pr.head.ref === p.source_ref &&
-    await resolve(io.github, branch) === subject &&
+    await resolve(io.github, p.source_ref) === final && await resolve(io.github, branch) === subject &&
     isDeepStrictEqual(io.git.commit(subject).parents, [p.base_sha, final]), "ADOPTION_PUSH_OBJECT");
   const expected = io.approval(subject, event);
   requireValid(expected.pr_head === final && expected.before === p.base_sha && expected.after === subject,
@@ -420,6 +422,15 @@ export async function publishWithdrawal(services, invoke, id) {
 
 // Both the protected P adapter and offline role-wiring tests use this exact
 // handoff validator. The adapter verifies the external merge actor's signature.
+function mergeTimeRange(value) {
+  requireValid(typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value), "ADOPTION_MERGE_TIME");
+  const first = Date.parse(value), wholeSecond = !value.includes(".");
+  requireValid(Number.isFinite(first) && utc(first) === (wholeSecond ? value.slice(0, -1) + ".000Z" : value), "ADOPTION_MERGE_TIME");
+  // A whole-second REST value cannot establish an exact millisecond. Every
+  // represented millisecond must fit the original precise authorization.
+  return { first, last: first + (wholeSecond ? 999 : 0) };
+}
+
 export async function verifyMergedFinal(io) {
   const { state, p, expected, subject, receipt, pr, now } = io, d = state.merge_decision;
   requireValid(d && digest(d) === expected.merge_decision_digest && d.expected_head === p.nodes[2] &&
@@ -427,9 +438,10 @@ export async function verifyMergedFinal(io) {
     d.activation_digest === io.activation_digest,
     "ADOPTION_MERGE_DECISION");
   exact(receipt, "decision_digest expected_head merge_sha method merged_at");
+  const merged = mergeTimeRange(receipt.merged_at);
   requireValid(receipt.decision_digest === digest(d) && receipt.expected_head === p.nodes[2] && receipt.merge_sha === subject &&
-    receipt.method === "merge" && receipt.merged_at === pr.merged_at && time(receipt.merged_at) >= time(d.issued_at) &&
-    time(receipt.merged_at) < time(d.expires_at), "ADOPTION_MERGE_RECEIPT");
+    receipt.method === "merge" && receipt.merged_at === pr.merged_at && merged.first >= time(d.issued_at) &&
+    merged.last < time(d.expires_at), "ADOPTION_MERGE_RECEIPT");
   requireValid(digest(io.approval(d.subject_sha, "pr")) === d.target_approval_digest, "ADOPTION_MERGE_APPROVAL_CHANGED");
   const runs = await io.runs(d.subject_sha), reports = readAdoptions(runs, d.subject_sha, "pr", now);
   requireValid(digest(reports) === digest(d.reports), "ADOPTION_MERGE_REPORTS_CHANGED");
@@ -442,7 +454,9 @@ export async function verifyMergedFinal(io) {
     const checks = runs.filter(r => r.name === action.name).sort((a,b) => b.id-a.id), check = checks[0];
     requireValid(check?.id === action.id && check.app?.id === 15368 && check.conclusion === "success" && check.status === "completed" &&
       digest(check.output?.summary ?? null) === action.summary_digest, "ADOPTION_MERGE_ACTION_CHANGED");
-    const live = await io.action(action);
+    const live = await io.action(action), latest = await io.latestAction(action);
+    requireValid(latest.id === action.run_id && latest.run_attempt === action.attempt &&
+      latest.status === "completed" && latest.conclusion === "success", "ADOPTION_MERGE_ACTION_CHANGED");
     requireValid(live.id === action.run_id && live.run_attempt === action.attempt && live.status === "completed" &&
       live.conclusion === "success" && live.head_sha === p.nodes[2] && live.event === "pull_request" &&
       live.repository?.id === repoId, "ADOPTION_MERGE_ACTION_CHANGED");

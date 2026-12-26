@@ -98,7 +98,12 @@ export async function enqueue(state, request, services, delivery, accepted = ser
       args: { request, delivery } });
     requireValid(verified.observed === true && [1, 2].includes(verified.reports?.length), "ADOPTION_UNVERIFIED");
     if (request.event === "push") {
-      requireValid(request.before === state.cursor, "PUSH_GAP"); state.cursor = request.tested_sha;
+      requireValid(request.before === state.cursor && verified.transfer, "PUSH_GAP");
+      const { transfer, ...observation } = verified;
+      state.adoption_transfers ??= [];
+      state.adoption_transfers.push({ request: structuredClone(request), delivery,
+        observation: structuredClone(observation), proof: transfer });
+      state.cursor = request.tested_sha;
     }
     return;
   }

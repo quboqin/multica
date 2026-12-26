@@ -550,3 +550,26 @@ test("B6 protected retry after "+condition+" respects return and original-ID evi
   if(condition==="unknown-write")assert.equal(s.frame.pending.create_started,true);
 });
 // END B6 RPC RACE
+
+test("permitted tick persists expiry stop before token IO, including a failed token read",async()=>{
+  let calls=0, instance;
+  instance=setup({fetch:async()=>{calls++;assert.equal(instance.state.adoption.revoked,true);throw new Error("token offline");}});
+  const {config,state,f,secrets,service,actual}=instance;
+  const nodes=["N1","N2","F"].map(x=>digest(x).slice(0,40));
+  config.manifest.adoption={executed_sha:head,nodes};config.config.adoption={record:config.manifest.adoption};
+  config.config.app_id=4739483;config.config.installation_id=157022661;
+  const record={schema:1,repo_id:repoId,pr:42,source_ref:"refs/heads/agent/kiki/4e0050b72484",base_sha:"1".repeat(40),executed_sha:head,nodes,
+    tree:"4".repeat(40),input_digest:digest("input"),environment_digest:digest("environment"),deployment:config.config.deployment,
+    approved_at:utc(f.now()-10000),expires_at:utc(f.now()-1)};
+  config.adoption_plan={record,signature:sign(null,Buffer.from("adoption-plan\n"+JSON.stringify(record)),secrets.control).toString("hex")};
+  config.app_private_key="app";secrets.app=generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"});
+  secrets["/Library/MulticaMac/connections/verifier.json"]=Buffer.from(JSON.stringify({enabled:true,role:"verifier",deployment:record.deployment,public:{mirror:"/unused"}}));
+  state.adoption={source:{executed_sha:head}};
+  const nonce=digest("existing tick grant"),seen={...actual,uid:config.roles.controller.uid};
+  service.grant({role:"controller",nonce,actual:seen,operation:{action:"tick",args:[]}},"controller");
+  assert.equal(state.adoption.revoked,true);assert.equal(state.adoption.stopped_at,utc(f.now()));assert.equal(calls,0);
+  const opened=await service.rpc("controller","open",{role:"controller",nonce,deployment:record.deployment});
+  await assert.rejects(service.rpc("controller","authority",{session:opened.id,args:[{operation:"adoption",method:"expire",args:{}}]}),/token offline/);
+  assert.equal(state.adoption.revoked,true);assert.equal(calls,1);
+  assert.throws(()=>service.grant({role:"controller",nonce:digest("unsupported schedule"),actual:seen,operation:{action:"schedule",args:[]}},"controller"),/OPERATION/);
+});

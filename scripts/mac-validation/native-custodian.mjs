@@ -213,6 +213,7 @@ export function holder(config, io = {}) {
     const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report","release-receipt","adoption-receipt","adoption-withdraw"],verifier:["verify-push","release-session","release-retry","adoption-seal","adoption-publish","adoption-verify","adoption-ci","adoption-merge-ready"]};
     requireValid(actions[role]?.includes(operation?.action) && Array.isArray(operation.args) &&
       operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=(["release-session","release-retry","adoption-ci"].includes(operation.action)?3:operation.action.startsWith("adoption-")?2:1),"OPERATION");
+    if (role === "controller" && operation.action === "tick") adoptionSafety();
     if(["release-session","release-retry"].includes(operation.action)){
       const pin=releaseBinding(config.release,now());
       requireValid(JSON.stringify(operation.args)===JSON.stringify([pin.head,pin.tag,pin.until]),"RELEASE_BINDING");
@@ -290,6 +291,7 @@ export function holder(config, io = {}) {
       requireValid(["tested_sha","tree","input_digest","command_id"].every(k=>args.token[k]===candidate[k]) &&
         candidate.tested_sha===config.approved_sha && now()<time(args.token.issued_at)+90000 && now()<time(args.token.expires_at),"APPROVAL");
       if (config.config.adoption) {
+        adoptionSafety(); requireValid(!state.adoption?.revoked, "ADOPTION_REVOKED");
         const p = approvedPlan(config.adoption_plan, keys().control, now());
         requireValid(p.deployment === config.config.deployment &&
           digest(config.manifest.adoption) === digest({ executed_sha: p.executed_sha, nodes: p.nodes }), "ADOPTION_PLAN_BINDING");
@@ -398,8 +400,37 @@ export function holder(config, io = {}) {
     }
     throw new Error("OPERATION");
   }
+  // Local safety runs before any token or public reporter IO. The original
+  // signed delivery stream remains authoritative even after a PR is reopened.
+  function adoptionSafety() {
+    if (!config.config.adoption) return;
+    const p = approvedPlan(config.adoption_plan, keys().control,
+      Math.min(now(), time(config.adoption_plan.record.expires_at) - 1));
+    const a = store("adoption", {}).state, origin = time(p.approved_at);
+    for (let n = 1; n <= channel().highWater(); n++) {
+      const { record } = channel().header(n);
+      if (time(record.captured_at) < origin || record.event !== "pull_request") continue;
+      const original = channel().delivery(n), envelope = archive.get(record.delivery);
+      const raw = JSON.parse(Buffer.from(envelope.body, "base64"));
+      if (raw.number !== 42) continue;
+      const pull = raw.pull_request, planned = [p.executed_sha, ...p.nodes].includes(pull.head.sha);
+      const bound = pull.base.sha === p.base_sha && pull.base.ref === "qqb_main" &&
+        pull.head.repo?.id === repoId && "refs/heads/" + pull.head.ref === p.source_ref;
+      const ended = raw.action === "closed" && !(pull.merged === true && pull.head.sha === p.nodes[2] && bound);
+      if (!bound || !planned || ended) {
+        a.termination ??= { plan_digest: digest(p), delivery: record.delivery, sequence: record.sequence,
+          request_digest: digest(original.request), header: digest(record), reason: "PR_TERMINATED" };
+      }
+    }
+    const expired = now() >= time(p.expires_at) || Object.values(a.rows ?? {}).some(r => !r.ci && now() >= time(r.proof.expires_at));
+    if ((a.termination || expired) && !a.revoked) { a.revoked = true; a.stopped_at = utc(now()); save(); }
+  }
   let adoptionBusy = false;
   async function adoptionOperation(role, request, session) {
+    adoptionSafety();
+    if (!request.method.startsWith("withdraw") && request.method !== "expire")
+      requireValid(!state.adoption?.revoked, "ADOPTION_REVOKED");
+    if (request.method === "expire") requireValid(role === "controller", "ROLE");
     if (request.method === "route") {
       requireValid(["controller", "verifier"].includes(role), "ROLE");
       exact(request.args, "subject event"); requireValid(request.args.event === "push", "ADOPTION_EVENT");
@@ -408,7 +439,16 @@ export function holder(config, io = {}) {
       return pr.state === "closed" && pr.merged && pr.merge_commit_sha === request.args.subject;
     }
     if (role !== "reporter") { requireValid(!adoptionBusy, "ADOPTION_BUSY"); adoptionBusy = true; }
-    try { return await adoptionRequest(role, request, session); }
+    try {
+      const result = await adoptionRequest(role, request, session);
+      if (request.method === "observe" && request.args.request.event === "push") {
+        const record = { schema: 1, deployment: config.config.deployment, before: request.args.request.before,
+          after: request.args.request.tested_sha, delivery: request.args.delivery,
+          request_digest: digest(request.args.request), observation_digest: digest(result) };
+        return { ...result, transfer: { record, signature: seal("witness", "adoption-transfer", record) } };
+      }
+      return result;
+    }
     finally { if (role !== "reporter") adoptionBusy = false; }
   }
   async function adoptionRequest(role, request, session) {
@@ -461,7 +501,7 @@ export function holder(config, io = {}) {
       revoked: source => {
         if (!source) return false;
         const job = ledger().jobs[source.job_key];
-        return !job || job.revocation || job.conflict || state.active ||
+        return state.adoption?.termination || !job || job.revocation || job.conflict || state.active ||
           approvals().all().some(row => row.status === "pending" ||
             row.request.tested_sha === p.executed_sha && ["cancel", "revoke", "retry"].includes(row.request.action));
       },
@@ -520,7 +560,18 @@ export function holder(config, io = {}) {
           frontier: adoptionFrontier(state), activation_digest: digest(activation.record), approval,
           receipt: envelope.record, pr: await api.get("/pulls/42"),
           runs: head => listRuns(api, head),
-          action: async action => publicReader(transport).get(`/actions/runs/${action.run_id}`) });
+          action: async action => publicReader(transport).get(`/actions/runs/${action.run_id}`),
+          latestAction: async action => {
+            const workflow = { "ci-gate": "ci.yml", mobile: "mobile-verify.yml" }[action.name];
+            requireValid(workflow, "ADOPTION_MERGE_ACTION");
+            const rows = await pages(publicReader(transport), `/actions/workflows/${workflow}/runs?event=pull_request&head_sha=${p.nodes[2]}`, "workflow_runs");
+            requireValid(rows.every(r => r.head_sha === p.nodes[2] && r.event === "pull_request" &&
+              r.path === `.github/workflows/${workflow}` && r.repository?.id === repoId && r.head_repository?.id === repoId &&
+              Number.isSafeInteger(r.run_number)), "ADOPTION_MERGE_ACTION");
+            rows.sort((a,b) => b.run_number - a.run_number);
+            requireValid(rows[0] && rows.filter(r => r.run_number === rows[0].run_number).length === 1, "ADOPTION_MERGE_ACTION");
+            return rows[0];
+          } });
       },
       capture: async () => {
         const job = ledger().jobs[state.adoption_source?.job_key];

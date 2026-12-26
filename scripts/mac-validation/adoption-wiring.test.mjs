@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { fixture } from "./adoption.fixture.mjs";
 import { holder } from "./native-custodian.mjs";
 import { enqueue } from "./controller.mjs";
+import { initial, validate } from "./store.mjs";
+import { fixture as legacyFixture } from "./fixture.mjs";
 import { receive } from "./intake.mjs";
 import { adoptionAuthority, adoptionFrontier, publishAdoption, sourceBinding, verifyMergedFinal } from "./adoption.mjs";
 import { branch, digest, repo, repoId, scopes, utc } from "./policy.mjs";
@@ -152,11 +154,17 @@ test("webhook order cannot change revocation authority; controls, retirement and
 });
 
 for(const stage of ["changes","ci-gate"])
-for(const fault of ["none","wrong-app","duplicate","id-replaced","failure","timeout"])
+for(const fault of ["none","wrong-app","duplicate","id-replaced","failure","timeout","last-id-replaced","last-summary-changed","deadline-at-last"])
 test(`production CI ${stage} waits queued -> in_progress -> same-ID success: ${fault}`,async t=>{
   const s=fixture(t);await s.engine("verifier","seal",{});s.stage(s.f);await s.engine("verifier","publish",{subject:s.f,event:"pr"});
   t.mock.method(Date,"now",s.now);t.mock.method(globalThis,"fetch",async url=>{
-    const path=String(url).split("/repos/"+repo)[1];return {ok:true,json:async()=>path==="/actions/runs/123"?{id:123,run_attempt:1,status:"in_progress"}:s.api.get(path)};
+    const path=String(url).split("/repos/"+repo)[1];
+    if(path === "/actions/runs/123") {
+      if(fault === "last-id-replaced") { queued.id += 100; const p=JSON.parse(queued.output.summary);p.check_run_id=queued.id;queued.output.summary=JSON.stringify(p); }
+      if(fault === "last-summary-changed") { const p=JSON.parse(queued.output.summary);p.target_approval_digest=digest("changed");queued.output.summary=JSON.stringify(p); }
+      if(fault === "deadline-at-last") s.advance(1);
+    }
+    return {ok:true,json:async()=>path==="/actions/runs/123"?{id:123,run_attempt:1,status:"in_progress"}:s.api.get(path)};
   });
   const event=join(s.directory,"event.json");writeFileSync(event,JSON.stringify({number:42,pull_request:{head:{sha:s.f}}}));
   const env={GITHUB_REPOSITORY:repo,GITHUB_SHA:s.trials[s.f],GITHUB_EVENT_NAME:"pull_request",GITHUB_EVENT_PATH:event,GITHUB_RUN_ID:"123",GITHUB_RUN_ATTEMPT:"1",GITHUB_OUTPUT:join(s.directory,"outputs"),GH_TOKEN:"synthetic",RUNNER_TEMP:s.directory,GITHUB_JOB:stage};
@@ -168,6 +176,10 @@ test(`production CI ${stage} waits queued -> in_progress -> same-ID success: ${f
   if(fault==="wrong-app")queued.app.id=15368;
   if(fault==="duplicate")s.runs.push({...queued,id:queued.id+100});
   let waits=0;
+  if(fault === "deadline-at-last") {
+    const statePath=join(s.directory,"mac-ci-challenge.json"), state=JSON.parse(readFileSync(statePath));
+    state.deadline=s.now()+1;writeFileSync(statePath,JSON.stringify(state));
+  }
   const consuming=ciChallenge("consume",env,async()=>{waits++;if(fault==="timeout"){s.advance(300001);return;}
     if(fault==="id-replaced"){queued.id+=100;return;}
     if(fault==="failure"){queued.status="completed";queued.conclusion="failure";return;}
@@ -205,6 +217,7 @@ test("production merge-ready / F handoff validator: "+fault,async t=>{
   const checking=verifyMergedFinal({state:s.state,p:s.plan,expected:{merge_decision_digest:digest(d)},subject:s.p,now:s.now(),frontier:fault==="revoked"?digest("revoked"):d.revocation_head,
     activation_digest:fault==="activation-changed"?digest("changed activation"):d.activation_digest,
     receipt,pr:{merged_at:receipt.merged_at},approval:()=>approval,runs:s.io.runs,
+    latestAction:async a=>({id:a.run_id,run_attempt:1,status:"completed",conclusion:"success"}),
     action:async a=>({id:a.run_id,run_attempt:fault==="actions-rerun"?2:1,status:"completed",conclusion:"success",head_sha:s.f,event:"pull_request",repository:{id:repoId}})});
   if(fault==="none")await checking;else await assert.rejects(checking);
 });
@@ -263,12 +276,17 @@ test("holder F activation rereads the exact privately observed probe IDs and mis
   const io={...s.io,state:s.root.adoption,plan:s.config.adoption_plan,key:s.keys.control,
     readSource:async()=>s.original(),frontier:()=>adoptionFrontier(s.root),approval:()=>approved,activation:()=>digest(a),
     verifyMerge:(expected,subject)=>verifyMergedFinal({state:s.root.adoption,p:s.plan,expected,subject,now:s.now(),frontier:adoptionFrontier(s.root),activation_digest:digest(a),
-      receipt,pr:{merged_at:mergedAt},approval:head=>s.config.adoption_targets[head+":pr"].record,runs:s.io.runs,action:async a=>run(actions.find(x=>x.run_id===a.run_id))})};
+      receipt,pr:{merged_at:mergedAt},approval:head=>s.config.adoption_targets[head+":pr"].record,runs:s.io.runs,action:async a=>run(actions.find(x=>x.run_id===a.run_id)),latestAction:async a=>run(actions.find(x=>x.run_id===a.run_id))})};
   const engine=adoptionAuthority(io);io.report=id=>publishAdoption({github:s.api,now:s.now,guard(){},lookup:io.lookup},(m,a)=>engine("reporter",m,a),id);
   await engine("verifier","publish",{subject:s.p,event:"push"});
   assert.equal((await s.call("verifier","verify",{subject:s.p,event:"push"})).reports.length,2);
   await enqueue(s.ledger,receive(s.root.archive[delivery],s.config.config,s.keys,s.now()),services,delivery);
   assert.equal(s.ledger.cursor,s.p);assert.equal(Object.keys(s.ledger.jobs).length,1);
+  const stableGet=s.api.get;
+  s.api.get=async path=>path.startsWith("/actions/workflows/ci.yml/runs?")?
+    {total_count:2,workflow_runs:[{...run(actions[0]),id:7777,run_number:2,status:"queued",conclusion:null},run(actions[0])]}:stableGet(path);
+  await assert.rejects(s.call("verifier","verify",{subject:s.p,event:"push"}),/ADOPTION_MERGE_ACTION_CHANGED/);
+  s.api.get=stableGet;
   const signedMerge=s.config.adoption_merge;s.config.adoption_merge={...signedMerge,record:{...receipt,method:"squash"}};
   await assert.rejects(s.call("verifier","verify",{subject:s.p,event:"push"}),/SIGNATURE/);s.config.adoption_merge=signedMerge;
   const probeRow=Object.values(s.root.adoption.rows).find(r=>r.proof.subject_sha===probes[0].subject_sha);
@@ -277,4 +295,99 @@ test("holder F activation rereads the exact privately observed probe IDs and mis
   await assert.rejects(s.call("verifier","verify",{subject:s.p,event:"push"}),/ADOPTION_PRIVATE_PENDING/);
   delete s.root.adoption.rows[unknown.proof.target_digest];rules[0].parameters.strict_required_status_checks_policy=false;
   await assert.rejects(s.call("verifier","verify",{subject:s.p,event:"push"}),/ADOPTION_RULES/);
+});
+
+const mergeEpoch = Date.UTC(2026, 11, 23, 9, 31, 18);
+const mergeCases = [
+  ["GitHub PR43 format, provable same-second window",0,30000,"2026-12-23T09:31:18Z",null],
+  ["whole second after fractional issuance",500,30000,"2026-12-23T09:31:19Z",null],
+  ["whole second ends one ms before expiry",0,1000,"2026-12-23T09:31:18Z",null],
+  ["original milliseconds, same-second issuance",500,30000,"2026-12-23T09:31:18.800Z",null],
+  ["precise lower boundary",500,30000,"2026-12-23T09:31:18.500Z",null],
+  ["precise last authorized millisecond",0,1500,"2026-12-23T09:31:19.499Z",null],
+  ["whole second overlaps fractional issuance",500,30000,"2026-12-23T09:31:18Z","ADOPTION_MERGE_RECEIPT"],
+  ["one millisecond issuance overlap",1,30000,"2026-12-23T09:31:18Z","ADOPTION_MERGE_RECEIPT"],
+  ["entire second before issuance",500,30000,"2026-12-23T09:31:17Z","ADOPTION_MERGE_RECEIPT"],
+  ["whole second crosses deadline",0,500,"2026-12-23T09:31:18Z","ADOPTION_MERGE_RECEIPT"],
+  ["last represented ms equals deadline",0,999,"2026-12-23T09:31:18Z","ADOPTION_MERGE_RECEIPT"],
+  ["whole second starts exactly at expiry",0,1000,"2026-12-23T09:31:19Z","ADOPTION_MERGE_RECEIPT"],
+  ["precise instant exactly at expiry",0,1500,"2026-12-23T09:31:19.500Z","ADOPTION_MERGE_RECEIPT"],
+  ["precise instant before issuance",500,30000,"2026-12-23T09:31:18.499Z","ADOPTION_MERGE_RECEIPT"],
+  ["same instant but different raw PR value",0,30000,"2026-12-23T09:31:18Z","ADOPTION_MERGE_RECEIPT","2026-12-23T09:31:18.000Z"],
+  ...["2026-02-30T09:31:18Z","2026-12-23T24:00:00Z","2026-12-23T09:31:60Z","2026-13-23T09:31:18Z",
+    "2026-12-23T09:31:18+00:00","2026-12-23T09:31:18.8Z","2026-12-23T09:31:18.800000Z",
+    "2026-12-23T09:31:18z"," 2026-12-23T09:31:18Z",null,18].map(value=>["malformed "+JSON.stringify(value),0,30000,value,"ADOPTION_MERGE_TIME"]),
+];
+for(const [label,issued,expires,merged_at,error,prValue]of mergeCases)
+test("merge authorization precision: "+label,async t=>{
+  const s=fixture(t,mergeEpoch);s.advance(issued);
+  s.io.mergeGate=async(_target,reports)=>({actions:[],reports_digest:digest(reports)});
+  const before=s.io.approval;s.io.approval=(...a)=>({...before(...a),expires_at:utc(mergeEpoch+expires)});
+  await s.engine("verifier","seal",{});s.stage(s.f);await s.engine("verifier","publish",{subject:s.f,event:"pr"});
+  await s.engine("verifier","merge-ready",{subject:s.f,event:"pr"});const d=s.state.merge_decision;
+  assert.equal(d.issued_at,utc(mergeEpoch+issued));assert.equal(d.expires_at,utc(mergeEpoch+expires));
+  const checking=verifyMergedFinal({state:s.state,p:s.plan,expected:{merge_decision_digest:digest(d)},subject:s.p,now:s.now(),
+    frontier:d.revocation_head,activation_digest:d.activation_digest,
+    receipt:{decision_digest:digest(d),expected_head:s.f,merge_sha:s.p,method:"merge",merged_at},
+    pr:{merged_at:prValue===undefined?merged_at:prValue},approval:s.io.approval,runs:s.io.runs,
+    action:async()=>{throw new Error("unexpected external run");},latestAction:async()=>{throw new Error("unexpected latest run");}});
+  // This precision fixture has no external Actions in its sealed stub gate.
+  if(error)await assert.rejects(checking,e=>e.message===error);else await checking;
+});
+
+for(const kind of ["unmerged-close-reopen","base-change-revert","unknown-head-revert","normal-merge-close","unrelated-PR"])
+test("authenticated terminal history before any external IO: "+kind,async t=>{
+  const s=await wired(t);await s.seed();const target=await s.target(s.n1);
+  const raw={action:"closed",number:42,repository:{id:repoId,full_name:repo},installation:{id:157022661},pull_request:{number:42,
+    merged:false,base:{repo:{id:repoId,full_name:repo},ref:"qqb_main",sha:s.base},
+    head:{repo:{id:repoId,full_name:repo},ref:s.plan.source_ref.slice(11),sha:s.n1}}};
+  if(kind==="base-change-revert"){raw.action="edited";raw.pull_request.base.sha=s.c;}
+  if(kind==="unknown-head-revert"){raw.action="synchronize";raw.pull_request.head.sha="a".repeat(40);}
+  if(kind==="normal-merge-close"){raw.pull_request.merged=true;raw.pull_request.head.sha=s.f;}
+  if(kind==="unrelated-PR"){raw.number=99;raw.pull_request.number=99;}
+  const {createHmac}=await import("node:crypto");const body=Buffer.from(JSON.stringify(raw));
+  s.service.webhook({"x-github-event":"pull_request","x-github-delivery":"eeeeeeee-1234-1234-1234-123456789abc",
+    "x-hub-signature-256":"sha256="+createHmac("sha256",s.secrets.webhook).update(body).digest("hex")},body);
+  // API already describes the original valid open object again.
+  const call=s.call("verifier","verify",{subject:target.subject,event:"pr"});
+  if(["normal-merge-close","unrelated-PR"].includes(kind)){
+    await assert.rejects(call,/ADOPTION_MISSING/);assert.equal(s.root.adoption.revoked,undefined);
+  }else{
+    await assert.rejects(call,/ADOPTION_REVOKED/);assert.equal(s.root.adoption.revoked,true);
+    assert.equal(s.root.adoption.termination.reason,"PR_TERMINATED");
+    await assert.rejects(s.call("verifier","verify",{subject:target.subject,event:"pr"}),/ADOPTION_REVOKED/);
+  }
+});
+
+test("current source ref must independently agree with the approved PR head",async t=>{
+  const s=fixture(t);await s.engine("verifier","seal",{});s.stage(s.f);const before=s.api.get;
+  s.api.get=async path=>path==="/git/ref/"+s.plan.source_ref.slice(5)?{ref:s.plan.source_ref,object:{type:"commit",sha:s.c}}:before(path);
+  await assert.rejects(s.engine("verifier","publish",{subject:s.f,event:"pr"}),/ADOPTION_SOURCE_REF/);
+  assert.equal(s.runs.length,0);
+});
+
+for(const fault of ["none","missing-transfer","forged-signature","changed-request","duplicate"])
+test("observed push persists and recovers without execution jobs: "+fault,async t=>{
+  const s=fixture(t),f=legacyFixture(),config={...f.config,adoption:{record:{executed_sha:s.c,nodes:s.plan.nodes}}};
+  const state=initial(config,f.push.before),delivery="dddddddd-1234-1234-1234-123456789abc";
+  const request={event:"push",ref:branch,before:f.push.before,tested_sha:f.push.after};
+  const services={config,now:f.now,authority:async r=>{
+    if(r.method==="route")return true;
+    const observation={observed:true,merge_allowed:false,reports:[{},{}],subject_sha:request.tested_sha};
+    const record={schema:1,deployment:config.deployment,before:request.before,after:request.tested_sha,delivery,
+      request_digest:digest(request),observation_digest:digest(observation)};
+    return {...observation,transfer:{record,signature:f.seal("witness","adoption-transfer",record)}};
+  }};
+  await enqueue(state,request,services,delivery);
+  const fingerprint=digest("original authenticated delivery"),record={sequence:1,deployment:config.deployment,delivery,event:"push",digest:fingerprint,
+    captured_at:utc(f.now()),semantics:digest([fingerprint,request])};
+  state.deliveries[delivery]={fingerprint,received_at:utc(f.now()),sequence:1,header:digest(record),proof:{record,signature:f.seal("channel","delivery",record)}};
+  state.received=state.sequence=1;
+  if(fault==="missing-transfer")delete state.adoption_transfers;
+  if(fault==="forged-signature")state.adoption_transfers[0].proof.signature="f".repeat(128);
+  if(fault==="changed-request")state.adoption_transfers[0].request.before=s.c;
+  if(fault==="duplicate")state.adoption_transfers.push(structuredClone(state.adoption_transfers[0]));
+  const path=join(s.directory,"controller.json");writeFileSync(path,JSON.stringify(state));const reopened=JSON.parse(readFileSync(path));
+  if(fault==="none"){validate(reopened,config,f.keys);assert.equal(reopened.cursor,f.push.after);assert.deepEqual(reopened.jobs,{});}
+  else assert.throws(()=>validate(reopened,config,f.keys));
 });

@@ -127,6 +127,8 @@ export type Job = {
   stale?: boolean, history: Record<Scope, Entry[]>
 }
 export type Ledger = {
+  adoption_transfers?: { request: Request, delivery: string, observation: object,
+    proof: { record: object, signature: string } }[]
   schema: number, received: number, cursor: string, slot: string | null, identity: string, quarantine: boolean
   outcomes: Record<string, object>, jobs: Record<string, Job>, sequence: number, origin: string
   inbox: Record<number, { record: DeliveryHeader, signature: string, request?: Request, received_at?: string, fingerprint?: string }>

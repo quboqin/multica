@@ -170,7 +170,7 @@ export async function control(action, args, c, services, call) {
       ? raw(message, source) : ordinary(message, source);
   }
   const clock = (init = false) => journal(c.directory, "clock", c.witness, init ? {} : undefined);
-  if (config.adoption && ["schedule", "tick", "drain", "audit"].includes(action))
+  if (config.adoption && ["tick", "drain", "audit"].includes(action))
     await c.authority({ operation: "adoption", method: "expire", args: {} });
   if (action === "schedule") {
     const db = clock();

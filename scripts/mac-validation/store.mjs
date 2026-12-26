@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { configCheck, digest, hex, id, limits, repoId, requireValid, scopes, sha, task, time } from "./policy.mjs";
+import { configCheck, digest, exact, hex, id, limits, repoId, requireValid, scopes, sha, task, time } from "./policy.mjs";
 import { journal, withJournal } from "./journal.mjs";
 import { approval, signed } from "./trust.mjs";
 
@@ -76,13 +76,14 @@ export function validate(state, config, keys) {
   requireValid(state.schema === 4 && state.outcomes && state.identity === digest(config) && typeof state.quarantine === "boolean", "LEDGER");
   const ids = new Set();
   let cursor = sha(state.origin);
+  const edges = [];
   let slot = null;
   for (const [key, job] of Object.entries(state.jobs)) {
     validateJob(job, config, keys);
     requireValid(job.key === key && state.deliveries[job.delivery]?.key === key, "DELIVERY");
     if (job.request.event === "push") {
-      requireValid(job.request.before === cursor && job.candidate.before === cursor, "PUSH_GAP");
-      cursor = sha(job.candidate.after);
+      requireValid(job.request.before === job.candidate.before, "PUSH_GAP");
+      edges.push({ before: sha(job.candidate.before), after: sha(job.candidate.after), order: "job" });
     }
     for (const entry of Object.values(job.history).flat()) {
       if (entry.check_run_id !== undefined) {
@@ -95,6 +96,27 @@ export function validate(state, config, keys) {
       }
       if (entry.result?.reason === "CLEANUP") requireValid(state.quarantine, "QUARANTINE");
     }
+  }
+  for (const transfer of state.adoption_transfers ?? []) {
+    const { record, signature } = transfer.proof;
+    exact(record, "schema deployment before after delivery request_digest observation_digest");
+    signed(keys.witness, "adoption-transfer", record, signature);
+    const receipt = state.deliveries[transfer.delivery], request = transfer.request;
+    requireValid(config.adoption && record.schema === 1 && record.deployment === config.deployment &&
+      record.delivery === transfer.delivery && record.request_digest === digest(request) &&
+      record.observation_digest === digest(transfer.observation) && transfer.observation.observed === true &&
+      transfer.observation.subject_sha === record.after && request.event === "push" && request.ref === "refs/heads/qqb_main" &&
+      request.before === record.before && request.tested_sha === record.after && receipt?.proof && !receipt.rejection &&
+      receipt.proof.record.event === "push" && receipt.proof.record.semantics === digest([receipt.fingerprint, request]), "ADOPTION_TRANSFER");
+    edges.push({ before: sha(record.before), after: sha(record.after), order: "adoption" });
+  }
+  const remaining = [...edges], seen = new Set([cursor]);
+  while (remaining.length) {
+    const matches = remaining.filter(e => e.before === cursor);
+    requireValid(matches.length === 1, "PUSH_GAP");
+    const edge = matches[0];
+    requireValid(remaining.find(e => e.order === edge.order) === edge && !seen.has(edge.after), "PUSH_GAP");
+    cursor = edge.after; seen.add(cursor); remaining.splice(remaining.indexOf(edge), 1);
   }
   requireValid(state.cursor === cursor && state.slot === slot, "RECOVERY");
   requireValid(Number.isSafeInteger(state.sequence) && state.sequence >= 0, "SEQUENCE");

@@ -15,7 +15,9 @@ export function consumeCI(runs, expected, reports, now, allowPending = false) {
   const pending = allowPending && ["queued", "in_progress"].includes(run.status);
   requireValid(run.app?.id === adoptionApp && run.head_sha === expected.subject &&
     (pending ? run.conclusion === null && p.check_run_id === null :
-      run.status === "completed" && run.conclusion === "success" && p.check_run_id === run.id) && run.external_id === p.target_digest &&
+      run.status === "completed" && run.conclusion === "success" && p.check_run_id === run.id) &&
+    (expected.check_id === undefined || expected.check_id === run.id) &&
+    (expected.summary_digest === undefined || expected.summary_digest === digest(run.output.summary)) && run.external_id === p.target_digest &&
     p.schema === 1 && p.kind === "current-ci-authority-v1" && p.repo_id === 1349369744 &&
     p.subject_sha === expected.subject && p.event === expected.event && p.nonce === expected.nonce &&
     p.run_id === expected.run_id && p.attempt === expected.attempt && p.workflow_digest === expected.workflow_digest &&
@@ -121,11 +123,13 @@ export async function ciChallenge(action, env = process.env, pause = ms => new P
         consumeCI(runs, state, await read(), Date.now(), true);
         await pause(1000); continue;
       }
-      const reports = await read(); const proof = consumeCI(runs, state, reports, Date.now());
+      const expected = { ...state, check_id: pendingId, summary_digest: digest(check.output.summary) };
+      const reports = await read(); const proof = consumeCI(runs, expected, reports, Date.now());
       const run = await client.get(`/actions/runs/${state.run_id}`);
       requireValid(run.id === state.run_id && run.run_attempt === state.attempt && run.status === "in_progress", "ADOPTION_CI_RUN");
       requireValid(digest(await read()) === digest(reports), "ADOPTION_CI_CHANGED");
-      consumeCI(await listRuns(client, subject), state, reports, Date.now());
+      consumeCI(await listRuns(client, subject), expected, reports, Date.now());
+      requireValid(Date.now() < state.deadline, "ADOPTION_CI_AUTHORITY_UNAVAILABLE");
       state.consumed = true; writeFileSync(statePath, JSON.stringify(state));
       appendFileSync(env.GITHUB_OUTPUT, "mode=independent\nmacos_processtree=false\ninstaller_os=[\"ubuntu-latest\",\"windows-latest\"]\n"); return proof;
     }
