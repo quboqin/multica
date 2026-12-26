@@ -17,6 +17,7 @@ export function consumeCI(runs, expected, reports, now) {
     p.schema === 1 && p.kind === "current-ci-authority-v1" && p.repo_id === 1349369744 &&
     p.subject_sha === expected.subject && p.event === expected.event && p.nonce === expected.nonce &&
     p.run_id === expected.run_id && p.attempt === expected.attempt && p.workflow_digest === expected.workflow_digest &&
+    ["changes", "ci-gate"].includes(expected.stage) && p.stage === expected.stage &&
     p.checks_digest === digest(reports) && hex(p.activation_digest) &&
     reports.every(r => r.record.source_digest === p.source_digest && r.record.revocation_head === p.revocation_head &&
       r.record.activation_digest === p.activation_digest) &&
@@ -59,16 +60,18 @@ export async function ciChallenge(action, env = process.env, pause = ms => new P
     const reports = await read(); // C/N1/N2 fail here before any hosted Mac allocation
     requireValid(reports.every(r => hex(r.record.activation_digest)), "ADOPTION_NOT_ACTIVATED");
     const state = { subject, runtime_sha: runtimeSha, event, run_id: Number(env.GITHUB_RUN_ID), attempt: Number(env.GITHUB_RUN_ATTEMPT),
+      stage: env.GITHUB_JOB,
       nonce: randomBytes(32).toString("hex"), workflow_digest: digest(readFileSync(".github/workflows/ci.yml")),
       deadline: Date.now() + 300000 };
+    requireValid(["changes", "ci-gate"].includes(state.stage), "ADOPTION_CI_STAGE");
     writeFileSync(statePath, JSON.stringify(state));
     const artifact = join(env.RUNNER_TEMP, "mac-ci-challenge.txt"); writeFileSync(artifact, "Public CI challenge; no authority.\n");
-    appendFileSync(env.GITHUB_OUTPUT, `mode=challenge\nartifact_name=maci1-${state.attempt}-${subject}-${state.nonce}\nartifact_path=${artifact}\n`);
+    appendFileSync(env.GITHUB_OUTPUT, `mode=challenge\nartifact_name=maci1-${state.attempt}-${subject}-${state.stage}-${state.nonce}\nartifact_path=${artifact}\n`);
     return { prepared: true };
   }
   requireValid(action === "consume", "ADOPTION_CI_ACTION");
   const state = JSON.parse(readFileSync(statePath, "utf8"));
-  requireValid(!state.consumed && state.subject === subject && state.runtime_sha === runtimeSha && state.event === event && state.run_id === Number(env.GITHUB_RUN_ID) &&
+  requireValid(!state.consumed && state.stage === env.GITHUB_JOB && state.subject === subject && state.runtime_sha === runtimeSha && state.event === event && state.run_id === Number(env.GITHUB_RUN_ID) &&
     state.attempt === Number(env.GITHUB_RUN_ATTEMPT) && state.deadline <= Date.now() + 300000, "ADOPTION_CI_STATE");
   while (Date.now() < state.deadline) {
     const runs = await listRuns(client, subject);

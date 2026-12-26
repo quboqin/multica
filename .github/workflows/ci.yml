@@ -1516,11 +1516,34 @@ jobs:
     needs: [changes, frontend-build, frontend-test, frontend-views-test, frontend-quality, backend-tests, backend-agent-tests, sqlc-check, go-vulnerability-scan, macos-runtime, windows-execenv, script-checks, installer, image-budget]
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target_sha == '') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      actions: read
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - name: Prepare current Mac authority before final gate
+        id: mac_gate_begin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adoption-ci.mjs prepare
+      - name: Publish final gate challenge
+        if: steps.mac_gate_begin.outputs.mode == 'challenge'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mac_gate_begin.outputs.artifact_name }}
+          path: ${{ steps.mac_gate_begin.outputs.artifact_path }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Consume current Mac authority before final gate
+        if: steps.mac_gate_begin.outputs.mode == 'challenge'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adoption-ci.mjs consume
       - name: Verify all selected checks
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}

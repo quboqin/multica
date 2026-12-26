@@ -174,7 +174,7 @@ export async function verifyCandidate(services, job) {
 }
 
 export async function verifyPush(services, after) {
-  if (services.config.adoption) {
+  if (services.config.adoption && await services.authority({ operation: "adoption", method: "route", args: { subject: sha(after), event: "push" } })) {
     const reply = await services.authority({ operation: "adoption", method: "verify", args: { subject: sha(after), event: "push" } });
     requireValid(reply.reports?.length === 2 && reply.reports.every(r => r.head_sha === after), "ADOPTION_UNVERIFIED");
     return reply.reports.map(r => ({ scope: r.scope, check_run_id: r.id,

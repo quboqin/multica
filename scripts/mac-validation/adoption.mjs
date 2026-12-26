@@ -130,6 +130,32 @@ export function adoptionAuthority(io) {
   }
   return async (role, method, args) => {
     requireValid(["verifier", "reporter", "controller"].includes(role), "ROLE");
+    if (method.startsWith("withdraw")) {
+      if (role === "reporter") {
+        exact(args, "id"); const row = io.state.withdrawals?.[args.id];
+        requireValid(row && io.state.revoked === true, "ADOPTION_WITHDRAWAL");
+        if (method === "withdraw-start") { requireValid(!row.create_started, "ADOPTION_WRITE_UNKNOWN"); row.create_started = true; io.save(); }
+        else requireValid(method === "withdraw-record", "ROLE");
+        return structuredClone(row);
+      }
+      requireValid(method === "withdraw", "ADOPTION_WITHDRAWAL");
+      if (!io.state.source) return { withdrawn: false };
+      requireValid(io.revoked(io.state.source), "ADOPTION_WITHDRAWAL");
+      io.state.revoked = true; io.save();
+      io.state.withdrawals ??= {};
+      for (const row of Object.values(io.state.rows ?? {}).filter(r => !r.ci)) {
+        const id = digest(["withdraw", row.proof.target_digest]);
+        io.state.withdrawals[id] ??= { id, subject: row.proof.subject_sha,
+          name: `mac-${row.proof.event}-${row.proof.scope}-v1`, original_target: row.proof.target_digest,
+          source_digest: row.proof.source_digest, revoked_at: utc(io.now()) };
+        io.save(); await io.withdraw(id);
+      }
+      return { withdrawn: true };
+    }
+    if (method === "route") {
+      requireValid(role !== "reporter", "ROLE"); exact(args, "subject event");
+      return io.route(args.subject, args.event);
+    }
     if (method === "record" || method === "commit" || method === "complete" || method === "creating") {
       requireValid(role === "reporter", "ROLE");
       exact(args, method === "commit" ? "id check_id" : "id");
@@ -261,4 +287,26 @@ export async function publishAdoption(services, invoke, receiptId) {
   }
   checkAdoption(row, await services.github.get(`/check-runs/${row.decision.check_id}`), true);
   return { check_id: row.decision.check_id };
+}
+
+export async function publishWithdrawal(services, invoke, id) {
+  let row = await invoke("withdraw-record", { id });
+  const lookup = async () => {
+    const found = (await services.runs(row.subject)).filter(r => r.external_id === id);
+    requireValid(found.length <= 1, "ADOPTION_WRITE_UNKNOWN"); return found[0];
+  };
+  let run = await lookup();
+  const summary = JSON.stringify({ schema: 1, kind: "adoption-withdrawal-v1", source_digest: row.source_digest,
+    original_target: row.original_target, revoked_at: row.revoked_at });
+  if (!run) {
+    requireValid(!row.create_started, "ADOPTION_WRITE_UNKNOWN"); row = await invoke("withdraw-start", { id });
+    services.guard();
+    try { await services.github.write("/check-runs", "POST", { name: row.name, head_sha: row.subject,
+      external_id: id, status: "completed", conclusion: "failure", output: { title: "Source evidence withdrawn", summary } }); }
+    catch { /* Reconcile only this negative decision. Never manufacture a second ID. */ }
+    run = await lookup();
+  }
+  requireValid(run?.app?.id === adoptionApp && run.name === row.name && run.head_sha === row.subject &&
+    run.status === "completed" && run.conclusion === "failure" && run.output?.summary === summary, "ADOPTION_WITHDRAW_UNKNOWN");
+  return { check_id: run.id, withdrawn: true };
 }

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { objects } from "./objects.mjs";
 import { branch, digest, policy, repo, repoId, utc } from "./policy.mjs";
-import { adoptionAuthority, approvedPlan, equalInput, publishAdoption, readAdoptions, targetObject } from "./adoption.mjs";
+import { adoptionAuthority, approvedPlan, equalInput, publishAdoption, publishWithdrawal, readAdoptions, targetObject } from "./adoption.mjs";
 import { ciChallenge, consumeCI } from "../adoption-ci.mjs";
 import { requirePushChecks, verifyCurrentPush } from "./release.mjs";
 import { enqueue } from "./controller.mjs";
@@ -69,7 +69,7 @@ function fixture(t) {
       throw new Error("unexpected " + path);
     },
     async write(path, method, payload) {
-      if (method === "POST") { const r = { ...payload, id: ++count, app: { id: 4739483 }, conclusion: null }; runs.push(r); return r; }
+      if (method === "POST") { const r = { ...payload, id: ++count, app: { id: 4739483 }, conclusion: payload.conclusion ?? null }; runs.push(r); return r; }
       const r = await api.get(path); Object.assign(r, payload); return r;
     },
   };
@@ -83,12 +83,15 @@ function fixture(t) {
     approval: (subject, event) => ({ subject_sha: subject, event, pr_head: current,
       merge_sha: closed ? p : trials[current], before: closed ? base : null, after: closed ? p : null }),
     push: () => ({ event: "push", before: base, after: p, ref: branch, forced: false, deleted: false }),
+    route: (subject, event) => event === "push" && closed && subject === p,
     activation: target => target.pr_head === f ? digest("independent real rule/probe/branch-scope evidence") : null,
     runs: async h => runs.filter(r => r.head_sha === h),
     lookup: async row => runs.find(r => r.external_id === row.proof.target_digest) ?? null,
     report: id => publishAdoption({ github: api, now: () => now, guard() {}, lookup: io.lookup },
       (method, args) => engine("reporter", method, args), id),
-    ci: async (_subject, _event, run_id) => ({ run_id, attempt: 1, nonce: digest("unique CI nonce"), artifact_id: 110,
+    withdraw: id => publishWithdrawal({ github: api, guard() {}, runs: io.runs },
+      (method, args) => engine("reporter", method, args), id),
+    ci: async (_subject, _event, run_id) => ({ run_id, attempt: 1, stage: "changes", nonce: digest("unique CI nonce"), artifact_id: 110,
       workflow_digest: digest("workflow bytes") }),
   };
   engine = adoptionAuthority(io);
@@ -180,15 +183,23 @@ test("actual Actions prepare/consume entry selects the approved evaluation subje
   writeFileSync(event, JSON.stringify({ number: 42, pull_request: { head: { sha: s.f } } })); writeFileSync(output, "");
   const env = { GITHUB_REPOSITORY: repo, GITHUB_SHA: s.trials[s.f], GITHUB_EVENT_NAME: "pull_request",
     GITHUB_EVENT_PATH: event, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1", GITHUB_OUTPUT: output,
-    GH_TOKEN: "synthetic-read-only", RUNNER_TEMP: s.directory };
+    GH_TOKEN: "synthetic-read-only", RUNNER_TEMP: s.directory, GITHUB_JOB: "changes" };
   assert.deepEqual(await ciChallenge("prepare", env), { prepared: true });
   const challenge = JSON.parse(readFileSync(join(s.directory, "mac-ci-challenge.json")));
   assert.equal(challenge.subject, s.f); assert.equal(challenge.runtime_sha, s.trials[s.f]);
-  s.io.ci = async () => ({ run_id: 123, attempt: 1, nonce: challenge.nonce, artifact_id: 999,
+  s.io.ci = async () => ({ run_id: 123, attempt: 1, stage: "changes", nonce: challenge.nonce, artifact_id: 999,
     workflow_digest: challenge.workflow_digest });
   await s.engine("verifier", "ci", { subject: s.f, event: "pr", run_id: 123 });
   assert.equal((await ciChallenge("consume", env)).mode, "independent");
   await assert.rejects(ciChallenge("consume", env), /ADOPTION_CI_STATE/);
+  env.GITHUB_JOB = "ci-gate";
+  await ciChallenge("prepare", env);
+  const gate = JSON.parse(readFileSync(join(s.directory, "mac-ci-challenge.json")));
+  assert.notEqual(gate.nonce, challenge.nonce);
+  s.io.ci = async () => ({ run_id: 123, attempt: 1, stage: "ci-gate", nonce: gate.nonce,
+    artifact_id: 1000, workflow_digest: gate.workflow_digest });
+  await s.engine("verifier", "ci", { subject: s.f, event: "pr", run_id: 123 });
+  assert.equal((await ciChallenge("consume", env)).mode, "independent");
   writeFileSync(event, JSON.stringify({ number: 99 }));
   assert.deepEqual(await ciChallenge("prepare", env), { mode: "legacy" });
   s.revoke(); await assert.rejects(s.engine("verifier", "ci", { subject: s.f, event: "pr", run_id: 123 }));
@@ -218,7 +229,7 @@ test("CI uses a fresh App nonce bound to actual run/attempt and refuses replay, 
   await s.engine("verifier", "publish", { subject: s.f, event: "pr" });
   await s.engine("verifier", "ci", { subject: s.f, event: "pr", run_id: 123 });
   const reports = readAdoptions(s.runs, s.f, "pr", s.now());
-  const expected = { subject: s.f, event: "pr", run_id: 123, attempt: 1, nonce: digest("unique CI nonce"), workflow_digest: digest("workflow bytes") };
+  const expected = { subject: s.f, event: "pr", run_id: 123, attempt: 1, stage: "changes", nonce: digest("unique CI nonce"), workflow_digest: digest("workflow bytes") };
   assert.equal(consumeCI(s.runs, expected, reports, s.now()).mode, "independent");
   for (const patch of [{ nonce: digest("replay") }, { run_id: 999 }, { attempt: 2 }, { subject: s.n2 }]) {
     assert.throws(() => consumeCI(s.runs, { ...expected, ...patch }, reports, s.now()));
@@ -239,4 +250,18 @@ test("controller treats target events as verification only and never creates an 
   services.authority = async () => { throw new Error("missing target approval"); };
   await assert.rejects(enqueue(state, { event: "push", tested_sha: "e".repeat(40) }, services, "other"));
   assert.deepEqual(state.jobs, {});
+});
+
+test("source revocation invalidates all stored target Checks via new failure IDs and survives expiry", async t => {
+  const s = fixture(t); await s.engine("verifier", "seal", {}); s.stage(s.f);
+  await s.engine("verifier", "publish", { subject: s.f, event: "pr" });
+  const ids = s.runs.map(r => r.id); s.revoke(); s.advance(600001);
+  assert.deepEqual(await s.engine("controller", "withdraw", {}), { withdrawn: true });
+  assert.equal(s.state.revoked, true);
+  assert.deepEqual(s.runs.slice(0, 2).map(r => r.id), ids);
+  assert.equal(s.runs.slice(2).length, 2); assert.ok(s.runs.slice(2).every(r => r.conclusion === "failure"));
+  await s.engine("controller", "withdraw", {}); assert.equal(s.runs.length, 4);
+  assert.throws(() => readAdoptions(s.runs, s.f, "pr", s.now()));
+  await assert.rejects(s.engine("verifier", "publish", { subject: s.f, event: "pr" }));
+  assert.equal(s.captures(), 1);
 });

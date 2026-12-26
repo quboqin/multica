@@ -13,7 +13,7 @@ import { objects, synchronize } from "./objects.mjs";
 import { supervise } from "./guest.mjs";
 import { branch, configCheck, digest, exact, hex, id, requireValid, sha } from "./policy.mjs";
 import { publishReceipt, runReleaseSession } from "./release-bridge.mjs";
-import { publishAdoption } from "./adoption.mjs";
+import { publishAdoption, publishWithdrawal } from "./adoption.mjs";
 
 const capabilitiesFor = {
   intake: "directory witness webhook capture header read valid",
@@ -140,6 +140,11 @@ export async function run(role, action, args, { config, keys, capabilities: c })
         const found = (await rows(client, row.proof.subject_sha)).filter(r => r.external_id === row.proof.target_digest);
         requireValid(found.length <= 1, "ADOPTION_DUPLICATE"); return found[0] ?? null;
       } }, (method, args) => c.authority({ operation: "adoption", method, args }), args[0]);
+    }
+    if (action === "adoption-withdraw") {
+      requireValid(args.length === 1 && hex(args[0]), "ROLE");
+      return publishWithdrawal({ ...services, runs: hash => import("./checks.mjs").then(m => m.listRuns(client, hash)) },
+        (method, args) => c.authority({ operation: "adoption", method, args }), args[0]);
     }
     requireValid(["report", "init"].includes(action), "ROLE");
     const db = journal(c.directory, "reporter", c.witness, action === "init" ? {} : undefined);

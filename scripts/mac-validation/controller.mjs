@@ -69,6 +69,8 @@ function authorize(state, request, now, services) {
 export async function enqueue(state, request, services, delivery, accepted = services.now()) {
   const now = accepted;
   if (request.action) {
+    if (services.config.adoption && ["cancel", "revoke"].includes(request.action))
+      await services.authority({ operation: "adoption", method: "withdraw", args: {} });
     authorize(state, request, now, services);
     return;
   }
@@ -86,8 +88,10 @@ export async function enqueue(state, request, services, delivery, accepted = ser
     }
     return;
   }
-  if (services.config.adoption && ((request.event === "pr" && request.pr === 42 &&
-      request.tested_sha !== services.config.adoption.record.executed_sha) || request.event === "push")) {
+  const adoptionTarget = services.config.adoption && ((request.event === "pr" && request.pr === 42 &&
+    request.tested_sha !== services.config.adoption.record.executed_sha) || request.event === "push" &&
+    await services.authority({ operation: "adoption", method: "route", args: { subject: request.tested_sha, event: "push" } }));
+  if (adoptionTarget) {
     // This event belongs to the separate evidence-only verifier. Never create
     // attempts, leases or manager calls for a planned target (or an unknown one).
     const verified = await services.authority({ operation: "adoption", method: "verify",

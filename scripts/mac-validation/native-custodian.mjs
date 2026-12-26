@@ -170,7 +170,7 @@ export function holder(config, io = {}) {
   }
   /** @param {string} role @param {string} action @param {string[]} args @param {any} [generation] */
   async function runRole(role, action, args, generation=undefined) {
-    requireValid(role === "reporter" && ["report","release-receipt","adoption-receipt"].includes(action) && args.length === 1 && hex(args[0]), "ROLE");
+    requireValid(role === "reporter" && ["report","release-receipt","adoption-receipt","adoption-withdraw"].includes(action) && args.length === 1 && hex(args[0]), "ROLE");
     const identity = config.roles[role];
     if(action==="release-receipt"){
       requireValid(generation && state.release===generation && !releaseGate(generation).sealed,"RELEASE_DRAINING");
@@ -204,7 +204,7 @@ export function holder(config, io = {}) {
     requireValid(role===expectedRole && hex(nonce) && !state.grants?.[nonce] && actual.uid===config.manifest.roles[role].uid &&
       actual.host===config.manifest.host && actual.node===config.manifest.node && actual.bootstrap===config.manifest.bootstrap &&
       actual.git===config.manifest.git && actual.adapter===config.manifest.adapter && digest(actual.modules)===digest(config.manifest.modules),"GRANT");
-    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report","release-receipt","adoption-receipt"],verifier:["verify-push","release-session","release-retry","adoption-seal","adoption-publish","adoption-verify","adoption-ci"]};
+    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report","release-receipt","adoption-receipt","adoption-withdraw"],verifier:["verify-push","release-session","release-retry","adoption-seal","adoption-publish","adoption-verify","adoption-ci"]};
     requireValid(actions[role]?.includes(operation?.action) && Array.isArray(operation.args) &&
       operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=(["release-session","release-retry","adoption-ci"].includes(operation.action)?3:operation.action.startsWith("adoption-")?2:1),"OPERATION");
     if(["release-session","release-retry"].includes(operation.action)){
@@ -384,6 +384,13 @@ export function holder(config, io = {}) {
   }
   let adoptionBusy = false;
   async function adoptionOperation(role, request, session) {
+    if (request.method === "route") {
+      requireValid(["controller", "verifier"].includes(role), "ROLE");
+      exact(request.args, "subject event"); requireValid(request.args.event === "push", "ADOPTION_EVENT");
+      const pr = await github(await token("verifier"), undefined, transport).get("/pulls/42");
+      requireValid(["open", "closed"].includes(pr.state) && typeof pr.merged === "boolean", "ADOPTION_ROUTE_UNKNOWN");
+      return pr.state === "closed" && pr.merged && pr.merge_commit_sha === request.args.subject;
+    }
     if (role !== "reporter") { requireValid(!adoptionBusy, "ADOPTION_BUSY"); adoptionBusy = true; }
     try { return await adoptionRequest(role, request, session); }
     finally { if (role !== "reporter") adoptionBusy = false; }
@@ -391,7 +398,9 @@ export function holder(config, io = {}) {
   async function adoptionRequest(role, request, session) {
     storageReady();
     requireValid(config.config.adoption && digest(config.manifest.adoption) === digest(config.config.adoption.record), "ADOPTION_UNPROVISIONED");
-    const p = approvedPlan(config.adoption_plan, keys().control, now());
+    const negative = request.method.startsWith("withdraw");
+    const at = negative ? Math.min(now(), time(config.adoption_plan.record.expires_at) - 1) : now();
+    const p = approvedPlan(config.adoption_plan, keys().control, at);
     requireValid(digest(config.manifest.adoption) === digest({ executed_sha: p.executed_sha, nodes: p.nodes }), "ADOPTION_PLAN_BINDING");
     requireValid(p.deployment === config.config.deployment && p.executed_sha === config.approved_sha, "ADOPTION_DEPLOYMENT");
     const connection = JSON.parse(bytes("/Library/MulticaMac/connections/verifier.json"));
@@ -401,7 +410,8 @@ export function holder(config, io = {}) {
     const ledger = () => witnessed("controller");
     const guard = () => { enabled(); requireValid(state.sessions[session]?.active, "SESSION"); };
     const approval = (subject, event) => {
-      const envelope = config.adoption_targets?.[subject + ":" + event];
+      const targets = config.adoption_targets_path ? JSON.parse(bytes(config.adoption_targets_path)) : config.adoption_targets;
+      const envelope = targets?.[subject + ":" + event];
       requireValid(envelope, "ADOPTION_TARGET_APPROVAL_MISSING");
       signed(keys().control, "adoption-target", envelope.record, envelope.signature);
       const a = envelope.record;
@@ -472,17 +482,24 @@ export function holder(config, io = {}) {
       },
       activation: async target => {
         if (![p.nodes[2]].includes(target.pr_head)) return null;
-        const envelope = config.adoption_activation; requireValid(envelope, "ADOPTION_ACTIVATION_MISSING");
+        const envelope = config.adoption_activation_path ? JSON.parse(bytes(config.adoption_activation_path)) : config.adoption_activation;
+        requireValid(envelope, "ADOPTION_ACTIVATION_MISSING");
         signed(keys().control, "adoption-activation", envelope.record, envelope.signature);
         const a = envelope.record;
         exact(a, "plan_digest rules_digest probes branch_scope_digest expires_at");
         requireValid(a.plan_digest === digest(p) && hex(a.branch_scope_digest) && time(a.expires_at) > now(), "ADOPTION_BRANCH_SCOPE_UNPROVED");
         const rules = await api.get("/rules/branches/qqb_main");
+        const ruleset = await api.get("/rulesets/24712889");
+        requireValid(ruleset.id === 24712889 && ruleset.enforcement === "active" &&
+          Array.isArray(ruleset.bypass_actors) && ruleset.bypass_actors.length === 0 &&
+          ruleset.conditions?.ref_name?.include?.includes("refs/heads/qqb_main") &&
+          ruleset.conditions.ref_name.exclude.length === 0 &&
+          ruleset.rules.some(r => r.type === "pull_request" && r.parameters.allowed_merge_methods.includes("merge")), "ADOPTION_RULESET");
         const required = rules.find(r => r.type === "required_status_checks")?.parameters;
         requireValid(required?.strict_required_status_checks_policy === true &&
           [["ci-gate",15368],["mobile",15368],["mac-pr-install-v1",4739483],["mac-pr-processtree-v1",4739483]]
           .every(([context, integration_id]) => required.required_status_checks.some(c => c.context === context && c.integration_id === integration_id)) &&
-          digest(rules) === a.rules_digest && Array.isArray(a.probes) && a.probes.length === 2, "ADOPTION_RULES");
+          digest({ rules, ruleset }) === a.rules_digest && Array.isArray(a.probes) && a.probes.length === 2, "ADOPTION_RULES");
         for (let n = 0; n < 2; n++) {
           const probe = a.probes[n], expected = approval(probe.subject_sha, "pr");
           requireValid(expected.pr_head === p.nodes[n] && hex(probe.merge_box_digest) &&
@@ -514,9 +531,12 @@ export function holder(config, io = {}) {
           artifacts.push(...response.artifacts);
         }
         const prefix = `maci1-${run.run_attempt}-${subject}-`;
-        const matches = artifacts.filter(x => x.name?.startsWith(prefix));
+        const completed = Object.values(adoptionState.rows ?? {}).filter(r => r.ci && r.delivered).map(r => r.ci.nonce);
+        const matches = artifacts.filter(x => x.name?.startsWith(prefix) && !completed.includes(x.name.split("-").at(-1)));
         requireValid(matches.length === 1, "ADOPTION_CI_CHALLENGE");
-        const item = matches[0], nonce = item.name.slice(prefix.length);
+        const item = matches[0], suffix = item.name.slice(prefix.length);
+        const match = /^(changes|ci-gate)-([a-f0-9]{64})$/.exec(suffix); requireValid(match, "ADOPTION_CI_STAGE");
+        const [, stage, nonce] = match;
         requireValid(hex(nonce) && item.expired === false && item.size_in_bytes > 0 && item.size_in_bytes < 16384 &&
           item.workflow_run?.id === runId && item.workflow_run.repository_id === repoId &&
           Date.parse(item.created_at) >= Date.parse(run.run_started_at) && Date.parse(item.created_at) <= now() &&
@@ -525,14 +545,17 @@ export function holder(config, io = {}) {
         requireValid(content.encoding === "base64", "ADOPTION_CI_WORKFLOW");
         const file = git.source(p.tree).files.find(x => x.path === ".github/workflows/ci.yml");
         requireValid(file && content.sha === file.hash, "ADOPTION_CI_WORKFLOW");
-        return { run_id: runId, attempt: run.run_attempt, nonce, artifact_id: item.id,
+        return { run_id: runId, attempt: run.run_attempt, stage, nonce, artifact_id: item.id,
           workflow_digest: digest(Buffer.from(content.content.replace(/\n/g, ""), "base64")) };
       },
       lookup: async row => {
         const matches = (await listRuns(api, row.proof.subject_sha)).filter(r => r.external_id === row.proof.target_digest);
         requireValid(matches.length <= 1, "ADOPTION_DUPLICATE"); return matches[0] ?? null;
       },
-      report: id => runRole("reporter", "adoption-receipt", [id]) });
+      report: id => runRole("reporter", "adoption-receipt", [id]),
+      withdraw: id => runRole("reporter", "adoption-withdraw", [id]) });
+    // Retraction remains possible after the positive plan has expired. This
+    // capability can only create failure Checks for previously stored targets.
     return engine(role, request.method, request.args);
   }
   // Existing verifier transport and separate reporter identity; no new socket,
