@@ -57,7 +57,7 @@ async function wired(t) {
   let original;
   async function seed() {
     // Original physical C is the external fixture boundary, never an actual Mac run.
-    const manager={tasks:{}}, source=structuredClone(s.io.state.source ?? s.source);
+    const manager={tasks:{}}, source=await s.io.capture();
     source.job_key=job.key;source.scopes=[];const originals=[];
     for(const [i,scope]of scopes.entries()){
       const e=job.history[scope][0];e.check_run_id=700+i;e.result={receipt_digest:digest("r"+scope),cleanup_digest:digest("c"+scope),evidence_digest:digest("e"+scope)};
@@ -71,7 +71,7 @@ async function wired(t) {
     commit("controller",ledger);commit("manager",manager);
   }
   function target(head, subject=head) {
-    s.stage(head);config.adoption_targets={};
+    s.stage(head);
     const record={plan_digest:digest(s.plan),subject_sha:subject,event:"pr",pr_head:head,merge_sha:s.trials[head],before:null,after:null,
       independent_digest:digest("approved live evaluation"),expires_at:s.plan.expires_at};
     config.adoption_targets[subject+":pr"]=seal("adoption-target",record);
@@ -207,4 +207,40 @@ test("production merge-ready / F handoff validator: "+fault,async t=>{
     receipt,pr:{merged_at:receipt.merged_at},approval:()=>approval,runs:s.io.runs,
     action:async a=>({id:a.run_id,run_attempt:fault==="actions-rerun"?2:1,status:"completed",conclusion:"success",head_sha:s.f,event:"pull_request",repository:{id:repoId}})});
   if(fault==="none")await checking;else await assert.rejects(checking);
+});
+
+test("holder F activation rereads the exact privately observed probe IDs and missing scopes",async t=>{
+  const s=await wired(t);await s.seed();
+  const probes=[];
+  async function publish(head,subject,activation=null){
+    const target=await s.target(head,subject);
+    const io={...s.io,state:s.root.adoption,plan:s.config.adoption_plan,key:s.keys.control,
+      readSource:async()=>s.original(),frontier:()=>adoptionFrontier(s.root),approval:()=>target.record,activation:()=>activation};
+    const engine=adoptionAuthority(io);
+    io.report=id=>publishAdoption({github:s.api,now:s.now,guard(){},lookup:io.lookup},(m,a)=>engine("reporter",m,a),id);
+    await engine("verifier","publish",{subject,event:"pr"});
+    return target;
+  }
+  const services={...s.services,authority:r=>s.call("controller",r.method,r.args)};
+  for(const [n,head]of [s.n1,s.n2].entries()){
+    const subject=s.trials[head],target=await publish(head,subject);
+    await enqueue(s.ledger,target.request,services,target.delivery);
+    probes.push({subject_sha:subject,missing:scopes[n],checks_digest:digest(s.runs.filter(r=>r.head_sha===subject)),merge_box_digest:digest("independent Expected witness "+n)});
+  }
+  const rules=[{type:"required_status_checks",parameters:{strict_required_status_checks_policy:true,required_status_checks:[
+    ["ci-gate",15368],["mobile",15368],["mac-pr-install-v1",4739483],["mac-pr-processtree-v1",4739483]
+  ].map(([context,integration_id])=>({context,integration_id}))}}];
+  const ruleset={id:24712889,enforcement:"active",bypass_actors:[],conditions:{ref_name:{include:[branch],exclude:[]}},rules:[{type:"pull_request",parameters:{allowed_merge_methods:["merge","squash","rebase"]}}]};
+  const a={plan_digest:digest(s.plan),rules_digest:digest({rules,ruleset}),probes,branch_scope_digest:digest("independent whole branch readiness"),expires_at:s.plan.expires_at};
+  s.config.adoption_activation={record:a,signature:edSign(null,Buffer.from("adoption-activation\n"+JSON.stringify(a)),s.secrets.control).toString("hex")};
+  const get=s.api.get;s.api.get=async path=>path==="/rules/branches/qqb_main"?rules:path==="/rulesets/24712889"?ruleset:get(path);
+  const subject=s.trials[s.f],target=await publish(s.f,subject,digest(a));
+  await enqueue(s.ledger,target.request,services,target.delivery);
+  assert.equal(s.root.adoption.observations[subject].reports.length,2);
+  const probeRow=Object.values(s.root.adoption.rows).find(r=>r.proof.subject_sha===probes[0].subject_sha);
+  const unknown=structuredClone(probeRow);unknown.delivered=false;unknown.proof.generation++;unknown.proof.target_digest=digest("probe unknown write");
+  s.root.adoption.rows[unknown.proof.target_digest]=unknown;
+  await assert.rejects(s.call("verifier","verify",{subject,event:"pr"}),/ADOPTION_PRIVATE_PENDING/);
+  delete s.root.adoption.rows[unknown.proof.target_digest];rules[0].parameters.strict_required_status_checks_policy=false;
+  await assert.rejects(s.call("verifier","verify",{subject,event:"pr"}),/ADOPTION_RULES/);
 });

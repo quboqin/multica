@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { branch, digest, repo } from "./policy.mjs";
-import { adoptionAuthority, approvedPlan, equalInput, publishAdoption, publishWithdrawal, readAdoptions, targetObject } from "./adoption.mjs";
+import { adoptionAuthority, approvedPlan, equalInput, publishAdoption, readAdoptions, targetObject } from "./adoption.mjs";
 import { ciChallenge, consumeCI } from "../adoption-ci.mjs";
 import { requirePushChecks, verifyCurrentPush } from "./release.mjs";
 import { enqueue } from "./controller.mjs";
