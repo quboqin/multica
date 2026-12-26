@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { objects } from "./objects.mjs";
 import { branch, digest, policy, repo, repoId, utc } from "./policy.mjs";
 import { adoptionAuthority, approvedPlan, equalInput, publishAdoption, readAdoptions, targetObject } from "./adoption.mjs";
-import { consumeCI } from "../adoption-ci.mjs";
+import { ciChallenge, consumeCI } from "../adoption-ci.mjs";
 import { requirePushChecks, verifyCurrentPush } from "./release.mjs";
 import { enqueue } from "./controller.mjs";
 
@@ -92,7 +92,7 @@ function fixture(t) {
       workflow_digest: digest("workflow bytes") }),
   };
   engine = adoptionAuthority(io);
-  return { io, engine, plan, api, git, raw, commit, tree, blob, sourceTree, c, n1, n2, f, p, base, trials, state, runs, stage,
+  return { directory, io, engine, plan, api, git, raw, commit, tree, blob, sourceTree, c, n1, n2, f, p, base, trials, state, runs, stage,
     envelope, now: () => now, advance: ms => { now += ms; }, revoke: () => { revoked = true; },
     changeOriginal: () => { changed = true; }, captures: () => captures };
 }
@@ -148,6 +148,50 @@ test("plan approval rejects forged bytes and an unapproved commit even with the 
   assert.throws(() => approvedPlan({ ...signed, record: { ...s.plan, executed_sha: s.f } }, s.io.key, s.now()));
   const wrong = { ...s.plan, nodes: [s.n1, s.n2, s.commit("same tree different parent", s.sourceTree, [s.c])] };
   assert.throws(() => equalInput(s.git, wrong, wrong.nodes[2]), /ADOPTION_PARENT/);
+});
+
+test("real Git rejects changed blob bytes, file mode, and reversed merge parents", async t => {
+  const s = fixture(t);
+  const gh = s.raw(["rev-parse", s.sourceTree + ":.github"]);
+  for (const [mode, blob] of [["100755", s.git.manifest(s.sourceTree).find(f => f.path === "README.md").hash],
+    ["100644", s.blob("changed bytes\n")]]) {
+    const tree = s.tree([`040000 tree ${gh}\t.github`, `${mode} blob ${blob}\tREADME.md`]);
+    const bad = s.commit("changed target", tree, [s.n2]);
+    assert.throws(() => equalInput(s.git, { ...s.plan, nodes: [s.n1, s.n2, bad] }, bad), /ADOPTION_TREE/);
+  }
+  const reversed = s.commit("reversed merge parents", s.sourceTree, [s.f, s.base]);
+  s.stage(s.f, true); const get = s.api.get;
+  s.api.get = async p => p === "/pulls/42" ? { ...await get(p), merge_commit_sha: reversed } :
+    p === "/git/ref/heads/qqb_main" ? { ref: branch, object: { type: "commit", sha: reversed } } : get(p);
+  s.io.push = () => ({ event: "push", before: s.base, after: reversed, ref: branch, forced: false, deleted: false });
+  await assert.rejects(targetObject(s.io, s.plan, reversed, "push"), /ADOPTION_PUSH_OBJECT/);
+});
+
+test("actual Actions prepare/consume entry selects the approved evaluation subject, consumes once, and keeps ordinary PRs legacy", async t => {
+  const s = fixture(t); await s.engine("verifier", "seal", {}); s.stage(s.f);
+  await s.engine("verifier", "publish", { subject: s.f, event: "pr" });
+  t.mock.method(Date, "now", s.now);
+  t.mock.method(globalThis, "fetch", async url => {
+    const path = String(url).split("/repos/" + repo)[1];
+    const value = path === "/actions/runs/123" ? { id: 123, run_attempt: 1, status: "in_progress" } : await s.api.get(path);
+    return { ok: true, json: async () => value };
+  });
+  const event = join(s.directory, "event.json"), output = join(s.directory, "outputs");
+  writeFileSync(event, JSON.stringify({ number: 42, pull_request: { head: { sha: s.f } } })); writeFileSync(output, "");
+  const env = { GITHUB_REPOSITORY: repo, GITHUB_SHA: s.trials[s.f], GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_EVENT_PATH: event, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1", GITHUB_OUTPUT: output,
+    GH_TOKEN: "synthetic-read-only", RUNNER_TEMP: s.directory };
+  assert.deepEqual(await ciChallenge("prepare", env), { prepared: true });
+  const challenge = JSON.parse(readFileSync(join(s.directory, "mac-ci-challenge.json")));
+  assert.equal(challenge.subject, s.f); assert.equal(challenge.runtime_sha, s.trials[s.f]);
+  s.io.ci = async () => ({ run_id: 123, attempt: 1, nonce: challenge.nonce, artifact_id: 999,
+    workflow_digest: challenge.workflow_digest });
+  await s.engine("verifier", "ci", { subject: s.f, event: "pr", run_id: 123 });
+  assert.equal((await ciChallenge("consume", env)).mode, "independent");
+  await assert.rejects(ciChallenge("consume", env), /ADOPTION_CI_STATE/);
+  writeFileSync(event, JSON.stringify({ number: 99 }));
+  assert.deepEqual(await ciChallenge("prepare", env), { mode: "legacy" });
+  s.revoke(); await assert.rejects(s.engine("verifier", "ci", { subject: s.f, event: "pr", run_id: 123 }));
 });
 
 for (const failure of ["save_decision", "post_unknown", "patch_unknown", "revoke_before_completion"]) {

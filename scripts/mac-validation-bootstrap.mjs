@@ -65,6 +65,9 @@ export function approveDeployment({ record, signature }, publicKey, actual, chal
   check(["control", "channel", "witness"].every((name) => manifest.public_keys[name]) &&
     new Set([...keys, publicKey.export({ format: "der", type: "spki" }).toString("hex")]).size === keys.length + 1);
   const deployment = hash(JSON.stringify(manifest));
+  if (manifest.adoption) check(Object.keys(manifest.adoption).sort().join(" ") === "executed_sha nodes" &&
+    /^[a-f0-9]{40}$/.test(manifest.adoption.executed_sha) && Array.isArray(manifest.adoption.nodes) &&
+    manifest.adoption.nodes.length === 3 && manifest.adoption.nodes.every(v => /^[a-f0-9]{40}$/.test(v)));
   if(manifest.pr42){
     const p=manifest.pr42;
     check(Object.keys(p).sort().join(" ")==="base_sha head_sha pr ref repo_id source_ref source_repo_id" &&
@@ -112,7 +115,7 @@ export async function bootstrap(role, action, args, broker) {
     policy_digest: manifest.policy_digest, image_digest: manifest.image_digest,
     fork_association: manifest.fork_association === true, deployment,
     ...(manifest.pr42?{pr42:structuredClone(manifest.pr42)}:{}) };
-  if (manifest.adoption) config.adoption = structuredClone(manifest.adoption);
+  if (manifest.adoption) config.adoption = { record: structuredClone(manifest.adoption) };
   configCheck(config);
   check(policy === config.policy_digest && Date.now() < grant.expiry);
   const keys = Object.fromEntries(Object.entries(manifest.public_keys).map(([k, v]) => [k, createPublicKey(v)]));

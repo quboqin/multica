@@ -1,7 +1,7 @@
 // Test-owned identities and in-memory stores. No real App, TLS or Check writes.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer } from "node:http";
 import { closeSync, fsyncSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -332,6 +332,28 @@ test("custodian state: arm is inert, externally approved, single-use and role-li
   await assert.rejects(service.rpc("manager","gate",{session,method:"begin",args:[]}),/ROLE/);
   const record=JSON.stringify({version:1,previous:null,state:{}});
   await assert.rejects(service.rpc("manager","commit",{session,name:"controller",record,previous:null,next:digest(["controller",record])}),/PARTITION/);
+});
+
+test("single-run native holder persists per-command use, refuses later targets and disables manual/retry", async () => {
+  const { f, state, service, open, config, secrets } = setup();
+  const nodes = ["N1", "N2", "F"].map(x => digest(x).slice(0, 40));
+  const record = { schema: 1, repo_id: repoId, pr: 42, source_ref: "refs/heads/agent/kiki/4e0050b72484",
+    base_sha: digest("base").slice(0, 40), executed_sha: head, nodes, tree: "4".repeat(40), input_digest: digest("input"),
+    environment_digest: digest("environment"), deployment: config.config.deployment,
+    approved_at: utc(f.now() - 1), expires_at: utc(f.now() + 300000) };
+  config.manifest.adoption = { executed_sha: head, nodes }; config.config.adoption = { record: config.manifest.adoption };
+  config.adoption_plan = { record, signature: sign(null, Buffer.from("adoption-plan\n" + JSON.stringify(record)), secrets.control).toString("hex") };
+  const session = (await open()).id;
+  const token = { tested_sha: head, tree: record.tree, input_digest: record.input_digest, command_id: "install-v1",
+    issued_at: utc(f.now()), expires_at: utc(f.now() + 21600000) };
+  assert.equal(await service.rpc("manager", "arm", { session, binding: digest(token), token }), true);
+  const first = state.adoption_executions["install-v1"]; state.active = null;
+  const again = { ...token, lease_digest: digest("new lease") };
+  await assert.rejects(service.rpc("manager", "arm", { session, binding: digest(again), token: again }), /ADOPTION_SINGLE_EXECUTION/);
+  assert.equal(state.adoption_executions["install-v1"], first);
+  const target = { ...token, tested_sha: nodes[0] };
+  await assert.rejects(service.rpc("manager", "arm", { session, binding: digest(target), token: target }), /APPROVAL/);
+  for (const action of ["manual", "retry"]) assert.throws(() => service.control({ action, sha: head, subject: null }), /ADOPTION_SINGLE_EXECUTION/);
 });
 
 test("custodian unprovisioned handoff never accepts deliveries, controls, grants or App calls",async()=>{

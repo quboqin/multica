@@ -7,7 +7,7 @@ export type Config = {
   image_digest: string
   policy_digest: string
   pr42?: { repo_id:number, pr:number, source_repo_id:number, source_ref:string, ref:string, head_sha:string, base_sha:string }
-  adoption?: {record: {executed_sha: string, nodes: string[], [key: string]: unknown}, signature: string}
+  adoption?: {record: {executed_sha: string, nodes: string[], [key: string]: unknown}, signature?: string}
 }
 export type Scope = "install" | "processtree"
 export type Envelope = { delivery: string, event: string, body: string, signature: string }

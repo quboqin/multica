@@ -68,7 +68,7 @@ export async function ciChallenge(action, env = process.env, pause = ms => new P
   }
   requireValid(action === "consume", "ADOPTION_CI_ACTION");
   const state = JSON.parse(readFileSync(statePath, "utf8"));
-  requireValid(state.subject === subject && state.runtime_sha === runtimeSha && state.event === event && state.run_id === Number(env.GITHUB_RUN_ID) &&
+  requireValid(!state.consumed && state.subject === subject && state.runtime_sha === runtimeSha && state.event === event && state.run_id === Number(env.GITHUB_RUN_ID) &&
     state.attempt === Number(env.GITHUB_RUN_ATTEMPT) && state.deadline <= Date.now() + 300000, "ADOPTION_CI_STATE");
   while (Date.now() < state.deadline) {
     const runs = await listRuns(client, subject);
@@ -78,6 +78,7 @@ export async function ciChallenge(action, env = process.env, pause = ms => new P
       requireValid(run.id === state.run_id && run.run_attempt === state.attempt && run.status === "in_progress", "ADOPTION_CI_RUN");
       requireValid(digest(await read()) === digest(reports), "ADOPTION_CI_CHANGED");
       consumeCI(await listRuns(client, subject), state, reports, Date.now());
+      state.consumed = true; writeFileSync(statePath, JSON.stringify(state));
       appendFileSync(env.GITHUB_OUTPUT, "mode=independent\nmacos_processtree=false\ninstaller_os=[\"ubuntu-latest\",\"windows-latest\"]\n"); return proof;
     }
     await pause(1000);

@@ -284,7 +284,9 @@ export function holder(config, io = {}) {
       requireValid(["tested_sha","tree","input_digest","command_id"].every(k=>args.token[k]===candidate[k]) &&
         candidate.tested_sha===config.approved_sha && now()<time(args.token.issued_at)+90000 && now()<time(args.token.expires_at),"APPROVAL");
       if (config.config.adoption) {
-        const p = approvedPlan(config.config.adoption, keys().control, now());
+        const p = approvedPlan(config.adoption_plan, keys().control, now());
+        requireValid(p.deployment === config.config.deployment &&
+          digest(config.manifest.adoption) === digest({ executed_sha: p.executed_sha, nodes: p.nodes }), "ADOPTION_PLAN_BINDING");
         requireValid(args.token.tested_sha === p.executed_sha && args.token.tree === p.tree && args.token.input_digest === p.input_digest,
           "ADOPTION_EXECUTION_SUBJECT");
         state.adoption_executions ??= {};
@@ -388,8 +390,9 @@ export function holder(config, io = {}) {
   }
   async function adoptionRequest(role, request, session) {
     storageReady();
-    requireValid(config.config.adoption && digest(config.manifest.adoption) === digest(config.config.adoption), "ADOPTION_UNPROVISIONED");
-    const p = approvedPlan(config.config.adoption, keys().control, now());
+    requireValid(config.config.adoption && digest(config.manifest.adoption) === digest(config.config.adoption.record), "ADOPTION_UNPROVISIONED");
+    const p = approvedPlan(config.adoption_plan, keys().control, now());
+    requireValid(digest(config.manifest.adoption) === digest({ executed_sha: p.executed_sha, nodes: p.nodes }), "ADOPTION_PLAN_BINDING");
     requireValid(p.deployment === config.config.deployment && p.executed_sha === config.approved_sha, "ADOPTION_DEPLOYMENT");
     const connection = JSON.parse(bytes("/Library/MulticaMac/connections/verifier.json"));
     requireValid(connection.enabled === true && connection.role === "verifier" &&
@@ -423,7 +426,7 @@ export function holder(config, io = {}) {
       });
     }
     const adoptionState = store("adoption", {}).state;
-    const engine = adoptionAuthority({ state: adoptionState, plan: config.config.adoption, key: keys().control,
+    const engine = adoptionAuthority({ state: adoptionState, plan: config.adoption_plan, key: keys().control,
       now, guard, git, github: api, config: config.config, save, sequence: () => channel().highWater(),
       frontier: () => digest([state.deliveries, state.approvals, state.gate, state.recovery, state.active, state.retired]),
       revoked: source => {
