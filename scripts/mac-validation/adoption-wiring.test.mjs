@@ -75,7 +75,6 @@ async function wired(t) {
     const record={plan_digest:digest(s.plan),subject_sha:subject,event:"pr",pr_head:head,merge_sha:s.trials[head],before:null,after:null,
       independent_digest:digest("approved live evaluation"),expires_at:s.plan.expires_at};
     config.adoption_targets[subject+":pr"]=seal("adoption-target",record);
-    const request={event:"pr",pr:42,ref:branch,tested_sha:head,base_sha:s.base,source_repo_id:repoId,source_ref:s.plan.source_ref};
     const delivery="87654321-1234-1234-1234-123456789abc";
     const raw={action:"synchronize",number:42,repository:{id:repoId,full_name:repo},installation:{id:157022661},pull_request:{number:42,
       base:{repo:{id:repoId,full_name:repo},ref:"qqb_main",sha:s.base},head:{repo:{id:repoId,full_name:repo},ref:s.plan.source_ref.slice(11),sha:head}}};
@@ -83,7 +82,7 @@ async function wired(t) {
     // Use the real HMAC envelope parser through the holder observation adapter.
     return import("node:crypto").then(({createHmac})=>{
       state.archive[delivery]={delivery,event:"pull_request",body:body.toString("base64"),signature:"sha256="+createHmac("sha256",secrets.webhook).update(body).digest("hex")};
-      return {subject,request,delivery,record};
+      return {subject,request:receive(state.archive[delivery],config.config,keys,s.now()),delivery,record};
     });
   }
   return {...s,root:state,config,job,ledger,services,call,commit,seed,target,keys,envelope,secrets,service,original:()=>original};

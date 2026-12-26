@@ -289,6 +289,9 @@ export function adoptionAuthority(io) {
         const four = await io.mergeGate(live.target, reports);
         await unchanged(live, activation);
         requireValid(digest(await io.mergeGate(live.target, reports)) === digest(four), "ADOPTION_MERGE_GATE_CHANGED");
+        const finalRead = await verified(args.subject, "pr");
+        requireValid(digest(finalRead.live) === digest(live) && digest(finalRead.activation) === digest(activation) &&
+          digest(finalRead.reports) === digest(reports), "ADOPTION_MERGE_GATE_CHANGED");
         const decision = { schema: 1, plan_digest: digest(live.p), source_digest: digest(live.saved),
           subject_sha: args.subject, expected_head: live.p.nodes[2], base_sha: live.p.base_sha,
           target_approval_digest: live.target.approval_digest, activation_digest: activation.value,
