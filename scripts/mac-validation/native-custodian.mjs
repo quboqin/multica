@@ -7,9 +7,10 @@ import { spawn, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { authenticate, configCheck, digest, exact, hex, repoId, requireValid, time, utc } from "./policy.mjs";
 import { authorizations, deliverySource, issueCheckpoint } from "./evidence.mjs";
-import { github, listRuns, reportGate } from "./checks.mjs";
+import { github, listRuns, reportGate, verifyCandidate } from "./checks.mjs";
 import { receive } from "./intake.mjs";
-import { operatorPull } from "./trust.mjs";
+import { operatorPull, signed } from "./trust.mjs";
+import { adoptionAuthority, approvedPlan } from "./adoption.mjs";
 import { objects } from "./objects.mjs";
 import { verifyCurrentPush } from "./release.mjs";
 import { binding as releaseBinding, lookupReceipt, publicReader, readFour, recoverRelease, releaseBridge, releaseGeneration } from "./release-bridge.mjs";
@@ -169,7 +170,7 @@ export function holder(config, io = {}) {
   }
   /** @param {string} role @param {string} action @param {string[]} args @param {any} [generation] */
   async function runRole(role, action, args, generation=undefined) {
-    requireValid(role === "reporter" && ["report","release-receipt"].includes(action) && args.length === 1 && hex(args[0]), "ROLE");
+    requireValid(role === "reporter" && ["report","release-receipt","adoption-receipt"].includes(action) && args.length === 1 && hex(args[0]), "ROLE");
     const identity = config.roles[role];
     if(action==="release-receipt"){
       requireValid(generation && state.release===generation && !releaseGate(generation).sealed,"RELEASE_DRAINING");
@@ -203,9 +204,9 @@ export function holder(config, io = {}) {
     requireValid(role===expectedRole && hex(nonce) && !state.grants?.[nonce] && actual.uid===config.manifest.roles[role].uid &&
       actual.host===config.manifest.host && actual.node===config.manifest.node && actual.bootstrap===config.manifest.bootstrap &&
       actual.git===config.manifest.git && actual.adapter===config.manifest.adapter && digest(actual.modules)===digest(config.manifest.modules),"GRANT");
-    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report","release-receipt"],verifier:["verify-push","release-session","release-retry"]};
+    const actions={intake:["init","accept"],mirror:["sync"],manager:["init","serve"],controller:["init","status","tick","audit","drain"],reporter:["init","report","release-receipt","adoption-receipt"],verifier:["verify-push","release-session","release-retry","adoption-seal","adoption-publish","adoption-verify","adoption-ci"]};
     requireValid(actions[role]?.includes(operation?.action) && Array.isArray(operation.args) &&
-      operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=(["release-session","release-retry"].includes(operation.action)?3:1),"OPERATION");
+      operation.args.every(a=>typeof a==="string"&&a.length<=128) && operation.args.length<=(["release-session","release-retry","adoption-ci"].includes(operation.action)?3:operation.action.startsWith("adoption-")?2:1),"OPERATION");
     if(["release-session","release-retry"].includes(operation.action)){
       const pin=releaseBinding(config.release,now());
       requireValid(JSON.stringify(operation.args)===JSON.stringify([pin.head,pin.tag,pin.until]),"RELEASE_BINDING");
@@ -351,6 +352,7 @@ export function holder(config, io = {}) {
       requireValid(["controller","reporter","verifier"].includes(role),"ROLE");
       const request=args.args[0];
       if(request.operation==="release")return releaseOperation(role,request,args.session);
+      if(request.operation==="adoption")return adoptionOperation(role,request,args.session);
       const ledger=witnessed("controller");
       const manager=witnessed("manager");const api=github(await token("verifier"));
       const runs=await listRuns(api,config.approved_sha);const byTask=new Map(runs.filter(r=>r.app.id===config.config.app_id).map(r=>[r.external_id,r]));
@@ -369,6 +371,158 @@ export function holder(config, io = {}) {
         schedule:()=>undefined,seal:(domain,record)=>seal("witness",domain,record)});
     }
     throw new Error("OPERATION");
+  }
+  let adoptionBusy = false;
+  async function adoptionOperation(role, request, session) {
+    if (role !== "reporter") { requireValid(!adoptionBusy, "ADOPTION_BUSY"); adoptionBusy = true; }
+    try { return await adoptionRequest(role, request, session); }
+    finally { if (role !== "reporter") adoptionBusy = false; }
+  }
+  async function adoptionRequest(role, request, session) {
+    storageReady();
+    requireValid(config.config.adoption && digest(config.manifest.adoption) === digest(config.config.adoption), "ADOPTION_UNPROVISIONED");
+    const p = approvedPlan(config.config.adoption, keys().control, now());
+    requireValid(p.deployment === config.config.deployment && p.executed_sha === config.approved_sha, "ADOPTION_DEPLOYMENT");
+    const connection = JSON.parse(bytes("/Library/MulticaMac/connections/verifier.json"));
+    requireValid(connection.enabled === true && connection.role === "verifier" &&
+      connection.deployment === p.deployment, "ADOPTION_UNPROVISIONED");
+    const api = github(await token("verifier"), undefined, transport), git = objects(connection.public.mirror);
+    const ledger = () => witnessed("controller");
+    const guard = () => { enabled(); requireValid(state.sessions[session]?.active, "SESSION"); };
+    const approval = (subject, event) => {
+      const envelope = config.adoption_targets?.[subject + ":" + event];
+      requireValid(envelope, "ADOPTION_TARGET_APPROVAL_MISSING");
+      signed(keys().control, "adoption-target", envelope.record, envelope.signature);
+      const a = envelope.record;
+      exact(a, "plan_digest subject_sha event pr_head merge_sha before after independent_digest expires_at");
+      requireValid(a.plan_digest === digest(p) && a.subject_sha === subject && a.event === event &&
+        hex(a.independent_digest) && time(a.expires_at) > now() && time(a.expires_at) <= time(p.expires_at), "ADOPTION_TARGET_APPROVAL");
+      return a;
+    };
+    async function original(source) {
+      const job = ledger().jobs[source.job_key]; requireValid(job, "ADOPTION_ORIGINAL_MISSING");
+      const manager = witnessed("manager"), runs = await listRuns(api, p.executed_sha);
+      return source.scopes.map(s => {
+        const entry = job.history[s.scope].at(-1), measure = manager.tasks[s.task_id];
+        requireValid(entry.plan.task_id === s.task_id && entry.check_run_id === s.check_id && measure,
+          "ADOPTION_SOURCE_GENERATION");
+        const run = runs.find(r => r.id === s.check_id);
+        requireValid(run?.app.id === config.config.app_id && run.status === "completed" && run.conclusion === "success" &&
+          digest(run.output.summary) === s.summary_digest && runs.filter(r => r.name === run.name).length === 1 &&
+          job.history[s.scope].length === 1,
+          "ADOPTION_SOURCE_CHECK");
+        return { plan: entry.plan, result: entry.result, report: entry.report, lease: entry.lease, measure, run };
+      });
+    }
+    const adoptionState = store("adoption", {}).state;
+    const engine = adoptionAuthority({ state: adoptionState, plan: config.config.adoption, key: keys().control,
+      now, guard, git, github: api, config: config.config, save, sequence: () => channel().highWater(),
+      frontier: () => digest([state.deliveries, state.approvals, state.gate, state.recovery, state.active, state.retired]),
+      revoked: source => {
+        if (!source) return false;
+        const job = ledger().jobs[source.job_key];
+        return !job || job.revocation || job.conflict || state.active ||
+          approvals().all().some(row => row.status === "pending" ||
+            row.request.tested_sha === p.executed_sha && ["cancel", "revoke", "retry"].includes(row.request.action));
+      },
+      approval, readSource: original,
+      capture: async () => {
+        const job = Object.values(ledger().jobs).find(j => j.candidate.tested_sha === p.executed_sha && j.request.event === "pr");
+        requireValid(job, "ADOPTION_SOURCE_JOB");
+        const services = { config: config.config, keys: keys(), github: api, git, now, guard,
+          authority: r => rpc("verifier", "authority", { session, args: [r] }) };
+        await verifyCandidate(services, job);
+        const entries = ["install", "processtree"].map(scope => job.history[scope].at(-1));
+        const manager = witnessed("manager");
+        const environment = entries.map(e => {
+          const m = manager.tasks[e.plan.task_id];
+          requireValid(m?.receipt?.kind === "native-exec-wait-v1" && m.receipt.exec_success && m.receipt.waited &&
+            m.receipt.exit_code === 0 && m.receipt.signal === null && m.cleanup?.no_residue &&
+            m.token.input_digest === p.input_digest && time(p.expires_at) <= time(m.token.expires_at), "ADOPTION_NATIVE_SOURCE");
+          const prepare = JSON.parse(bytes(config.templates[e.plan.command_id]));
+          return { scope: e.plan.scope, tools: m.receipt.tools_digest, execution_policy: m.receipt.execution_policy,
+            argv: m.receipt.argv, cwd: m.receipt.cwd, bash: m.receipt.bash_version, go: m.receipt.go_version,
+            template: prepare.template_digest, modules: config.manifest.modules, native: config.manifest.native,
+            bootstrap: config.manifest.bootstrap, node: config.manifest.node, image: e.plan.image_digest };
+        });
+        return { executed_sha: p.executed_sha, job_key: job.key, input_digest: p.input_digest,
+          environment_digest: digest(environment), deployment: p.deployment, policy_digest: config.config.policy_digest,
+          scopes: entries.map(e => ({ scope: e.plan.scope, check_id: e.check_run_id, generation: e.plan.generation,
+            summary_digest: e.report.summary_digest, task_id: e.plan.task_id, receipt_digest: e.result.receipt_digest,
+            cleanup_digest: e.result.cleanup_digest, evidence_digest: e.result.evidence_digest })) };
+      },
+      push: subject => {
+        const rows = Object.values(state.archive ?? {}).filter(e => e.event === "push").map(e => {
+          const request = receive(e, config.config, keys(), now());
+          const raw = JSON.parse(Buffer.from(e.body, "base64"));
+          return { ...request, after: raw.after, forced: raw.forced, deleted: raw.deleted };
+        }).filter(r => r.after === subject);
+        requireValid(rows.length === 1, "ADOPTION_PUSH_DELIVERY"); return rows[0];
+      },
+      activation: async target => {
+        if (![p.nodes[2]].includes(target.pr_head)) return null;
+        const envelope = config.adoption_activation; requireValid(envelope, "ADOPTION_ACTIVATION_MISSING");
+        signed(keys().control, "adoption-activation", envelope.record, envelope.signature);
+        const a = envelope.record;
+        exact(a, "plan_digest rules_digest probes branch_scope_digest expires_at");
+        requireValid(a.plan_digest === digest(p) && hex(a.branch_scope_digest) && time(a.expires_at) > now(), "ADOPTION_BRANCH_SCOPE_UNPROVED");
+        const rules = await api.get("/rules/branches/qqb_main");
+        const required = rules.find(r => r.type === "required_status_checks")?.parameters;
+        requireValid(required?.strict_required_status_checks_policy === true &&
+          [["ci-gate",15368],["mobile",15368],["mac-pr-install-v1",4739483],["mac-pr-processtree-v1",4739483]]
+          .every(([context, integration_id]) => required.required_status_checks.some(c => c.context === context && c.integration_id === integration_id)) &&
+          digest(rules) === a.rules_digest && Array.isArray(a.probes) && a.probes.length === 2, "ADOPTION_RULES");
+        for (let n = 0; n < 2; n++) {
+          const probe = a.probes[n], expected = approval(probe.subject_sha, "pr");
+          requireValid(expected.pr_head === p.nodes[n] && hex(probe.merge_box_digest) &&
+            probe.missing === ["install", "processtree"][n], "ADOPTION_PROBE");
+          const rows = await listRuns(api, probe.subject_sha);
+          requireValid(digest(rows) === probe.checks_digest && !rows.some(r => r.name === `mac-pr-${probe.missing}-v1`), "ADOPTION_PROBE_CHANGED");
+          const present = rows.filter(r => r.name === `mac-pr-${["processtree", "install"][n]}-v1`);
+          requireValid(present.length === 1 && present[0].app.id === 4739483 && present[0].conclusion === "success", "ADOPTION_PROBE_SOURCE");
+        }
+        return digest(a);
+      },
+      runs: subject => listRuns(api, subject),
+      ci: async (subject, event, runId) => {
+        requireValid(Number.isSafeInteger(runId) && runId > 0, "ADOPTION_CI_RUN");
+        const publicApi = publicReader(transport);
+        const run = await publicApi.get(`/actions/runs/${runId}`), a = approval(subject, event);
+        requireValid(run.id === runId && Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0 &&
+          run.path === ".github/workflows/ci.yml" && run.repository?.id === repoId && run.head_repository?.id === repoId &&
+          run.event === (event === "pr" ? "pull_request" : "push") && run.status === "in_progress" &&
+          run.head_sha === (event === "pr" ? a.pr_head : subject) &&
+          run.head_branch === (event === "pr" ? p.source_ref.slice(11) : "qqb_main"), "ADOPTION_CI_RUN");
+        const artifacts = [];
+        let total;
+        for (let page = 1; total === undefined || artifacts.length < total; page++) {
+          const response = await publicApi.get(`/actions/runs/${runId}/artifacts?per_page=100&page=${page}`);
+          total ??= response.total_count;
+          requireValid(Number.isSafeInteger(total) && total < 1000 && response.total_count === total &&
+            response.artifacts?.length === Math.min(100, total - artifacts.length), "ADOPTION_CI_PAGE");
+          artifacts.push(...response.artifacts);
+        }
+        const prefix = `maci1-${run.run_attempt}-${subject}-`;
+        const matches = artifacts.filter(x => x.name?.startsWith(prefix));
+        requireValid(matches.length === 1, "ADOPTION_CI_CHALLENGE");
+        const item = matches[0], nonce = item.name.slice(prefix.length);
+        requireValid(hex(nonce) && item.expired === false && item.size_in_bytes > 0 && item.size_in_bytes < 16384 &&
+          item.workflow_run?.id === runId && item.workflow_run.repository_id === repoId &&
+          Date.parse(item.created_at) >= Date.parse(run.run_started_at) && Date.parse(item.created_at) <= now() &&
+          Date.parse(item.expires_at) > now(), "ADOPTION_CI_CHALLENGE");
+        const content = await publicApi.get(`/contents/.github/workflows/ci.yml?ref=${subject}`);
+        requireValid(content.encoding === "base64", "ADOPTION_CI_WORKFLOW");
+        const file = git.source(p.tree).files.find(x => x.path === ".github/workflows/ci.yml");
+        requireValid(file && content.sha === file.hash, "ADOPTION_CI_WORKFLOW");
+        return { run_id: runId, attempt: run.run_attempt, nonce, artifact_id: item.id,
+          workflow_digest: digest(Buffer.from(content.content.replace(/\n/g, ""), "base64")) };
+      },
+      lookup: async row => {
+        const matches = (await listRuns(api, row.proof.subject_sha)).filter(r => r.external_id === row.proof.target_digest);
+        requireValid(matches.length <= 1, "ADOPTION_DUPLICATE"); return matches[0] ?? null;
+      },
+      report: id => runRole("reporter", "adoption-receipt", [id]) });
+    return engine(role, request.method, request.args);
   }
   // Existing verifier transport and separate reporter identity; no new socket,
   // operator credential or write token is exposed to tag Actions.
@@ -489,7 +643,9 @@ export function holder(config, io = {}) {
               const git=objects(connection.public.mirror),client=github(await token("verifier"),undefined,transport);
               /** @type {any} */ let checkpoint;
               const services={config:config.config,keys:keys(),git,github:client,now,guard,authority:async request=>{
-                const reply=await rpc("verifier","authority",{session:frame.owner,args:[request]});checkpoint=reply.record;return reply;
+                const reply=await rpc("verifier","authority",{session:frame.owner,args:[request]});
+                checkpoint=request.operation==="adoption"?{...reply.witness,expires_at:reply.expires_at}:reply.record;
+                return reply;
               }};
               let bundle;
               await verifyCurrentPush(services,head,async()=>{bundle=await readFour(client,publicApi,git,head,now());return bundle.apps;});

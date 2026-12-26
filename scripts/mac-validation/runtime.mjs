@@ -13,6 +13,7 @@ import { objects, synchronize } from "./objects.mjs";
 import { supervise } from "./guest.mjs";
 import { branch, configCheck, digest, exact, hex, id, requireValid, sha } from "./policy.mjs";
 import { publishReceipt, runReleaseSession } from "./release-bridge.mjs";
+import { publishAdoption } from "./adoption.mjs";
 
 const capabilitiesFor = {
   intake: "directory witness webhook capture header read valid",
@@ -119,6 +120,11 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     git.checkMirror(await resolve(client, branch));
     guard();
     if (role === "verifier") {
+      if (["adoption-seal", "adoption-publish", "adoption-verify", "adoption-ci"].includes(action)) {
+        requireValid(action === "adoption-seal" ? args.length === 0 : args.length === (action === "adoption-ci" ? 3 : 2), "ROLE");
+        return c.authority({ operation: "adoption", method: action.slice(9),
+          args: args.length ? { subject: args[0], event: args[1], ...(action === "adoption-ci" ? { run_id: Number(args[2]) } : {}) } : {} });
+      }
       if(["release-session","release-retry"].includes(action))return runReleaseSession(services,args);
       requireValid(action === "verify-push" && args.length === 1, "ROLE");
       return verifyPush(services, args[0]);
@@ -126,6 +132,14 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     if(action==="release-receipt"){
       requireValid(args.length===1 && hex(args[0]),"RELEASE_RECEIPT");
       return publishReceipt(services,c.authority,args[0]);
+    }
+    if (action === "adoption-receipt") {
+      requireValid(args.length === 1 && hex(args[0]), "ROLE");
+      return publishAdoption({ ...services, lookup: async row => {
+        const rows = (await import("./checks.mjs")).listRuns;
+        const found = (await rows(client, row.proof.subject_sha)).filter(r => r.external_id === row.proof.target_digest);
+        requireValid(found.length <= 1, "ADOPTION_DUPLICATE"); return found[0] ?? null;
+      } }, (method, args) => c.authority({ operation: "adoption", method, args }), args[0]);
     }
     requireValid(["report", "init"].includes(action), "ROLE");
     const db = journal(c.directory, "reporter", c.witness, action === "init" ? {} : undefined);

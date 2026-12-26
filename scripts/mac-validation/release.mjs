@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { verifyPush } from "./checks.mjs";
 import { branch, decide, digest, exact, hex, id, policy, repoId, requireValid, scopes, sha } from "./policy.mjs";
+import { readAdoptions } from "./adoption.mjs";
 
 // Public, independently approved App identity, never the installation ID.
 export const releaseAppId = 4739483;
@@ -20,6 +21,15 @@ function timestamp(value) {
 export function requirePushChecks(runs, { head, tree, files, now = Date.now() }) {
   sha(head); sha(tree);
   requireValid(Array.isArray(runs) && Number.isFinite(now), "CHECK_INPUT");
+  const adopted = runs.some(r => r.name === "mac-push-install-v1" && JSON.parse(r.output?.summary ?? "null")?.schema === 3);
+  if (adopted) {
+    const rows = readAdoptions(runs, head, "push", now);
+    requireValid(rows.every(r => r.record.after === head && r.record.before === rows[0].record.before &&
+      r.record.source_digest === rows[0].record.source_digest && r.record.input_digest === rows[0].record.input_digest &&
+      hex(r.record.activation_digest)), "ADOPTION_RELEASE");
+    requireValid(decide("push", files(rows[0].before, head)).decisions.every(r => r.selected), "ADOPTION_RELEASE_SCOPE");
+    return rows.map(({ record: _record, ...row }) => row);
+  }
   const selected = scopes.map((scope) => {
     const name = `mac-push-${scope}-v1`;
     const matches = runs.filter((run) => run.name === name);

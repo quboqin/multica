@@ -85,6 +85,18 @@ export async function enqueue(state, request, services, delivery, accepted = ser
     }
     return;
   }
+  if (services.config.adoption && ((request.event === "pr" && request.pr === 42 &&
+      request.tested_sha !== services.config.adoption.record.executed_sha) || request.event === "push")) {
+    // This event belongs to the separate evidence-only verifier. Never create
+    // attempts, leases or manager calls for a planned target (or an unknown one).
+    const verified = await services.authority({ operation: "adoption", method: "verify",
+      args: { subject: request.tested_sha, event: request.event } });
+    requireValid(verified.reports?.length === 2, "ADOPTION_UNVERIFIED");
+    if (request.event === "push") {
+      requireValid(request.before === state.cursor, "PUSH_GAP"); state.cursor = request.tested_sha;
+    }
+    return;
+  }
   const { candidate, key, review } = await inspect(request, services);
   if (state.jobs[key]) {
     requireValid(!state.jobs[key].stale && !state.jobs[key].conflict, "STALE");

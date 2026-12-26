@@ -14,7 +14,7 @@ test("deployment signature pins code, role, uid, grants, tools and challenge bef
     .map((role, i) => [role, { uid: role === "guest" ? 0 : i + 1, permissions: [] }]));
   roles.controller.permissions = ["read", "ledger", "dispatch", "request-report"];
   const modules = Object.fromEntries(["checks", "controller", "evidence", "guest", "intake", "journal", "manager", "native", "native-connect", "native-custodian",
-    "objects", "policy", "provider", "release", "release-bridge", "service", "store", "trust", "runtime"].map((name) => [name + ".mjs", digest(name)]));
+    "objects", "policy", "provider", "adoption", "release", "release-bridge", "service", "store", "trust", "runtime"].map((name) => [name + ".mjs", digest(name)]));
   const public_keys = Object.fromEntries(["control", "channel", "witness"].map((role) =>
     [role, generateKeyPairSync("ed25519").publicKey.export({ format: "pem", type: "spki" })]));
   const actual = { role: "controller", uid: 1, host: "test", modules, bootstrap: digest("boot"),

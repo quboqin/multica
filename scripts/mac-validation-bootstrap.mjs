@@ -18,7 +18,7 @@ const permissions = {
   guest: ["observe"],
 };
 const required = ["checks", "controller", "evidence", "guest", "intake", "journal", "manager", "native", "native-connect", "native-custodian", "objects",
-  "policy", "provider", "release", "release-bridge", "service", "store", "trust", "runtime"].map((name) => name + ".mjs").sort();
+  "policy", "provider", "release", "release-bridge", "service", "store", "trust", "runtime", "adoption"].map((name) => name + ".mjs").sort();
 
 function check(condition) {
   if (!condition) throw new Error("BOOT_DENIED");
@@ -112,6 +112,7 @@ export async function bootstrap(role, action, args, broker) {
     policy_digest: manifest.policy_digest, image_digest: manifest.image_digest,
     fork_association: manifest.fork_association === true, deployment,
     ...(manifest.pr42?{pr42:structuredClone(manifest.pr42)}:{}) };
+  if (manifest.adoption) config.adoption = structuredClone(manifest.adoption);
   configCheck(config);
   check(policy === config.policy_digest && Date.now() < grant.expiry);
   const keys = Object.fromEntries(Object.entries(manifest.public_keys).map(([k, v]) => [k, createPublicKey(v)]));

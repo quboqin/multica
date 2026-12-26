@@ -174,6 +174,12 @@ export async function verifyCandidate(services, job) {
 }
 
 export async function verifyPush(services, after) {
+  if (services.config.adoption) {
+    const reply = await services.authority({ operation: "adoption", method: "verify", args: { subject: sha(after), event: "push" } });
+    requireValid(reply.reports?.length === 2 && reply.reports.every(r => r.head_sha === after), "ADOPTION_UNVERIFIED");
+    return reply.reports.map(r => ({ scope: r.scope, check_run_id: r.id,
+      conclusion: r.conclusion, summary_digest: r.summary_digest }));
+  }
   const record = await trusted(services, "release", sha(after));
   const { job } = record;
   requireValid(job.request.event === "push" && job.candidate.after === after &&
