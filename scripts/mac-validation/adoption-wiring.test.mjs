@@ -348,6 +348,11 @@ test("authenticated terminal history before any external IO: "+kind,async t=>{
   const {createHmac}=await import("node:crypto");const body=Buffer.from(JSON.stringify(raw));
   s.service.webhook({"x-github-event":"pull_request","x-github-delivery":"eeeeeeee-1234-1234-1234-123456789abc",
     "x-hub-signature-256":"sha256="+createHmac("sha256",s.secrets.webhook).update(body).digest("hex")},body);
+  if(kind === "unmerged-close-reopen") {
+    raw.action="reopened";const reopened=Buffer.from(JSON.stringify(raw));
+    s.service.webhook({"x-github-event":"pull_request","x-github-delivery":"eeeeeeee-1234-1234-1234-123456789abd",
+      "x-hub-signature-256":"sha256="+createHmac("sha256",s.secrets.webhook).update(reopened).digest("hex")},reopened);
+  }
   // API already describes the original valid open object again.
   const call=s.call("verifier","verify",{subject:target.subject,event:"pr"});
   if(["normal-merge-close","unrelated-PR"].includes(kind)){

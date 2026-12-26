@@ -107,7 +107,7 @@ export function validate(state, config, keys) {
       record.observation_digest === digest(transfer.observation) && transfer.observation.observed === true &&
       transfer.observation.subject_sha === record.after && request.event === "push" && request.ref === "refs/heads/qqb_main" &&
       request.before === record.before && request.tested_sha === record.after && receipt?.proof && !receipt.rejection &&
-      receipt.proof.record.event === "push" && receipt.proof.record.semantics === digest([receipt.fingerprint, request]), "ADOPTION_TRANSFER");
+      receipt.fingerprint === receipt.proof.record.digest && receipt.proof.record.event === "push" && receipt.proof.record.semantics === digest([receipt.fingerprint, request]), "ADOPTION_TRANSFER");
     edges.push({ before: sha(record.before), after: sha(record.after), order: "adoption" });
   }
   const remaining = [...edges], seen = new Set([cursor]);
