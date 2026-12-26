@@ -396,3 +396,124 @@ test("observed push persists and recovers without execution jobs: "+fault,async 
   if(fault==="none"){validate(reopened,config,f.keys);assert.equal(reopened.cursor,f.push.after);assert.deepEqual(reopened.jobs,{});}
   else assert.throws(()=>validate(reopened,config,f.keys));
 });
+
+async function round5Final(t) {
+  const s=await wired(t);await s.seed();const probes=[];
+  async function publish(head,subject,activation=null) {
+    const target=await s.target(head,subject);
+    const io={...s.io,state:s.root.adoption,plan:s.config.adoption_plan,key:s.keys.control,
+      readSource:async()=>s.original(),frontier:()=>adoptionFrontier(s.root),approval:()=>target.record,activation:()=>activation};
+    const engine=adoptionAuthority(io);
+    io.report=id=>publishAdoption({github:s.api,now:s.now,guard(){},lookup:io.lookup},(m,a)=>engine("reporter",m,a),id);
+    await engine("verifier","publish",{subject,event:"pr"});return target;
+  }
+  const services={...s.services,authority:r=>s.call("controller",r.method,r.args)};
+  for(const [n,head]of [s.n1,s.n2].entries()) {
+    const subject=s.trials[head],target=await publish(head,subject);
+    await enqueue(s.ledger,target.request,services,target.delivery);
+    probes.push({subject_sha:subject,missing:scopes[n],checks_digest:digest(s.runs.filter(r=>r.head_sha===subject)),merge_box_digest:digest("Expected witness "+n)});
+  }
+  const rules=[{type:"required_status_checks",parameters:{strict_required_status_checks_policy:true,required_status_checks:[
+    ["ci-gate",15368],["mobile",15368],["mac-pr-install-v1",4739483],["mac-pr-processtree-v1",4739483]
+  ].map(([context,integration_id])=>({context,integration_id}))}}];
+  const ruleset={id:24712889,enforcement:"active",bypass_actors:[],conditions:{ref_name:{include:[branch],exclude:[]}},rules:[{type:"pull_request",parameters:{allowed_merge_methods:["merge"]}}]};
+  const activation={plan_digest:digest(s.plan),rules_digest:digest({rules,ruleset}),probes,branch_scope_digest:digest("branch readiness"),expires_at:s.plan.expires_at};
+  s.config.adoption_activation={record:activation,signature:edSign(null,Buffer.from("adoption-activation\n"+JSON.stringify(activation)),s.secrets.control).toString("hex")};
+  const actions=["ci-gate","mobile"].map((name,i)=>({name,id:800+i,run_id:900+i,workflow:["ci.yml","mobile-verify.yml"][i],suite:950+i}));
+  const subject=s.trials[s.f];await publish(s.f,subject,digest(activation));
+  for(const a of actions)s.runs.push({id:a.id,name:a.name,app:{id:15368},head_sha:subject,status:"completed",conclusion:"success",check_suite:{id:a.suite},output:{summary:a.name}});
+  const run=a=>({id:a.run_id,run_number:1,run_attempt:1,status:"completed",conclusion:"success",head_sha:s.f,event:"pull_request",path:`.github/workflows/${a.workflow}`,
+    repository:{id:repoId},head_repository:{id:repoId},check_suite_id:a.suite,pull_requests:[{number:42,head:{sha:s.f},base:{ref:"qqb_main"}}]});
+  const get=s.api.get;
+  s.api.get=async path=>{
+    if(path==="/rules/branches/qqb_main")return rules;if(path==="/rulesets/24712889")return ruleset;
+    const a=actions.find(a=>path.startsWith(`/actions/workflows/${a.workflow}/runs?`));if(a)return {total_count:1,workflow_runs:[run(a)]};
+    const detail=actions.find(a=>path===`/actions/runs/${a.run_id}`);return detail?run(detail):get(path);
+  };
+  return {...s,subject};
+}
+
+for(const earlier of [null,"target","activation"])
+test("round5 single trusted clock sample preserves merge window: "+earlier,async t=>{
+  const s=fixture(t);await s.engine("verifier","seal",{});s.stage(s.f);
+  if(earlier==="target") {const get=s.io.approval;s.io.approval=(...a)=>({...get(...a),expires_at:utc(s.now()+5000)});}
+  if(earlier==="activation")s.io.activation=()=>({digest:digest("short activation"),expires_at:utc(s.now()+4000)});
+  // Pin earlier limits independently of the jittering trusted clock.
+  const limit=s.now()+(earlier==="target"?5000:4000);
+  if(earlier==="target"){const get=s.io.approval;s.io.approval=(...a)=>({...get(...a),expires_at:utc(limit)});}
+  if(earlier==="activation")s.io.activation=()=>({digest:digest("short activation"),expires_at:utc(limit)});
+  s.io.mergeGate=async(_target,reports)=>({actions:[],reports_digest:digest(reports)});
+  await s.engine("verifier","publish",{subject:s.f,event:"pr"});
+  s.io.now=()=>{const at=s.now();s.advance(1);return at;};
+  const ready=await s.engine("verifier","merge-ready",{subject:s.f,event:"pr"});
+  const issued=Date.parse(ready.decision.issued_at),expires=Date.parse(ready.decision.expires_at);
+  assert.equal(earlier?expires:expires-issued,earlier?limit:30000);
+  assert.ok(expires>issued&&expires-issued<=30000);
+});
+
+for(const [length,mergeOffset,error]of [[30000,1,null],[30001,1,"ADOPTION_MERGE_WINDOW"],[0,0,"ADOPTION_MERGE_WINDOW"],[-1,0,"ADOPTION_MERGE_WINDOW"],
+  [30000,30000,"ADOPTION_MERGE_RECEIPT"],[30000,30001,"ADOPTION_MERGE_RECEIPT"],[30000,0,null],[500,0,"ADOPTION_MERGE_RECEIPT"]])
+test(`round5 original merge window ${length}ms / offset ${mergeOffset}ms`,async t=>{
+  const s=fixture(t);await s.engine("verifier","seal",{});s.stage(s.f);
+  s.io.mergeGate=async(_target,reports)=>({actions:[],reports_digest:digest(reports)});
+  await s.engine("verifier","publish",{subject:s.f,event:"pr"});await s.engine("verifier","merge-ready",{subject:s.f,event:"pr"});
+  const d=s.state.merge_decision;d.expires_at=utc(Date.parse(d.issued_at)+length);
+  let merged_at=utc(Date.parse(d.issued_at)+mergeOffset);
+  if(mergeOffset===0)merged_at=merged_at.replace(/\.\d{3}Z$/,"Z");
+  const check=verifyMergedFinal({state:s.state,p:s.plan,expected:{merge_decision_digest:digest(d)},subject:s.p,now:s.now(),
+    frontier:d.revocation_head,activation_digest:d.activation_digest,
+    receipt:{decision_digest:digest(d),expected_head:s.f,merge_sha:s.p,method:"merge",merged_at},pr:{merged_at},approval:s.io.approval,runs:s.io.runs,
+    action:async()=>{throw new Error("unexpected run");},latestAction:async()=>{throw new Error("unexpected run");}});
+  if(error)await assert.rejects(check,e=>e.message===error);else await check;
+});
+
+for(const operation of ["arm","merge-ready"])
+for(const race of ["normal","closed-reopen","ref-returned","supervisor-stopped","unrelated"])
+test(`round5 in-flight ${operation}: ${race}`,async t=>{
+  const s=operation==="arm"?await wired(t):await round5Final(t);
+  let atWait,release;const waiting=new Promise(r=>atWait=r),resume=new Promise(r=>release=r);
+  const get=s.api.get;let held=false;
+  s.api.get=async path=>{const response=await get(path);
+    if(!held&&path===(operation==="arm"?"/pulls/42":"/rules/branches/qqb_main")){held=true;atWait();await resume;}
+    return response;
+  };
+  let token;
+  if(operation==="arm") {
+    s.config.templates["install-v1"]="template";s.secrets.template=Buffer.from(JSON.stringify({candidate:{tested_sha:s.c,tree:s.plan.tree,input_digest:s.plan.input_digest,command_id:"install-v1"}}));
+    token={tested_sha:s.c,tree:s.plan.tree,input_digest:s.plan.input_digest,command_id:"install-v1",candidate_key:s.job.key,
+      task_id:s.job.history.install[0].plan.task_id,issued_at:utc(s.now()),expires_at:utc(s.now()+21600000)};
+  }
+  const running=operation==="arm"?s.service.rpc("manager","arm",{session:"manager",binding:digest(token),token}):s.call("verifier","merge-ready",{subject:s.subject,event:"pr"});
+  // Keep a rejection handler attached while injecting authenticated ingress.
+  const outcome=running.then(value=>({value}),error=>({error}));
+  await waiting;
+  try {
+    if(race==="supervisor-stopped") {
+      // The trusted supervisor's persisted bit; its deployment is not under test.
+      s.root.adoption??={};s.root.adoption.revoked=true;s.root.adoption.stopped_at=utc(s.now());
+    } else if(race!=="normal") {
+      const head=operation==="arm"?s.c:s.f,raw={action:"closed",number:race==="unrelated"?99:42,
+        repository:{id:repoId,full_name:repo},installation:{id:157022661},pull_request:{number:race==="unrelated"?99:42,merged:false,
+          base:{repo:{id:repoId,full_name:repo},ref:"qqb_main",sha:s.base},head:{repo:{id:repoId,full_name:repo},ref:s.plan.source_ref.slice(11),sha:head}}};
+      if(race==="ref-returned") {raw.action="synchronize";raw.pull_request.head.sha=s.commit("temporary outside head",s.sourceTree,[head]);
+        s.raw(["update-ref",s.plan.source_ref,raw.pull_request.head.sha]);}
+      const {createHmac}=await import("node:crypto");
+      const send=(raw,delivery)=>{const body=Buffer.from(JSON.stringify(raw));s.service.webhook({"x-github-event":"pull_request","x-github-delivery":delivery,
+        "x-hub-signature-256":"sha256="+createHmac("sha256",s.secrets.webhook).update(body).digest("hex")},body);};
+      send(raw,"bbbbbbbb-1234-1234-1234-123456789abc");
+      if(race==="closed-reopen"){raw.action="reopened";send(raw,"bbbbbbbb-1234-1234-1234-123456789abd");}
+      if(race==="ref-returned") {s.raw(["update-ref",s.plan.source_ref,head]);assert.equal(s.raw(["rev-parse",s.plan.source_ref]),head);}
+    }
+  } finally {release();}
+  const result=await outcome;
+  if(["normal","unrelated"].includes(race)) {
+    if(result.error)throw result.error;
+    if(operation==="arm"){assert.equal(result.value,true);assert.equal(s.root.adoption_executions["install-v1"],digest(token));}
+    else {assert.equal(Date.parse(result.value.decision.expires_at)-Date.parse(result.value.decision.issued_at),30000);}
+    assert.equal(s.root.adoption?.revoked,undefined);
+  } else {
+    assert.equal(result.error?.message,"ADOPTION_REVOKED");assert.equal(s.root.adoption.revoked,true);
+    if(operation==="arm"){assert.equal(s.root.adoption_executions?.["install-v1"],undefined);assert.equal(s.root.active,undefined);}
+    else assert.equal(s.root.adoption.merge_decision,undefined);
+  }
+});
