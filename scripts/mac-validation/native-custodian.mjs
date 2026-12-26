@@ -61,6 +61,8 @@ export function holder(config, io = {}) {
     storageReady(); requireValid(config.state === "provisioned" && config.dispatch_enabled === true, "UNPROVISIONED"); configCheck(config.config);
     requireValid(digest(config.manifest.adoption ?? null) === digest(config.config.adoption?.record ?? null) &&
       (!config.adoption_plan || config.manifest.adoption), "ADOPTION_DEPLOYMENT");
+    if (config.config.adoption) requireValid(config.config.app_id === 4739483 &&
+      config.config.installation_id === 157022661, "ADOPTION_APP_IDENTITY");
   };
   const store = (name, initial) => {
     state[name] ??= initial;

@@ -268,3 +268,24 @@ test("source revocation invalidates all stored target Checks via new failure IDs
   await assert.rejects(s.engine("verifier", "publish", { subject: s.f, event: "pr" }));
   assert.equal(s.captures(), 1);
 });
+
+test("adopted Check readers reject missing, wrong source, newer pending/failure and public summary substitution", async t => {
+  const s = fixture(t); await s.engine("verifier", "seal", {}); s.stage(s.f);
+  await s.engine("verifier", "publish", { subject: s.f, event: "pr" });
+  assert.throws(() => readAdoptions(s.runs.slice(1), s.f, "pr", s.now()));
+  const wrong = structuredClone(s.runs); wrong[0].app.id = 15368;
+  assert.throws(() => readAdoptions(wrong, s.f, "pr", s.now()));
+  for (const status of ["pending", "failure", "cancelled", "skipped", "neutral"]) {
+    const next = structuredClone(s.runs[0]); next.id += 100;
+    const record = JSON.parse(next.output.summary); record.generation = 2; record.check_run_id = next.id;
+    next.output.summary = JSON.stringify(record); next.status = status === "pending" ? "queued" : "completed";
+    next.conclusion = status === "pending" ? null : status;
+    assert.throws(() => readAdoptions([...s.runs, next], s.f, "pr", s.now()));
+  }
+  const original = s.runs[0].output.summary;
+  const substituted = JSON.parse(original); substituted.executed_sha = s.f; substituted.executed_on_subject = true;
+  s.runs[0].output.summary = JSON.stringify(substituted);
+  await assert.rejects(s.engine("verifier", "verify", { subject: s.f, event: "pr" }), /ADOPTION_UNCOMMITTED/);
+  s.runs[0].output.summary = original;
+  assert.equal((await s.engine("verifier", "verify", { subject: s.f, event: "pr" })).reports.length, 2);
+});

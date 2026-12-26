@@ -342,6 +342,7 @@ test("single-run native holder persists per-command use, refuses later targets a
     environment_digest: digest("environment"), deployment: config.config.deployment,
     approved_at: utc(f.now() - 1), expires_at: utc(f.now() + 300000) };
   config.manifest.adoption = { executed_sha: head, nodes }; config.config.adoption = { record: config.manifest.adoption };
+  config.config.app_id = 4739483; config.config.installation_id = 157022661;
   config.adoption_plan = { record, signature: sign(null, Buffer.from("adoption-plan\n" + JSON.stringify(record)), secrets.control).toString("hex") };
   const session = (await open()).id;
   const token = { tested_sha: head, tree: record.tree, input_digest: record.input_digest, command_id: "install-v1",
