@@ -237,10 +237,44 @@ test("holder F activation rereads the exact privately observed probe IDs and mis
   const subject=s.trials[s.f],target=await publish(s.f,subject,digest(a));
   await enqueue(s.ledger,target.request,services,target.delivery);
   assert.equal(s.root.adoption.observations[subject].reports.length,2);
+  const actions=["ci-gate","mobile"].map((name,i)=>({name,id:800+i,run_id:900+i,workflow:["ci.yml","mobile-verify.yml"][i],suite:950+i}));
+  for(const a of actions)s.runs.push({id:a.id,name:a.name,app:{id:15368},head_sha:subject,status:"completed",conclusion:"success",check_suite:{id:a.suite},output:{summary:a.name}});
+  const run=a=>({id:a.run_id,run_number:1,run_attempt:1,status:"completed",conclusion:"success",head_sha:s.f,event:"pull_request",path:`.github/workflows/${a.workflow}`,
+    repository:{id:repoId},head_repository:{id:repoId},check_suite_id:a.suite,pull_requests:[{number:42,head:{sha:s.f},base:{ref:"qqb_main"}}]});
+  const beforeGet=s.api.get;let mergedAt;
+  s.api.get=async path=>{
+    const action=actions.find(a=>path.startsWith(`/actions/workflows/${a.workflow}/runs?`));
+    if(action)return {total_count:1,workflow_runs:[run(action)]};
+    const detail=actions.find(a=>path===`/actions/runs/${a.run_id}`);if(detail)return run(detail);
+    const result=await beforeGet(path);return path==="/pulls/42"&&mergedAt?{...result,merged_at:mergedAt}:result;
+  };
+  const ready=await s.call("verifier","merge-ready",{subject,event:"pr"});
+  assert.equal(ready.decision.expected_head,s.f);assert.equal(ready.decision.subject_sha,subject);
+  assert.deepEqual(ready.decision.reports.map(r=>r.id),s.runs.filter(r=>r.head_sha===subject&&r.app.id===4739483).map(r=>r.id));
+  s.stage(s.f,true);mergedAt=utc(s.now()+1);
+  const receipt={decision_digest:ready.decision_digest,expected_head:s.f,merge_sha:s.p,method:"merge",merged_at:mergedAt};
+  s.config.adoption_merge={record:receipt,signature:edSign(null,Buffer.from("adoption-merge\n"+JSON.stringify(receipt)),s.secrets.control).toString("hex")};
+  const approved={plan_digest:digest(s.plan),subject_sha:s.p,event:"push",pr_head:s.f,merge_sha:s.p,before:s.base,after:s.p,
+    independent_digest:digest("independent actual push approval"),expires_at:s.plan.expires_at,merge_decision_digest:ready.decision_digest};
+  s.config.adoption_targets[s.p+":push"]={record:approved,signature:edSign(null,Buffer.from("adoption-target\n"+JSON.stringify(approved)),s.secrets.control).toString("hex")};
+  const pushBody=Buffer.from(JSON.stringify({repository:{id:repoId,full_name:repo},installation:{id:157022661},ref:branch,before:s.base,after:s.p,forced:false,deleted:false}));
+  const {createHmac}=await import("node:crypto");const delivery="99999999-1234-1234-1234-123456789abc";
+  s.root.archive[delivery]={delivery,event:"push",body:pushBody.toString("base64"),signature:"sha256="+createHmac("sha256",s.secrets.webhook).update(pushBody).digest("hex")};
+  const io={...s.io,state:s.root.adoption,plan:s.config.adoption_plan,key:s.keys.control,
+    readSource:async()=>s.original(),frontier:()=>adoptionFrontier(s.root),approval:()=>approved,activation:()=>digest(a),
+    verifyMerge:(expected,subject)=>verifyMergedFinal({state:s.root.adoption,p:s.plan,expected,subject,now:s.now(),frontier:adoptionFrontier(s.root),activation_digest:digest(a),
+      receipt,pr:{merged_at:mergedAt},approval:head=>s.config.adoption_targets[head+":pr"].record,runs:s.io.runs,action:async a=>run(actions.find(x=>x.run_id===a.run_id))})};
+  const engine=adoptionAuthority(io);io.report=id=>publishAdoption({github:s.api,now:s.now,guard(){},lookup:io.lookup},(m,a)=>engine("reporter",m,a),id);
+  await engine("verifier","publish",{subject:s.p,event:"push"});
+  assert.equal((await s.call("verifier","verify",{subject:s.p,event:"push"})).reports.length,2);
+  await enqueue(s.ledger,receive(s.root.archive[delivery],s.config.config,s.keys,s.now()),services,delivery);
+  assert.equal(s.ledger.cursor,s.p);assert.equal(Object.keys(s.ledger.jobs).length,1);
+  const signedMerge=s.config.adoption_merge;s.config.adoption_merge={...signedMerge,record:{...receipt,method:"squash"}};
+  await assert.rejects(s.call("verifier","verify",{subject:s.p,event:"push"}),/SIGNATURE/);s.config.adoption_merge=signedMerge;
   const probeRow=Object.values(s.root.adoption.rows).find(r=>r.proof.subject_sha===probes[0].subject_sha);
   const unknown=structuredClone(probeRow);unknown.delivered=false;unknown.proof.generation++;unknown.proof.target_digest=digest("probe unknown write");
   s.root.adoption.rows[unknown.proof.target_digest]=unknown;
-  await assert.rejects(s.call("verifier","verify",{subject,event:"pr"}),/ADOPTION_PRIVATE_PENDING/);
+  await assert.rejects(s.call("verifier","verify",{subject:s.p,event:"push"}),/ADOPTION_PRIVATE_PENDING/);
   delete s.root.adoption.rows[unknown.proof.target_digest];rules[0].parameters.strict_required_status_checks_policy=false;
-  await assert.rejects(s.call("verifier","verify",{subject,event:"pr"}),/ADOPTION_RULES/);
+  await assert.rejects(s.call("verifier","verify",{subject:s.p,event:"push"}),/ADOPTION_RULES/);
 });
