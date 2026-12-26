@@ -423,7 +423,8 @@ export async function publishWithdrawal(services, invoke, id) {
 export async function verifyMergedFinal(io) {
   const { state, p, expected, subject, receipt, pr, now } = io, d = state.merge_decision;
   requireValid(d && digest(d) === expected.merge_decision_digest && d.expected_head === p.nodes[2] &&
-    d.plan_digest === digest(p) && d.source_digest === digest(state.source) && d.revocation_head === io.frontier,
+    d.plan_digest === digest(p) && d.source_digest === digest(state.source) && d.revocation_head === io.frontier &&
+    d.activation_digest === io.activation_digest,
     "ADOPTION_MERGE_DECISION");
   exact(receipt, "decision_digest expected_head merge_sha method merged_at");
   requireValid(receipt.decision_digest === digest(d) && receipt.expected_head === p.nodes[2] && receipt.merge_sha === subject &&

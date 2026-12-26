@@ -495,7 +495,9 @@ export function holder(config, io = {}) {
             r.path === `.github/workflows/${workflow}` && r.repository?.id === repoId && r.head_repository?.id === repoId), "ADOPTION_MERGE_ACTION");
           histories.sort((a,b) => b.run_number - a.run_number);
           const run = histories[0];
-          requireValid(run && run.status === "completed" && run.conclusion === "success" &&
+          requireValid(run && Number.isSafeInteger(run.run_number) && Number.isSafeInteger(run.run_attempt) &&
+            run.pull_requests?.some(r => r.number === 42 && r.head?.sha === p.nodes[2] && r.base?.ref === "qqb_main") &&
+            run.status === "completed" && run.conclusion === "success" &&
             histories.filter(r => r.run_number === run.run_number).length === 1, "ADOPTION_MERGE_ACTION");
           const checks = runs.filter(r => r.name === name).sort((a,b) => b.id - a.id), check = checks[0];
           requireValid(check?.app?.id === 15368 && check.status === "completed" && check.conclusion === "success" &&
@@ -511,8 +513,11 @@ export function holder(config, io = {}) {
         const envelope = config.adoption_merge_path ? JSON.parse(bytes(config.adoption_merge_path)) : config.adoption_merge;
         requireValid(envelope, "ADOPTION_MERGE_RECEIPT_MISSING");
         signed(keys().control, "adoption-merge", envelope.record, envelope.signature);
+        const activation = config.adoption_activation_path ? JSON.parse(bytes(config.adoption_activation_path)) : config.adoption_activation;
+        requireValid(activation, "ADOPTION_ACTIVATION_MISSING");
+        signed(keys().control, "adoption-activation", activation.record, activation.signature);
         await verifyMergedFinal({ state: adoptionState, p, expected, subject, now: now(),
-          frontier: adoptionFrontier(state), approval,
+          frontier: adoptionFrontier(state), activation_digest: digest(activation.record), approval,
           receipt: envelope.record, pr: await api.get("/pulls/42"),
           runs: head => listRuns(api, head),
           action: async action => publicReader(transport).get(`/actions/runs/${action.run_id}`) });

@@ -187,7 +187,7 @@ test("prepare waits for the activated pair within its existing deadline",async t
   await ciChallenge("prepare",env,async()=>{waits++;await s.engine("verifier","publish",{subject:s.f,event:"pr"});});assert.equal(waits,1);
 });
 
-for(const fault of ["none","expired-F","missing-final","pending-final","no-decision","wrong-receipt","late-merge","revoked","actions-rerun"])
+for(const fault of ["none","expired-F","missing-final","pending-final","no-decision","wrong-receipt","late-merge","revoked","actions-rerun","activation-changed"])
 test("production merge-ready / F handoff validator: "+fault,async t=>{
   const s=fixture(t);await s.engine("verifier","seal",{});s.stage(s.f);await s.engine("verifier","publish",{subject:s.f,event:"pr"});
   for(const [i,name]of ["ci-gate","mobile"].entries())s.runs.push({id:800+i,name,app:{id:15368},head_sha:s.f,status:"completed",conclusion:"success",output:{summary:name}});
@@ -203,6 +203,7 @@ test("production merge-ready / F handoff validator: "+fault,async t=>{
   if(fault==="wrong-receipt")receipt.decision_digest=digest("other");
   if(fault==="late-merge")receipt.merged_at=d.expires_at;
   const checking=verifyMergedFinal({state:s.state,p:s.plan,expected:{merge_decision_digest:digest(d)},subject:s.p,now:s.now(),frontier:fault==="revoked"?digest("revoked"):d.revocation_head,
+    activation_digest:fault==="activation-changed"?digest("changed activation"):d.activation_digest,
     receipt,pr:{merged_at:receipt.merged_at},approval:()=>approval,runs:s.io.runs,
     action:async a=>({id:a.run_id,run_attempt:fault==="actions-rerun"?2:1,status:"completed",conclusion:"success",head_sha:s.f,event:"pull_request",repository:{id:repoId}})});
   if(fault==="none")await checking;else await assert.rejects(checking);
