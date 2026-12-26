@@ -1,6 +1,6 @@
 # 单轮实跑与逐对象采用协议（MAGI-120）
 
-这是 MAGI-118 三次交付的待审离线实现，不是现场许可。本轮不推远端、不改保护/权限、不签发、不写真实 Checks、不执行 Mac。源提交 C 与三个预定空提交 N1/N2/F 的完整 SHA、tree、input、模块摘要以随附 manifest 和 objects.json 为准，名单不得写入 C 的源码树。
+这是 MAGI-118 四次交付的待审离线实现，不是现场许可。本轮不推远端、不改保护/权限、不签发、不写真实 Checks、不执行 Mac。源提交 C 与三个预定空提交 N1/N2/F 的完整 SHA、tree、input、模块摘要以随附 manifest 和 objects.json 为准，名单不得写入 C 的源码树。
 
 ## 已实现的边界
 
@@ -85,4 +85,16 @@ Actions prepare 在原五分钟上限内等待唯一两项且已激活的 F/P；
 
 合并后，**同一个既有受信责任端**核真实 PR `merged_at`/P 与父链，沿原 control 签署树外 `adoption-merge`，record 精确为 `decision_digest expected_head merge_sha method merged_at`，method 必须为 merge。由 root 固定 `adoption_merge_path`（或受保护启动配置 adoption_merge）装载。P 的新 target 批准必须引用该原决定。P holder 再核此签名、真实 GitHub merged_at 落在原30秒内、F 的实际求值对象和两项原报告/最高私账、原 Actions 检查与 run attempt；缺原决定/报告、未决或撤销均不接纳。之后才走既有 P 四项和标签双读。
 
-现有 controller tick/drain/audit 和独立 schedule 入口在取得控制器账本锁前调用根端 expire。目标/源授权截止或撤销时先持久封停，再按既有 reporter 追加失败 Checks，保留原件；写入未知保持阻断。线上须证明已有监督循环按截止值守并能完成公开失败回读。GitHub 的静态绿色 Check 本身不能原子限制人工 merge 的时间；若既有受信合并责任端不能保证在决定截止前操作，或独立截止监督不能交接，**停在 F，不能合并**。本实现没有给专用 App 增加 merge/Actions/管理权限，也没有声称上述外部责任端已配通。
+现有 controller tick/drain/audit 在取得控制器账本锁前调用根端 expire；已获准的 tick grant 先在 holder 本地检查并持久封停，再允许后续取令牌。schedule 不作为本部署许可的监督入口。目标/源授权截止或撤销时先持久封停，再按既有 reporter 追加失败 Checks，保留原件；写入未知保持阻断。线上须证明已有监督循环按截止值守并能完成公开失败回读。GitHub 的静态绿色 Check 本身不能原子限制人工 merge 的时间；若既有受信合并责任端不能保证在决定截止前操作，或独立截止监督不能交接，**停在 F，不能合并**。本实现没有给专用 App 增加 merge/Actions/管理权限，也没有声称上述外部责任端已配通。
+
+## GitHub 合入时间与持久恢复边界
+
+`adoption-merge.merged_at` 必须与真实 PR 原文字节一致，只在此外部字段边界接受规范 UTC `YYYY-MM-DDTHH:MM:SSZ` 或 `.sssZ`，并以日历往返校验拒绝归一化日期、偏移、非规范精度或空值。内部签发和截止仍使用原严格毫秒格式。整秒 T 代表 `[T,T+1000ms)`；它的整个精度区间都须落入原授权 `[issued_at,expires_at)`，不能仅有交集。毫秒值按原精确边界校验。签发为 `.500Z` 而原 PR 只给同秒整秒值时不能证明合入在签发之后，须拒绝，不回取整签发、不向后延截止、不擅自给回执添加精确时间。签发为 `.000Z` 且整秒末尾早于截止的同秒路径可证明合法。原30秒上限不变。
+
+holder 在读网络前，按本轮 plan.approved_at 起点复核既有签名投递流及归档 HMAC。#42 未合入关闭、基线/目标/源分支改变或计划外 head 会留下永久终止记录；之后同 head 重开也不能借旧批准继续。计划内 head、正常 F 合入关闭和无关 PR 保持原语义；PR 与 P 目标还显式独立读取实际源 ref。新一轮不能清除此终止记录来复用旧名额。
+
+CI 首个终态与最末读都固定同一个 ID 和同一摘要，输出 independent 前再核原等待截止。P 在回查 F 已封存的 Actions run 时，还读取对应工作流的最新运行列表，更新 run 已排队且无同名 Check 也会阻断。
+
+P 仍不创建执行 job。holder 用既有 witness key 对只观察的 B→P 结果、原请求、投递与采用观察摘要签署 `adoption-transfer`；controller 将原观察和证明随现有受见证账本保存。重新打开时按原投递签名/语义和转移签名回放游标，保留原 push job 的顺序与恢复校验，拒绝缺失、篡改、重复、分叉和断链。这个历史游标证明不是新的执行许可。
+
+到期本地封停、终止记录不依赖 GitHub 令牌可用性；公开失败回报仍可能因令牌或网络失败而未知。已有独立监督的实际部署、按期运行和公开失败原 ID 回读尚须真实核验，不能由离线 tick 用例替代。合并责任端仍须在动作时拒绝已过期的 merge-ready。
