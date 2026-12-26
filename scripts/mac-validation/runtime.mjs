@@ -120,7 +120,7 @@ export async function run(role, action, args, { config, keys, capabilities: c })
     git.checkMirror(await resolve(client, branch));
     guard();
     if (role === "verifier") {
-      if (["adoption-seal", "adoption-publish", "adoption-verify", "adoption-ci"].includes(action)) {
+      if (["adoption-seal", "adoption-publish", "adoption-verify", "adoption-ci", "adoption-merge-ready"].includes(action)) {
         requireValid(action === "adoption-seal" ? args.length === 0 : args.length === (action === "adoption-ci" ? 3 : 2), "ROLE");
         return c.authority({ operation: "adoption", method: action.slice(9),
           args: args.length ? { subject: args[0], event: args[1], ...(action === "adoption-ci" ? { run_id: Number(args[2]) } : {}) } : {} });
@@ -170,6 +170,8 @@ export async function control(action, args, c, services, call) {
       ? raw(message, source) : ordinary(message, source);
   }
   const clock = (init = false) => journal(c.directory, "clock", c.witness, init ? {} : undefined);
+  if (config.adoption && ["schedule", "tick", "drain", "audit"].includes(action))
+    await c.authority({ operation: "adoption", method: "expire", args: {} });
   if (action === "schedule") {
     const db = clock();
     return withJournal(db, () => captureSlot(db, services));

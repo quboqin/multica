@@ -94,14 +94,17 @@ export async function enqueue(state, request, services, delivery, accepted = ser
   if (adoptionTarget) {
     // This event belongs to the separate evidence-only verifier. Never create
     // attempts, leases or manager calls for a planned target (or an unknown one).
-    const verified = await services.authority({ operation: "adoption", method: "verify",
-      args: { subject: request.tested_sha, event: request.event } });
-    requireValid(verified.reports?.length === 2, "ADOPTION_UNVERIFIED");
+    const verified = await services.authority({ operation: "adoption", method: "observe",
+      args: { request, delivery } });
+    requireValid(verified.observed === true && [1, 2].includes(verified.reports?.length), "ADOPTION_UNVERIFIED");
     if (request.event === "push") {
       requireValid(request.before === state.cursor, "PUSH_GAP"); state.cursor = request.tested_sha;
     }
     return;
   }
+  // In this deployment ordinary notifications are observations only. The
+  // signed pr42 intent is the sole execution source, independent of arrival order.
+  if (services.config.adoption && !request.authorization) return;
   const { candidate, key, review } = await inspect(request, services);
   if (state.jobs[key]) {
     requireValid(!state.jobs[key].stale && !state.jobs[key].conflict, "STALE");

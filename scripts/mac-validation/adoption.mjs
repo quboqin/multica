@@ -3,7 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { branch, decide, digest, exact, hex, id, policy, repoId, requireValid, scopes, sha, time, utc } from "./policy.mjs";
 import { signed } from "./trust.mjs";
-import { inspect, resolve } from "./intake.mjs";
+import { receive, inspect, resolve } from "./intake.mjs";
 
 export const adoptionApp = 4739483;
 export const ciAuthorityName = "mac-ci-authority-v1";
@@ -73,14 +73,36 @@ export async function targetObject(io, p, subject, event) {
   const expected = io.approval(subject, event);
   requireValid(expected.pr_head === final && expected.before === p.base_sha && expected.after === subject,
     "ADOPTION_PUSH_APPROVAL");
+  await io.verifyMerge(expected, subject);
   const d = equalInput(io.git, p, subject);
   requireValid(d.decisions.every(x => x.selected), "ADOPTION_SCOPE");
   return { subject_sha: subject, event, before: p.base_sha, after: subject, pr_head: final,
     merge_sha: subject, selected: d.decisions, approval_digest: digest(expected), approval_expires_at: expected.expires_at };
 }
 
-export function readAdoptions(runs, subject, event, now = Date.now()) {
-  return scopes.map(scope => {
+// Reused at the actual arm boundary and source seal. Expired control grants
+// are checked at their original accepted time, never renewed for sealing.
+// Webhook order is not a revocation. All control/gate/recovery authority is
+// retained here; current() separately rechecks live PR, source ref and branch.
+export function adoptionFrontier(state) {
+  return digest([state.approvals, state.gate, state.recovery, state.active, state.retired]);
+}
+
+export function sourceBinding(job, envelope, config, keys, p) {
+  requireValid(job && envelope?.event === "control" && job.delivery === envelope.delivery, "ADOPTION_SOURCE_INTENT");
+  const request = receive(envelope, config, keys, time(job.created_at));
+  requireValid(request.authorization?.record.action === "pr42" && request.pr === 42 &&
+    digest(request) === digest(job.request) && job.key === digest(job.candidate) &&
+    job.candidate.request === request.request && request.tested_sha === p.executed_sha &&
+    request.base_sha === p.base_sha && request.source_ref === p.source_ref &&
+    job.candidate.tree === p.tree && sha(job.candidate.merge_sha) &&
+    !job.stale && !job.conflict && !job.revocation && (!job.review || job.approved), "ADOPTION_SOURCE_INTENT");
+  return { job_key: job.key, delivery: job.delivery, request_id: request.request,
+    request_digest: digest(request), candidate_digest: digest(job.candidate), merge_sha: job.candidate.merge_sha };
+}
+
+export function readAdoptions(runs, subject, event, now = Date.now(), selected = scopes) {
+  return selected.map(scope => {
     const name = `mac-${event}-${scope}-v1`;
     const rows = runs.filter(r => r.name === name);
     requireValid(rows.length > 0, "ADOPTION_MISSING");
@@ -91,16 +113,20 @@ export function readAdoptions(runs, subject, event, now = Date.now()) {
       requireValid(r.schema === 3 && r.kind === "adopted-execution-v1" && r.repo_id === repoId &&
         r.subject_sha === subject && r.event === event && r.scope === scope && r.policy_digest === policy &&
         r.executed_on_subject === (r.executed_sha === subject) && sha(r.executed_sha) &&
-        r.check_run_id === run.id && run.external_id === r.target_digest && id(r.generation) &&
+        (r.check_run_id === run.id || r.check_run_id === null && ["queued", "in_progress"].includes(run.status)) && run.external_id === r.target_digest && id(r.generation) &&
         id(r.source_check_id) && id(r.source_generation) &&
         [r.source_summary_digest, r.source_task_id, r.source_receipt_digest, r.source_cleanup_digest,
           r.source_evidence_digest, r.source_digest, r.input_digest, r.environment_digest,
           r.plan_digest, r.target_approval_digest, r.target_digest, r.revocation_head, r.deployment].every(hex), "ADOPTION_RECORD");
-      requireValid(time(r.issued_at) <= now && time(r.expires_at) > now, "ADOPTION_EXPIRED");
+      requireValid(time(r.issued_at) <= now, "ADOPTION_EXPIRED");
       return { run, r };
     }).sort((a, b) => a.r.generation - b.r.generation);
     requireValid(parsed.every((x, i) => x.r.generation === i + 1 && (!i || x.run.id > parsed[i - 1].run.id)), "ADOPTION_ORDER");
     const { run, r } = parsed.at(-1);
+    requireValid(time(r.expires_at) > now, "ADOPTION_EXPIRED");
+    if (["queued", "in_progress"].includes(run.status)) {
+      requireValid(run.conclusion === null, "ADOPTION_RESULT"); throw new Error("ADOPTION_PENDING");
+    }
     requireValid(run.status === "completed" && run.conclusion === "success", "ADOPTION_RESULT");
     return { scope, name, id: run.id, generation: r.generation, head_sha: subject,
       before: r.before, conclusion: run.conclusion, summary_digest: digest(run.output.summary), record: r };
@@ -135,9 +161,15 @@ export function adoptionAuthority(io) {
     requireValid((value === null || hex(value)) && until > io.now() && until <= time(p.expires_at), "ADOPTION_ACTIVATION_TIME");
     return { value, until };
   }
-  async function targets(subject, event, live, activation) {
-    const runs = await io.runs(subject), records = readAdoptions(runs, subject, event, io.now());
+  async function targets(subject, event, live, activation, selected = scopes) {
+    const runs = await io.runs(subject), records = readAdoptions(runs, subject, event, io.now(), selected);
     for (const r of records) {
+      const history = Object.values(io.state.rows ?? {}).filter(row => !row.ci &&
+        row.proof.subject_sha === subject && row.proof.event === event && row.proof.scope === r.scope)
+        .sort((a, b) => a.proof.generation - b.proof.generation);
+      requireValid(history.length === r.generation && history.every((row, i) =>
+        row.delivered === true && row.proof.generation === i + 1) &&
+        history.at(-1)?.proof.target_digest === r.record.target_digest, "ADOPTION_PRIVATE_PENDING");
       const stored = io.state.rows?.[r.record.target_digest];
       requireValid(stored?.delivered === true && r.record.source_digest === digest(live.saved) &&
         r.record.revocation_head === live.stamp && r.record.plan_digest === digest(live.p) &&
@@ -147,9 +179,24 @@ export function adoptionAuthority(io) {
     }
     return records;
   }
+  async function unchanged(live, activation) {
+    const next = await current(live.target.subject_sha, live.target.event);
+    const active = await activationFor(next.target, next.p);
+    requireValid(digest(next) === digest(live) && digest(active) === digest(activation), "ADOPTION_CHANGED");
+    guard(); requireValid(io.frontier() === live.stamp, "ADOPTION_FRONTIER");
+  }
+  async function verified(subject, event, selected = scopes) {
+    const live = await current(subject, event), activation = await activationFor(live.target, live.p);
+    const reports = await targets(subject, event, live, activation.value, selected);
+    await unchanged(live, activation);
+    const again = await targets(subject, event, live, activation.value, selected);
+    requireValid(digest(again) === digest(reports), "ADOPTION_CHANGED");
+    await unchanged(live, activation);
+    return { live, activation, reports };
+  }
   return async (role, method, args) => {
     requireValid(["verifier", "reporter", "controller"].includes(role), "ROLE");
-    if (method.startsWith("withdraw")) {
+    if (method.startsWith("withdraw") || method === "expire") {
       if (role === "reporter") {
         exact(args, "id"); const row = io.state.withdrawals?.[args.id];
         requireValid(row && io.state.revoked === true, "ADOPTION_WITHDRAWAL");
@@ -157,9 +204,13 @@ export function adoptionAuthority(io) {
         else requireValid(method === "withdraw-record", "ROLE");
         return structuredClone(row);
       }
-      requireValid(method === "withdraw", "ADOPTION_WITHDRAWAL");
+      requireValid(method === "withdraw" || method === "expire", "ADOPTION_WITHDRAWAL");
       if (!io.state.source) return { withdrawn: false };
-      requireValid(io.revoked(io.state.source), "ADOPTION_WITHDRAWAL");
+      if (method === "expire") {
+        const expired = io.now() >= time(io.plan.record.expires_at) ||
+          Object.values(io.state.rows ?? {}).some(r => !r.ci && io.now() >= time(r.proof.expires_at));
+        if (!expired && !io.revoked(io.state.source)) return { withdrawn: false };
+      } else requireValid(io.revoked(io.state.source), "ADOPTION_WITHDRAWAL");
       io.state.revoked = true; io.save();
       io.state.withdrawals ??= {};
       for (const row of Object.values(io.state.rows ?? {}).filter(r => !r.ci)) {
@@ -191,7 +242,7 @@ export function adoptionAuthority(io) {
       if (method === "commit") {
         const observed = await io.lookup(row); checkAdoption(row, observed);
         requireValid(observed.id === args.check_id, "ADOPTION_CHECK_ID");
-        guard(); requireValid(io.frontier() === live.stamp, "ADOPTION_FRONTIER");
+        await unchanged(live, activation);
         if (!row.decision) { row.proof.check_run_id = args.check_id; row.decision = { check_id: args.check_id,
           summary_digest: digest(JSON.stringify(row.proof)) }; io.save(); }
         requireValid(row.decision.check_id === args.check_id, "ADOPTION_CHECK_ID");
@@ -199,7 +250,7 @@ export function adoptionAuthority(io) {
       if (method === "complete") { requireValid(row.decision, "ADOPTION_UNCOMMITTED"); row.completion_started = true; io.save(); }
       return structuredClone(row);
     }
-    requireValid((role === "verifier" || role === "controller" && method === "verify") && !busy, "ADOPTION_BUSY"); busy = true;
+    requireValid((role === "verifier" || role === "controller" && ["verify", "observe"].includes(method)) && !busy, "ADOPTION_BUSY"); busy = true;
     try {
       if (method === "seal") {
         requireValid(args?.constructor === Object && Object.keys(args).length === 0, "FIELDS"); const p = guard();
@@ -213,6 +264,38 @@ export function adoptionAuthority(io) {
         equalInput(io.git, p, p.executed_sha); guard();
         io.state.source = { ...source, plan_digest: digest(p), original_digest: digest(await io.readSource(source)) };
         io.save(); return { sealed: true, executed_sha: p.executed_sha, source_digest: digest(io.state.source) };
+      }
+      if (method === "observe") {
+        exact(args, "request delivery");
+        const object = await io.observation(args.request, args.delivery);
+        const p = plan(), target = await targetObject(io, p, object.subject, object.event);
+        const index = p.nodes.indexOf(target.pr_head), probe = object.event === "pr" && index < 2;
+        requireValid(index >= 0, "ADOPTION_TARGET");
+        const selected = probe ? [["processtree"], ["install"]][index] : scopes;
+        const { live, reports } = await verified(object.subject, object.event, selected);
+        const runs = await io.runs(object.subject), missing = probe ? scopes[index] : null;
+        requireValid(!missing || !runs.some(r => r.name === `mac-pr-${missing}-v1`), "ADOPTION_PROBE_NOT_MISSING");
+        io.state.observations ??= {};
+        io.state.observations[object.subject] = { subject_sha: object.subject, head: target.pr_head,
+          delivery: args.delivery, request_digest: digest(args.request), approval_digest: live.target.approval_digest,
+          missing, reports, checks_digest: digest(runs), observed_at: utc(io.now()) };
+        io.save(); return { observed: true, merge_allowed: false, reports, subject_sha: object.subject };
+      }
+      if (method === "merge-ready") {
+        exact(args, "subject event");
+        requireValid(args.event === "pr", "ADOPTION_MERGE_GATE");
+        const { live, activation, reports } = await verified(args.subject, "pr");
+        requireValid(live.target.pr_head === live.p.nodes[2] && hex(activation.value), "ADOPTION_MERGE_GATE");
+        const four = await io.mergeGate(live.target, reports);
+        await unchanged(live, activation);
+        requireValid(digest(await io.mergeGate(live.target, reports)) === digest(four), "ADOPTION_MERGE_GATE_CHANGED");
+        const decision = { schema: 1, plan_digest: digest(live.p), source_digest: digest(live.saved),
+          subject_sha: args.subject, expected_head: live.p.nodes[2], base_sha: live.p.base_sha,
+          target_approval_digest: live.target.approval_digest, activation_digest: activation.value,
+          revocation_head: live.stamp, reports, four, issued_at: utc(io.now()),
+          expires_at: utc(Math.min(time(live.target.approval_expires_at), activation.until, io.now() + 30000)) };
+        io.state.merge_decision = decision; io.save();
+        return { decision_digest: digest(decision), decision }; // read-only permit for the existing trusted merge actor
       }
       exact(args, method === "ci" ? "subject event run_id" : "subject event");
       const { p, saved, target, stamp } = await current(args.subject, args.event);
@@ -232,15 +315,14 @@ export function adoptionAuthority(io) {
         requireValid(!Object.values(io.state.rows).some(r => r.ci?.nonce === ci.nonce), "ADOPTION_CI_REPLAY");
         const row = { proof, ci, check_name: ciAuthorityName, queued_summary: JSON.stringify(proof), stamp };
         io.state.rows[key] = row; io.save(); await io.report(key);
-        checkAdoption(row, await io.lookup(row), true); await current(args.subject, args.event);
+        checkAdoption(row, await io.lookup(row), true); await unchanged({ p, saved, target, stamp }, activationProof);
         row.delivered = true; io.save(); return { verified: true, subject_sha: args.subject };
       }
       if (method === "verify") {
-        const observed = await targets(args.subject, args.event, { p, saved, target, stamp }, activation);
-        await current(args.subject, args.event);
-        return { reports: observed.map(({ record: _record, ...r }) => r),
-          witness: { sequence: io.sequence(), head: stamp },
-          expires_at: utc(Math.min(time(p.expires_at), time(target.approval_expires_at), activationProof.until, io.now() + 30000)) };
+        const { live, activation: active, reports } = await verified(args.subject, args.event);
+        return { reports: reports.map(({ record: _record, ...r }) => r),
+          witness: { sequence: io.sequence(), head: live.stamp },
+          expires_at: utc(Math.min(time(live.p.expires_at), time(live.target.approval_expires_at), active.until, io.now() + 30000)) };
       }
       requireValid(method === "publish", "ADOPTION_METHOD");
       requireValid(target.pr_head !== p.executed_sha, "ADOPTION_SOURCE_ALREADY_EXECUTED");
@@ -269,7 +351,7 @@ export function adoptionAuthority(io) {
         io.state.rows[targetDigest] = row; io.save();
         await io.report(targetDigest);
         const observed = await io.lookup(row); checkAdoption(row, observed, true);
-        await current(args.subject, args.event); row.delivered = true; io.save();
+        await unchanged({ p, saved, target, stamp }, activationProof); row.delivered = true; io.save();
       }
       return { adopted: true, executed_sha: p.executed_sha, subject_sha: args.subject, event: args.event };
     } finally { busy = false; }

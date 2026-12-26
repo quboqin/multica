@@ -347,10 +347,11 @@ test("single-run native holder persists per-command use, refuses later targets a
   const session = (await open()).id;
   const token = { tested_sha: head, tree: record.tree, input_digest: record.input_digest, command_id: "install-v1",
     issued_at: utc(f.now()), expires_at: utc(f.now() + 21600000) };
-  assert.equal(await service.rpc("manager", "arm", { session, binding: digest(token), token }), true);
+  await assert.rejects(service.rpc("manager", "arm", { session, binding: digest(token), token }), /ADOPTION_SOURCE_INTENT/);
+  state.adoption_executions = { "install-v1": digest(token) };
   const first = state.adoption_executions["install-v1"]; state.active = null;
   const again = { ...token, lease_digest: digest("new lease") };
-  await assert.rejects(service.rpc("manager", "arm", { session, binding: digest(again), token: again }), /ADOPTION_SINGLE_EXECUTION/);
+  await assert.rejects(service.rpc("manager", "arm", { session, binding: digest(again), token: again }), /ADOPTION_SOURCE_INTENT/);
   assert.equal(state.adoption_executions["install-v1"], first);
   const target = { ...token, tested_sha: nodes[0] };
   await assert.rejects(service.rpc("manager", "arm", { session, binding: digest(target), token: target }), /APPROVAL/);
