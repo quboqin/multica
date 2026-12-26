@@ -294,11 +294,14 @@ export function adoptionAuthority(io) {
         const finalRead = await verified(args.subject, "pr");
         requireValid(digest(finalRead.live) === digest(live) && digest(finalRead.activation) === digest(activation) &&
           digest(finalRead.reports) === digest(reports), "ADOPTION_MERGE_GATE_CHANGED");
+        guard(); requireValid(io.frontier() === live.stamp, "ADOPTION_FRONTIER");
+        const issued = io.now();
+        const expires = Math.min(time(live.p.expires_at), time(live.target.approval_expires_at), activation.until, issued + 30000);
+        requireValid(expires > issued && expires - issued <= 30000, "ADOPTION_MERGE_WINDOW");
         const decision = { schema: 1, plan_digest: digest(live.p), source_digest: digest(live.saved),
           subject_sha: args.subject, expected_head: live.p.nodes[2], base_sha: live.p.base_sha,
           target_approval_digest: live.target.approval_digest, activation_digest: activation.value,
-          revocation_head: live.stamp, reports, four, issued_at: utc(io.now()),
-          expires_at: utc(Math.min(time(live.target.approval_expires_at), activation.until, io.now() + 30000)) };
+          revocation_head: live.stamp, reports, four, issued_at: utc(issued), expires_at: utc(expires) };
         io.state.merge_decision = decision; io.save();
         return { decision_digest: digest(decision), decision }; // read-only permit for the existing trusted merge actor
       }
@@ -438,10 +441,12 @@ export async function verifyMergedFinal(io) {
     d.activation_digest === io.activation_digest,
     "ADOPTION_MERGE_DECISION");
   exact(receipt, "decision_digest expected_head merge_sha method merged_at");
+  const issued = time(d.issued_at), expires = time(d.expires_at);
+  requireValid(expires > issued && expires - issued <= 30000, "ADOPTION_MERGE_WINDOW");
   const merged = mergeTimeRange(receipt.merged_at);
   requireValid(receipt.decision_digest === digest(d) && receipt.expected_head === p.nodes[2] && receipt.merge_sha === subject &&
-    receipt.method === "merge" && receipt.merged_at === pr.merged_at && merged.first >= time(d.issued_at) &&
-    merged.last < time(d.expires_at), "ADOPTION_MERGE_RECEIPT");
+    receipt.method === "merge" && receipt.merged_at === pr.merged_at && merged.first >= issued &&
+    merged.last < expires, "ADOPTION_MERGE_RECEIPT");
   requireValid(digest(io.approval(d.subject_sha, "pr")) === d.target_approval_digest, "ADOPTION_MERGE_APPROVAL_CHANGED");
   const runs = await io.runs(d.subject_sha), reports = readAdoptions(runs, d.subject_sha, "pr", now);
   requireValid(digest(reports) === digest(d.reports), "ADOPTION_MERGE_REPORTS_CHANGED");

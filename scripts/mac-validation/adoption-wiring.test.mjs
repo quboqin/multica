@@ -495,7 +495,7 @@ test(`round5 in-flight ${operation}: ${race}`,async t=>{
       const head=operation==="arm"?s.c:s.f,raw={action:"closed",number:race==="unrelated"?99:42,
         repository:{id:repoId,full_name:repo},installation:{id:157022661},pull_request:{number:race==="unrelated"?99:42,merged:false,
           base:{repo:{id:repoId,full_name:repo},ref:"qqb_main",sha:s.base},head:{repo:{id:repoId,full_name:repo},ref:s.plan.source_ref.slice(11),sha:head}}};
-      if(race==="ref-returned") {raw.action="synchronize";raw.pull_request.head.sha=s.commit("temporary outside head",s.sourceTree,[head]);
+      if(race==="ref-returned") {raw.action="synchronize";raw.pull_request.head.sha=s.raw(["-c","commit.gpgsign=false","commit-tree",s.sourceTree,"-p",head,"-m","temporary outside head"]);
         s.raw(["update-ref",s.plan.source_ref,raw.pull_request.head.sha]);}
       const {createHmac}=await import("node:crypto");
       const send=(raw,delivery)=>{const body=Buffer.from(JSON.stringify(raw));s.service.webhook({"x-github-event":"pull_request","x-github-delivery":delivery,

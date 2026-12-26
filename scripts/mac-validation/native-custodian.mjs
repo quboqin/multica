@@ -306,6 +306,11 @@ export function holder(config, io = {}) {
           job.history[args.token.command_id === "install-v1" ? "install" : "processtree"].at(-1).plan.task_id === args.token.task_id,
           "ADOPTION_SOURCE_INTENT");
         requireValid(!state.adoption_source || digest(state.adoption_source) === digest(binding), "ADOPTION_SOURCE_INTENT");
+        // No external wait between this authenticated ingress scan and claim.
+        adoptionSafety(); requireValid(!state.adoption?.revoked, "ADOPTION_REVOKED");
+        const at = now(); approvedPlan(config.adoption_plan, keys().control, at);
+        requireValid(!state.active && !state.retired?.[args.binding] &&
+          at < time(args.token.issued_at) + 90000 && at < time(args.token.expires_at), "CLAIM");
         state.adoption_source = binding;
         state.adoption_executions ??= {};
         requireValid(!state.adoption_executions[args.token.command_id], "ADOPTION_SINGLE_EXECUTION");
@@ -464,7 +469,11 @@ export function holder(config, io = {}) {
       connection.deployment === p.deployment, "ADOPTION_UNPROVISIONED");
     const api = github(await token("verifier"), undefined, transport), git = objects(connection.public.mirror);
     const ledger = () => witnessed("controller");
-    const guard = () => { enabled(); requireValid(state.sessions[session]?.active, "SESSION"); };
+    const guard = () => {
+      enabled(); requireValid(state.sessions[session]?.active, "SESSION");
+      adoptionSafety();
+      if (!negative) requireValid(!state.adoption?.revoked, "ADOPTION_REVOKED");
+    };
     const approval = (subject, event) => {
       const targets = config.adoption_targets_path ? JSON.parse(bytes(config.adoption_targets_path)) : config.adoption_targets;
       const envelope = targets?.[subject + ":" + event];
