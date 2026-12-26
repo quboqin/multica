@@ -283,6 +283,14 @@ export function holder(config, io = {}) {
       const candidate=JSON.parse(bytes(approved)).candidate;
       requireValid(["tested_sha","tree","input_digest","command_id"].every(k=>args.token[k]===candidate[k]) &&
         candidate.tested_sha===config.approved_sha && now()<time(args.token.issued_at)+90000 && now()<time(args.token.expires_at),"APPROVAL");
+      if (config.config.adoption) {
+        const p = approvedPlan(config.config.adoption, keys().control, now());
+        requireValid(args.token.tested_sha === p.executed_sha && args.token.tree === p.tree && args.token.input_digest === p.input_digest,
+          "ADOPTION_EXECUTION_SUBJECT");
+        state.adoption_executions ??= {};
+        requireValid(!state.adoption_executions[args.token.command_id], "ADOPTION_SINGLE_EXECUTION");
+        state.adoption_executions[args.token.command_id] = args.binding; save();
+      }
       state.active={binding:args.binding,token:args.token,approved,phase:"reserved"};save();return true;
     }
     if(operation==="prepare"){
@@ -704,6 +712,7 @@ export function holder(config, io = {}) {
   function control(packet) {
     enabled();
     exact(packet,"action sha subject");
+    if (config.config.adoption) requireValid(!["manual", "retry"].includes(packet.action), "ADOPTION_SINGLE_EXECUTION");
     requireValid(["manual","pr42","approve","cancel","revoke","retry"].includes(packet.action) && packet.sha===config.approved_sha &&
       (["manual","pr42"].includes(packet.action)?packet.subject===null:hex(packet.subject)),"APPROVAL");
     const pr=packet.action==="pr42"?operatorPull(config.config):undefined;

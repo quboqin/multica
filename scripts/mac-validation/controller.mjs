@@ -55,6 +55,7 @@ function authorize(state, request, now, services) {
   }
   requireValid(request.action === "retry" && !state.quarantine && entry.report && entry.result &&
     entry.report.conclusion !== "success" && (entry.result.cleanup_digest || !entry.lease), "RETRY");
+  requireValid(!services.config.adoption, "ADOPTION_SINGLE_EXECUTION");
   // Reject this request explicitly. Deferring it in the inbox would also
   // prevent the old generation from completing its outstanding read.
   const held = services.gate.status(job.key);

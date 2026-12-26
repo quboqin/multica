@@ -153,7 +153,7 @@ export function adoptionAuthority(io) {
     requireValid(role === "verifier" && !busy, "ADOPTION_BUSY"); busy = true;
     try {
       if (method === "seal") {
-        exact(args, ""); const p = guard();
+        requireValid(args?.constructor === Object && Object.keys(args).length === 0, "FIELDS"); const p = guard();
         requireValid(!io.state.source, "ADOPTION_ONCE");
         const source = await io.capture(); // original witnessed C exec + cleanup only
         requireValid(source.executed_sha === p.executed_sha && source.input_digest === p.input_digest &&
