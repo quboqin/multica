@@ -100,4 +100,3 @@ export function fixture(t) {
     envelope, now: () => now, advance: ms => { now += ms; }, revoke: () => { revoked = true; },
     changeOriginal: () => { changed = true; }, captures: () => captures };
 }
-
