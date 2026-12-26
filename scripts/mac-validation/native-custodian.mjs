@@ -57,7 +57,11 @@ export function holder(config, io = {}) {
   const publicKeys = () => Object.fromEntries(Object.entries(config.private_keys).filter(([k]) => k !== "deployment")
     .map(([k]) => [k, createPublicKey(signing(k))]));
   const seal = (name, domain, record) => edSign(null, Buffer.from(domain+"\n"+JSON.stringify(record)), signing(name)).toString("hex");
-  const enabled = () => { storageReady(); requireValid(config.state === "provisioned" && config.dispatch_enabled === true, "UNPROVISIONED"); configCheck(config.config); };
+  const enabled = () => {
+    storageReady(); requireValid(config.state === "provisioned" && config.dispatch_enabled === true, "UNPROVISIONED"); configCheck(config.config);
+    requireValid(digest(config.manifest.adoption ?? null) === digest(config.config.adoption?.record ?? null) &&
+      (!config.adoption_plan || config.manifest.adoption), "ADOPTION_DEPLOYMENT");
+  };
   const store = (name, initial) => {
     state[name] ??= initial;
     return { state: state[name], current: () => true, save };
@@ -459,7 +463,8 @@ export function holder(config, io = {}) {
           const m = manager.tasks[e.plan.task_id];
           requireValid(m?.receipt?.kind === "native-exec-wait-v1" && m.receipt.exec_success && m.receipt.waited &&
             m.receipt.exit_code === 0 && m.receipt.signal === null && m.cleanup?.no_residue &&
-            m.token.input_digest === p.input_digest && time(p.expires_at) <= time(m.token.expires_at), "ADOPTION_NATIVE_SOURCE");
+            m.token.input_digest === p.input_digest && time(p.expires_at) <= time(m.token.expires_at) &&
+            state.adoption_executions?.[e.plan.command_id] === digest(m.token), "ADOPTION_NATIVE_SOURCE");
           const prepare = JSON.parse(bytes(config.templates[e.plan.command_id]));
           return { scope: e.plan.scope, tools: m.receipt.tools_digest, execution_policy: m.receipt.execution_policy,
             argv: m.receipt.argv, cwd: m.receipt.cwd, bash: m.receipt.bash_version, go: m.receipt.go_version,
