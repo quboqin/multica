@@ -141,7 +141,7 @@ for (const gate of ["frontend", "backend", "ci-gate"]) {
     assert.match(jobs[gate], /^          NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
     assert.match(jobs[gate], /^        run: node scripts\/ci-scope\.mjs gate$/m);
     for (const scope of Object.values(mapping)) {
-      assert.ok(jobs.changes.includes(`      ${scope}: \${{ steps.decide.outputs.${scope} }}`));
+      assert.ok(jobs.changes.includes(`steps.decide.outputs.${scope}`));
     }
     const scopes = Object.keys(filters);
     // Exercise mixed scopes too: installers and quality may run without the

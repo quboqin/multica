@@ -23,6 +23,10 @@ jobs:
   verify:
     if: github.repository == 'quboqin/multica'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     outputs:
       tag_name: ${{ steps.release_meta.outputs.tag_name }}
       is_stable: ${{ steps.release_meta.outputs.is_stable }}
@@ -47,10 +51,44 @@ jobs:
           echo "is_stable=true" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Require successful CI on the tagged commit
+      - name: Challenge current release authority before four checks
+        id: authority_begin
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/check-release-ci.mjs
+          MAC_RELEASE_DEPLOYMENT: ${{ vars.MAC_RELEASE_DEPLOYMENT }}
+          MAC_RELEASE_UNTIL: ${{ vars.MAC_RELEASE_UNTIL }}
+        run: node scripts/release-challenge.mjs begin
+
+      - name: Publish beginning challenge
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.authority_begin.outputs.artifact_name }}
+          path: ${{ steps.authority_begin.outputs.artifact_path }}
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Read four checks and challenge their exact digest
+        id: authority_end
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAC_RELEASE_DEPLOYMENT: ${{ vars.MAC_RELEASE_DEPLOYMENT }}
+          MAC_RELEASE_UNTIL: ${{ vars.MAC_RELEASE_UNTIL }}
+        run: node scripts/release-challenge.mjs read
+
+      - name: Publish final challenge
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.authority_end.outputs.artifact_name }}
+          path: ${{ steps.authority_end.outputs.artifact_path }}
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Consume fresh current-authority receipt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAC_RELEASE_DEPLOYMENT: ${{ vars.MAC_RELEASE_DEPLOYMENT }}
+          MAC_RELEASE_UNTIL: ${{ vars.MAC_RELEASE_UNTIL }}
+        run: node scripts/release-challenge.mjs complete
 
       - name: Require Homebrew publisher credentials
         env:

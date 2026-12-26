@@ -1,5 +1,7 @@
 # Release runbook
 
+PR #42 单轮 Mac 迁移的当前合同及标签前/内权威要求见 [ADOPTION.md](../scripts/mac-validation/ADOPTION.md)。新schema3必须明确executed_sha=C与subject_sha=P；本轮仅离线待审，不据候选或旧例外发版。采用模式下源approved_sha保持C，release pin及实际push/tag绑定P。
+
 ## Normal release
 
 Release this fork from a reviewed commit on `qqb_main` in `quboqin/multica`,
@@ -14,6 +16,21 @@ the history of `origin/qqb_main`. The most recent **push** runs of both `CI` and
 merge-ref result or a manual run is not sufficient. `ci-gate` verifies all
 selected CI jobs and only accepts skips for unselected scopes. Mobile Verify
 runs on every `qqb_main` push/PR to make this release check unambiguous.
+
+After the independent Mac cutover, release verification also requires the
+trusted `multica-magic` App (ID 4739483) checks `mac-push-install-v1` and
+`mac-push-processtree-v1` on that exact push commit. It reads every Check page,
+recomputes the App-reported before-to-commit range with local Git objects,
+and validates the scope, policy, latest generation and execution/cleanup
+summary. Selected checks require success; only independently recomputed
+unselected scopes may be skipped. Missing, wrong-source, conflicting, pending,
+cancelled, failed, future or reversed-time results block release. Completion
+age alone does not expire an otherwise valid result. Release also requires
+the current protected verifier's authenticated delivery/latest/revocation
+readback to match both Check IDs and exact summary digests before and after
+the GitHub reads. Git ancestry and old green icons cannot prove authorization.
+PR/manual/scheduled receipts cannot substitute for push receipts. This reader
+does not schedule tests or write Checks.
 
 The release then checks Homebrew publisher credentials, runs Go tests and
 `govulncheck`, and publishes CLI/Homebrew, multi-architecture container images,
@@ -111,6 +128,14 @@ selection. Do not rerun the old attempt or move published tags.
 2. Enable Actions. Require `ci-gate` and `Mobile Verify`'s `mobile` job for PRs
    (select the actual check names after their first run). Protect `qqb_main`
    against force pushes/deletion; restrict changes to published `v*` tags.
+   Before pushing the cutover commit, preserve strict ruleset 24712889 and its
+   Actions 15368 sources, then independently add and prove the App 4739483
+   sources for `mac-pr-install-v1` and `mac-pr-processtree-v1`. Keep all four
+   checks required. Do not remove the two hosted Mac jobs until the exact
+   preceding candidate has real App receipts and missing-result protection
+   has been demonstrated. The final cutover SHA needs its own fresh approval,
+   independent Mac runs and four Check results; the preceding SHA is not a
+   receipt source. Repeat push verification on the actual merged commit.
 3. Create public `quboqin/homebrew-tap`, initialized with a `main` branch.
    GoReleaser writes `Formula/multica.rb` there; the tap's branch stays `main`.
 4. Create a fine-grained token limited to that tap with Contents read/write.
@@ -284,18 +309,39 @@ overlapping upgrades; the production job is never cancelled by a newer release.
 
 ## Per-release procedure
 
-1. Merge the release PR into `qqb_main`; wait for both push workflows at that SHA.
-2. Verify a clean checkout at that commit, choose an unused stable tag and push
-   **only that tag**. No package.json version bump is required for Desktop;
-   its packaging wrapper derives the version from Git.
+1. Merge the release PR into `qqb_main`; obtain both Actions push workflows and
+   both independent App push checks on the actual commit P, not its PR head.
+2. Verify a clean checkout at P. The existing authorized operator starts the
+   protected `verifier release-session <P> <tag> <UTC-until>` through its installed
+   launcher. The same protected process composes real services, four read-only
+   checks and `verifyCurrentPush`; custody independently repeats the validation.
+   Only its streamed `ready` permits the release owner to create/push that exact
+   unused tag through the normal approved process, while the verifier stays in
+   the foreground until completion or its bounded deadline. A saved ready file
+   is not authorization. No package.json version bump is required for Desktop.
 
-   ```sh
-   git switch qqb_main
-   git pull --ff-only origin qqb_main
-   git status --short
-   git tag -a v0.6.2 -m 'Release v0.6.2'
-   git push origin v0.6.2
-   ```
+   Tag `verify` uses two official v4 artifact-name challenges with fresh nonces,
+   then strictly consumes the original App's separate non-Required receipt on P.
+   The second challenge binds all four read values. It rejects current revocation,
+   unknown authority, changed generations/witness, stale attempts, missing or
+   expired receipts even when old GitHub test checks remain green. Actions has
+   only contents/actions/checks read, its own artifact runtime upload and the
+   independently approved public `MAC_RELEASE_DEPLOYMENT` and exact
+   `MAC_RELEASE_UNTIL` bindings; it receives
+   no App key, mTLS, operator or FD3 capability.
+
+   **Not deployed or approved for live release.** The exact protected binding,
+   launch command, five-minute session/30-second common witness boundary,
+   program/manifest migration, official API assumptions and outstanding live
+   acceptance are specified in
+   [RELEASE-SESSION.md](../scripts/mac-validation/RELEASE-SESSION.md).
+   The protected `release-retry` entry can start a new attempt only after old
+   owner/reporter retirement and original-ID write reconciliation. It retains
+   history and rechecks current signed authority; it never renews old approval.
+   Default missing transport, permission, deployment binding or any real evidence
+   fails closed. Do not tag until independent review and actual same-version
+   acceptance close those conditions. The old standalone `check-release-ci.mjs`
+   without authenticated services remains unable to authorize release.
 
 3. Wait for `release-complete`: it requires CLI/Homebrew, Windows/Linux Desktop,
    images and Helm publishers; validates required asset names, nonempty uploads,

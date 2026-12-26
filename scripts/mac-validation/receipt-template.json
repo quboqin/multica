@@ -1,0 +1,127 @@
+{
+  "tested_sha": null,
+  "base_sha": null,
+  "tree": null,
+  "input_digest": null,
+  "deployment_digest": null,
+  "approval_digest": null,
+  "site_evidence_digest": null,
+  "window_start_utc": null,
+  "window_end_utc": null,
+  "format": "manual-handoff-only-not-an-authority-receipt",
+  "issue": "MAGI-118",
+  "repository": "quboqin/multica",
+  "pull_request": 42,
+  "tests": [
+    {
+      "task_id": null,
+      "generation": null,
+      "started_at": null,
+      "completed_at": null,
+      "exit_code": null,
+      "signal": null,
+      "first_reason": null,
+      "original_stop_at": null,
+      "exec_wait_receipt_digest": null,
+      "cleanup_digest": null,
+      "independent_readback_digest": null,
+      "check_run_id": null,
+      "check_app_id": null,
+      "check_summary_digest": null,
+      "scope": "install",
+      "execution": "not_started",
+      "conclusion": "unverified"
+    },
+    {
+      "task_id": null,
+      "generation": null,
+      "started_at": null,
+      "completed_at": null,
+      "exit_code": null,
+      "signal": null,
+      "first_reason": null,
+      "original_stop_at": null,
+      "exec_wait_receipt_digest": null,
+      "cleanup_digest": null,
+      "independent_readback_digest": null,
+      "check_run_id": null,
+      "check_app_id": null,
+      "check_summary_digest": null,
+      "scope": "processtree",
+      "execution": "not_started",
+      "conclusion": "unverified"
+    }
+  ],
+  "recovery_status": "unverified",
+  "independent_verdict": "not_reviewed",
+  "executed_sha": null,
+  "subject_sha": null,
+  "pr_merge_sha": null,
+  "ordered_merge_parents": [
+    null,
+    null
+  ],
+  "source_ref": "refs/heads/agent/kiki/4e0050b72484",
+  "operator_request_id": null,
+  "policy_digest": null,
+  "tools_digest": null,
+  "template_digests": {
+    "install": null,
+    "processtree": null
+  },
+  "node_version": null,
+  "go_version": null,
+  "module_count_expected": 20,
+  "native_program_count_expected": 7,
+  "first_write_observation_digest": null,
+  "restore_observation_digest": null,
+  "off_machine_handoff_digest": null,
+  "independent_gate_snapshot_digest": null,
+  "activation_digest": null,
+  "target_approvals_digest": null,
+  "install_observations": {
+    "brew_install_failure_falls_back_to_release_binary": null,
+    "brew_tap_failure_falls_back_to_release_binary": null,
+    "remote_ssh_install_prints_token_login_hint": null,
+    "local_install_does_not_print_token_login_hint": null,
+    "with_server_uses_compose_published_ports": null,
+    "with_server_fails_when_compose_port_is_unavailable": null,
+    "with_server_fails_when_checkout_does_not_land": null,
+    "cli_lookup_failure_does_not_claim_up_to_date": null
+  },
+  "install_end_marker_observed": null,
+  "process_observations": [
+    {
+      "round": 1,
+      "kill_descendants_case_passed": null,
+      "drain_case_passed": null,
+      "approved_loop_count": 1000,
+      "actual_full_output_digest": null
+    },
+    {
+      "round": 2,
+      "kill_descendants_case_passed": null,
+      "drain_case_passed": null,
+      "approved_loop_count": 1000,
+      "actual_full_output_digest": null
+    },
+    {
+      "round": 3,
+      "kill_descendants_case_passed": null,
+      "drain_case_passed": null,
+      "approved_loop_count": 1000,
+      "actual_full_output_digest": null
+    }
+  ],
+  "cleanup_details": {
+    "primary_read_digest": null,
+    "secondary_read_digest": null,
+    "retirement_instance_digest": null,
+    "service_removed": null,
+    "permit_removed": null,
+    "writes_removed": null,
+    "new_empty_context": null,
+    "inventory_digest": null,
+    "stopped_by_original_deadline": null
+  }
+}

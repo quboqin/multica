@@ -415,6 +415,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      checks: read
+      actions: read
     outputs:
       frontend: ${{ steps.decide.outputs.frontend }}
       docs: ${{ steps.decide.outputs.docs }}
@@ -422,8 +424,8 @@ jobs:
       sqlc: ${{ steps.decide.outputs.sqlc }}
       runtime: ${{ steps.decide.outputs.runtime }}
       processtree: ${{ steps.decide.outputs.processtree }}
-      macos_processtree: ${{ steps.decide.outputs.macos_processtree }}
-      installer_os: ${{ steps.decide.outputs.installer_os }}
+      macos_processtree: ${{ steps.mac_end.outputs.macos_processtree || steps.decide.outputs.macos_processtree }}
+      installer_os: ${{ steps.mac_end.outputs.installer_os || steps.decide.outputs.installer_os }}
       quality_only: ${{ steps.decide.outputs.quality_only }}
       scripts: ${{ steps.decide.outputs.scripts }}
       installer: ${{ steps.decide.outputs.installer }}
@@ -457,6 +459,28 @@ jobs:
           base: ${{ github.event_name == 'push' && github.event.before || github.base_ref }}
           ref: ${{ github.sha }}
           filters: .github/ci-paths.json
+
+      - name: Prepare independent Mac authority challenge
+        id: mac_begin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adoption-ci.mjs prepare
+
+      - name: Publish independent Mac authority challenge
+        if: steps.mac_begin.outputs.mode == 'challenge'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mac_begin.outputs.artifact_name }}
+          path: ${{ steps.mac_begin.outputs.artifact_path }}
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Consume current independent Mac authority
+        id: mac_end
+        if: steps.mac_begin.outputs.mode == 'challenge'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adoption-ci.mjs consume
 
       # ci-scope verifies the pinned PR tree before narrowing the Mac jobs.
       - name: Decide
@@ -1492,11 +1516,34 @@ jobs:
     needs: [changes, frontend-build, frontend-test, frontend-views-test, frontend-quality, backend-tests, backend-agent-tests, sqlc-check, go-vulnerability-scan, macos-runtime, windows-execenv, script-checks, installer, image-budget]
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target_sha == '') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      actions: read
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - name: Prepare current Mac authority before final gate
+        id: mac_gate_begin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adoption-ci.mjs prepare
+      - name: Publish final gate challenge
+        if: steps.mac_gate_begin.outputs.mode == 'challenge'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mac_gate_begin.outputs.artifact_name }}
+          path: ${{ steps.mac_gate_begin.outputs.artifact_path }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Consume current Mac authority before final gate
+        if: steps.mac_gate_begin.outputs.mode == 'challenge'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adoption-ci.mjs consume
       - name: Verify all selected checks
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
