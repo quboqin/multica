@@ -129,6 +129,12 @@ export function adoptionAuthority(io) {
     requireValid(io.frontier() === stamp, "ADOPTION_FRONTIER");
     return { p, saved, target, stamp };
   }
+  async function activationFor(target, p) {
+    const record = await io.activation(target, p);
+    const value = record?.digest ?? record, until = record?.expires_at ? time(record.expires_at) : time(p.expires_at);
+    requireValid((value === null || hex(value)) && until > io.now() && until <= time(p.expires_at), "ADOPTION_ACTIVATION_TIME");
+    return { value, until };
+  }
   async function targets(subject, event, live, activation) {
     const runs = await io.runs(subject), records = readAdoptions(runs, subject, event, io.now());
     for (const r of records) {
@@ -174,6 +180,8 @@ export function adoptionAuthority(io) {
       exact(args, method === "commit" ? "id check_id" : "id");
       const row = io.state.rows?.[args.id]; requireValid(row, "ADOPTION_ROW");
       const live = await current(row.proof.subject_sha, row.proof.event);
+      const activation = await activationFor(live.target, live.p);
+      requireValid(activation.value === row.proof.activation_digest && activation.until >= time(row.proof.expires_at), "ADOPTION_CHANGED");
       if (row.ci) requireValid(digest(await io.ci(row.proof.subject_sha, row.proof.event, row.ci.run_id)) === digest(row.ci), "ADOPTION_CI_CHANGED");
       requireValid(row.stamp === live.stamp && row.proof.target_digest === args.id &&
         time(row.proof.expires_at) > io.now(), "ADOPTION_CHANGED");
@@ -206,7 +214,8 @@ export function adoptionAuthority(io) {
       }
       exact(args, method === "ci" ? "subject event run_id" : "subject event");
       const { p, saved, target, stamp } = await current(args.subject, args.event);
-      const activation = await io.activation(target, p); // signed approval + real probes/rules, or null
+      const activationProof = await activationFor(target, p);
+      const activation = activationProof.value; // signed approval + real probes/rules, or null
       if (method === "ci") {
         requireValid(hex(activation), "ADOPTION_NOT_ACTIVATED");
         const ci = await io.ci(args.subject, args.event, args.run_id);
@@ -216,7 +225,7 @@ export function adoptionAuthority(io) {
           executed_sha: p.executed_sha, subject_sha: args.subject, event: args.event, ...ci,
           checks_digest: digest(reports), source_digest: digest(saved), activation_digest: activation,
           revocation_head: stamp, target_digest: key, issued_at: utc(io.now()),
-          expires_at: utc(Math.min(time(p.expires_at), io.now() + 30000)), check_run_id: null };
+          expires_at: utc(Math.min(time(p.expires_at), time(target.approval_expires_at), activationProof.until, io.now() + 30000)), check_run_id: null };
         io.state.rows ??= {};
         requireValid(!Object.values(io.state.rows).some(r => r.ci?.nonce === ci.nonce), "ADOPTION_CI_REPLAY");
         const row = { proof, ci, check_name: ciAuthorityName, queued_summary: JSON.stringify(proof), stamp };
@@ -229,7 +238,7 @@ export function adoptionAuthority(io) {
         await current(args.subject, args.event);
         return { reports: observed.map(({ record: _record, ...r }) => r),
           witness: { sequence: io.sequence(), head: stamp },
-          expires_at: utc(Math.min(time(p.expires_at), io.now() + 30000)) };
+          expires_at: utc(Math.min(time(p.expires_at), time(target.approval_expires_at), activationProof.until, io.now() + 30000)) };
       }
       requireValid(method === "publish", "ADOPTION_METHOD");
       requireValid(target.pr_head !== p.executed_sha, "ADOPTION_SOURCE_ALREADY_EXECUTED");
@@ -252,7 +261,7 @@ export function adoptionAuthority(io) {
           source_digest: digest(saved), input_digest: p.input_digest, environment_digest: p.environment_digest,
           policy_digest: policy, plan_digest: digest(p), target_approval_digest: target.approval_digest,
           target_digest: targetDigest, generation, check_run_id: null,
-          issued_at: utc(io.now()), expires_at: utc(Math.min(time(p.expires_at), time(target.approval_expires_at))),
+          issued_at: utc(io.now()), expires_at: utc(Math.min(time(p.expires_at), time(target.approval_expires_at), activationProof.until)),
           revocation_head: stamp, activation_digest: activation };
         const row = { proof, queued_summary: JSON.stringify(proof), stamp };
         io.state.rows[targetDigest] = row; io.save();

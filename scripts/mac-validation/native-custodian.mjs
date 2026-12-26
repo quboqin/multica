@@ -516,7 +516,7 @@ export function holder(config, io = {}) {
           const present = rows.filter(r => r.name === `mac-pr-${["processtree", "install"][n]}-v1`);
           requireValid(present.length === 1 && present[0].app.id === 4739483 && present[0].conclusion === "success", "ADOPTION_PROBE_SOURCE");
         }
-        return digest(a);
+        return { digest: digest(a), expires_at: a.expires_at };
       },
       runs: subject => listRuns(api, subject),
       ci: async (subject, event, runId) => {
