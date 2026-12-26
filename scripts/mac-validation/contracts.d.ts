@@ -10,6 +10,31 @@ export type Config = {
   adoption?: {record: {executed_sha: string, nodes: string[], [key: string]: unknown}, signature?: string}
 }
 export type Scope = "install" | "processtree"
+// Schema 2 remains an execution receipt at its exact tested_sha. Schema 3
+// separately records the holder's adoption decision for a different object.
+export type AdoptionPlan = {
+  schema: 1, repo_id: number, pr: 42, source_ref: string, base_sha: string
+  executed_sha: string, nodes: [string, string, string], tree: string
+  input_digest: string, environment_digest: string, deployment: string
+  approved_at: string, expires_at: string
+}
+export type AdoptedCheckSummary = {
+  schema: 3, kind: "adopted-execution-v1", repo_id: number, deployment: string
+  executed_sha: string, subject_sha: string, executed_on_subject: boolean
+  event: "pr" | "push", before: string | null, after: string | null
+  pr_head: string, merge_sha: string, scope: Scope
+  source_check_id: number, source_generation: number, source_summary_digest: string
+  source_task_id: string, source_receipt_digest: string, source_cleanup_digest: string
+  source_evidence_digest: string, source_digest: string, input_digest: string
+  environment_digest: string, policy_digest: string, plan_digest: string
+  target_approval_digest: string, target_digest: string, generation: number
+  check_run_id: number, issued_at: string, expires_at: string
+  revocation_head: string, activation_digest: string | null
+}
+export type AdoptionOperation = {
+  operation: "adoption", method: "route" | "verify" | "publish" | "seal" | "ci" | "withdraw"
+  args: { subject?: string, event?: "pr" | "push", run_id?: number }
+}
 export type Envelope = { delivery: string, event: string, body: string, signature: string }
 export type Request = {
   event?: string, ref?: string, pr?: number, source_repo_id?: number, source_ref?: string

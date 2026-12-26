@@ -22,7 +22,7 @@ MAGI-118 当前候选、现场入口及一轮实测的模型限制见 [HANDOFF.m
 
 - 已批准 Node 22.22.3 → node；mac-validation-bootstrap.mjs → bootstrap.mjs；部署公钥 → authority.pem。
 - 根 provider.mjs 原始内容为 `export { connect } from "./bundle/native-connect.mjs";`，原始字节摘要进入 manifest.adapter。
-- bundle 精确 17 个 .mjs：checks/controller/evidence/guest/intake/journal/manager/native/native-connect/native-custodian/objects/policy/provider/runtime/service/store/trust，不含测试。
+- bundle 精确 20 个 .mjs：adoption/checks/controller/evidence/guest/intake/journal/manager/native/native-connect/native-custodian/objects/policy/provider/release/release-bridge/runtime/service/store/trust，不含测试。
 - 七个 native-*.py：supervisor/helper/client/stage/prepare/package/launch，放根目录；固定绝对程序路径到 SHA256 的映射进入 manifest.native.files。
 - 各普通角色独立 UID、私有 GID、0700 日志目录。连接配置和 mTLS 私钥 root:该角色私有 GID、0640；保管及 operator 私钥 root 0600。任务身份不属于这些组。
 - 公开 manager socket 目录 owner=manager、group=controller 主 GID、模式 2710，socket 0660；另核内核 UID/GID。目录 setgid 使 socket 继承正确组；manager 私有主 GID 不与 controller 共用。

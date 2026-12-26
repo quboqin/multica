@@ -7,7 +7,7 @@ import { inspect, resolve } from "./intake.mjs";
 
 export const adoptionApp = 4739483;
 export const ciAuthorityName = "mac-ci-authority-v1";
-export const adoptionFields = "schema kind repo_id deployment executed_sha subject_sha executed_on_subject event before after pr_head merge_sha scope source_check_id source_generation source_summary_digest source_task_id source_receipt_digest source_cleanup_digest source_evidence_digest source_digest input_digest environment_digest plan_digest target_digest generation check_run_id issued_at expires_at revocation_head activation_digest";
+export const adoptionFields = "schema kind repo_id deployment executed_sha subject_sha executed_on_subject event before after pr_head merge_sha scope source_check_id source_generation source_summary_digest source_task_id source_receipt_digest source_cleanup_digest source_evidence_digest source_digest input_digest environment_digest policy_digest plan_digest target_approval_digest target_digest generation check_run_id issued_at expires_at revocation_head activation_digest";
 
 export function approvedPlan(envelope, key, now) {
   signed(key, "adoption-plan", envelope.record, envelope.signature);
@@ -56,7 +56,8 @@ export async function targetObject(io, p, subject, event) {
       expected.before === null && expected.after === null, "ADOPTION_EVALUATION");
     equalInput(io.git, p, subject);
     return { subject_sha: subject, event, before: null, after: null, pr_head: head,
-      merge_sha: pr.merge_commit_sha, selected: result.candidate.decisions };
+      merge_sha: pr.merge_commit_sha, selected: result.candidate.decisions,
+      approval_digest: digest(expected), approval_expires_at: expected.expires_at };
   }
   requireValid(event === "push", "ADOPTION_EVENT");
   const delivery = io.push(subject); // authenticated original, not API inference
@@ -75,7 +76,7 @@ export async function targetObject(io, p, subject, event) {
   const d = equalInput(io.git, p, subject);
   requireValid(d.decisions.every(x => x.selected), "ADOPTION_SCOPE");
   return { subject_sha: subject, event, before: p.base_sha, after: subject, pr_head: final,
-    merge_sha: subject, selected: d.decisions };
+    merge_sha: subject, selected: d.decisions, approval_digest: digest(expected), approval_expires_at: expected.expires_at };
 }
 
 export function readAdoptions(runs, subject, event, now = Date.now()) {
@@ -88,13 +89,13 @@ export function readAdoptions(runs, subject, event, now = Date.now()) {
       const r = JSON.parse(run.output?.summary);
       exact(r, adoptionFields);
       requireValid(r.schema === 3 && r.kind === "adopted-execution-v1" && r.repo_id === repoId &&
-        r.subject_sha === subject && r.event === event && r.scope === scope &&
+        r.subject_sha === subject && r.event === event && r.scope === scope && r.policy_digest === policy &&
         r.executed_on_subject === (r.executed_sha === subject) && sha(r.executed_sha) &&
         r.check_run_id === run.id && run.external_id === r.target_digest && id(r.generation) &&
         id(r.source_check_id) && id(r.source_generation) &&
         [r.source_summary_digest, r.source_task_id, r.source_receipt_digest, r.source_cleanup_digest,
           r.source_evidence_digest, r.source_digest, r.input_digest, r.environment_digest,
-          r.plan_digest, r.target_digest, r.revocation_head, r.deployment].every(hex), "ADOPTION_RECORD");
+          r.plan_digest, r.target_approval_digest, r.target_digest, r.revocation_head, r.deployment].every(hex), "ADOPTION_RECORD");
       requireValid(time(r.issued_at) <= now && time(r.expires_at) > now, "ADOPTION_EXPIRED");
       return { run, r };
     }).sort((a, b) => a.r.generation - b.r.generation);
@@ -127,6 +128,18 @@ export function adoptionAuthority(io) {
     guard();
     requireValid(io.frontier() === stamp, "ADOPTION_FRONTIER");
     return { p, saved, target, stamp };
+  }
+  async function targets(subject, event, live, activation) {
+    const runs = await io.runs(subject), records = readAdoptions(runs, subject, event, io.now());
+    for (const r of records) {
+      const stored = io.state.rows?.[r.record.target_digest];
+      requireValid(stored?.delivered === true && r.record.source_digest === digest(live.saved) &&
+        r.record.revocation_head === live.stamp && r.record.plan_digest === digest(live.p) &&
+        r.record.target_approval_digest === live.target.approval_digest && r.record.activation_digest === activation,
+      "ADOPTION_CHANGED");
+      checkAdoption(stored, runs.find(run => run.id === r.id), true);
+    }
+    return records;
   }
   return async (role, method, args) => {
     requireValid(["verifier", "reporter", "controller"].includes(role), "ROLE");
@@ -197,9 +210,7 @@ export function adoptionAuthority(io) {
       if (method === "ci") {
         requireValid(hex(activation), "ADOPTION_NOT_ACTIVATED");
         const ci = await io.ci(args.subject, args.event, args.run_id);
-        const reports = readAdoptions(await io.runs(args.subject), args.subject, args.event, io.now());
-        requireValid(reports.every(r => r.record.source_digest === digest(saved) &&
-          r.record.revocation_head === stamp && r.record.activation_digest === activation), "ADOPTION_CHANGED");
+        const reports = await targets(args.subject, args.event, { p, saved, target, stamp }, activation);
         const key = digest([digest(p), ci, stamp, reports.map(r => r.summary_digest)]);
         const proof = { schema: 1, kind: "current-ci-authority-v1", repo_id: repoId, deployment: p.deployment,
           executed_sha: p.executed_sha, subject_sha: args.subject, event: args.event, ...ci,
@@ -214,9 +225,7 @@ export function adoptionAuthority(io) {
         row.delivered = true; io.save(); return { verified: true, subject_sha: args.subject };
       }
       if (method === "verify") {
-        const observed = readAdoptions(await io.runs(args.subject), args.subject, args.event, io.now());
-        requireValid(observed.every(r => r.record.source_digest === digest(saved) && r.record.revocation_head === stamp &&
-          r.record.plan_digest === digest(p) && r.record.activation_digest === activation), "ADOPTION_CHANGED");
+        const observed = await targets(args.subject, args.event, { p, saved, target, stamp }, activation);
         await current(args.subject, args.event);
         return { reports: observed.map(({ record: _record, ...r }) => r),
           witness: { sequence: io.sequence(), head: stamp },
@@ -241,8 +250,10 @@ export function adoptionAuthority(io) {
           source_task_id: source.task_id, source_receipt_digest: source.receipt_digest,
           source_cleanup_digest: source.cleanup_digest, source_evidence_digest: source.evidence_digest,
           source_digest: digest(saved), input_digest: p.input_digest, environment_digest: p.environment_digest,
-          plan_digest: digest(p), target_digest: targetDigest, generation, check_run_id: null,
-          issued_at: utc(io.now()), expires_at: p.expires_at, revocation_head: stamp, activation_digest: activation };
+          policy_digest: policy, plan_digest: digest(p), target_approval_digest: target.approval_digest,
+          target_digest: targetDigest, generation, check_run_id: null,
+          issued_at: utc(io.now()), expires_at: utc(Math.min(time(p.expires_at), time(target.approval_expires_at))),
+          revocation_head: stamp, activation_digest: activation };
         const row = { proof, queued_summary: JSON.stringify(proof), stamp };
         io.state.rows[targetDigest] = row; io.save();
         await io.report(targetDigest);
