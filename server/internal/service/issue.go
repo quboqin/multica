@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/documentresource"
+	"github.com/multica-ai/multica/server/internal/storage"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -41,8 +43,11 @@ type IssueService struct {
 	// cmd/server/router.go after construction; nil in tests / self-hosted
 	// without the metrics listener — obsmetrics.RecordEvent treats a nil
 	// Metrics as "PostHog only", so leaving it unset is safe.
-	Metrics     *obsmetrics.BusinessMetrics
-	TaskService *TaskService
+	Metrics            *obsmetrics.BusinessMetrics
+	TaskService        *TaskService
+	DocumentStorage    storage.Storage
+	MermaidAnalysisURL string
+	PlantUMLURL        string
 }
 
 func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.Client, ts *TaskService) *IssueService {
@@ -59,6 +64,7 @@ func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.
 // to IssueService.Create. The handler owns the parsing step that turns its
 // request payload into this struct; the service stays transport-agnostic.
 type IssueCreateParams struct {
+	DocumentActorID pgtype.UUID
 	DocumentOwnerID pgtype.UUID
 	Kind            string
 	WorkspaceID     pgtype.UUID
@@ -102,6 +108,10 @@ type IssueCreateParams struct {
 // IssueCreateOpts groups optional knobs for IssueService.Create. Most
 // callers leave it zero-valued.
 type IssueCreateOpts struct {
+	DocumentAnalysisLogger *slog.Logger
+	// DocumentParentPermission resolves transport-bound task grants using the supplied transaction queries.
+	DocumentParentPermission func(context.Context, *db.Queries, db.Issue) string
+
 	// BroadcastPayload, if non-nil, is invoked after the issue row is
 	// created and attachments are linked. Its return value is sent as
 	// the EventIssueCreated payload via the event bus. The HTTP handler
@@ -201,8 +211,9 @@ var ErrSourceContextAlreadyAttached = errors.New("source context is already atta
 //   - On ErrActiveDuplicate: DuplicateIssue is the row that blocked the
 //     create; Issue and Attachments are zero.
 type IssueCreateResult struct {
-	Issue       db.Issue
-	Attachments []db.Attachment
+	deferredTask db.AgentTaskQueue
+	Issue        db.Issue
+	Attachments  []db.Attachment
 	// AssignedTaskID is populated when Create enqueues the automatic task for
 	// an agent assignee, including a task deferred by AssignedAgentRunFireAt.
 	AssignedTaskID pgtype.UUID
@@ -233,6 +244,9 @@ type IssueCreateResult struct {
 // savepoint has to be established before the statement that might fail, so every
 // successful create would pay for it too.
 func (s *IssueService) Create(ctx context.Context, p IssueCreateParams, opts IssueCreateOpts) (IssueCreateResult, error) {
+	if err := s.prepareDocumentCreation(ctx, &p, opts); err != nil {
+		return IssueCreateResult{}, err
+	}
 	res, err := s.createOnce(ctx, p, opts)
 	if err == nil {
 		return res, nil
@@ -280,6 +294,22 @@ func (s *IssueService) Create(ctx context.Context, p IssueCreateParams, opts Iss
 // Caller-owned validation is limited to transport-shaped checks: title
 // required, RFC3339 date format, assignee pair sanity.
 func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts IssueCreateOpts) (IssueCreateResult, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return IssueCreateResult{}, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	result, err := s.createInTransaction(ctx, tx, p, opts)
+	if err != nil {
+		return result, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
+	}
+	return s.completeCreate(ctx, p, opts, result)
+}
+
+func (s *IssueService) createInTransaction(ctx context.Context, tx pgx.Tx, p IssueCreateParams, opts IssueCreateOpts) (IssueCreateResult, error) {
 	if p.Kind == "" {
 		p.Kind = "task"
 	}
@@ -289,11 +319,6 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	if p.Kind == "doc" && p.Status != "draft" {
 		return IssueCreateResult{}, fmt.Errorf("documents must be created as draft")
 	}
-	tx, err := s.TxStarter.Begin(ctx)
-	if err != nil {
-		return IssueCreateResult{}, fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
 	if p.Kind == "doc" {
 		if p.DocumentOwnerID.Valid {
@@ -303,6 +328,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 		if err := qtx.LockDocumentTree(ctx, util.UUIDToString(p.WorkspaceID)); err != nil {
 			return IssueCreateResult{}, err
+		}
+		if p.DocumentActorID.Valid {
+			if err := authorizeDocumentCreator(ctx, qtx, p, opts); err != nil {
+				return IssueCreateResult{}, err
+			}
 		}
 		if err := qtx.SeedDocumentStatuses(ctx, p.WorkspaceID); err != nil {
 			return IssueCreateResult{}, err
@@ -626,10 +656,14 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
+	if err := documentresource.CaptureDocumentResources(ctx, qtx, s.DocumentStorage, issue); err != nil {
+		return IssueCreateResult{}, fmt.Errorf("capture document resources: %w", err)
 	}
+	return IssueCreateResult{Issue: issue, Labels: labels, deferredTask: assignedTask}, nil
+}
 
+func (s *IssueService) completeCreate(ctx context.Context, p IssueCreateParams, opts IssueCreateOpts, result IssueCreateResult) (IssueCreateResult, error) {
+	issue, labels, assignedTask := result.Issue, result.Labels, result.deferredTask
 	attachments := s.linkAttachments(ctx, issue, p.AttachmentIDs)
 
 	actorID := opts.ActorID
@@ -965,6 +999,9 @@ func classifyOrigin(issue db.Issue, opts IssueCreateOpts) (source, taskID, autop
 // its own project's, its parent's project's when it names none, or the
 // stored Default when neither has a project.
 func (s *IssueService) createWorkflow(ctx context.Context, qtx *db.Queries, p IssueCreateParams) (*issueworkflow.Definition, error) {
+	if p.Kind == "doc" {
+		return nil, nil
+	}
 	projectID := p.ProjectID
 	if !projectID.Valid && p.ParentIssueID.Valid {
 		parent, err := qtx.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: p.ParentIssueID, WorkspaceID: p.WorkspaceID})

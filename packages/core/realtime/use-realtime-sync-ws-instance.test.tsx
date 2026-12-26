@@ -9,6 +9,7 @@ import type { WSClient } from "../api/ws-client";
 import { EMPTY_ISSUE_VIEW_PREFERENCE } from "../api/schemas";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
+import { webDocumentSession } from "../documents/web-document-session";
 import { chatKeys } from "../chat/queries";
 import { runtimeKeys } from "../runtimes/queries";
 import { agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys } from "../agents/queries";
@@ -83,6 +84,30 @@ describe("useRealtimeSync — ws instance change", () => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     stores = createStores();
     invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+  });
+
+  it("retires a departed document and clears its projections without resetting another editor", () => {
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const handler = vi.mocked(ws.on).mock.calls.find(([event]) => event === "document:access_changed")![1];
+    const session = webDocumentSession(qc, "actor", "ws-1");
+    const forget = vi.spyOn(session, "forget");
+    const removed = [
+      issueKeys.detail("ws-1", "a"), issueKeys.timeline("a"), issueKeys.attachments("a"), issueKeys.tasks("a"),
+      agentTasksKeys.all("ws-1"), agentTaskSnapshotKeys.all("ws-1"), chatKeys.taskMessagesAll(),
+      ["documents", "ws-1", null], ["documents", "ws-1", "project"],
+      ["documents", "ws-1", "access", "a"], ["documents", "ws-1", "content", "a"],
+      ["documents", "ws-1", "version", "a", 1], ["documents", "ws-1", "a", "scene-images"],
+    ];
+    const retained = [
+      issueKeys.detail("ws-1", "b"), ["documents", "ws-1", "access", "b"],
+      ["documents", "ws-1", "content", "b"], ["documents", "ws-2", "content", "a"],
+    ];
+    for (const key of [...removed, ...retained]) qc.setQueryData(key, "cached");
+    act(() => handler({ document_id: "a" } as never));
+    for (const key of removed) expect(qc.getQueryData(key), JSON.stringify(key)).toBeUndefined();
+    for (const key of retained) expect(qc.getQueryData(key), JSON.stringify(key)).toBe("cached");
+    expect(forget).toHaveBeenCalledWith("a");
   });
 
   it("receives a GitHub handoff without a settings-page subscriber and removes its listener on teardown", () => {

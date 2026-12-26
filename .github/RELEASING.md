@@ -51,6 +51,74 @@ This regression test uses fake credentials; a signed and notarized macOS build
 is still required to validate the real signing setup. Web Docker dependency
 stages must copy `patches/`, even when a patched package belongs to an omitted app.
 
+## PR #44 only · CI schedule removal
+
+[MAGI-114](mention://issue/01a2abb0-084c-7b79-bf03-35e0e1f89133) comment
+`01a2abce-93a2-7d72-9ad7-d0009051a2b9` accepts the two unexecuted Mac jobs
+for this PR after [run 51733750378](https://github.com/quboqin/multica/actions/runs/51733750378)
+could not acquire hosted runners. The original failure remains on record.
+Only this PR's test merge omits `macos-processtree` and the `macos-latest`
+installer. Neither job counts as passed. The Ubuntu and Windows installers,
+Darwin vet, remaining gates and Mobile Verify retain their normal requirements.
+
+`scheduleException` pins quboqin/multica#44 to `qqb_main` base
+`0165bce24beebb6fbdeb8b26491b3fdc9ccb38fa` and candidate
+`08ba51f689b946f3a856170847c9258844d72c9e`. It uses the same single-commit,
+four-file fingerprint and merge-tree checks described below, normalizing only
+its own fingerprint. A different base, extra commit or changed content restores
+ordinary selection. The exception never applies to a push, including #44's
+merge, or to manual runs or other PRs. No branch protection changes are needed.
+
+## v0.10.1 accepted Mac CI exception
+
+For product PR #41 only, installer (macos-latest) and macos-processtree are
+**未执行、已接受** (not executed; risk accepted). This is not a Mac test pass.
+The [original run 50018370942 attempt 2](https://github.com/quboqin/multica/actions/runs/50018370942/attempts/2)
+retains its cancelled jobs (158320873252 / 158320872559) and failed aggregates.
+[User authorization in MAGI-74](mention://issue/01a24fbd-2bf6-7473-acae-6717a0626e2e),
+comment `01a2a179-029e-7a44-b7c1-135bab9cb67a` (2026-12-23), authorizes this
+single-release workflow change; implementation handoff is MAGI-77 comment
+`01a2a17c-6ad1-7ce7-82a0-28478e4e874b`. Independent QA and architecture review
+of the CI increment remain required.
+
+`scripts/ci-scope.mjs` binds the exception to repository quboqin/multica,
+PR #41, base `7ebe9efc862d37a7615f9548ef94babc1fc0f9fb`, and product candidate
+`07ed89ca23bfbddb76dedfbc0ab0a0ebbc36f274`. Its PR head must be exactly one
+commit on that candidate, changing only ci.yml, ci-scope.mjs, its tests and this
+runbook. The normal PR merge ref must have the base/head parents and the same
+complete tree as the head. The actual merge must use **squash**: the qqb_main
+push must start at the fixed base, and GitHub PR #41 must report that exact
+push SHA as its merged commit. The squash must have the fixed base as its sole
+parent and exactly the reviewed PR head's tree. The push job reads PR metadata
+with its existing read permission and fetches the immutable PR head (also if
+the source branch has been deleted). Failure to read required metadata fails
+scope selection; it cannot grant an exception.
+
+Both events also require the reviewed SHA-256 content fingerprint embedded in
+`releaseException.fingerprint`. In sorted path order, it hashes each of the
+four files' JSON `[path, git mode, byte length]` plus a newline, followed by its
+complete bytes. Only the single fingerprint field in ci-scope.mjs is replaced
+with 64 zeroes when hashing, avoiding self-reference. A replacement head with
+the same parent and paths but different modes or bytes cannot inherit this
+acceptance. Recompute the digest after editing these files and submit the
+exact new head for review; the release executor must squash that reviewed SHA.
+
+Only the derived macos-processtree scope is unselected, and only macos-latest
+is removed from the installer matrix. Ubuntu/Windows installers and all other
+selected dependencies keep their original success requirements, including
+Darwin cross-vet. Actual failures, cancellations, missing results and unexpected
+skips still fail the aggregates. The changes job records the acceptance in its
+summary. Mobile Verify and release.yml are unchanged: both complete push
+workflows for the actual squash SHA must succeed before tagging.
+
+Other PRs, nonmatching trees/ancestry/events, ordinary subsequent pushes,
+manual runs and subsequent releases use the original Mac checks.
+There is no version-file or runtime-switch override. Changing the base or
+adding another commit invalidates this binding and requires a new decision;
+do not rebase or add commits expecting the exception to persist. Roll back
+this CI increment by reverting its single commit, which restores normal Mac
+selection. Do not rerun the old attempt or move published tags.
+
 ## One-time GitHub configuration
 
 1. Merge the intended product and pipeline changes into `qqb_main`. Make it the
@@ -126,7 +194,7 @@ tag to apply this policy retroactively.
 | Release assets | `https://github.com/quboqin/multica/releases` |
 | Install scripts | `https://raw.githubusercontent.com/quboqin/multica/qqb_main/scripts/` |
 | Homebrew CLI | `quboqin/tap/multica` |
-| Backend / web images | `ghcr.io/quboqin/multica-backend`, `ghcr.io/quboqin/multica-web` |
+| Application / analysis images | `ghcr.io/quboqin/multica-backend`, `ghcr.io/quboqin/multica-web`, `ghcr.io/quboqin/multica-mermaid`, `ghcr.io/quboqin/multica-plantuml` |
 | Helm | `oci://ghcr.io/quboqin/charts/multica` |
 | Desktop web origin | `https://multica.magicefire.xyz:18443` |
 | Desktop API origin | `https://multica-api.magicefire.xyz:18444` |
@@ -218,7 +286,7 @@ the public HTTPS ports are proxy ports, not a reason to expose raw containers.
 
 After `release-complete`, `deploy.yml` checks the tag again, transfers that tag's
 Compose file/script over host-verified SSH and executes `deploy-selfhost.sh`.
-It pulls both images, stops frontend/backend writers, backs up PostgreSQL and
+It pulls all four application/analysis images and Gotenberg, stops frontend/backend writers, backs up PostgreSQL and
 the local uploads volume, starts the new containers (including normal startup
 migrations), and checks internal web/API health plus the expected backend commit.
 Successful image selection is persisted to `.env`, the Compose file and
@@ -334,6 +402,65 @@ numbers overlap upstream migrations, and renumbering would run their DDL again
 on existing installations. The migration lint test allows only those exact
 historical fork stems; new migrations use a unique prefix above both histories.
 
+For this fork, rebase migration changes onto the latest `origin/qqb_main`
+before pushing. Compare the prefixes in both `origin/main` and
+`origin/qqb_main` and allocate above their combined maximum. Upstream
+`main` is a numbering reference, not the release target.
+
+## Document run authorization upgrade
+
+The document authorization migration closes all historical comment grant
+intents. It does not backfill permission for existing tasks. A new explicit
+comment grant is bound once to the actual task; retries with a new task ID
+receive no temporary permission. A queued merge replaces the old task grant
+with the latest comment's explicit grant, or removes it when none was supplied.
+Existing document shares and collaborators remain intact.
+
+Apply the migration with API writers stopped, replace every API instance that
+performs authorization, and only then resume traffic. Do not run old instances
+that consult `comment_agent_grant` directly alongside the new instances.
+Rollback requires an application build that denies comment-based temporary
+access; do not restore the old authorization lookup. The down migration removes
+the grant intents and task grants, so no old comment can revive permission.
+Retain the database backup for audit; rollback does not restore temporary grants.
+
+Structured document source is protected by the database write guard as well as
+the content commit endpoint. Apply this guard before enabling structured editing.
+Older clients can read these documents, but their legacy body writes return 412;
+they must not strip the format header or block markers to retry. Version restore
+also requires an explicit format capability when either snapshot is structured.
+Keep the guard and saved source when rolling back the application. Its down
+migration is only safe before structured source has been written, or after an
+explicit, backed-up data conversion; dropping the guard alone allows old writers
+to discard data they cannot represent.
+
+## Document backup and recovery
+
+Keep the extended schema for an application rollback. Rolling migration 689
+down drops `document_operation`, including the receipts that let clients safely
+replay a commit or copy after losing the response. Reapplying migrations
+689–691 creates an empty table and indexes. It cannot recover those results.
+If receipts are missing, reconcile outstanding requests with their recorded
+versions and copy destinations before allowing retries.
+
+1. Stop writers and object cleanup. Capture a consistent database and storage
+   backup. Include objects referenced only by historical versions, even when
+   the original issue and attachment row are gone. Keep local metadata sidecars
+   with their objects. Record the recovery point for both stores.
+2. Restore into an isolated database and storage location with no fallback to
+   the original files. Match every `document_version_resource` row by
+   `storage_key` and verify the actual byte count and SHA-256 against
+   `size_bytes` and `content_sha256`. Two versions can have the same filename
+   and size. Stop on missing or mismatched bytes and recover the correct
+   objects from backup. Do not rewrite checksums to match recovered files.
+3. Before reopening traffic, check receipt uniqueness and results, the format
+   guard, and current access grants. Keep the authorization restrictions above.
+   Verify downloads against the backup for both a current and an older version,
+   then check that a viewer cannot read history and a revoked viewer cannot
+   retrieve either file. Verify object storage independently even if the local
+   download checks pass. Redirects and forward-only streams do not perform
+   the local seekable-file check.
+
 ## Collection database compatibility (v0.8.0)
 
 Upgrading from v0.7.7 applies migrations 590–592. The upgrade adds a nullable
@@ -363,6 +490,33 @@ dropping `parent_id` loses hierarchy metadata. Restoring the pre-upgrade backup
 also discards writes made after that backup; plan recovery explicitly.
 
 ## Office preview service
+
+PlantUML and Mermaid use separate private images built from the same release
+commit as the backend. Pin all four application/analysis images with
+`MULTICA_IMAGE_TAG`; the release gate requires amd64 and arm64 manifests for
+both analyzers before deployment. For an unpublished candidate, use the build
+override with `Dockerfile.plantuml` and `Dockerfile.mermaid` rather than stock
+PlantUML, which lacks the required semantic model classes.
+
+Both analyzers are non-root, read-only, on internal networks without host mounts
+or published ports. Each has a shared admission slot and a 512 MiB memory/swap
+limit. PlantUML includes the compiled model, complete modified GPL source files,
+reversible patch, source hashes and license under `/opt/multica/plantuml-model/source`.
+Mermaid includes its locked dependency closure and licenses under `/runtime`.
+Preserve these artifacts when redistributing images. Backend startup waits for
+healthy analyzer services; confirm actual `/analyze` protocol/version/hash/count
+as well as real PNG/PDF conversion during acceptance, not just readiness health.
+
+The upgrade script pulls images before stopping writers and backs up quiesced
+data before starting the new stack. A successful upgrade persists all image
+repositories and the same release tag. It no longer mounts an external Java
+wrapper; old `.releases` directories and environment backups are retained for
+operator-directed recovery, including older wrapper-based releases. A failed
+upgrade does not record success or automatically downgrade the database.
+PlantUML analysis and PNG rendering share one process slot, with a 9-second
+computation deadline and the existing 10-second API deadline; 503 means busy,
+504 means deadline exceeded. Verify timeout cleanup, recovery and two-API
+behavior using `e2e/renderers/README.md` before release.
 
 Self-host Compose includes a private `office-preview` Gotenberg container for
 `.doc`, `.docx`, `.ppt`, and `.pptx` attachments. Deployment pulls it before

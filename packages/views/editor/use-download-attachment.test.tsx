@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 
 // Hoisted mock for the API singleton: vi.mock factories cannot reference
 // outside-of-scope vars, but vi.hoisted runs before the import graph.
+const getBlob = vi.hoisted(() => vi.fn());
 const getAttachmentMock = vi.hoisted(() => vi.fn());
 const getAttachmentForDownloadMock = vi.hoisted(() => vi.fn());
 const getBaseUrlMock = vi.hoisted(() => vi.fn(() => ""));
@@ -12,6 +13,7 @@ const useWorkspaceSlugMock = vi.hoisted(() =>
 
 vi.mock("@multica/core/api", () => ({
   api: {
+    getAttachmentBlob: getBlob,
     getAttachment: getAttachmentMock,
     getAttachmentForDownload: getAttachmentForDownloadMock,
     getBaseUrl: getBaseUrlMock,
@@ -548,5 +550,65 @@ describe("useDownloadAttachment (desktop)", () => {
 
     // The forced-attachment URL wins over the load-intent download_url.
     expect(downloadURL).toHaveBeenCalledWith(forced);
+  });
+});
+
+describe("downloads from retained document versions", () => {
+  const retained = {
+    id: "att-1",
+    issue_id: "document-1",
+    uploader_type: "system",
+    filename: "审阅.html",
+    download_url: "/api/attachments/att-1/signed-download?sig=preview",
+    attachment_download_url: "/api/attachments/att-1/signed-download?sig=save&dl=1",
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["workspace", "markdown-link"] as const)("saves the authenticated file for %s", async source => {
+    const create = vi.fn(() => "blob:retained");
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = revoke;
+    });
+    const desktop = vi.fn();
+    if (source === "markdown-link") vi.stubGlobal("desktopAPI", { downloadURL: desktop });
+    const fetch = source === "workspace" ? getAttachmentMock : getAttachmentForDownloadMock;
+    fetch.mockResolvedValueOnce(retained);
+    getBlob.mockResolvedValueOnce(new Blob(["<html>"], { type: "text/html" }));
+    const clicked: string[][] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push([this.href, this.download]);
+    });
+    const { result } = renderHook(() => useDownloadAttachment(source));
+    await act(async () => result.current("att-1"));
+    expect(getBlob).toHaveBeenCalledWith("att-1");
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ type: "application/octet-stream", size: 6 }));
+    expect(clicked).toEqual([["blob:retained", retained.filename]]);
+    expect(desktop).not.toHaveBeenCalled();
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:retained"));
+  });
+
+  it("does not navigate to a stale link when the file request loses access", async () => {
+    getAttachmentMock.mockResolvedValueOnce(retained);
+    getBlob.mockRejectedValueOnce(new Error("not found"));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const { result } = renderHook(() => useDownloadAttachment());
+    await act(async () => result.current("att-1"));
+    expect(click).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { ...retained, uploader_type: "member" },
+    { ...retained, attachment_download_url: SIGNED_URL },
+  ])("keeps live uploads and presigned storage in the native download pipeline", async metadata => {
+    getAttachmentMock.mockResolvedValueOnce(metadata);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const { result } = renderHook(() => useDownloadAttachment());
+    await act(async () => result.current("att-1"));
+    expect(getBlob).not.toHaveBeenCalled();
+    expect(click).toHaveBeenCalledOnce();
   });
 });

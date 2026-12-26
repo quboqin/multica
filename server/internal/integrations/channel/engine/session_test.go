@@ -275,7 +275,7 @@ func (f *fakeSessionQueries) UpdateChatMessageContentForChannelMedia(_ context.C
 	return f.updateMediaRows, nil
 }
 
-func (f *fakeSessionQueries) MaterializeIssueChannelMediaMarkdown(_ context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams) (db.Issue, error) {
+func (f *fakeSessionQueries) MaterializeIssueChannelMediaMarkdown(_ context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams, _ *documentMediaPlan) (db.Issue, error) {
 	f.issueMediaMarkdown = arg.Markdown.String
 	f.issueMediaBase = arg.BaseDescription
 	f.issueMediaDescription = arg.Description

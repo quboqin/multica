@@ -47,6 +47,7 @@ import { preprocessMobileMarkdown } from "./preprocess";
 import { useMarkdownStyle } from "./markdown-style";
 import { splitMarkdown } from "./split-markdown";
 import { CodeBlock } from "./code-block";
+import { DocumentImage } from "./document-image";
 import { MarkdownImage } from "./markdown-image";
 
 interface Props {
@@ -58,6 +59,7 @@ interface Props {
    * doesn't understand the mc: scheme and the image fails to load.
    */
   attachments?: Attachment[];
+  documentId?: string;
   /**
    * When `false`, kills the UIKit-native long-press selection (the magnifier
    * + selection handles) inside both the enriched prose and the in-house
@@ -108,6 +110,7 @@ interface Props {
 export function Markdown({
   content,
   attachments,
+  documentId,
   selectable = true,
   compact = false,
 }: Props) {
@@ -206,7 +209,15 @@ export function Markdown({
               />
             );
           case "image":
-            return (
+            return documentId ? (
+              <DocumentImage
+                key={i}
+                documentId={documentId}
+                uri={seg.uri}
+                alt={seg.alt}
+                attachments={attachments}
+              />
+            ) : (
               <MarkdownImage
                 key={i}
                 uri={seg.uri}

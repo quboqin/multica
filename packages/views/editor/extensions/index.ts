@@ -21,6 +21,8 @@
  */
 import type { RefObject } from "react";
 import StarterKit from "@tiptap/starter-kit";
+import { ParagraphExtension } from "./paragraph";
+import { DocumentReading } from "./document-reading";
 import { CodeBlockExtension } from "./code-block";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
@@ -32,6 +34,7 @@ import TableCell from "@tiptap/extension-table-cell";
 import { Table } from "@tiptap/extension-table";
 import { TaskList } from "@tiptap/extension-list";
 import { Markdown } from "@tiptap/markdown";
+import { Plugin } from "@tiptap/pm/state";
 import { ReactNodeViewRenderer } from "@tiptap/react";
 import type { AnyExtension } from "@tiptap/core";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
@@ -50,6 +53,7 @@ import { SuggestionTriggerArmingExtension } from "./suggestion-trigger-arming";
 import { CodeBlockView } from "./code-block-view";
 import { TableView } from "./table-view";
 import { RICH_TABLE_CHROME_ATTRIBUTE } from "../../rich-content/rich-table";
+import { DocumentOrderedList } from "./ordered-list";
 import { PatchedListItem, PatchedTaskItem } from "./list-item";
 import { createMarkdownPasteExtension } from "./markdown-paste";
 import { createMarkdownCopyExtension } from "./markdown-copy";
@@ -62,6 +66,7 @@ import { SavedViewEmbed } from "./saved-view-embed";
 import { BlockMathExtension, InlineMathExtension } from "./math";
 import { HighlightExtension } from "./highlight";
 import { codeLowlight } from "../syntax-highlight";
+import { createDocumentSourceExtensions } from "./document-source";
 
 const LinkExtension = Link.extend({ inclusive: false }).configure({
   openOnClick: false,
@@ -118,6 +123,19 @@ export const ImageExtension = Image.extend({
   addNodeView() {
     return ReactNodeViewRenderer(ImageView);
   },
+  addProseMirrorPlugins() {
+    // Direct React node views take precedence. EditorContent clears them before
+    // detaching the DOM, when rebuilding an <img> would fetch the raw URL.
+    return [
+      new Plugin({
+        props: {
+          nodeViews: {
+            image: (_node, view) => ({ dom: view.dom.ownerDocument.createElement("span") }),
+          },
+        },
+      }),
+    ];
+  },
   renderMarkdown: (node: any) => {
     const src = node.attrs?.src || "";
     // Same rule as fileCard: an in-flight placeholder is not content. Its src
@@ -138,6 +156,9 @@ export const ImageExtension = Image.extend({
 });
 
 export interface EditorExtensionsOptions {
+  /** Stable source blocks belong only to document editors. */
+  documentMode?: boolean;
+  documentReadingScope?: string;
   /**
    * Placeholder text, or a getter for it. Prefer a getter when the value can
    * change over the editor's lifetime: Tiptap's Placeholder snapshots a string
@@ -202,6 +223,7 @@ export function createEditorExtensions(
 
   return [
     StarterKit.configure({
+      ...(options.documentMode ? { document: false, trailingNode: false } : {}),
       // Every level Markdown can express. The Markdown parser keeps the source
       // depth of `#`…`######`, but Heading.renderHTML falls back to `levels[0]`
       // for any level it was not configured with — so `levels: [1, 2, 3]` made
@@ -209,8 +231,9 @@ export function createEditorExtensions(
       // parseHTML, so it also decides whether a pasted `<h4>` survives as a
       // heading. This is about rendering headings the content already has; the
       // bubble menu still offers only H1–H3 as authoring choices.
-      heading: { levels: [1, 2, 3, 4, 5, 6] },
+      heading: options.documentMode ? false : { levels: [1, 2, 3, 4, 5, 6] },
       link: false,
+      paragraph: false,
       codeBlock: false,
       // Underline has no Markdown representation. Tiptap's extension serializes
       // the mark as `++text++`, which is not CommonMark or GFM, so ReadonlyContent
@@ -224,7 +247,12 @@ export function createEditorExtensions(
       // list item (see list-item.ts). PatchedListItem below restores the
       // standard split → lift fallback chain.
       listItem: false,
+      orderedList: false,
     }),
+    ...(options.documentMode ? createDocumentSourceExtensions() : []),
+    ParagraphExtension,
+    ...(options.documentReadingScope ? [DocumentReading.configure({ scope: options.documentReadingScope })] : []),
+    DocumentOrderedList,
     PatchedListItem,
     // Checkbox task lists: `- [ ]` / `- [x]`. TaskList + TaskItem ship their own
     // markdown tokenizer / renderMarkdown, an input rule (typing `[] ` / `[x] `),

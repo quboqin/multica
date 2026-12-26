@@ -1,5 +1,9 @@
 # Contributing Guide
 
+For a fixed-commit Web build investigation, see [Web build diagnostics](.github/WEB-BUILD-DIAGNOSTIC.md).
+The optional `ci.yml` manual `target_sha` path records the candidate and workflow
+source separately; it does not replace normal CI gates or full-head verification.
+
 This guide documents issue and pull request requirements and the local development workflow for contributors working on the Multica codebase.
 
 It covers:
@@ -379,6 +383,10 @@ Run any command inside an environment's variables without repeating them:
 ```bash
 make env-exec ARGS="-- pnpm exec playwright test"
 ```
+
+When testing against `next dev`, start that frontend with `MULTICA_E2E=1`
+to hide the development badge that can cover bottom-left controls. Compile and
+runtime error reporting remains enabled. This flag is unnecessary for production previews.
 
 `make dev` (below) still runs backend and frontend in the foreground of your
 terminal, which is the right thing when you want Ctrl-C to stop everything.

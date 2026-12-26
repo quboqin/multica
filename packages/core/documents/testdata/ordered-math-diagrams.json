@@ -1,0 +1,418 @@
+[
+  {
+    "name": "ordered-1.-first-3-lf",
+    "body": "1. $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1.-first-3-crlf",
+    "body": "1. $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1.-first-4-lf",
+    "body": "1. $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1.-first-4-crlf",
+    "body": "1. $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1.-after-text-3-lf",
+    "body": "1. Before\n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1.-after-text-3-crlf",
+    "body": "1. Before\r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1.-after-text-4-lf",
+    "body": "1. Before\n    $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1.-after-text-4-crlf",
+    "body": "1. Before\r\n    $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1.-after-blank-3-lf",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1.-after-blank-3-crlf",
+    "body": "1. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1.-after-blank-4-lf",
+    "body": "1. Before\n    \n    $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1.-after-blank-4-crlf",
+    "body": "1. Before\r\n    \r\n    $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12.-first-4-lf",
+    "body": "12. $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12.-first-4-crlf",
+    "body": "12. $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12.-first-5-lf",
+    "body": "12. $$\n     x\n     \n     ```mermaid\n     flowchart LR\n     A-->B\n     ```\n     \n     z\n     $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12.-first-5-crlf",
+    "body": "12. $$\r\n     x\r\n     \r\n     ```mermaid\r\n     flowchart LR\r\n     A-->B\r\n     ```\r\n     \r\n     z\r\n     $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12.-after-text-4-lf",
+    "body": "12. Before\n    $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12.-after-text-4-crlf",
+    "body": "12. Before\r\n    $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12.-after-text-5-lf",
+    "body": "12. Before\n     $$\n     x\n     \n     ```mermaid\n     flowchart LR\n     A-->B\n     ```\n     \n     z\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12.-after-text-5-crlf",
+    "body": "12. Before\r\n     $$\r\n     x\r\n     \r\n     ```mermaid\r\n     flowchart LR\r\n     A-->B\r\n     ```\r\n     \r\n     z\r\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12.-after-blank-4-lf",
+    "body": "12. Before\n    \n    $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12.-after-blank-4-crlf",
+    "body": "12. Before\r\n    \r\n    $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12.-after-blank-5-lf",
+    "body": "12. Before\n     \n     $$\n     x\n     \n     ```mermaid\n     flowchart LR\n     A-->B\n     ```\n     \n     z\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12.-after-blank-5-crlf",
+    "body": "12. Before\r\n     \r\n     $$\r\n     x\r\n     \r\n     ```mermaid\r\n     flowchart LR\r\n     A-->B\r\n     ```\r\n     \r\n     z\r\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1)-first-3-lf",
+    "body": "1) $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1)-first-3-crlf",
+    "body": "1) $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1)-first-4-lf",
+    "body": "1) $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1)-first-4-crlf",
+    "body": "1) $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-1)-after-text-3-lf",
+    "body": "1) Before\n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1)-after-text-3-crlf",
+    "body": "1) Before\r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1)-after-text-4-lf",
+    "body": "1) Before\n    $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1)-after-text-4-crlf",
+    "body": "1) Before\r\n    $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1)-after-blank-3-lf",
+    "body": "1) Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1)-after-blank-3-crlf",
+    "body": "1) Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1)-after-blank-4-lf",
+    "body": "1) Before\n    \n    $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-1)-after-blank-4-crlf",
+    "body": "1) Before\r\n    \r\n    $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12)-first-4-lf",
+    "body": "12) $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12)-first-4-crlf",
+    "body": "12) $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12)-first-5-lf",
+    "body": "12) $$\n     x\n     \n     ```mermaid\n     flowchart LR\n     A-->B\n     ```\n     \n     z\n     $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12)-first-5-crlf",
+    "body": "12) $$\r\n     x\r\n     \r\n     ```mermaid\r\n     flowchart LR\r\n     A-->B\r\n     ```\r\n     \r\n     z\r\n     $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-12)-after-text-4-lf",
+    "body": "12) Before\n    $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12)-after-text-4-crlf",
+    "body": "12) Before\r\n    $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12)-after-text-5-lf",
+    "body": "12) Before\n     $$\n     x\n     \n     ```mermaid\n     flowchart LR\n     A-->B\n     ```\n     \n     z\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12)-after-text-5-crlf",
+    "body": "12) Before\r\n     $$\r\n     x\r\n     \r\n     ```mermaid\r\n     flowchart LR\r\n     A-->B\r\n     ```\r\n     \r\n     z\r\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12)-after-blank-4-lf",
+    "body": "12) Before\n    \n    $$\n    x\n    \n    ```mermaid\n    flowchart LR\n    A-->B\n    ```\n    \n    z\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12)-after-blank-4-crlf",
+    "body": "12) Before\r\n    \r\n    $$\r\n    x\r\n    \r\n    ```mermaid\r\n    flowchart LR\r\n    A-->B\r\n    ```\r\n    \r\n    z\r\n    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12)-after-blank-5-lf",
+    "body": "12) Before\n     \n     $$\n     x\n     \n     ```mermaid\n     flowchart LR\n     A-->B\n     ```\n     \n     z\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-12)-after-blank-5-crlf",
+    "body": "12) Before\r\n     \r\n     $$\r\n     x\r\n     \r\n     ```mermaid\r\n     flowchart LR\r\n     A-->B\r\n     ```\r\n     \r\n     z\r\n     $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-quote-lf",
+    "body": "> 1. Before\n>    \n>    $$\n>    x\n>    \n>    ```mermaid\n>    flowchart LR\n>    A-->B\n>    ```\n>    \n>    z\n>    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-quote-crlf",
+    "body": "> 1. Before\r\n>    \r\n>    $$\r\n>    x\r\n>    \r\n>    ```mermaid\r\n>    flowchart LR\r\n>    A-->B\r\n>    ```\r\n>    \r\n>    z\r\n>    $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-unordered-lf",
+    "body": "- 1. Before\n     \n     $$\n     x\n     \n     ```mermaid\n     flowchart LR\n     A-->B\n     ```\n     \n     z\n     $$",
+    "math": 0,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-unordered-crlf",
+    "body": "- 1. Before\r\n     \r\n     $$\r\n     x\r\n     \r\n     ```mermaid\r\n     flowchart LR\r\n     A-->B\r\n     ```\r\n     \r\n     z\r\n     $$",
+    "math": 0,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-nested-lf",
+    "body": "1. Outer\n   \n   1. Before\n      \n      $$\n      x\n      \n      ```mermaid\n      flowchart LR\n      A-->B\n      ```\n      \n      z\n      $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-nested-crlf",
+    "body": "1. Outer\r\n   \r\n   1. Before\r\n      \r\n      $$\r\n      x\r\n      \r\n      ```mermaid\r\n      flowchart LR\r\n      A-->B\r\n      ```\r\n      \r\n      z\r\n      $$",
+    "math": 1,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-adjacent-lf",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$\n2. After\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-context-adjacent-crlf",
+    "body": "1. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$\r\n2. After\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-context-outside-lf",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$\n\n```mermaid\nflowchart LR\nA-->B\n```",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-context-outside-crlf",
+    "body": "1. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$\r\n\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-context-code-lf",
+    "body": "1. Before\n   \n   ````text\n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$\n   ````",
+    "math": 0,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-code-crlf",
+    "body": "1. Before\r\n   \r\n   ````text\r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$\r\n   ````",
+    "math": 0,
+    "languages": []
+  },
+  {
+    "name": "ordered-context-nestedText-lf",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   1. nested\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  },
+  {
+    "name": "ordered-context-nestedText-crlf",
+    "body": "1. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   1. nested\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ]
+  }
+]

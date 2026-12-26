@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, within, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -87,6 +87,29 @@ describe("field entry points", () => {
     onReorderField: vi.fn(),
     onOpenRecord: vi.fn(),
     ...overrides,
+  });
+
+  it("preserves a dirty cell and its baseline when live rows and column callbacks refresh", async () => {
+    const field: CollectionField = { id: "value", name: "Value", type: "text", position: 0, config: { options: [] } };
+    let record = { id: "live-row", title: "Row", fields: { value: "Before" }, links: {}, revision: 1, created_at: "" };
+    api.listCollectionRecords.mockImplementation(async () => ({ records: [record], total: 1, groups: [], next_cursor: null }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <CollectionTable collectionId="c-live" titleName="Name" fields={[field]} query={{}}
+          commands={{ ...commands }} actions={actions()} selectedRecordId={null} />
+      </QueryClientProvider>
+    );
+    const view = renderWithI18n(tree());
+    fireEvent.click(await screen.findByRole("button", { name: "Value: Row" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Value" }), { target: { value: "Local draft" } });
+    record = { ...record, title: "Moved row", fields: { value: "Remote value" }, revision: 2 };
+    await act(async () => { await client.invalidateQueries(); });
+    view.rerender(tree());
+    const input = screen.getByRole("textbox", { name: "Value" });
+    expect(input).toHaveValue("Local draft");
+    fireEvent.submit(input.closest("form")!);
+    expect(commands.setField).toHaveBeenCalledWith(expect.objectContaining({ id: "live-row" }), "value", "Local draft", "Before");
   });
 
   it("uses full server summaries in an aligned numeric footer", async () => {

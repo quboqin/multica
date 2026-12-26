@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { prepareExcalidrawAssets } from "../../packages/views/scripts/excalidraw-assets.mjs";
 import { config } from "dotenv";
 import { resolve } from "path";
 import {
@@ -13,6 +14,7 @@ import { createMDX } from "fumadocs-mdx/next";
 // Production requests use proxy.ts runtime rewrites, which read process.env
 // when the Next.js server runs instead of baking these URLs at build time.
 config({ path: resolve(__dirname, "../../.env") });
+prepareExcalidrawAssets(resolve(__dirname, "public"));
 
 // `next dev` falls back to the conventional localhost upstreams; builds use
 // the strict resolvers so prebuilt images keep unset upstreams unproxied.
@@ -39,6 +41,8 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
   : undefined;
 
 const nextConfig: NextConfig = {
+  // Keep the development badge from covering controls during browser tests.
+  ...(process.env.MULTICA_E2E === "1" ? { devIndicators: false as const } : {}),
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
   transpilePackages: ["@multica/core", "@multica/ui", "@multica/views"],
   ...(allowedDevOrigins && allowedDevOrigins.length > 0

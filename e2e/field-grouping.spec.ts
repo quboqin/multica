@@ -62,8 +62,10 @@ test.describe("Field grouping", () => {
     await expect(
       page.getByText(issue.title, { exact: true }).first(),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Board", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "List", exact: true }).click();
+    await page.getByRole("button", { name: "Display", exact: true }).click();
+    await page.getByRole("button", { name: "List", exact: true }).click();
+    await expect(page.getByRole("button", { name: "List", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Group: Estimate", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Group: Estimate", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Status", exact: true }).click();
@@ -81,10 +83,10 @@ test.describe("Field grouping", () => {
     await zeroGroup.click();
     await expect(page.getByText(issue.title, { exact: true }).first()).toBeVisible();
     await page.screenshot({ path: info.outputPath("issue-list-number-grouping.png") });
-    await page.getByRole("button", { name: "List", exact: true }).click();
-    await page
-      .getByRole("menuitemradio", { name: "Table", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Display", exact: true }).click();
+    await page.getByRole("button", { name: "Table", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Table", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Group", exact: true }).click();
     await page
       .getByRole("menuitemradio", { name: "Estimate", exact: true })

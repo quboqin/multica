@@ -77,6 +77,7 @@ import {
   useIssueSurfaceActions,
   type MoveIssueUpdates,
 } from "./use-issue-surface-actions";
+import { useViewBaseline } from "./view-baseline-context";
 import { useIssueSurfaceData } from "./use-issue-surface-data";
 import {
   useIssueStatusBranches,
@@ -761,8 +762,15 @@ export function useIssueSurfaceController({
     }),
     [requestedFacets, tableQuerySpec, usesServerStatusSurface],
   );
+  const savedView = useViewBaseline();
   const tableFacetsQuery = useQuery({
     ...issueTableFacetsOptions(wsId, tableFacetRequest),
+    // A saved view may share a cached zero with an earlier empty workspace.
+    // Recheck it on open so it cannot hide newly fetched status rows.
+    refetchOnMount: (query) =>
+      savedView && usesServerStatusSurface && query.state.data?.total === 0
+        ? "always"
+        : true,
     placeholderData: keepPreviousData,
     // Counts are only visible inside one open filter submenu. Eagerly loading
     // every custom-property facet made a Table mount issue up to 47 SQL

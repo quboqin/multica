@@ -111,11 +111,11 @@ export function useCollectionCommands(
   );
 
   const setField = useCallback(
-    (record: CollectionRecord, fieldId: string, value: unknown) => {
+    (record: CollectionRecord, fieldId: string, value: unknown, expectedValue?: unknown) => {
       const key = `${record.id}:${fieldId}`;
       const expected = queued.current.has(key)
         ? queued.current.get(key)
-        : (record.fields[fieldId] ?? null);
+        : expectedValue === undefined ? (record.fields[fieldId] ?? null) : expectedValue;
       queued.current.set(key, value ?? null);
       patchCachedRecord(qc, wsId, collectionId, record.id, (current) => {
         const fields = { ...current.fields };

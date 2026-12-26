@@ -1,0 +1,1 @@
+CREATE INDEX CONCURRENTLY document_version_resource_attachment ON document_version_resource (workspace_id, attachment_id);

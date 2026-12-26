@@ -21,7 +21,7 @@ test.describe("Collection hierarchy and contact fields", () => {
     const parent = await create("records", { title: "Oracle" });
     await create("records", { title: "Cloud", parent_id: parent.id });
     const slug = await loginAsDefault(page);
-    await page.goto(`/${slug}/collections/${table.id}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/${slug}/collections/${table.id}`);
     const headers = page.locator("thead th");
     await expect(headers.first()).toHaveAttribute("data-column-id", "__select");
     await expect(headers.nth(1)).toHaveAttribute("data-column-id", "title");
@@ -57,7 +57,7 @@ test.describe("Collection hierarchy and contact fields", () => {
     await page.screenshot({ path: info.outputPath("collection-hierarchy.png"), fullPage: true });
     await page.getByRole("button", { name: "Collapse children of Oracle" }).click();
     await expect(page.getByRole("button", { name: "Rename Database", exact: true })).toHaveCount(0);
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.reload();
     await expect(page.getByRole("button", { name: "Rename Database", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Email: Cloud", exact: true })).toContainText("cloud@example.com");
   });

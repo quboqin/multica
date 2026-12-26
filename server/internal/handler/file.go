@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -684,19 +686,31 @@ func (h *Handler) ListAttachments(w http.ResponseWriter, r *http.Request) {
 		IssueID:     issue.ID,
 		WorkspaceID: issue.WorkspaceID,
 	})
+	if writeQueryCancellation(w, r, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("failed to list attachments", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to list attachments")
 		return
 	}
 
+	if writeQueryCancellation(w, r, r.Context().Err()) {
+		return
+	}
 	origins, err := h.attachmentCommentOrigins(r.Context(), issue, attachments)
+	if writeQueryCancellation(w, r, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("failed to load attachment comment origins", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to list attachments")
 		return
 	}
 
+	if writeQueryCancellation(w, r, r.Context().Err()) {
+		return
+	}
 	mode := attachmentURLModeFromRequest(r)
 	resp := make([]AttachmentResponse, len(attachments))
 	for i, a := range attachments {
@@ -743,7 +757,7 @@ func (h *Handler) GetAttachmentByID(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.writeSignedAttachmentMetadata(w, r, att)
+	h.writeSignedAttachmentMetadata(w, r, att.Attachment)
 }
 
 // GetAttachmentForDownload resolves the workspace from the attachment, as the
@@ -755,7 +769,7 @@ func (h *Handler) GetAttachmentForDownload(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	h.writeSignedAttachmentMetadata(w, r, att)
+	h.writeSignedAttachmentMetadata(w, r, att.Attachment)
 }
 
 func (h *Handler) writeSignedAttachmentMetadata(w http.ResponseWriter, r *http.Request, att db.Attachment) {
@@ -833,36 +847,40 @@ func (h *Handler) writeSignedAttachmentMetadata(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Request) (db.Attachment, bool) {
+func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Request) (requestedAttachment, bool) {
 	attachmentID := chi.URLParam(r, "id")
 	workspaceID := h.resolveWorkspaceID(r)
 	if workspaceID == "" {
 		writeError(w, http.StatusBadRequest, "workspace_id is required")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 
 	attUUID, ok := parseUUIDOrBadRequest(w, attachmentID, "attachment id")
 	if !ok {
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok {
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 
-	att, err := h.Queries.GetAttachment(r.Context(), db.GetAttachmentParams{
+	live, err := h.Queries.GetAttachment(r.Context(), db.GetAttachmentParams{
 		ID:          attUUID,
 		WorkspaceID: wsUUID,
 	})
+	att := requestedAttachment{Attachment: live}
+	if errors.Is(err, pgx.ErrNoRows) {
+		att, err = h.retainedAttachmentForRequest(r, wsUUID, attUUID)
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "attachment not found")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
-	if !h.requireAttachmentVisible(w, r, workspaceID, att) {
-		return db.Attachment{}, false
+	if !h.requireAttachmentVisible(w, r, workspaceID, att.Attachment) {
+		return requestedAttachment{}, false
 	}
 
-	return att, h.checkDocumentAttachment(w, r, att)
+	return att, h.checkDocumentAttachment(w, r, att.Attachment)
 }
 
 // loadAttachmentForDownload is a workspace-self-resolving variant used by the
@@ -881,44 +899,48 @@ func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Reques
 //
 // A denied membership check returns 404 so the route does not reveal
 // attachment IDs belonging to a different workspace.
-func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Request) (db.Attachment, bool) {
+func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Request) (requestedAttachment, bool) {
 	attachmentID := chi.URLParam(r, "id")
 	attUUID, ok := parseUUIDOrBadRequest(w, attachmentID, "attachment id")
 	if !ok {
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
-	att, err := h.Queries.GetAttachmentByIDOnly(r.Context(), attUUID)
+	live, err := h.Queries.GetAttachmentByIDOnly(r.Context(), attUUID)
+	att := requestedAttachment{Attachment: live}
+	if errors.Is(err, pgx.ErrNoRows) {
+		att, err = h.retainedAttachmentForRequest(r, pgtype.UUID{}, attUUID)
+	}
 	if err != nil {
 		// Non-member and non-existent look identical to outside callers.
 		writeError(w, http.StatusNotFound, "attachment not found")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 
 	userID, ok := requireUserID(w, r)
 	if !ok {
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 
 	workspaceID := uuidToString(att.WorkspaceID)
 	if workspaceID == "" {
 		writeError(w, http.StatusNotFound, "attachment not found")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 	if h.MembershipCache.Get(r.Context(), userID, workspaceID) {
-		if !h.requireAttachmentVisible(w, r, workspaceID, att) {
-			return db.Attachment{}, false
+		if !h.requireAttachmentVisible(w, r, workspaceID, att.Attachment) {
+			return requestedAttachment{}, false
 		}
-		return att, h.checkDocumentAttachment(w, r, att)
+		return att, h.checkDocumentAttachment(w, r, att.Attachment)
 	}
 	if _, err := h.getWorkspaceMember(r.Context(), userID, workspaceID); err != nil {
 		writeError(w, http.StatusNotFound, "attachment not found")
-		return db.Attachment{}, false
+		return requestedAttachment{}, false
 	}
 	h.MembershipCache.Set(r.Context(), userID, workspaceID)
-	if !h.requireAttachmentVisible(w, r, workspaceID, att) {
-		return db.Attachment{}, false
+	if !h.requireAttachmentVisible(w, r, workspaceID, att.Attachment) {
+		return requestedAttachment{}, false
 	}
-	return att, h.checkDocumentAttachment(w, r, att)
+	return att, h.checkDocumentAttachment(w, r, att.Attachment)
 }
 
 // DownloadAttachment — GET /api/attachments/{id}/download
@@ -1041,7 +1063,7 @@ func shouldProxyAttachmentURL(rawURL string) bool {
 	return false
 }
 
-func (h *Handler) proxyAttachmentDownload(w http.ResponseWriter, r *http.Request, att db.Attachment, key string, forceAttachment bool) {
+func (h *Handler) proxyAttachmentDownload(w http.ResponseWriter, r *http.Request, att requestedAttachment, key string, forceAttachment bool) {
 	reader, err := h.Storage.GetReader(r.Context(), key)
 	if err != nil {
 		if writeRequestCancellation(w, r, err) {
@@ -1053,6 +1075,11 @@ func (h *Handler) proxyAttachmentDownload(w http.ResponseWriter, r *http.Request
 	}
 	defer reader.Close()
 	if writeRequestCancellation(w, r, r.Context().Err()) {
+		return
+	}
+
+	seekable, canSeek := reader.(io.ReadSeeker)
+	if canSeek && !att.verifyRetainedBytes(w, r, seekable) {
 		return
 	}
 
@@ -1078,13 +1105,13 @@ func (h *Handler) proxyAttachmentDownload(w http.ResponseWriter, r *http.Request
 	// modTime disables Last-Modified / If-Modified-Since (we keep no-store);
 	// ServeContent still honors Range and sets Accept-Ranges / Content-Length /
 	// Content-Range / status itself, and respects the headers we set above.
-	if seeker, ok := reader.(io.ReadSeeker); ok {
-		http.ServeContent(w, r, att.Filename, time.Time{}, seeker)
+	if canSeek {
+		http.ServeContent(w, r, att.Filename, time.Time{}, seekable)
 		return
 	}
 
 	// Non-seekable backend: single-range fallback.
-	h.serveProxyRange(w, r, att, reader)
+	h.serveProxyRange(w, r, att.Attachment, reader)
 }
 
 // A socket write can report a closed connection instead of context.Canceled.
@@ -1415,6 +1442,10 @@ func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !att.verifyRetainedBytes(w, r, bytes.NewReader(body)) {
+		return
+	}
+
 	// Always reply as text/plain so a hostile HTML payload can't be
 	// re-interpreted as a document by the browser. The original MIME is
 	// surfaced via X-Original-Content-Type for the client-side dispatcher.
@@ -1500,10 +1531,21 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	var deleted db.DeleteAttachmentRow
 	deleteParams := db.DeleteAttachmentParams{ID: att.ID, WorkspaceID: att.WorkspaceID}
 	err = h.withAttachmentOwnerLock(r.Context(), att, func(qtx *db.Queries) error {
+		referenced, err := documentresource.DocumentAttachmentIsReferenced(r.Context(), qtx, att)
+		if err != nil {
+			return err
+		}
+		if referenced {
+			return errDocumentResourceReferenced
+		}
 		var deleteErr error
 		deleted, deleteErr = qtx.DeleteAttachment(r.Context(), deleteParams)
 		return deleteErr
 	})
+	if errors.Is(err, errDocumentResourceReferenced) {
+		writeErrorCode(w, http.StatusConflict, "document_resource_referenced", "attachment is retained by document history")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The attachment is gone — with its comment, with its issue, or on its
 		// own — while this waited for the owner lock.
@@ -1538,6 +1580,8 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	h.deleteS3Object(r.Context(), att.Url)
 	w.WriteHeader(http.StatusNoContent)
 }
+
+var errDocumentResourceReferenced = errors.New("attachment is retained by document history")
 
 // Attachment linking
 
@@ -1627,7 +1671,19 @@ func (h *Handler) deleteS3Object(ctx context.Context, url string) {
 	if h.Storage == nil || url == "" {
 		return
 	}
-	h.Storage.Delete(ctx, h.Storage.KeyFromURL(url))
+	key := h.Storage.KeyFromURL(url)
+	if h.canDeleteDocumentStorageObject(ctx, key, url) {
+		h.Storage.Delete(ctx, key)
+	}
+}
+
+func (h *Handler) canDeleteDocumentStorageObject(ctx context.Context, key, url string) bool {
+	retained, err := h.Queries.DocumentStorageKeyIsReferenced(ctx, key)
+	if err != nil || retained {
+		return false
+	}
+	retained, err = h.Queries.AttachmentURLIsReferenced(ctx, url)
+	return err == nil && !retained
 }
 
 // deleteS3Objects removes multiple files from S3 by their CDN URLs.
@@ -1635,9 +1691,12 @@ func (h *Handler) deleteS3Objects(ctx context.Context, urls []string) {
 	if h.Storage == nil || len(urls) == 0 {
 		return
 	}
-	keys := make([]string, len(urls))
-	for i, u := range urls {
-		keys[i] = h.Storage.KeyFromURL(u)
+	keys := make([]string, 0, len(urls))
+	for _, u := range urls {
+		key := h.Storage.KeyFromURL(u)
+		if h.canDeleteDocumentStorageObject(ctx, key, u) {
+			keys = append(keys, key)
+		}
 	}
 	h.Storage.DeleteKeys(ctx, keys)
 }

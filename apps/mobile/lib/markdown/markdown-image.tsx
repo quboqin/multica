@@ -33,13 +33,14 @@ import { resolveAttachmentUrl } from "@/lib/attachment-url";
 import { useLightbox } from "./lightbox-provider";
 import { useImageSequence } from "./image-sequence";
 
-interface Props {
+export interface MarkdownImageProps {
   uri: string;
   alt?: string;
   attachments?: Attachment[];
+  onOpenProtected?: () => void;
 }
 
-export function MarkdownImage({ uri, attachments }: Props) {
+export function MarkdownImage({ uri, alt, attachments, onOpenProtected }: MarkdownImageProps) {
   const { open } = useLightbox();
   const sequence = useImageSequence();
   const [aspect, setAspect] = useState<number | null>(null);
@@ -87,11 +88,15 @@ export function MarkdownImage({ uri, attachments }: Props) {
   }, [resolvedUri]);
 
   return (
-    <Pressable onPress={() => open(resolvedUri, sequence)}>
+    <Pressable
+      accessibilityLabel={onOpenProtected ? alt : undefined}
+      onPress={onOpenProtected ?? (() => open(resolvedUri, sequence))}
+    >
       <View className="rounded-lg overflow-hidden bg-muted">
         <ExpoImage
           source={{ uri: resolvedUri }}
           style={{ width: "100%", aspectRatio: aspect ?? 16 / 9 }}
+          cachePolicy={onOpenProtected ? "memory" : undefined}
           contentFit="contain"
           transition={150}
         />

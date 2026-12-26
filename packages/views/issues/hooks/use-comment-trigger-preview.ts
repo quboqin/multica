@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { issueKeys } from "@multica/core/issues/queries";
 import { parseMentions } from "@multica/core/issues/comment-trigger-outcomes";
@@ -45,6 +45,29 @@ export function commentTriggerPreviewSignature(content: string): string {
   }
 
   return `nonempty|${tokens.join(",")}`;
+}
+
+function previewKey(issueId: string, parentId: string, editingId: string, signature: string) {
+  return [...issueKeys.commentTriggerPreview(issueId), parentId, editingId, signature] as const;
+}
+
+// Debounced chips can still describe an earlier draft. Resolve the submitted
+// document text before offering any grants, including implicit thread targets.
+export async function previewDocumentRecipients(
+  client: QueryClient,
+  { issueId, content, parentId }: { issueId: string; content: string; parentId?: string },
+) {
+  if (isNoteCommentDraft(content)) return [];
+  if (!parentId && !parseMentions(content).some(({ type }) => type === "agent" || type === "squad")) {
+    return [];
+  }
+  const preview = await client.fetchQuery({
+    queryKey: previewKey(issueId, parentId ?? "", "", commentTriggerPreviewSignature(content)),
+    queryFn: () => api.previewCommentTriggers(issueId, content, parentId),
+    staleTime: 0,
+    retry: false,
+  });
+  return preview.agents;
 }
 
 function queryKeyMatchesPreviewContext(
@@ -107,7 +130,7 @@ export function useCommentTriggerPreview({
   }, [content]);
 
   const previewQuery = useQuery({
-    queryKey: [...issueKeys.commentTriggerPreview(issueId), parentKey, editingKey, debouncedSignature],
+    queryKey: previewKey(issueId, parentKey, editingKey, debouncedSignature),
     queryFn: () => api.previewCommentTriggers(issueId, contentRef.current, parentId, editingCommentId),
     enabled: signature !== "empty" && debouncedSignature !== "empty",
     retry: false,

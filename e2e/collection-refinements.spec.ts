@@ -21,7 +21,7 @@ test("defaults to expanded trees, fills title cells, filters select blanks and s
     await create("records", { title: "Empty device" });
     await create("records", { title: "Grandchild", parent_id: child.id });
     const slug = await loginAsDefault(page);
-    await page.goto(`/${slug}/collections/${table.id}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/${slug}/collections/${table.id}`);
     await expect(page.getByRole("button", { name: "Rename Grandchild", exact: true })).toBeVisible();
     const title = page.getByRole("button", { name: "Rename 12025550100", exact: true });
     await expect(title).toBeVisible();
@@ -53,7 +53,7 @@ test("defaults to expanded trees, fills title cells, filters select blanks and s
     await expect(groups.first()).toHaveAttribute("data-collection-group", watch.id);
     await page.getByRole("button", { name: "Move group Phone", exact: true }).dragTo(groups.first(), { targetPosition: { x: 100, y: 4 } });
     await expect(groups.first()).toHaveAttribute("data-collection-group", phone.id);
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.reload();
     await expect(groups.first()).toHaveAttribute("data-collection-group", phone.id);
     await page.getByRole("button", { name: "Save view", exact: true }).click();
     await page.getByRole("textbox", { name: "View name", exact: true }).fill("Device order");
@@ -66,7 +66,7 @@ test("defaults to expanded trees, fills title cells, filters select blanks and s
     await expect(page.getByRole("button", { name: "Save to view", exact: true })).toHaveCount(0);
     // Remove the local preference overlay to prove the saved server view owns this order.
     await page.evaluate(() => localStorage.removeItem("data-view-preferences"));
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.reload();
     await page.getByRole("tab", { name: "Device order", exact: true }).click();
     await expect(groups.first()).toHaveAttribute("data-collection-group", phone.id);
     await expect(groups.nth(1)).toHaveAttribute("data-collection-group", "__none__");

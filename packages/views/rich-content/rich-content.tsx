@@ -33,6 +33,7 @@ import ReactMarkdown, {
 } from "react-markdown";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import rehypeKatex from "rehype-katex";
+import { remarkDocumentHeadings } from "./remark-document-headings";
 import remarkBreaks from "remark-breaks";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
@@ -66,6 +67,8 @@ import {
   parseWorkspaceEntityLink,
   type WorkspaceEntityRef,
 } from "../editor/utils/link-handler";
+import { DocumentRenderContext } from "../documents/document-render-context";
+import { readingLists } from "../documents/reading-lists";
 import { preprocessMarkdown } from "../editor/utils/preprocess";
 import { highlightToHtml } from "../editor/utils/highlight-markdown";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
@@ -520,6 +523,7 @@ const COMPONENTS: Partial<Components> = {
 // react-markdown's own option types, so a bad plugin tuple fails here instead of
 // being silenced.
 const REMARK_PLUGINS = [
+  remarkDocumentHeadings,
   [remarkMath, { singleDollarTextMath: false }],
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],
@@ -572,18 +576,32 @@ export const RichContent = memo(function RichContent({
   // late config arrival reprocesses exactly once.
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
 
-  const processed = useMemo(
+  const inDocument = useContext(DocumentRenderContext) !== null;
+  const markdownBody = useMemo(
     () =>
       highlightToHtml(
-        preprocessMarkdown(content, { cdnDomain, autolinkIssueIdentifiers: true }),
+        preprocessMarkdown(content, {
+          cdnDomain, autolinkIssueIdentifiers: true, target: "markdown", allowIndentedCards: !inDocument,
+        }),
       ),
-    [content, cdnDomain],
+    [content, cdnDomain, inDocument],
   );
+
+  const { body: processed, lines } = useMemo(
+    () => inDocument ? readingLists(markdownBody) : { body: markdownBody, lines: null },
+    [markdownBody, inDocument],
+  );
+  const components = useMemo<Partial<Components>>(() => lines?.size ? {
+    ...COMPONENTS,
+    li: ({ node, ...props }) => node?.position && lines.has(node.position.start.line)
+      ? <li {...props} style={{ listStyleType: "none" }} />
+      : <li {...props} />,
+  } : COMPONENTS, [lines]);
 
   // Derived from the SAME string handed to ReactMarkdown, so offsets line up
   // with the hast node positions the `code`/`pre` renderers observe. Computing
   // it from the raw pre-preprocess text would mis-match every rewritten node.
-  const closedFences = useMemo(() => computeClosedFences(processed), [processed]);
+  const closedFences = useMemo(() => computeClosedFences(processed, inDocument), [processed, inDocument]);
   const tableSource = useMemo(() => ({ source: content, rendered: processed }), [content, processed]);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -604,14 +622,14 @@ export const RichContent = memo(function RichContent({
             remarkPlugins={REMARK_PLUGINS}
             rehypePlugins={REHYPE_PLUGINS}
             urlTransform={markdownUrlTransform}
-            components={COMPONENTS}
+            components={components}
           >
             {processed}
           </ReactMarkdown>
         </RichTableSourceContext.Provider>
       </ClosedFenceContext.Provider>
     ),
-    [processed, closedFences, tableSource],
+    [processed, closedFences, tableSource, components],
   );
 
   return (

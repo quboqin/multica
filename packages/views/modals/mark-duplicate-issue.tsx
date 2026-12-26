@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { errorCode } from "@multica/core/api";
 import { searchIssues } from "@multica/core/search-index";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   issueDetailOptions,
+  recentTasksOptions,
   issueDuplicatesOptions,
   issueKeys,
 } from "@multica/core/issues/queries";
@@ -67,16 +68,10 @@ export function MarkDuplicateIssueModal({
   });
 
   const recentEntries = useRecentIssuesStore(selectRecentIssues(wsId));
-  const recentQueries = useQueries({
-    queries: recentEntries
-      .filter((entry) => entry.id !== issueId)
-      .slice(0, SUGGESTION_LIMIT)
-      .map((entry) => issueDetailOptions(wsId, entry.id)),
-  });
-  const recent = useMemo(
-    () => recentQueries.flatMap((q) => (q.data ? [q.data] : [])),
-    [recentQueries],
-  );
+  const recentIds = useMemo(() => recentEntries.filter(entry => entry.id !== issueId)
+    .slice(0, SUGGESTION_LIMIT).map(entry => entry.id), [recentEntries, issueId]);
+  const { data: tasks } = useQuery(recentTasksOptions(wsId, recentIds));
+  const recent = useMemo(() => recentIds.flatMap(id => tasks?.filter(task => task.id === id) ?? []), [recentIds, tasks]);
 
   const suggestions = useMemo<IssuePickerSuggestionGroup[]>(() => {
     const similar = sameTitle?.issues ?? [];

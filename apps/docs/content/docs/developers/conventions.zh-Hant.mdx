@@ -56,6 +56,7 @@ Web 和 Desktop 都有的邏輯，**必須**抽到共享包。"小段重複"也�
 - 遷移檔案：`NNN_descriptive_name.up.sql` + `.down.sql`，**永遠寫雙向**
 - 不建立資料庫 foreign key，也不使用級聯刪除或級聯更新；關係校驗和清理由應用層完成
 - 所有索引都使用 `CREATE INDEX CONCURRENTLY` 或 `CREATE UNIQUE INDEX CONCURRENTLY`，每條 concurrent index 單獨佔一個 migration 檔案
+- 此分支推送遷移前先 rebase 到最新 `origin/qqb_main`；編號取 `origin/main` 與 `origin/qqb_main` 兩邊最大前綴之後，保留已部署檔名。在 `server/` 執行 `go test ./cmd/migrate ./internal/migrations`。
 
 ### Go
 

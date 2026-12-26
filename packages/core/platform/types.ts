@@ -29,6 +29,8 @@ export interface CoreProviderProps {
   cookieAuth?: boolean;
   /** Called after successful login (e.g. set cookie for Next.js middleware). */
   onLogin?: () => void;
+  /** A boot-time identity read reused the existing session. Defaults to onLogin. */
+  onSessionRestored?: () => void;
   /** Called after logout (e.g. clear cookie). */
   onLogout?: () => void;
   /** Called when the server ends the session (401) rather than the user.

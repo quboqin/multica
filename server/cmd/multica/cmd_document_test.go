@@ -167,6 +167,21 @@ func TestRunDocumentSaveSendsBodyTitleAndRevision(t *testing.T) {
 	}
 }
 
+func TestRunDocumentSaveTitleOnlySendsRevisionWithoutBody(t *testing.T) {
+	srv := documentServer(t, 3, func(req cortexRequest) (int, any) {
+		return 200, testDocument(testDocID, "MUL-7", 3, nil)
+	})
+	cmd := testCmdLike(t, documentSaveCmd, "expected-revision", "3", "title", "Renamed", "output", "table")
+	if _, err := captureStdout(t, func() error { return runDocumentSave(cmd, []string{"MUL-7"}) }); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"expected_document_revision": float64(3), "title": "Renamed"}
+	writes := srv.writes()
+	if len(writes) != 1 || writes[0].Method != "PUT" || writes[0].Path != "/api/issues/"+testDocID || !reflect.DeepEqual(writes[0].Body, want) {
+		t.Errorf("writes = %+v, want title and revision only", writes)
+	}
+}
+
 // The conflict response carries the whole current body and is routinely cut off
 // by the client's error-body cap, so the current revision is read back rather
 // than parsed out of it. The message must send the caller to merge, not to

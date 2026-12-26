@@ -2,6 +2,7 @@
 
 import {
   useState,
+  useRef,
   type DragEvent,
   type ReactElement,
   type ReactNode,
@@ -77,6 +78,7 @@ import {
 import { CollapsedNavTrigger } from "../layout/page-header";
 import { AppLink, useNavigation } from "../navigation";
 import { useT } from "../i18n";
+import { useDocumentVisit, type DocumentIntent } from "./use-document-visit";
 import { useCreateDocument, useDocumentCommand } from "./use-document-commands";
 import { CollectionImportDialog } from "../collections/collection-import-dialog";
 
@@ -329,6 +331,8 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
   const toggleFavorite = useDocumentPreferences(
     (state) => state.toggleFavorite,
   );
+  const intent = useDocumentVisit(wsId, activeDocumentId);
+  const drag = useRef<{ id: string; current: () => boolean } | null>(null);
   const command = useDocumentCommand(wsId);
   const creator = useCreateDocument(wsId);
   // What the confirmation is about. It outlives `confirmOpen` so the dialog
@@ -374,7 +378,11 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
     parent: string | null,
     position: number,
     beforeId?: string,
-  ) => command.mutate(() => api.moveDocument(id, parent, position, beforeId));
+  ) => {
+    if (drag.current?.id !== id || !drag.current.current()) return;
+    const targets = [id, parent, beforeId].filter((key): key is string => !!key);
+    command.mutate({ ...intent(...targets), run: () => api.moveDocument(id, parent, position, beforeId) });
+  };
   const readDrag = (event: DragEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -403,6 +411,7 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
   const titleOf = (doc: Issue) => doc.title || t(($) => $.cortex_docs.untitled);
   const askDelete = (doc: Issue) => {
     setDeleting({
+      intent: intent(doc.id),
       doc,
       children: documents.filter((item) => item.parent_issue_id === doc.id)
         .length,
@@ -455,9 +464,11 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
             if(!owns(doc)){event.preventDefault();return;}
             event.dataTransfer.setData(DRAG_TYPE, doc.id);
             event.dataTransfer.effectAllowed = "move";
+            drag.current = { id: doc.id, current: intent(doc.id).current };
             setDragId(doc.id);
           }}
           onDragEnd={() => {
+            drag.current = null;
             setDragId(null);
             setDropTarget(null);
           }}
@@ -489,6 +500,7 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
           <FileText className="size-3.5 shrink-0 text-muted-foreground" />
           <AppLink
             href={paths.documentDetail(doc.id)}
+            data-document-link={doc.id}
             className="min-w-0 flex-1 truncate py-1"
             aria-current={active ? "page" : undefined}
           >
@@ -515,7 +527,7 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
             disabled={creator.isPending || !owns(doc)}
             onClick={() => {
               if (collapsed.has(doc.id)) toggleCollapsed(wsId, doc.id);
-              void creator.create({ parent: doc }).catch(() => undefined);
+              void creator.create({ parent: doc, ...intent(doc.id) }).catch(() => undefined);
             }}
           >
             <Plus />
@@ -598,7 +610,7 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
             aria-label={t(($) => $.cortex_docs.new_document)}
             disabled={creator.isPending || !wsId}
             onClick={() =>
-              void creator.create({ projectId }).catch(() => undefined)
+              void creator.create({ projectId, ...intent() }).catch(() => undefined)
             }
           >
             <Plus />
@@ -658,8 +670,9 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
         </p>
       )}
       {/* The delete mutation needs a workspace, so it mounts only with one. */}
-      {wsId && deleting && (
+      {wsId && deleting?.intent.current() && (
         <DocumentDeleteConfirm
+          key={deleting.doc.id}
           wsId={wsId}
           open={confirmOpen}
           deletion={deleting}
@@ -672,6 +685,7 @@ export function DocumentNavigator({ activeDocumentId }: DocumentNavigatorProps) 
 }
 
 interface DocumentDeletion {
+  intent: DocumentIntent;
   doc: Issue;
   /** Child pages at the time of asking; the server moves them to the top level. */
   children: number;
@@ -695,20 +709,29 @@ function DocumentDeleteConfirm({
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const deleteIssue = useDeleteIssue();
+  const { current, verify } = deletion.intent;
+  const deleteIssue = useDeleteIssue(current);
   // Covers the tree refresh too, so the row is gone when the dialog closes.
   const [pending, setPending] = useState(false);
   const confirm = async () => {
     setPending(true);
     try {
+      await verify();
       await deleteIssue.mutateAsync(deletion.doc.id);
+      if (!current()) {
+        deletion.intent.reconcile(deletion.doc.id, null);
+        return;
+      }
       // The server has confirmed: leave the deleted page before anything on it
       // asks for the document again.
       if (isActive) navigation.push(paths.documents());
       await queryClient.invalidateQueries({ queryKey: documentKeys.all(wsId) });
+      if (!current()) return;
       toast.success(t(($) => $.cortex_docs.document_deleted));
       onClose();
     } catch (cause) {
+      deletion.intent.reject(cause);
+      if (!current()) return;
       toast.error(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setPending(false);

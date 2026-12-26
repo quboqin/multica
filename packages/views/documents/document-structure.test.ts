@@ -9,6 +9,18 @@ import {
 } from "./document-structure";
 
 describe("parseOutline", () => {
+  it("matches editor math boundaries in legacy Markdown before assigning section IDs", () => {
+    const body = "# Before\n\n$$ x + y\n\n# formula text\n\nz $$\n\n## After\n\n$$\n\n## Unclosed is text";
+    expect(parseOutline(body).map(h => h.text)).toEqual(["Before", "After", "Unclosed is text"]);
+  });
+
+  it("keeps the legacy level limit and occurrence order while reading real headings", () => {
+    expect(parseOutline("Title\n=====\n\n#### Title\n\n# Title\n\n> ## Quoted")).toEqual([
+      { level: 1, text: "Title", occurrence: 0 },
+      { level: 1, text: "Title", occurrence: 2 },
+    ]);
+  });
+
   it("lists h1-h3 headings with inline markdown stripped and skips code", () => {
     const markdown = [
       "# Title",

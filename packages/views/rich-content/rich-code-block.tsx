@@ -24,7 +24,7 @@
  * does not pull the editor's Tiptap graph into Chat.
  */
 
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toHtml } from "hast-util-to-html";
 import { Check, Copy } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -42,18 +42,20 @@ import {
   reservedHtmlBlockHeightPx,
 } from "../editor/html-block-preview";
 import { highlightCode } from "../editor/syntax-highlight";
+import { PlantUMLPreview } from "../documents/plantuml-preview";
 import { LazyRichBlock } from "./lazy-rich-block";
+import { DocumentRenderContext } from "../documents/document-render-context";
 
 /**
  * Languages that may become a rich block. Anything else — including unknown
  * and absent languages — renders as static highlighted code.
  */
-export type RichFenceLanguage = "mermaid" | "html";
+export type RichFenceLanguage = "mermaid" | "html" | "plantuml";
 
 export function isRichFenceLanguage(
   language: string | undefined,
 ): language is RichFenceLanguage {
-  return language === "mermaid" || language === "html";
+  return language === "mermaid" || language === "html" || language === "plantuml";
 }
 
 /**
@@ -191,9 +193,13 @@ export function RichFenceBlock({
   title?: string | null;
 }) {
   const reservedHeightPx = useReservedHeightPx(language, body);
+  const documentScope = useContext(DocumentRenderContext);
   return (
-    <LazyRichBlock reservedHeightPx={reservedHeightPx} sourceKey={body}>
-      {language === "mermaid" ? (
+    <LazyRichBlock reservedHeightPx={reservedHeightPx} sourceKey={body} eager={!!documentScope && language !== "html"}>
+      {language === "plantuml" ? <>
+        <PlantUMLPreview source={body} />
+        <CodeBlockShell language={language} code={body}><StaticCodeBody language={language} body={body} /></CodeBlockShell>
+      </> : language === "mermaid" ? (
         <MemoMermaidBlock chart={body} title={title} />
       ) : (
         <MemoHtmlBlockPreview html={body} title={title} />
@@ -203,11 +209,13 @@ export function RichFenceBlock({
 }
 
 const DEFAULT_RESERVED_PX: Record<RichFenceLanguage, number> = {
+  plantuml: 200,
   mermaid: MERMAID_BLOCK_DEFAULT_RESERVED_PX,
   html: HTML_BLOCK_DEFAULT_RESERVED_PX,
 };
 
 const cachedReservedPx: Record<RichFenceLanguage, (body: string) => number> = {
+  plantuml: () => 200,
   mermaid: reservedMermaidBlockHeightPx,
   html: reservedHtmlBlockHeightPx,
 };

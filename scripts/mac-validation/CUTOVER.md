@@ -1,5 +1,7 @@
 # 独立 Mac 检查切换候选
 
+MAGI-118 当前候选、现场入口及一轮实测的模型限制见 [HANDOFF.md](./HANDOFF.md)。本轮没有新的现场准入或真实 Mac/App 回执；下述旧窗口与历史回报不可复用。
+
 本地阶段 B 准备，未启用、未推送，不改变现场 M 的部署或批准。沿 MAGI-97 已审合同，只迁移安装矩阵的 macos-latest 一格及 macos-processtree 作业。Ubuntu、Windows（PowerShell 5.1/7）、macos-runtime full、Darwin vet、其他检查、构建与发布依赖均保留。ci-scope 的 success/skipped 严格判定不变；失败、取消、缺失不能成为成功。
 
 ## 同一迁移 PR 的顺序

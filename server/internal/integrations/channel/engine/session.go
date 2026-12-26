@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,7 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/documentresource"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/storage"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
@@ -63,7 +66,7 @@ type SessionQueries interface {
 	ClearChatMessageChannelMediaPending(ctx context.Context, arg db.ClearChatMessageChannelMediaPendingParams) error
 	LockIssueForChannelMediaBind(ctx context.Context, arg db.LockIssueForChannelMediaBindParams) (pgtype.UUID, error)
 	UpdateChatMessageContentForChannelMedia(ctx context.Context, arg db.UpdateChatMessageContentForChannelMediaParams) (int64, error)
-	MaterializeIssueChannelMediaMarkdown(ctx context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams) (db.Issue, error)
+	MaterializeIssueChannelMediaMarkdown(ctx context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams, plan *documentMediaPlan) (db.Issue, error)
 	CreateAttachment(ctx context.Context, arg db.CreateAttachmentParams) (db.Attachment, error)
 	LinkAttachmentsToChatMessage(ctx context.Context, arg db.LinkAttachmentsToChatMessageParams) ([]pgtype.UUID, error)
 	ClaimChannelMediaPendingObjectsForBind(ctx context.Context, arg db.ClaimChannelMediaPendingObjectsForBindParams) ([]string, error)
@@ -81,10 +84,13 @@ type SessionQueries interface {
 // dbSessionQueries adapts *db.Queries to SessionQueries — the only purpose is
 // to give WithTx an interface return type so the transactional path stays
 // behind SessionQueries.
-type dbSessionQueries struct{ q *db.Queries }
+type dbSessionQueries struct {
+	q     *db.Queries
+	store storage.Storage
+}
 
 func (a dbSessionQueries) WithTx(tx pgx.Tx) SessionQueries {
-	return dbSessionQueries{q: a.q.WithTx(tx)}
+	return dbSessionQueries{q: a.q.WithTx(tx), store: a.store}
 }
 func (a dbSessionQueries) GetChannelChatSessionBinding(ctx context.Context, arg db.GetChannelChatSessionBindingParams) (db.ChannelChatSessionBinding, error) {
 	return a.q.GetChannelChatSessionBinding(ctx, arg)
@@ -172,8 +178,23 @@ func (a dbSessionQueries) LockIssueForChannelMediaBind(ctx context.Context, arg 
 func (a dbSessionQueries) UpdateChatMessageContentForChannelMedia(ctx context.Context, arg db.UpdateChatMessageContentForChannelMediaParams) (int64, error) {
 	return a.q.UpdateChatMessageContentForChannelMedia(ctx, arg)
 }
-func (a dbSessionQueries) MaterializeIssueChannelMediaMarkdown(ctx context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams) (db.Issue, error) {
-	return a.q.MaterializeIssueChannelMediaMarkdown(ctx, arg)
+func (a dbSessionQueries) MaterializeIssueChannelMediaMarkdown(ctx context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams, plan *documentMediaPlan) (db.Issue, error) {
+	if err := plan.candidate(ctx, a.q, arg); err != nil {
+		return db.Issue{}, err
+	}
+	issue, err := a.q.MaterializeIssueChannelMediaMarkdown(ctx, arg)
+	if err == nil && issue.Kind == "doc" && issue.Description.String != plan.body {
+		return db.Issue{}, errMediaDocumentChanged
+	}
+	if err == nil && issue.Kind == "doc" {
+		version, versionErr := a.q.GetCurrentDocumentVersion(ctx, db.GetCurrentDocumentVersionParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID})
+		if versionErr != nil {
+			return db.Issue{}, fmt.Errorf("%w: %w", documentresource.ErrPersistence, versionErr)
+		}
+		plan.resultVersion = version.Version
+		_, err = documentresource.CaptureDocumentVersionResources(ctx, a.q, a.store, version, false)
+	}
+	return issue, err
 }
 func (a dbSessionQueries) CreateAttachment(ctx context.Context, arg db.CreateAttachmentParams) (db.Attachment, error) {
 	created, err := a.q.CreateAttachment(ctx, arg)
@@ -228,17 +249,19 @@ type SessionTitles struct {
 // channel_type (so the binding rows carry the right discriminator); the logic
 // is otherwise platform-neutral.
 type ChatSession struct {
-	q           SessionQueries
-	tx          TxStarter
-	channelType channel.Type
-	titles      SessionTitles
+	q                  SessionQueries
+	tx                 TxStarter
+	channelType        channel.Type
+	titles             SessionTitles
+	mermaidAnalysisURL string
+	plantUMLURL        string
 }
 
 // NewChatSession builds the shared service over the generated queries. tx is
 // required: AppendUserMessage runs the dedup Mark inside the chat_message
 // transaction so the durable write and the Mark commit (or roll back) together.
-func NewChatSession(q *db.Queries, tx TxStarter, channelType channel.Type, titles SessionTitles) *ChatSession {
-	return &ChatSession{q: dbSessionQueries{q: q}, tx: tx, channelType: channelType, titles: titles}
+func NewChatSession(q *db.Queries, tx TxStarter, channelType channel.Type, titles SessionTitles, store storage.Storage, mermaidAnalysisURL, plantUMLURL string) *ChatSession {
+	return &ChatSession{q: dbSessionQueries{q: q, store: store}, tx: tx, channelType: channelType, titles: titles, mermaidAnalysisURL: mermaidAnalysisURL, plantUMLURL: plantUMLURL}
 }
 
 // newChatSessionWith is the test seam: it accepts a SessionQueries directly so
@@ -892,7 +915,25 @@ func (s *ChatSession) BindMediaRefs(ctx context.Context, in BindMediaInput) erro
 
 // BindMediaRefsWithResult additionally reports first-media title initialization
 // to production adapters so the Router can publish and refine that title.
-func (s *ChatSession) BindMediaRefsWithResult(ctx context.Context, in BindMediaInput) (BindMediaResult, error) {
+func (s *ChatSession) BindMediaRefsWithResult(ctx context.Context, in BindMediaInput) (result BindMediaResult, err error) {
+	started := time.Now()
+	plan := &documentMediaPlan{sender: in.Sender, ids: make(map[int]uuid.UUID)}
+	defer func() { plan.logResult(ctx, in.MessageID, started, err) }()
+	result, err = s.bindMediaRefsOnce(ctx, in, plan)
+	if !errors.Is(err, errMediaAnalysisRequired) {
+		return result, err
+	}
+	if err := plan.analyze(ctx, s.mermaidAnalysisURL, s.plantUMLURL); err != nil {
+		if clearErr := s.clearMediaPending(ctx, s.q, in); clearErr != nil {
+			return BindMediaResult{}, errors.Join(err, clearErr)
+		}
+		return BindMediaResult{}, err
+	}
+	plan.currentVersion = 0
+	return s.bindMediaRefsOnce(ctx, in, plan)
+}
+
+func (s *ChatSession) bindMediaRefsOnce(ctx context.Context, in BindMediaInput, plan *documentMediaPlan) (BindMediaResult, error) {
 	var result BindMediaResult
 	tx, err := s.tx.Begin(ctx)
 	if err != nil {
@@ -901,10 +942,12 @@ func (s *ChatSession) BindMediaRefsWithResult(ctx context.Context, in BindMediaI
 	defer tx.Rollback(ctx)
 	qtx := s.q.WithTx(tx)
 	if len(in.MediaRefs) > 0 {
-		if err := s.bindMediaRefs(ctx, qtx, in, &result); err != nil {
-			_ = tx.Rollback(ctx)
-			if clearErr := s.clearMediaPending(ctx, s.q, in); clearErr != nil {
-				return BindMediaResult{}, errors.Join(err, clearErr)
+		if err := s.bindMediaRefs(ctx, qtx, in, &result, plan); err != nil {
+			if !errors.Is(err, errMediaAnalysisRequired) {
+				_ = tx.Rollback(ctx)
+				if clearErr := s.clearMediaPending(ctx, s.q, in); clearErr != nil {
+					return BindMediaResult{}, errors.Join(err, clearErr)
+				}
 			}
 			return BindMediaResult{}, err
 		}
@@ -931,7 +974,7 @@ func (s *ChatSession) clearMediaPending(ctx context.Context, q SessionQueries, i
 	return nil
 }
 
-func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in BindMediaInput, result *BindMediaResult) error {
+func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in BindMediaInput, result *BindMediaResult, plan *documentMediaPlan) error {
 	if !in.WorkspaceID.Valid {
 		return errors.New("bind media refs: workspace_id is required")
 	}
@@ -968,6 +1011,9 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 	if err != nil {
 		return fmt.Errorf("claim media intents: %w", err)
 	}
+	if err := plan.checkClaims(claimedKeys); err != nil {
+		return err
+	}
 	claimed := make(map[string]bool, len(claimedKeys))
 	for _, k := range claimedKeys {
 		claimed[k] = true
@@ -979,15 +1025,20 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 	}
 	created := make([]createdMedia, 0, len(in.MediaRefs))
 	ids := make([]pgtype.UUID, 0, len(in.MediaRefs))
-	for _, ref := range in.MediaRefs {
+	for index, ref := range in.MediaRefs {
 		if !claimed[ref.StorageKey] {
 			slog.Warn("channel media: intent claimed by reconciler; skipping attach",
 				"storage_key", ref.StorageKey)
 			continue
 		}
-		id, err := uuid.NewV7()
-		if err != nil {
-			return fmt.Errorf("create attachment id: %w", err)
+		id, exists := plan.ids[index]
+		if !exists {
+			var err error
+			id, err = uuid.NewV7()
+			if err != nil {
+				return fmt.Errorf("create attachment id: %w", err)
+			}
+			plan.ids[index] = id
 		}
 		contentType := ref.MimeType
 		if contentType == "" {
@@ -1090,7 +1141,7 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 			BaseDescription: base,
 			Description:     description.String,
 			Markdown:        pgtype.Text{String: strings.Join(issueMarkdown, "\n\n"), Valid: true},
-		}); err != nil {
+		}, plan); err != nil {
 			return fmt.Errorf("materialize issue channel media markdown: %w", err)
 		}
 		return nil

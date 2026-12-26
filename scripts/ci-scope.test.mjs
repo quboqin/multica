@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, matchesGlob, posix, sep } from "node:path";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import { checkGate, decideScopes, filters } from "./ci-scope.mjs";
+import { checkGate, decideScopes, filters, matchesReleaseException, releaseException, scheduleException } from "./ci-scope.mjs";
 
 // The filters use only literal paths, * and **; Node's matcher exercises those
 // against realistic changes, including files removed or renamed by a PR.
@@ -16,6 +16,22 @@ function filterFiles(files) {
 }
 
 for (const [name, files, selected] of [
+  ["PlantUML grammar model", ["docker/plantuml-model/grammar/GrammarExpression.java"], ["quality", "scripts"]],
+  ...["regex-1000", "regex-1001", "ebnf-1000", "ebnf-1001"].map((name) => [
+    `shared PlantUML grammar ${name}`, [`docker/plantuml-model/testdata/${name}.puml`], ["backend", "quality", "scripts"],
+  ]),
+  ["private renderer", ["docker/PlantUMLRenderer.java"], ["quality", "scripts"]],
+  ["PlantUML batch worker", ["docker/PlantUMLBatch.java"], ["quality", "scripts"]],
+  ["batch Java codec", ["docker/DiagramBatch.java"], ["quality", "scripts"]],
+  ["batch cross-language vector", ["server/internal/diagramanalysis/testdata/batch-v1.json"], ["backend", "runtime", "scripts"]],
+  ["batch Node codec", ["packages/views/scripts/diagram-batch-protocol.mjs"], ["frontend", "quality", "scripts"]],
+  ["batch Mermaid worker", ["packages/views/scripts/mermaid-batch-worker.mjs"], ["frontend", "quality", "scripts"]],
+  ["batch Mermaid reset", ["packages/views/scripts/patch-mermaid-reset.mjs"], ["frontend", "quality", "scripts"]],
+  ["batch model matrix", ["scripts/mermaid-batch.test.mjs"], ["quality", "scripts"]],
+  ["batch wire regression", ["scripts/diagram-batch-protocol.test.mjs"], ["quality", "scripts"]],
+  ...["math-diagrams", "container-math-diagrams", "prefix-math-diagrams", "ordered-math-diagrams", "ordered-scope-diagrams", "ordered-tab-diagrams", "typed-list-diagrams", "inline-code-diagrams"].map((name) => [
+    `shared document corpus ${name}`, [`packages/core/documents/testdata/${name}.json`], ["frontend", "backend", "quality"],
+  ]),
   ["readme only", ["README.md"], []],
   ["stable release promotion", [".github/workflows/promote-release.yml"], ["scripts"]],
   ["release orchestration", [".github/workflows/release.yml"], ["scripts"]],
@@ -79,7 +95,7 @@ for (const [name, files, selected] of [
 
 test("scheduled and manual runs select every scope without a path-filter result", () => {
   for (const event of ["schedule", "workflow_dispatch"]) {
-    const { quality_only, image_check, ...scopes } = decideScopes(event, {});
+    const { quality_only, image_check, installer_os, macos_processtree, ...scopes } = decideScopes(event, {});
     assert.ok(Object.values(scopes).every((value) => value === "true"));
     assert.equal(image_check, "false", "image_check is PR-only");
     assert.equal(quality_only, "false", "the full frontend build owns quality checks");
@@ -142,9 +158,9 @@ test("independent Mac cutover preserves all other hosted gates and installer cov
 for (const gate of ["frontend", "backend", "ci-gate"]) {
   test(`production ${gate} gate matches every dependency, condition and scope output`, () => {
     const mapping = productionMapping(gate);
-    assert.match(jobs[gate], /^ {4}if: \$\{\{ !cancelled\(\) \}\}$/m);
-    assert.match(jobs[gate], /^ {10}NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
-    assert.match(jobs[gate], /^ {8}run: node scripts\/ci-scope\.mjs gate$/m);
+    assert.match(jobs[gate], /^    if: \$\{\{ !cancelled\(\) && \(github.event_name != 'workflow_dispatch' \|\| inputs.target_sha == ''\) \}\}$/m);
+    assert.match(jobs[gate], /^          NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
+    assert.match(jobs[gate], /^        run: node scripts\/ci-scope\.mjs gate$/m);
     for (const scope of Object.values(mapping)) {
       assert.ok(jobs.changes.includes(`      ${scope}: \${{ steps.decide.outputs.${scope} }}`));
     }
@@ -257,20 +273,203 @@ test("the CLI writes real Actions outputs and exits nonzero on a failed gate", (
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");
   const script = fileURLToPath(new URL("./ci-scope.mjs", import.meta.url));
-  const run = spawnSync(process.execPath, [script, "decide"], {
-    env: { ...process.env, EVENT_NAME: "push", FILTER_RESULTS: JSON.stringify(filterFiles(["README.md"])), GITHUB_OUTPUT: output },
-    encoding: "utf8",
-  });
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(readFileSync(output, "utf8"), /^backend=false$/m);
+  const sha = "a".repeat(40);
+  const localEvent = join(dir, "ordinary-push.json");
+  const hostEvent = join(dir, "host-push.json");
+  const offline = join(dir, "offline.mjs");
+  writeFileSync(hostEvent, JSON.stringify({ ref: "refs/heads/qqb_main", before: releaseException.base,
+    after: sha, forced: false, created: false, deleted: false }));
+  writeFileSync(localEvent, JSON.stringify({ ref: "refs/heads/qqb_main", before: "b".repeat(40),
+    after: sha, forced: false, created: false, deleted: false }));
+  writeFileSync(offline, 'globalThis.fetch = async () => { throw new Error("CLI test attempted network"); };\n');
+  const squashHost = { ...process.env, GITHUB_EVENT_PATH: hostEvent,
+    GITHUB_REPOSITORY: releaseException.repository, GITHUB_SHA: sha, GH_TOKEN: "",
+    NODE_OPTIONS: `--import=${JSON.stringify(pathToFileURL(offline).href)}` };
+  const localEnv = (inherited) => ({ ...inherited, GITHUB_EVENT_PATH: localEvent,
+    GITHUB_REPOSITORY: "local/fixture", GITHUB_SHA: sha, GITHUB_OUTPUT: output });
+  for (const inherited of [process.env, squashHost]) {
+    rmSync(output, { force: true });
+    const run = spawnSync(process.execPath, [script, "decide"], {
+      env: { ...localEnv(inherited), EVENT_NAME: "push", FILTER_RESULTS: JSON.stringify(filterFiles(["README.md"])) },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(readFileSync(output, "utf8"), /^backend=false$/m);
+  }
   const failed = productionNeeds("backend", decideScopes("workflow_dispatch", {}));
   failed["backend-tests"].result = "failure";
   const gate = spawnSync(process.execPath, [script, "gate"], {
-    env: { ...process.env, NEEDS_JSON: JSON.stringify(failed), JOB_SCOPES: JSON.stringify(productionMapping("backend")) },
+    env: { ...localEnv(squashHost), NEEDS_JSON: JSON.stringify(failed), JOB_SCOPES: JSON.stringify(productionMapping("backend")) },
     encoding: "utf8",
   });
   assert.equal(gate.status, 1);
   assert.match(gate.stderr, /backend-tests/);
+});
+
+for (const binding of [releaseException, scheduleException]) test(`PR #${binding.pr} exception verifies the merge tree and limits push scope`, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-release-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, "repo");
+  mkdirSync(root);
+  const env = { ...process.env, GIT_AUTHOR_NAME: "CI fixture", GIT_AUTHOR_EMAIL: "ci@example.invalid",
+    GIT_COMMITTER_NAME: "CI fixture", GIT_COMMITTER_EMAIL: "ci@example.invalid" };
+  const rawGit = (...args) => execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
+  rawGit("init", "--quiet");
+  const commit = (parents, files, message) => {
+    for (const [file, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), body);
+    }
+    rawGit("add", ".");
+    return rawGit("commit-tree", rawGit("write-tree"), ...parents.flatMap((parent) => ["-p", parent]), "-m", message);
+  };
+  const base = commit([], { "README.md": "base" }, "base");
+  const candidate = commit([base], { "product.txt": "accepted product" }, "product");
+  // Historical data and its expected digest must not follow the working tree.
+  const expectedFingerprint = "d8a4b89c19bee0c3ab7693dc93ea5e5befaa587f094264aa337b847dab3fb44d";
+  const reviewedFiles = {
+    ".github/workflows/ci.yml": "name: Historical CI fixture\n",
+    "scripts/ci-scope.mjs": `export const releaseException = {\n  fingerprint: "${expectedFingerprint}",\n};\n`,
+    "scripts/ci-scope.test.mjs": "// Historical CI tests fixture\n",
+    ".github/RELEASING.md": "Historical release notes fixture.\n",
+  };
+  const head = commit([candidate], reviewedFiles, "CI");
+  const tree = rawGit("rev-parse", `${head}^{tree}`);
+  const merge = rawGit("commit-tree", tree, "-p", base, "-p", head, "-m", "PR test merge");
+  const squash = rawGit("commit-tree", tree, "-p", base, "-m", "squash");
+  const later = rawGit("commit-tree", tree, "-p", squash, "-m", "ordinary later push");
+  const docsLater = commit([squash], {
+    ".github/RELEASING.md": reviewedFiles[".github/RELEASING.md"] + "Next release.\n",
+  }, "ordinary release notes follow-up");
+  const extra = rawGit("commit-tree", tree, "-p", head, "-m", "extra PR commit");
+  const swapped = commit([candidate], { ...reviewedFiles, ".github/workflows/ci.yml": "unreviewed CI increment" }, "swapped CI");
+  const swappedTree = rawGit("rev-parse", `${swapped}^{tree}`);
+  const swappedMerge = rawGit("commit-tree", swappedTree, "-p", base, "-p", swapped, "-m", "swapped PR merge");
+  const swappedSquash = rawGit("commit-tree", swappedTree, "-p", base, "-m", "swapped squash");
+  const changedProduct = commit([candidate], { ...reviewedFiles, "product.txt": "changed product" }, "out of scope");
+  // Only translate the two pinned object IDs; graph and tree operations use
+  // real git, including the ancestry loss intrinsic to a squash.
+  const runGit = (...args) => {
+    if (args[0] === "fetch") {
+      assert.deepEqual(args, ["fetch", "--no-tags", "origin", head]);
+      return "";
+    }
+    const translated = args.map((arg) => arg.replaceAll(binding.base, base).replaceAll(binding.candidate, candidate));
+    const output = execFileSync("git", translated, { cwd: root, env, encoding: "utf8" });
+    // Blob contents must remain byte-for-byte intact for fingerprinting.
+    return args[0] === "show" && args[1].includes(":") ? output
+      : output.replaceAll(base, binding.base).replaceAll(candidate, binding.candidate);
+  };
+  // Bind only a temporary copy of the current implementation to test data;
+  // production keeps its reviewed digest and exposes no override parameter.
+  const modulePath = join(dir, "implementation/scripts/ci-scope.mjs");
+  mkdirSync(dirname(modulePath), { recursive: true });
+  mkdirSync(join(dir, "implementation/.github"));
+  const source = readFileSync(new URL("./ci-scope.mjs", import.meta.url), "utf8");
+  assert.equal(source.split(binding.fingerprint).length, 2);
+  writeFileSync(modulePath, source.replace(binding.fingerprint, expectedFingerprint));
+  writeFileSync(join(dir, "implementation/.github/ci-paths.json"), JSON.stringify(filters));
+  const { matchesReleaseException: matchesHistorical } = await import(pathToFileURL(modulePath).href);
+  const pr = { number: binding.pr, head: { sha: head, repo: { full_name: binding.repository } },
+    base: { sha: binding.base, ref: "qqb_main", repo: { full_name: binding.repository } },
+    merged: true, merge_commit_sha: squash };
+  const context = { eventName: "pull_request", repository: binding.repository, sha: merge,
+    event: { number: binding.pr, pull_request: pr } };
+  const push = { ...context, eventName: "push", sha: squash,
+    event: { ref: "refs/heads/qqb_main", before: binding.base, after: squash,
+      forced: false, created: false, deleted: false } };
+  const dependencies = { runGit, readPR: async () => pr };
+  assert.equal(await matchesHistorical(context, dependencies), true);
+  if (binding === releaseException) assert.equal(await matchesHistorical(push, dependencies), true);
+  await t.test("same parent and paths with different CI bytes cannot inherit acceptance", async () => {
+    const swappedPR = { ...pr, head: { ...pr.head, sha: swapped }, merge_commit_sha: swappedSquash };
+    const deps = { readPR: async () => swappedPR,
+      runGit: (...args) => args[0] === "fetch" ? "" : runGit(...args) };
+    assert.equal(await matchesHistorical({ ...context, sha: swappedMerge,
+      event: { number: binding.pr, pull_request: swappedPR } }, deps), false);
+    assert.equal(await matchesHistorical({ ...push, sha: swappedSquash,
+      event: { ...push.event, after: swappedSquash } }, deps), false);
+  });
+  await t.test("ordinary later commits and manual/scheduled runs restore all checks without API access", async () => {
+    const noAPI = { runGit, readPR: () => { throw new Error("unexpected API call"); } };
+    assert.equal(rawGit("diff", "--name-only", squash, docsLater), ".github/RELEASING.md");
+    assert.equal(await matchesHistorical(context, dependencies), true);
+    const accepted = await matchesReleaseException({ ...push, sha: docsLater,
+      event: { ...push.event, before: squash, after: docsLater } }, noAPI);
+    assert.equal(accepted, false);
+    const filtered = filterFiles([".github/RELEASING.md"]);
+    const outputs = decideScopes("push", filtered, accepted);
+    assert.equal(outputs.macos_processtree, filtered.processtree);
+    assert.equal(outputs.installer, filtered.installer);
+    assert.deepEqual(JSON.parse(outputs.installer_os), ["ubuntu-latest", "macos-latest", "windows-latest"]);
+    for (const input of [
+      { ...push, sha: later, event: { ...push.event, before: squash, after: later } },
+      ...["workflow_dispatch", "schedule"].map((eventName) => ({ ...context, eventName })),
+      { ...context, event: { ...context.event, number: 42 } },
+      { ...context, repository: "other/repository" },
+    ]) assert.equal(await matchesHistorical(input, noAPI), false);
+  });
+  await t.test("a PR must retain the fixed product, base, single CI commit and normal merge ref", async () => {
+    for (const input of [
+      { ...context, sha: head },
+      ...[
+        { ...pr, head: { ...pr.head, sha: extra } },
+        { ...pr, head: { ...pr.head, sha: changedProduct } },
+        { ...pr, base: { ...pr.base, sha: squash } },
+        { ...pr, head: { ...pr.head, repo: { full_name: "other/repository" } } },
+      ].map((pull_request) => ({ ...context, event: { number: binding.pr, pull_request } })),
+    ]) assert.equal(await matchesHistorical(input, dependencies), false);
+  });
+  if (binding === scheduleException) {
+    await t.test("the schedule change runs both Mac checks on its own squash push", async () => {
+      const accepted = await matchesHistorical(push, { runGit, readPR: () => { throw new Error("unexpected API call"); } });
+      assert.equal(accepted, false);
+      const scopes = decideScopes("push", filterFiles([".github/workflows/ci.yml"]), accepted);
+      assert.equal(scopes.macos_processtree, "true");
+      assert.ok(JSON.parse(scopes.installer_os).includes("macos-latest"));
+    });
+    return;
+  }
+  await t.test("push must be the actual GitHub squash of the reviewed complete tree", async () => {
+    for (const event of [
+      { ...push.event, forced: true }, { ...push.event, created: true },
+      { ...push.event, ref: "refs/heads/another" }, { ...push.event, after: later },
+    ]) assert.equal(await matchesHistorical({ ...push, event }, dependencies), false);
+    for (const readPR of [
+      async () => ({ ...pr, merged: false }),
+      async () => ({ ...pr, merge_commit_sha: later }),
+      async () => ({ ...pr, head: { ...pr.head, sha: changedProduct } }),
+    ]) assert.equal(await matchesHistorical(push,
+      { readPR, runGit: (...args) => args[0] === "fetch" ? "" : runGit(...args) }), false);
+    const wrongTree = rawGit("commit-tree", rawGit("rev-parse", `${candidate}^{tree}`), "-p", base, "-m", "different squash");
+    const wrongContext = { ...push, sha: wrongTree, event: { ...push.event, after: wrongTree } };
+    assert.equal(await matchesHistorical(wrongContext,
+      { runGit, readPR: async () => ({ ...pr, merge_commit_sha: wrongTree }) }), false);
+    await assert.rejects(matchesHistorical(push, { runGit, readPR: async () => { throw new Error("HTTP 503"); } }), /HTTP 503/);
+  });
+});
+
+test("the accepted release removes only the two Mac jobs; every other failure still fails its gate", () => {
+  const regular = decideScopes("pull_request", filterFiles([".github/workflows/ci.yml"]));
+  const accepted = decideScopes("pull_request", filterFiles([".github/workflows/ci.yml"]), true);
+  assert.deepEqual({ ...accepted, macos_processtree: regular.macos_processtree, installer_os: regular.installer_os }, regular);
+  assert.deepEqual(JSON.parse(regular.installer_os), ["ubuntu-latest", "macos-latest", "windows-latest"]);
+  const matrixOutput = field(jobs.installer, /^        os: \$\{\{ fromJSON\(needs\.changes\.outputs\.(\w+)\) \}\}$/m);
+  assert.deepEqual(JSON.parse(accepted[matrixOutput]), ["ubuntu-latest", "windows-latest"]);
+  const backend = productionNeeds("backend", accepted);
+  assert.equal(backend["macos-processtree"].result, "skipped");
+  for (const gate of ["backend", "ci-gate"]) {
+    const needs = productionNeeds(gate, accepted);
+    checkGate(needs, productionMapping(gate));
+    for (const [job, state] of Object.entries(needs)) {
+      if (job === "changes" || state.result !== "success") continue;
+      for (const result of ["failure", "cancelled", "skipped", undefined]) {
+        assert.throws(() => checkGate({ ...needs, [job]: { result } }, productionMapping(gate)), new RegExp(job));
+      }
+    }
+  }
+  backend["macos-processtree"].result = "failure";
+  assert.throws(() => checkGate(backend, productionMapping("backend")), /macos-processtree/);
 });
 
 // A Go test that reads a repository file outside server/ only runs on a PR

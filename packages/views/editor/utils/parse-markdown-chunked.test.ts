@@ -27,4 +27,15 @@ describe("parseMarkdownChunked", () => {
     expect(Math.max(...parsedLengths)).toBeLessThan(6_000);
     expect(result.content).toHaveLength(parsedLengths.length);
   });
+
+  it("still chunks unrelated paragraphs outside a reference dependency", () => {
+    const padding = Array.from({ length: 100 }, () => "Text ".repeat(25)).join("\n\n");
+    const reference = "Read [guide].\n\n[guide]: https://example.com";
+    const chunks: string[] = [];
+    parseMarkdownChunked({ parse(chunk) { chunks.push(chunk); return { type: "doc", content: [] }; } }, `${padding}\n\n${reference}\n\n${padding}`);
+    expect(chunks.length).toBeGreaterThan(4);
+    expect(Math.max(...chunks.map(chunk => chunk.length))).toBeLessThan(6000);
+    expect(chunks.filter(chunk => chunk.includes("Read [guide]."))).toHaveLength(1);
+    expect(chunks.find(chunk => chunk.includes("Read [guide]."))).toContain("[guide]: https://example.com");
+  });
 });

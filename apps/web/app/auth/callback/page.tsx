@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { sanitizeNextUrl, useAuthStore } from "@multica/core/auth";
@@ -30,6 +30,7 @@ function CallbackContent() {
   const searchParams = useSearchParams();
   const qc = useQueryClient();
   const loginWithGoogle = useAuthStore((s) => s.loginWithGoogle);
+  const exchangedCode = useRef<string | null>(null);
   const [error, setError] = useState<CallbackError | null>(null);
   const [desktopToken, setDesktopToken] = useState<string | null>(null);
 
@@ -83,6 +84,9 @@ function CallbackContent() {
     }
 
     const redirectUri = `${window.location.origin}/auth/callback`;
+    // OAuth codes are single-use even when React replays an effect.
+    if (exchangedCode.current === code) return;
+    exchangedCode.current = code;
 
     if (cliCallback) {
       // CLI login flow: exchange the Google code for a JWT, then redirect the

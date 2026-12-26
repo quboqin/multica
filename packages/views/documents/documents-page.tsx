@@ -1,20 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { markDocumentEvent } from "@multica/core/documents/performance";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   FilePlus,
   FileText,
+  Link2,
   MoreHorizontal,
   Pin,
   PinOff,
   Plus,
-  Users as Share2,
   Star,
   Trash2,
 } from "@multica/ui/icons";
 import { api } from "@multica/core/api";
+import { useAuthStore } from "@multica/core/auth";
+import { documentReadingKey, emptyDocumentReading, updateDocumentReading, useDocumentReading } from "@multica/core/documents/reading";
+import { DocumentActionContext } from "./document-render-context";
+import { parseDocumentView } from "./document-view-source";
+import { documentContentKey, useActiveDocumentDraftBody, useDocumentDraftPresence, useDocumentEditorGuard } from "@multica/core/documents/session";
+import { useDocumentReadDenied, useDocumentAccessError } from "./document-read-denied";
 import {
   documentAccessOptions,
   documentKeys,
@@ -29,7 +36,9 @@ import {
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { DocumentBreadcrumb } from "./document-breadcrumb";
+import { downloadSource, UnsavedDocumentContext, type UnsavedDocument } from "./document-draft-recovery";
 import { DocumentSharing } from "./document-sharing";
+import { DocumentExport } from "./document-export";
 import { DocumentVersionPreview, useDocumentHistory } from "./document-history";
 import type { Issue } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -53,24 +62,28 @@ import {
   useDocumentCommand,
 } from "../cortex/use-document-commands";
 import { useIssueActions } from "../issues/actions/use-issue-actions";
-import { IssueDetail } from "../issues/components/issue-detail";
+import { DeleteIssueConfirmModal } from "../modals/delete-issue-confirm";
+import { IssueDetail, IssueDetailSkeleton } from "../issues/components/issue-detail";
 import { AppLink, useNavigation } from "../navigation";
 import { useT, useTimeAgo } from "../i18n";
 import { DocumentRail, type DocumentRailTab } from "./document-rail";
 import {
   documentLifecycle,
   incomingReferences,
+  parseOutline,
   type DocumentLifecycle,
 } from "./document-structure";
 
 const emptyIds: string[] = [];
 
-export function DocumentsPage({ documentId }: { documentId?: string }) {
+// Storage failures must survive route and editor unmounts, but never a page reload.
+const memoryDrafts = new Map<string, UnsavedDocument>();
+export function DocumentsPage({ documentId, web = false, verifying = false }: { documentId?: string; web?: boolean; verifying?: boolean }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <DocumentNavigator activeDocumentId={documentId} />
+      {!verifying && <DocumentNavigator activeDocumentId={documentId} />}
       {documentId ? (
-        <DocumentView key={documentId} documentId={documentId} />
+        <DocumentView key={documentId} documentId={documentId} web={web} verifying={verifying} />
       ) : (
         <DocumentsEmptyState />
       )}
@@ -116,7 +129,8 @@ const LIFECYCLE_CHIP: Record<DocumentLifecycle, string> = {
   published: "bg-success/10 text-success",
 };
 
-function DocumentView({ documentId }: { documentId: string }) {
+function DocumentView({ documentId, web, verifying }: { documentId: string; web: boolean; verifying: boolean }) {
+  useLayoutEffect(() => { markDocumentEvent("route-commit"); }, []);
   const { t } = useT("issues");
   const ws = useCurrentWorkspace();
   const wsId = ws?.id ?? "";
@@ -125,20 +139,38 @@ function DocumentView({ documentId }: { documentId: string }) {
   const queryClient = useQueryClient();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
-  const { data: documents = [] } = useQuery(documentTreeOptions(wsId));
-  const { data: issue, isError: issueError } = useQuery(
-    issueDetailOptions(wsId, documentId),
+  const { data: documents = [] } = useQuery({
+    ...documentTreeOptions(wsId), enabled: !!wsId && !verifying,
+  });
+  const { data: issue, isError: issueError } = useQuery({
+    ...issueDetailOptions(wsId, documentId), enabled: !verifying,
+  });
+  const accessQuery = useQuery(
+    documentAccessOptions(wsId, documentId, !verifying),
   );
-  const { data: access, isError: accessError } = useQuery(
-    documentAccessOptions(wsId, documentId),
-  );
+  // The editor owns the content query. A second observer with a disabled
+  // query function can interfere with the editor's refresh after a restore.
+  const subscribe = useCallback((notify: () => void) => queryClient.getQueryCache().subscribe(notify), [queryClient]);
+  const contentError = useSyncExternalStore(subscribe, () =>
+    queryClient.getQueryState(documentContentKey(wsId, documentId))?.error, () => null);
+  const contentDenied = useDocumentReadDenied(contentError);
+  const { data: access } = accessQuery;
+  const { denied: accessDenied, unavailable: accessError } = useDocumentAccessError(documentId, accessQuery);
+  useEffect(() => {
+    // Offline deletion can miss the socket event and leave a stale title
+    // in the navigator until its next periodic refresh.
+    if (web || !wsId || (!accessDenied && !contentDenied)) return;
+    void queryClient.invalidateQueries({ queryKey: documentKeys.tree(wsId), exact: true });
+    if (contentDenied && !accessDenied) {
+      void queryClient.invalidateQueries({ queryKey: documentAccessOptions(wsId, documentId).queryKey, exact: true });
+    }
+  }, [accessDenied, contentDenied, web, wsId, documentId, queryClient]);
   const { data: timeline = [] } = useQuery(issueTimelineOptions(documentId));
   const actions = useIssueActions(issue ?? null);
   const command = useDocumentCommand(wsId);
   const creator = useCreateDocument(wsId);
   const [tab, setTab] = useState<DocumentRailTab>("outline");
   const historyOpen = tab === "versions" && access?.can_edit === true;
-  const history = useDocumentHistory(issue, historyOpen);
   const visit = useDocumentPreferences((state) => state.visit);
   const favorites = useDocumentPreferences(
     (state) => state.favorites[wsId] ?? emptyIds,
@@ -146,9 +178,36 @@ function DocumentView({ documentId }: { documentId: string }) {
   const toggleFavorite = useDocumentPreferences(
     (state) => state.toggleFavorite,
   );
-  const draft = useDocumentPreferences(
-    (state) => state.drafts[JSON.stringify([wsId, documentId])],
+  const actorId = useAuthStore((state) => state.user?.id ?? "");
+  const draftScope = useMemo(
+    () => ({ actorId, workspaceId: wsId, documentId }),
+    [actorId, wsId, documentId],
   );
+  const warningId = useId();
+  const { locked: editorChanged, concealed, canRead } = useDocumentEditorGuard(actorId, issueError || accessError);
+  const [discarding, setDiscarding] = useState<UnsavedDocument | null>(null);
+  const [unsaved, dispatchUnsaved] = useReducer(
+    (drafts: UnsavedDocument[], draft: UnsavedDocument | { discard: UnsavedDocument }) =>
+      "discard" in draft
+        ? drafts.filter((item) => item !== draft.discard)
+        : [draft, ...drafts.filter((item) => item.scope !== draft.scope || item.id !== draft.id)],
+    web ? Array.from(memoryDrafts.values()) : [],
+  );
+  const keepUnsaved = useCallback((item: UnsavedDocument | { discard: UnsavedDocument }) => {
+    if (web) {
+      const draft = "discard" in item ? item.discard : item;
+      const key = draft.scope + ":" + draft.id;
+      if ("discard" in item) memoryDrafts.delete(key);
+      else memoryDrafts.set(key,draft);
+    }
+    dispatchUnsaved(item);
+  }, [web]);
+  const readingScope = documentReadingKey(draftScope);
+  const pageDrafts = unsaved.filter((draft) => draft.scope === readingScope);
+  const allowDialogs = !verifying && !concealed && !editorChanged && !issueError && !accessError;
+  const history = useDocumentHistory(issue, historyOpen && allowDialogs, pageDrafts.length > 0);
+  const hasDraft = useDocumentDraftPresence(draftScope) || pageDrafts.length > 0;
+  const draftBody = useActiveDocumentDraftBody(draftScope);
   useEffect(() => {
     if (wsId) visit(wsId, documentId);
   }, [documentId, wsId, visit]);
@@ -168,12 +227,20 @@ function DocumentView({ documentId }: { documentId: string }) {
   const favorite = favorites.includes(documentId);
   const lifecycle = issue ? documentLifecycle(issue) : "draft";
   const canManage = access?.can_manage === true;
-  const hasDraft = !!draft;
-  const body =
-    (access?.can_edit ? draft?.body : undefined) ?? issue?.description ?? "";
+  const body = (access?.can_edit ? draftBody : undefined) ?? issue?.description ?? "";
+  const reading = useDocumentReading((state) => state.views[readingScope] ?? emptyDocumentReading);
+  const readOnly = access?.can_edit !== true;
+  const unavailable = !issue || issueError || accessError;
+  const documentSource = useMemo(() => {
+    if (unavailable) return undefined;
+    try { return parseDocumentView(body, readingScope, readOnly); }
+    catch { return undefined; }
+  }, [body, readingScope, readOnly, unavailable]);
+  const headings = documentSource?.headings ?? [];
+  const headingIds = headings.flatMap(({ id }) => id ? [id] : []);
 
-  const moveUp = () => {
-    if (!issue) return;
+  const moveTarget = useMemo(() => {
+    if (!issue || !canManage) return null;
     const siblings = documents.filter(
       (item) =>
         item.parent_issue_id === issue.parent_issue_id &&
@@ -181,18 +248,40 @@ function DocumentView({ documentId }: { documentId: string }) {
     );
     const index = siblings.findIndex((item) => item.id === issue.id);
     const previous = siblings[index - 1];
+    if (!previous) return null;
     const before = siblings[index - 2];
-    if (!previous) return;
-    command.mutate(() =>
-      api.moveDocument(
+    return {
+      beforeId: previous.id,
+      position: before
+        ? (before.position + previous.position) / 2
+        : previous.position - 1,
+    };
+  }, [canManage, documents, issue]);
+
+  // A queued command or late response belongs to the visit that started it.
+  // Reauthorizing the same document must never revive the old operation.
+  const visitScope = useMemo(() => ({ draftScope, allowed: allowDialogs, revision: access?.revision }),
+    [draftScope, allowDialogs, access?.revision]);
+  const [deleteVisit, setDeleteVisit] = useState<typeof visitScope | null>(null);
+  const live = useRef<typeof visitScope | null>(null);
+  useLayoutEffect(() => {
+    live.current = visitScope;
+    return () => { live.current = null; };
+  }, [visitScope]);
+  const canAct = () => live.current === visitScope && allowDialogs && canRead(documentId);
+  const canManageNow = () => canManage && canAct();
+
+  const moveUp = () => {
+    if (!issue || !moveTarget || !canManageNow()) return;
+    command.mutate({
+      current: canManageNow,
+      run: () => api.moveDocument(
         issue.id,
         issue.parent_issue_id,
-        before
-          ? (before.position + previous.position) / 2
-          : previous.position - 1,
-        previous.id,
+        moveTarget.position,
+        moveTarget.beforeId,
       ),
-    );
+    });
   };
   const scrollToDiscussion = () =>
     document
@@ -208,25 +297,81 @@ function DocumentView({ documentId }: { documentId: string }) {
           ? t(($) => $.cortex_docs.only_collaborators)
           : t(($) => $.cortex_docs.owner_only);
   const primaryAction =
-    access && canManage ? (
+    allowDialogs && access && canManage ? (
       <DocumentSharing
         id={documentId}
         wsId={wsId}
         access={access}
+        canRead={canRead}
         disabled={hasDraft}
       />
     ) : null;
+  if (editorChanged) {
+    return <main className="min-w-0 flex-1 p-8"><p role="alert">{t(($) => $.document_editing.editor_changed)}</p></main>;
+  }
+  // Keep both kinds of draft in place while access is unresolved. A local
+  // account match alone does not authorize reading or discarding the source.
+  const unsavedDownload = issue && access && !contentDenied && actorId && wsId && pageDrafts.length > 0 && (
+    <div role="alert" className="max-h-40 shrink-0 space-y-2 overflow-y-auto border-l-2 border-destructive bg-muted p-3 text-caption">
+      <p id={warningId}>{t(($) => $.document_editing.unsaved_download)}</p>
+      {pageDrafts.map((draft) => {
+        const timeId = warningId + "-" + draft.id;
+        return (
+          <div key={draft.id} className="flex flex-wrap items-center gap-2">
+            <span id={timeId}>{new Date(draft.updatedAt).toLocaleString()}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-describedby={warningId + " " + timeId}
+              onClick={() => { if (canRead(documentId)) downloadSource(draft.body); }}
+            >
+              {t(($) => $.document_editing.download_source)}
+            </Button>
+            {discarding === draft ? (
+              <>
+                <Button size="sm" variant="destructive" aria-describedby={warningId + " " + timeId}
+                  onClick={() => { if (!canRead(documentId)) return; keepUnsaved({ discard: draft }); setDiscarding(null); }}>
+                  {t(($) => $.document_editing.confirm_discard)}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setDiscarding(null)}>
+                  {t(($) => $.cortex_docs.cancel_sharing)}
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" variant="ghost" aria-describedby={warningId + " " + timeId} onClick={() => setDiscarding(draft)}>
+                {t(($) => $.document_editing.discard_unsaved)}
+              </Button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
   if (issueError || accessError)
     return (
-      <main className="flex-1 p-8" role="alert">
-        {t(($) => $.cortex_docs.document_unavailable)}
+      <main inert={concealed} className={cn("min-w-0 flex-1 space-y-4 overflow-y-auto p-8", concealed && "invisible")}>
+        <p role="alert">{t(($) => $.cortex_docs.document_unavailable)}</p>
       </main>
     );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+    <DocumentActionContext.Provider value={allowDialogs ? canAct : null}>
+    {deleteVisit === visitScope && allowDialogs && canManage && (
+      <DeleteIssueConfirmModal
+        data={{ issueId: documentId, onDeletedFallbackPath: paths.documents() }}
+        current={canManageNow}
+        onClose={() => setDeleteVisit(null)}
+      />
+    )}
+    {verifying && <main role="status">{t($ => $.document_editing.verify_online)}</main>}
+    <div inert={concealed || verifying} className={cn("flex min-h-0 min-w-0 flex-1 flex-col md:flex-row", concealed && "invisible", verifying && "hidden")} onKeyDown={(event) => {
+      if (!historyOpen && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        const find = event.currentTarget.querySelector<HTMLInputElement>("[data-document-find]");
+        if (find) { event.preventDefault(); find.focus(); find.select(); }
+      }
+    }}>
+      <main className="@container/document-pane flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           <DocumentBreadcrumb trail={trail} />
           {issue && (
             <span
@@ -270,18 +415,29 @@ function DocumentView({ documentId }: { documentId: string }) {
               )}
             </TooltipContent>
           </Tooltip>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground"
-            onClick={() => void actions.copyLink()}
-          >
-            <Share2 />
-            <span className="max-2xl:sr-only">
-              {t(($) => $.cortex_docs.share)}
-            </span>
-          </Button>
-          <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!issue}
+                  className="text-muted-foreground"
+                  onClick={() => void actions.copyLink()}
+                >
+                  <Link2 />
+                  <span className="max-2xl:sr-only">
+                    {t(($) => $.actions.copy_link)}
+                  </span>
+                </Button>
+              }
+            />
+            <TooltipContent side="bottom" className="2xl:hidden">
+              {t(($) => $.actions.copy_link)}
+            </TooltipContent>
+          </Tooltip>
+          {allowDialogs && <DocumentExport documentId={documentId} workspaceId={wsId} canRead={canRead} />}
+          {allowDialogs && <DropdownMenu>
             <DropdownMenuTrigger
               render={
                 <Button
@@ -295,6 +451,12 @@ function DocumentView({ documentId }: { documentId: string }) {
               }
             />
             <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem disabled={!headingIds.length || !!reading.query} onClick={() => updateDocumentReading(readingScope, { collapsed: headingIds })}>
+                {t(($) => $.document_reading.collapse_all)}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!reading.collapsed.length || !!reading.query} onClick={() => updateDocumentReading(readingScope, { collapsed: [] })}>
+                {t(($) => $.document_reading.expand_all)}
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => toggleFavorite(wsId, documentId)}
               >
@@ -306,19 +468,16 @@ function DocumentView({ documentId }: { documentId: string }) {
               <DropdownMenuItem
                 disabled={!issue || !canManage || creator.isPending}
                 onClick={() => {
-                  if (issue)
+                  if (issue && canManageNow())
                     void creator
-                      .create({ parent: issue })
+                      .create({ parent: issue, current: canManageNow })
                       .catch(() => undefined);
                 }}
               >
                 <FilePlus />
                 {t(($) => $.cortex_docs.add_child)}
               </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!issue || !canManage}
-                onClick={moveUp}
-              >
+              <DropdownMenuItem disabled={!moveTarget} onClick={moveUp}>
                 <ArrowUp />
                 {t(($) => $.cortex_docs.move_up)}
               </DropdownMenuItem>
@@ -326,18 +485,15 @@ function DocumentView({ documentId }: { documentId: string }) {
               <DropdownMenuItem
                 variant="destructive"
                 disabled={!issue || !canManage}
-                onClick={() =>
-                  actions.openDeleteConfirm({
-                    onDeletedFallbackPath: paths.documents(),
-                  })
-                }
+                onClick={() => { if (canManageNow()) setDeleteVisit(visitScope); }}
               >
                 <Trash2 />
                 {t(($) => $.cortex_docs.delete)}
               </DropdownMenuItem>
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu>}
         </header>
+        {unsavedDownload}
         {(command.error || creator.error) && (
           <p
             role="alert"
@@ -348,6 +504,7 @@ function DocumentView({ documentId }: { documentId: string }) {
         )}
         {historyOpen && issue && (
           <DocumentVersionPreview
+            key={readingScope}
             issue={issue}
             history={history}
             onClose={() => {
@@ -362,63 +519,68 @@ function DocumentView({ documentId }: { documentId: string }) {
             historyOpen ? "hidden" : "flex",
           )}
         >
-          <IssueDetail
-            issueId={documentId}
-            variant="document"
-            defaultSidebarOpen={false}
-            onDelete={() => {
-              void queryClient.invalidateQueries({
-                queryKey: documentKeys.all(wsId),
-              });
-              navigation.push(paths.documents());
-            }}
-            documentSlots={
-              issue
-                ? {
-                    beforeTitle: (
-                      <div className="mb-3 flex items-center gap-2 text-caption text-muted-foreground">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-2 rounded-full",
-                              LIFECYCLE_DOT[lifecycle],
-                            )}
-                          />
-                          {lifecycleLabel}
-                        </span>
-                        <span aria-hidden>·</span>
-                        <span className="rounded-sm bg-brand/10 px-1.5 py-0.5 font-mono text-micro text-brand">
-                          {t(($) => $.cortex_docs.kind_doc)}
-                        </span>
-                      </div>
-                    ),
-                    afterTitle: (
-                      <AuthorLine
-                        issue={issue}
-                        authorName={getActorName(
-                          issue.creator_type,
-                          issue.creator_id,
-                        )}
-                        edited={timeAgo(issue.updated_at)}
-                        childCount={children.length}
-                        referenceCount={incomingCount}
-                        onReferences={() => setTab("backlinks")}
-                      />
-                    ),
-                    afterBody:
-                      children.length > 0 ? (
-                        <ChildPages pages={children} />
-                      ) : undefined,
-                  }
-                : undefined
-            }
-          />
+          <UnsavedDocumentContext.Provider value={keepUnsaved}>
+            {issue && access ? <IssueDetail
+              issueId={documentId}
+              documentSource={documentSource}
+              variant="document"
+              defaultSidebarOpen={false}
+              onDelete={() => {
+                void queryClient.invalidateQueries({
+                  queryKey: documentKeys.all(wsId),
+                });
+                navigation.push(paths.documents());
+              }}
+              documentSlots={
+                issue
+                  ? {
+                      beforeTitle: (
+                        <div className="mb-3 flex items-center gap-2 text-caption text-muted-foreground">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              aria-hidden
+                              className={cn(
+                                "size-2 rounded-full",
+                                LIFECYCLE_DOT[lifecycle],
+                              )}
+                            />
+                            {lifecycleLabel}
+                          </span>
+                          <span aria-hidden>·</span>
+                          <span className="rounded-sm bg-brand/10 px-1.5 py-0.5 font-mono text-micro text-brand">
+                            {t(($) => $.cortex_docs.kind_doc)}
+                          </span>
+                        </div>
+                      ),
+                      afterTitle: (
+                        <AuthorLine
+                          issue={issue}
+                          authorName={getActorName(
+                            issue.creator_type,
+                            issue.creator_id,
+                          )}
+                          edited={timeAgo(issue.updated_at)}
+                          childCount={children.length}
+                          referenceCount={incomingCount}
+                          onReferences={() => setTab("backlinks")}
+                        />
+                      ),
+                      afterBody:
+                        children.length > 0 ? (
+                          <ChildPages pages={children} />
+                        ) : undefined,
+                    }
+                  : undefined
+              }
+            /> : <IssueDetailSkeleton sidebar={false} />}
+          </UnsavedDocumentContext.Provider>
         </div>
       </main>
       {issue && access && (
         <DocumentRail
+          readingScope={readingScope}
           body={body}
+          headings={parseOutline(body, headings)}
           documents={documents}
           incoming={incoming}
           canEdit={access.can_edit}
@@ -433,6 +595,7 @@ function DocumentView({ documentId }: { documentId: string }) {
         />
       )}
     </div>
+    </DocumentActionContext.Provider>
   );
 }
 

@@ -4,12 +4,13 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from "@tiptap/react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGrid } from "@multica/ui/icons";
 import { issueViewDetailOptions } from "@multica/core/issue-views/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { Button } from "@multica/ui/components/ui/button";
+import { DocumentActionContext } from "../../documents/document-render-context";
 import { InsertViewDialog } from "../../documents/insert-view-dialog";
 import { useT } from "../../i18n";
 
@@ -28,12 +29,20 @@ function SavedViewNode({
   // A node the /view command just inserted opens its picker right away;
   // cancelling that first pick removes the empty block again.
   const fresh = node.attrs.autoOpen === true && !viewId;
-  const [open, setOpen] = useState(fresh);
+  const canAct = useContext(DocumentActionContext);
+  const [open, setOpen] = useState(fresh && !!canAct);
+  // Retire only the choice, not the pending block in the user's draft.
+  useLayoutEffect(() => {
+    if (!canAct) setOpen(false);
+  }, [canAct]);
   const inserted = useRef(false);
-  const { data: view, isError } = useQuery(
-    issueViewDetailOptions(wsId, viewId),
-  );
-  const editable = editor.isEditable;
+  const { data, isError } = useQuery({
+    ...issueViewDetailOptions(wsId, viewId),
+    enabled: !!wsId && !!viewId && !!canAct,
+  });
+  // A failed refetch can retain the previous result after access is revoked.
+  const view = isError ? undefined : data;
+  const editable = canAct && editor.isEditable;
   return (
     <NodeViewWrapper
       contentEditable={false}
@@ -42,7 +51,7 @@ function SavedViewNode({
     >
       <div className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2">
         <LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-label font-medium">
+        <span role={isError ? "alert" : undefined} className="min-w-0 flex-1 truncate text-label font-medium">
           {viewId
             ? view?.name ||
               (isError
@@ -61,7 +70,7 @@ function SavedViewNode({
             variant="ghost"
             size="xs"
             className="text-muted-foreground"
-            onClick={() => setOpen(true)}
+            onClick={() => { if (canAct()) setOpen(true); }}
           >
             {viewId
               ? t(($) => $.cortex_docs.replace_view)
@@ -69,7 +78,7 @@ function SavedViewNode({
           </Button>
         )}
       </div>
-      {viewId && (
+      {canAct && viewId && !isError && (
         <Suspense fallback={<p className="p-3">{t(($) => $.cortex_docs.loading)}</p>}>
           <EmbeddedSavedView key={`${wsId}:${viewId}`} viewId={viewId} />
         </Suspense>
@@ -79,10 +88,12 @@ function SavedViewNode({
           open={open}
           initialViewId={viewId || undefined}
           onOpenChange={(next) => {
+            if (!canAct()) return;
             setOpen(next);
             if (!next && fresh && !inserted.current) deleteNode();
           }}
           onInsert={(id) => {
+            if (!canAct() || !editor.isEditable) return;
             inserted.current = true;
             updateAttributes({ viewId: id, autoOpen: false });
           }}

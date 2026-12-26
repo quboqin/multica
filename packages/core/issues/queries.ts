@@ -505,6 +505,20 @@ export function sidebarIssuesOptions(
   });
 }
 
+// Legacy v1 recents mix documents and tasks. The list endpoint restricts
+// results to tasks server-side, unlike a per-id issue detail request.
+export function recentTasksOptions(wsId: string, ids: string[]) {
+  return queryOptions({
+    queryKey: [...issueKeys.all(wsId), "recent-tasks", ids],
+    enabled: !!wsId && ids.length > 0,
+    queryFn: async () => {
+      const { issues } = await api.listIssues({ workspace_id: wsId, ids, limit: ids.length });
+      return issues.filter(issue => issue.workspace_id === wsId && issue.kind === "task" && ids.includes(issue.id));
+    },
+    staleTime: 30_000,
+  });
+}
+
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),

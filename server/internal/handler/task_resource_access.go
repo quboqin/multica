@@ -2,10 +2,11 @@ package handler
 
 import (
 	"context"
-	"log/slog"
+	"fmt"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -25,8 +26,9 @@ import (
 //     INTERSECTION of R's and A's: an agent never does more than the person who
 //     asked, nor more than the runtime it runs on.
 //   - On the one document the run was invited onto (the task's own issue), a
-//     grant A recorded when mentioning the agent lifts the floor to what A
-//     allowed — capped at A's current permission and at edit. Sharing,
+//     grant bound to this exact task lifts the floor to what A allowed,
+//     capped at A's current permission and at edit. A new retry task cannot
+//     consume the original comment's intent again. Sharing,
 //     publishing, moving and deleting stay with people.
 //   - A run with no human at the top of its chain (autopilot, system triggers)
 //     keeps today's behaviour: R's permission alone.
@@ -126,11 +128,16 @@ func (h *Handler) effectiveDocumentPermission(ctx context.Context, q *db.Queries
 	}
 	inviter := h.documentPermission(ctx, q, doc, originator)
 	effective := minPermission(base, inviter)
-	if task.IssueID.Valid && task.IssueID == doc.ID && task.TriggerCommentID.Valid && task.AgentID.Valid {
-		grant, err := q.GetCommentAgentGrant(ctx, db.GetCommentAgentGrantParams{CommentID: task.TriggerCommentID, AgentID: task.AgentID, WorkspaceID: doc.WorkspaceID})
-		if err == nil {
+	if task.IssueID == doc.ID && task.AgentID.Valid {
+		grant, err := q.GetDocumentRunGrant(ctx, db.GetDocumentRunGrantParams{TaskID: task.ID, IssueID: doc.ID, WorkspaceID: doc.WorkspaceID})
+		if err == nil && grant.AgentID == task.AgentID && grant.GrantedBy == task.OriginatorUserID &&
+			((grant.SourceKind == "comment" && task.TriggerCommentID.Valid && grant.SourceCommentID == task.TriggerCommentID) ||
+				(grant.SourceKind == "translation" && !grant.SourceCommentID.Valid && !task.TriggerCommentID.Valid)) {
 			effective = maxPermission(effective, minPermission(grant.Permission, minPermission(inviter, "edit")))
 		}
+	}
+	if service.IsDocumentTranslation(task) {
+		return minPermission(effective, "view")
 	}
 	return effective
 }
@@ -217,11 +224,17 @@ func (h *Handler) validateCommentAgentGrants(w http.ResponseWriter, r *http.Requ
 	}
 	maxGrant := minPermission(h.documentPermission(r.Context(), h.Queries, issue, requestUserID(r)), "edit")
 	grants := make([]commentAgentGrant, 0, len(inputs))
+	seen := make(map[pgtype.UUID]bool)
 	for _, input := range inputs {
 		agentID, ok := parseUUIDOrBadRequest(w, input.AgentID, "agent_grants.agent_id")
 		if !ok {
 			return nil, false
 		}
+		if seen[agentID] {
+			writeError(w, http.StatusBadRequest, "agent_grants contains a duplicate agent")
+			return nil, false
+		}
+		seen[agentID] = true
 		if _, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: agentID, WorkspaceID: issue.WorkspaceID}); err != nil {
 			writeError(w, http.StatusBadRequest, "agent_grants names an unknown agent")
 			return nil, false
@@ -239,14 +252,19 @@ func (h *Handler) validateCommentAgentGrants(w http.ResponseWriter, r *http.Requ
 	return grants, true
 }
 
-func (h *Handler) recordCommentAgentGrants(r *http.Request, issue db.Issue, comment db.Comment, grants []commentAgentGrant) {
+func (h *Handler) recordCommentAgentGrants(r *http.Request, q *db.Queries, issue db.Issue, comment db.Comment, grants []commentAgentGrant) error {
+	maxGrant := minPermission(h.documentPermission(r.Context(), q, issue, requestUserID(r)), "edit")
 	for _, grant := range grants {
-		err := h.Queries.UpsertCommentAgentGrant(r.Context(), db.UpsertCommentAgentGrantParams{
+		if permissionRank[grant.Permission] > permissionRank[maxGrant] {
+			return fmt.Errorf("document grantor permission changed")
+		}
+		err := q.UpsertCommentAgentGrant(r.Context(), db.UpsertCommentAgentGrantParams{
 			CommentID: comment.ID, AgentID: grant.AgentID, WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
 			Permission: grant.Permission, GrantedBy: parseUUID(requestUserID(r)),
 		})
 		if err != nil {
-			slog.Warn("record agent document grant failed", "error", err, "comment_id", uuidToString(comment.ID), "agent_id", uuidToString(grant.AgentID))
+			return err
 		}
 	}
+	return nil
 }

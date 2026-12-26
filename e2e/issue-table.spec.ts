@@ -43,17 +43,14 @@ function tableBody(request: Request): TableRequestBody {
 }
 
 async function switchToTable(page: Page) {
-  const currentView = page.getByRole("button", { name: "Board", exact: true });
-  await expect(currentView).toBeVisible({ timeout: 30000 });
-  await currentView.click();
-  const tableOption = page.getByRole("menuitemradio", {
+  await page.getByRole("button", { name: "Display", exact: true }).click();
+  const tableOption = page.getByRole("button", {
     name: "Table",
     exact: true,
   });
   await tableOption.click();
-  await expect(
-    page.getByRole("button", { name: "Table", exact: true }),
-  ).toBeVisible();
+  await expect(tableOption).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
   await expect(tableOption).toBeHidden();
 }
 

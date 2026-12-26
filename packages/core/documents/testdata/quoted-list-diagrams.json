@@ -1,0 +1,89 @@
+[
+  {
+    "name": "wide-quoted-alpha",
+    "body": "- Parent\n\n  a.    Child\n\n        > ~~~mermaid\n        > flowchart LR\n        >   A-->B\n        > ~~~\n\n  > Return\n\nEnd",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\n  A-->B"
+    ]
+  },
+  {
+    "name": "wide-quoted-checked",
+    "body": "- [x] Parent\r\n\r\n  a.\tChild\r\n\r\n        > ~~~plantuml\r\n        > @startuml\r\n        >   A -> B\r\n        > @enduml\r\n        > ~~~\r\n\r\n  > Return\r\n\r\nEnd",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ],
+    "sources": [
+      "@startuml\n  A -> B\n@enduml"
+    ]
+  },
+  {
+    "name": "wide-quoted-roman",
+    "body": "IV)    Child\n\n       > ~~~plantuml\n       > @startuml\n       >   A -> B\n       > @enduml\n       > ~~~\n\n       > Return\n\nEnd",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ],
+    "sources": [
+      "@startuml\n  A -> B\n@enduml"
+    ]
+  },
+  {
+    "name": "wide-quoted-roman-task",
+    "body": "- [ ] Parent\r\n\r\n  IV) \tChild\r\n\r\n        > ~~~mermaid\r\n        > flowchart LR\r\n        >   A-->B\r\n        > ~~~\r\n\r\n  > Return\r\n\r\nEnd",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\n  A-->B"
+    ]
+  },
+  {
+    "name": "wide-quoted-mixed-tab",
+    "body": "- Parent\n\n  a. \tChild\n\n        > ~~~mermaid\n        > flowchart LR\n        >   A-->B\n        > ~~~\n\n  > Return\n\nEnd",
+    "math": 0,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\n  A-->B"
+    ]
+  },
+  {
+    "name": "wide-quoted-indented-example",
+    "body": "a.    Text\n\n          > ~~~mermaid\n          > example\n          > ~~~\n\n      > Real\n\nEnd",
+    "math": 0,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "wide-quoted-fenced-example",
+    "body": "a.    Text\n\n      ~~~txt\n      > ```mermaid\n      > example\n      > ```\n      ~~~\n\n      > Real\n\nEnd",
+    "math": 0,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "wide-quoted-formula",
+    "body": "a.    Text\n\n      > $$\n      > x\n      > ~~~mermaid\n      > example\n      > ~~~\n      > $$\n\nEnd",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "wide-quoted-tab-then-space",
+    "body": "IV)\t   Child\n\n       > ~~~plantuml\n       > @startuml\n       >   A -> B\n       > @enduml\n       > ~~~\n\n       > Return\n\nEnd",
+    "math": 0,
+    "languages": [
+      "plantuml"
+    ],
+    "sources": [
+      "@startuml\n  A -> B\n@enduml"
+    ]
+  }
+]

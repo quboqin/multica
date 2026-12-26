@@ -1,0 +1,270 @@
+[
+  {
+    "name": "ordered-scope-1.-first-1-LF",
+    "body": "1. $$\n x\n \n ```mermaid\n flowchart LR\n A-->B\n ```\n \n z\n $$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-1.-first-1-CRLF",
+    "body": "1. $$\r\n x\r\n \r\n ```mermaid\r\n flowchart LR\r\n A-->B\r\n ```\r\n \r\n z\r\n $$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-1.-after-text-1-LF",
+    "body": "1. Before\n $$\n x\n \n ```mermaid\n flowchart LR\n A-->B\n ```\n \n z\n $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1.-after-text-1-CRLF",
+    "body": "1. Before\r\n $$\r\n x\r\n \r\n ```mermaid\r\n flowchart LR\r\n A-->B\r\n ```\r\n \r\n z\r\n $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1.-after-text-2-LF",
+    "body": "1. Before\n  $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  z\n  $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1.-after-text-2-CRLF",
+    "body": "1. Before\r\n  $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  \r\n  z\r\n  $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1.-after-blank-2-LF",
+    "body": "1. Before\n  \n  $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  z\n  $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1.-after-blank-2-CRLF",
+    "body": "1. Before\r\n  \r\n  $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  \r\n  z\r\n  $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12.-first-1-LF",
+    "body": "12. $$\n x\n \n ```mermaid\n flowchart LR\n A-->B\n ```\n \n z\n $$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-12.-first-1-CRLF",
+    "body": "12. $$\r\n x\r\n \r\n ```mermaid\r\n flowchart LR\r\n A-->B\r\n ```\r\n \r\n z\r\n $$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-12.-after-text-1-LF",
+    "body": "12. Before\n $$\n x\n \n ```mermaid\n flowchart LR\n A-->B\n ```\n \n z\n $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12.-after-text-1-CRLF",
+    "body": "12. Before\r\n $$\r\n x\r\n \r\n ```mermaid\r\n flowchart LR\r\n A-->B\r\n ```\r\n \r\n z\r\n $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12.-after-text-3-LF",
+    "body": "12. Before\n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12.-after-text-3-CRLF",
+    "body": "12. Before\r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12.-after-blank-3-LF",
+    "body": "12. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12.-after-blank-3-CRLF",
+    "body": "12. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1)-after-text-1-LF",
+    "body": "1) Before\n $$\n x\n \n ```mermaid\n flowchart LR\n A-->B\n ```\n \n z\n $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1)-after-text-1-CRLF",
+    "body": "1) Before\r\n $$\r\n x\r\n \r\n ```mermaid\r\n flowchart LR\r\n A-->B\r\n ```\r\n \r\n z\r\n $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1)-after-text-2-LF",
+    "body": "1) Before\n  $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  z\n  $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1)-after-text-2-CRLF",
+    "body": "1) Before\r\n  $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  \r\n  z\r\n  $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1)-after-blank-2-LF",
+    "body": "1) Before\n  \n  $$\n  x\n  \n  ```mermaid\n  flowchart LR\n  A-->B\n  ```\n  \n  z\n  $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-1)-after-blank-2-CRLF",
+    "body": "1) Before\r\n  \r\n  $$\r\n  x\r\n  \r\n  ```mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ```\r\n  \r\n  z\r\n  $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12)-after-text-1-LF",
+    "body": "12) Before\n $$\n x\n \n ```mermaid\n flowchart LR\n A-->B\n ```\n \n z\n $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12)-after-text-1-CRLF",
+    "body": "12) Before\r\n $$\r\n x\r\n \r\n ```mermaid\r\n flowchart LR\r\n A-->B\r\n ```\r\n \r\n z\r\n $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12)-after-text-3-LF",
+    "body": "12) Before\n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12)-after-text-3-CRLF",
+    "body": "12) Before\r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12)-after-blank-3-LF",
+    "body": "12) Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-12)-after-blank-3-CRLF",
+    "body": "12) Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-nested-LF",
+    "body": "1. Outer\n   \n   1. Before\n      \n      $$\n      x\n      \n      ```mermaid\n      flowchart LR\n      A-->B\n      ```\n      \n      z\n      $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-nested-CRLF",
+    "body": "1. Outer\r\n   \r\n   1. Before\r\n      \r\n      $$\r\n      x\r\n      \r\n      ```mermaid\r\n      flowchart LR\r\n      A-->B\r\n      ```\r\n      \r\n      z\r\n      $$",
+    "languages": [],
+    "math": 1
+  },
+  {
+    "name": "ordered-scope-unclosed-LF",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-unclosed-CRLF",
+    "body": "1. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-outsideClose-LF",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n\n$$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-outsideClose-CRLF",
+    "body": "1. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n\r\n$$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-adjacentClose-LF",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n2. After\n   \n   $$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-adjacentClose-CRLF",
+    "body": "1. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n2. After\r\n   \r\n   $$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-nestedClose-LF",
+    "body": "1. Before\n   \n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   1. After\n      \n      $$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-nestedClose-CRLF",
+    "body": "1. Before\r\n   \r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   1. After\r\n      \r\n      $$",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-html-LF",
+    "body": "1. Before\n   \n   <div>\n   $$\n   x\n   \n   ```mermaid\n   flowchart LR\n   A-->B\n   ```\n   \n   z\n   $$\n   </div>",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  },
+  {
+    "name": "ordered-scope-html-CRLF",
+    "body": "1. Before\r\n   \r\n   <div>\r\n   $$\r\n   x\r\n   \r\n   ```mermaid\r\n   flowchart LR\r\n   A-->B\r\n   ```\r\n   \r\n   z\r\n   $$\r\n   </div>",
+    "languages": [
+      "mermaid"
+    ],
+    "math": 0
+  }
+]

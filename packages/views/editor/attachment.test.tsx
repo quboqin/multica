@@ -467,6 +467,28 @@ describe("Attachment — image dispatch", () => {
     expect(getAttachmentMock).toHaveBeenCalledWith(id);
   });
 
+  it("keeps the protected download off the image during metadata and byte requests", async () => {
+    getBaseUrlMock.mockReturnValue("https://api.example.test");
+    const id = "11111111-2222-3333-4444-555555555579";
+    const url = `/api/attachments/${id}/download`;
+    const metadata = Promise.withResolvers<AttachmentRecord>();
+    const bytes = Promise.withResolvers<Blob>();
+    getAttachmentMock.mockReturnValueOnce(metadata.promise);
+    getAttachmentBlobMock.mockReturnValueOnce(bytes.promise);
+    renderWithQuery(
+      <Attachment attachment={{ kind: "url", url, filename: "photo.png", forceKind: "image" }} />,
+    );
+    const image = screen.getByRole("img", { name: "photo.png" });
+    expect(getAttachmentMock).toHaveBeenCalledWith(id);
+    const duringMetadata = image.hasAttribute("src");
+    metadata.resolve(makeRecord({ id, download_url: url }));
+    await waitFor(() => expect(getAttachmentBlobMock).toHaveBeenCalledWith(id));
+    const duringBytes = image.hasAttribute("src");
+    bytes.resolve(new Blob(["png"], { type: "image/png" }));
+    await waitFor(() => expect(image.getAttribute("src")).toBe(OBJECT_URL));
+    expect([duringMetadata, duringBytes]).toEqual([false, false]);
+  });
+
   it("re-signs the inline media URL through getAttachment on token-mode clients (MUL-3254)", async () => {
     // Desktop / mobile webview: file:// document origin, Bearer-token auth.
     // The auth-gated /api/attachments/<id>/download endpoint 401s as a
@@ -1242,7 +1264,7 @@ describe("Attachment — blob URL GC (MUL-7741)", () => {
     await waitFor(() => expect(document.querySelector("img")?.getAttribute("src")).toBe(OBJECT_URL));
     first.unmount();
     expect(revokeObjectURLMock).not.toHaveBeenCalled();
-    getAttachmentMock.mockImplementation(() => new Promise(() => {}));
+    getAttachmentMock.mockClear().mockImplementation(() => new Promise(() => {}));
     getAttachmentBlobMock.mockClear();
     const qcB = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     const { unmount: unmountB } = render(
@@ -1250,8 +1272,8 @@ describe("Attachment — blob URL GC (MUL-7741)", () => {
         <Attachment attachment={{ kind: "url", url: markdownUrl, filename: "d.png", forceKind: "image" }} />
       </QueryClientProvider>,
     );
-    await new Promise((r) => setTimeout(r, 20));
-    expect(document.querySelector("img")?.getAttribute("src")).toBe(markdownUrl);
+    expect(getAttachmentMock).toHaveBeenCalledWith(id);
+    expect(document.querySelector("img")?.getAttribute("src")).toBeNull();
     expect(document.querySelector("img")?.getAttribute("src")).not.toBe(OBJECT_URL);
     expect(getAttachmentBlobMock).not.toHaveBeenCalled();
     unmountB();

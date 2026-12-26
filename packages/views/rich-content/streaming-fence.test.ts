@@ -55,6 +55,21 @@ describe("computeClosedFences", () => {
     expect(isClosed(src, src.indexOf("```"))).toBe(true);
   });
 
+  it.each(["mermaid", "plantuml"])("checks document %s closers against the parsed body", language => {
+    for (const nl of ["\n", "\r\n"]) {
+      const prefix = "       > ";
+      const raw = ["1.  IV) Item", "", "    1. Child", "", prefix + "~~~~" + language,
+        prefix + "A", prefix, prefix + "B"].join(nl);
+      const offset = raw.indexOf("~~~~");
+      for (const end of ["", "~~~", "~~~~x", "~~~~`", "    ~~~~", "> ~~~~", "````"]) {
+        expect(computeClosedFences(raw + nl + prefix + end, true).has(offset)).toBe(false);
+      }
+      const complete = raw + nl + prefix + "~~~~~  " + nl;
+      expect(computeClosedFences(complete, true).has(offset)).toBe(true);
+      expect(computeClosedFences(complete).has(offset)).toBe(false);
+    }
+  });
+
   // A ```` md block whose *content* contains a ``` mermaid fence is one code
   // node, not two — the inner fence must not register as its own block.
   it("does not report an inner fence of a nested block", () => {

@@ -1,5 +1,7 @@
 # 有界发布核验接线（本地候选，未准入现场）
 
+MAGI-118 当前候选、现场入口及一轮实测的模型限制见 [HANDOFF.md](./HANDOFF.md)。本轮没有新的现场准入或真实 Mac/App 回执；下述旧窗口与历史回报不可复用。
+
 固定用途：本仓 `1349369744 / quboqin/multica`，实际合入并收到 push 的 P、一个预期 tag、一个最长五分钟的前台 verifier 会话。这里的五分钟仅限制等待挑战，不改变测试租约、原授权期限、90/120 秒回收或发布结果年龄。原两测试 Check 和 Required 来源不变；新增 `mac-release-authority-v1` 为 **非 Required** 回执，只有原 App 4739483 reporter 可写。
 
 ## 入口与权限

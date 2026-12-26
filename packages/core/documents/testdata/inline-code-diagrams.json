@@ -1,0 +1,656 @@
+[
+  {
+    "name": "inline-one-LF",
+    "body": "`$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-one-CRLF",
+    "body": "`$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-double-LF",
+    "body": "``$$ literal $$``\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-double-CRLF",
+    "body": "``$$ literal $$``\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-many-LF",
+    "body": "text `````x\n$$ literal `` end`````\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-many-CRLF",
+    "body": "text `````x\r\n$$ literal `` end`````\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-unequal-LF",
+    "body": "``one `\n$$ x ``` z``\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-unequal-CRLF",
+    "body": "``one `\r\n$$ x ``` z``\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-cross-LF",
+    "body": "before `xx\n$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-cross-CRLF",
+    "body": "before `xx\r\n$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-slashes-LF",
+    "body": "`$$ literal \\$ $ `\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-slashes-CRLF",
+    "body": "`$$ literal \\$ $ `\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-emoji-LF",
+    "body": "😀`xx\n$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-emoji-CRLF",
+    "body": "😀`xx\r\n$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-bmp-LF",
+    "body": "汉`xx\n$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-bmp-CRLF",
+    "body": "汉`xx\r\n$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-heading-LF",
+    "body": "# `$$ heading $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-heading-CRLF",
+    "body": "# `$$ heading $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-emphasis-LF",
+    "body": "**`xx\n$$ x`**\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-emphasis-CRLF",
+    "body": "**`xx\r\n$$ x`**\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-escaped-LF",
+    "body": "\\`$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-escaped-CRLF",
+    "body": "\\`$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-codefake-LF",
+    "body": "`$$ ~~~plantuml $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-codefake-CRLF",
+    "body": "`$$ ~~~plantuml $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-fenced-LF",
+    "body": "~~~text\n`$$ x`\n~~~\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-fenced-CRLF",
+    "body": "~~~text\r\n`$$ x`\r\n~~~\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-html-LF",
+    "body": "<div>\n`$$ x`\n</div>\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-html-CRLF",
+    "body": "<div>\r\n`$$ x`\r\n</div>\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-quote-LF",
+    "body": "> `$$ literal $$`\n> \n> ~~~mermaid\n> flowchart LR\n> A-->B\n> ~~~\n> \n> $$\n> x+y\n> $$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-quote-CRLF",
+    "body": "> `$$ literal $$`\r\n> \r\n> ~~~mermaid\r\n> flowchart LR\r\n> A-->B\r\n> ~~~\r\n> \r\n> $$\r\n> x+y\r\n> $$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-bullet-LF",
+    "body": "- `$$ literal $$`\n  \n  ~~~mermaid\n  flowchart LR\n  A-->B\n  ~~~\n  \n  $$\n  x+y\n  $$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-bullet-CRLF",
+    "body": "- `$$ literal $$`\r\n  \r\n  ~~~mermaid\r\n  flowchart LR\r\n  A-->B\r\n  ~~~\r\n  \r\n  $$\r\n  x+y\r\n  $$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-ordered-1.-LF",
+    "body": "1. lead\n\n    `$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-ordered-1.-CRLF",
+    "body": "1. lead\r\n\r\n    `$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-first-1.-LF",
+    "body": "1. `$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-first-1.-CRLF",
+    "body": "1. `$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-ordered-a.-LF",
+    "body": "a. lead\n\n    `$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-ordered-a.-CRLF",
+    "body": "a. lead\r\n\r\n    `$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-first-a.-LF",
+    "body": "a. `$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-first-a.-CRLF",
+    "body": "a. `$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-ordered-IV)-LF",
+    "body": "IV) lead\n\n    `$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-ordered-IV)-CRLF",
+    "body": "IV) lead\r\n\r\n    `$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-first-IV)-LF",
+    "body": "IV) `$$ literal $$`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-first-IV)-CRLF",
+    "body": "IV) `$$ literal $$`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-unclosed-LF",
+    "body": "`$$ literal\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-unclosed-CRLF",
+    "body": "`$$ literal\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-unequal-unclosed-LF",
+    "body": "`$$ literal ``\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-unequal-unclosed-CRLF",
+    "body": "`$$ literal ``\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-blank-LF",
+    "body": "`$$ literal\n\nends`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-blank-CRLF",
+    "body": "`$$ literal\r\n\r\nends`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-interrupt-LF",
+    "body": "`$$ a\n# b`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-interrupt-CRLF",
+    "body": "`$$ a\r\n# b`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-bmp-real-LF",
+    "body": "中$$ literal\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-bmp-real-CRLF",
+    "body": "中$$ literal\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-real-LF",
+    "body": "$$ literal\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-real-CRLF",
+    "body": "$$ literal\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-emoji-two-LF",
+    "body": "😀$$ literal\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-emoji-two-CRLF",
+    "body": "😀$$ literal\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-tag-LF",
+    "body": "a <span title=\"`\">word</span>\n$$ real `\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-tag-CRLF",
+    "body": "a <span title=\"`\">word</span>\r\n$$ real `\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-autolink-LF",
+    "body": "a <https://example.com/`>\n$$ real `\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-autolink-CRLF",
+    "body": "a <https://example.com/`>\r\n$$ real `\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-escaped-opening-LF",
+    "body": "a \\`xx\n$$ real `\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-escaped-opening-CRLF",
+    "body": "a \\`xx\r\n$$ real `\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [],
+    "sources": []
+  },
+  {
+    "name": "inline-paired-reference-LF",
+    "body": "a `xx\n$$ \\end\\`\n\n~~~mermaid\nflowchart LR\nA-->B\n~~~\n\n$$\nx+y\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  },
+  {
+    "name": "inline-paired-reference-CRLF",
+    "body": "a `xx\r\n$$ \\end\\`\r\n\r\n~~~mermaid\r\nflowchart LR\r\nA-->B\r\n~~~\r\n\r\n$$\r\nx+y\r\n$$",
+    "math": 1,
+    "languages": [
+      "mermaid"
+    ],
+    "sources": [
+      "flowchart LR\nA-->B"
+    ]
+  }
+]
