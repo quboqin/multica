@@ -335,7 +335,8 @@ test("custodian state: arm is inert, externally approved, single-use and role-li
 });
 
 test("single-run native holder persists per-command use, refuses later targets and disables manual/retry", async () => {
-  const { f, state, service, open, config, secrets } = setup();
+  const { f, state, service, open, config, secrets } = setup({record:()=>JSON.stringify({state:{jobs:{}}})});
+  state.heads={controller:{controller:digest(["controller",JSON.stringify({state:{jobs:{}}})])}};
   const nodes = ["N1", "N2", "F"].map(x => digest(x).slice(0, 40));
   const record = { schema: 1, repo_id: repoId, pr: 42, source_ref: "refs/heads/agent/kiki/4e0050b72484",
     base_sha: digest("base").slice(0, 40), executed_sha: head, nodes, tree: "4".repeat(40), input_digest: digest("input"),

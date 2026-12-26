@@ -10,7 +10,7 @@ import { authorizations, deliverySource, issueCheckpoint } from "./evidence.mjs"
 import { github, listRuns, reportGate, verifyCandidate } from "./checks.mjs";
 import { receive, inspect } from "./intake.mjs";
 import { operatorPull, signed } from "./trust.mjs";
-import { adoptionAuthority, approvedPlan, sourceBinding, adoptionFrontier, readAdoptions, checkAdoption } from "./adoption.mjs";
+import { adoptionAuthority, approvedPlan, sourceBinding, adoptionFrontier, verifyMergedFinal, readAdoptions, checkAdoption } from "./adoption.mjs";
 import { objects } from "./objects.mjs";
 import { verifyCurrentPush } from "./release.mjs";
 import { binding as releaseBinding, lookupReceipt, publicReader, pages, readFour, recoverRelease, releaseBridge, releaseGeneration } from "./release-bridge.mjs";
@@ -508,33 +508,14 @@ export function holder(config, io = {}) {
         return { actions, reports_digest: digest(reports) };
       },
       verifyMerge: async (expected, subject) => {
-        const d = adoptionState.merge_decision;
-        requireValid(d && digest(d) === expected.merge_decision_digest && d.expected_head === p.nodes[2] &&
-          d.plan_digest === digest(p) && d.source_digest === digest(adoptionState.source) &&
-          d.revocation_head === adoptionFrontier(state), "ADOPTION_MERGE_DECISION");
         const envelope = config.adoption_merge_path ? JSON.parse(bytes(config.adoption_merge_path)) : config.adoption_merge;
         requireValid(envelope, "ADOPTION_MERGE_RECEIPT_MISSING");
         signed(keys().control, "adoption-merge", envelope.record, envelope.signature);
-        const receipt = envelope.record;
-        exact(receipt, "decision_digest expected_head merge_sha method merged_at");
-        const pr = await api.get("/pulls/42");
-        requireValid(receipt.decision_digest === digest(d) && receipt.expected_head === p.nodes[2] && receipt.merge_sha === subject &&
-          receipt.method === "merge" && receipt.merged_at === pr.merged_at && time(receipt.merged_at) >= time(d.issued_at) &&
-          time(receipt.merged_at) < time(d.expires_at), "ADOPTION_MERGE_RECEIPT");
-        requireValid(approval(d.subject_sha, "pr") && digest(approval(d.subject_sha, "pr")) === d.target_approval_digest,
-          "ADOPTION_MERGE_APPROVAL_CHANGED");
-        const runs = await listRuns(api, d.subject_sha), reports = readAdoptions(runs, d.subject_sha, "pr", now());
-        requireValid(digest(reports) === digest(d.reports), "ADOPTION_MERGE_REPORTS_CHANGED");
-        for (const report of reports) {
-          const rows = Object.values(adoptionState.rows ?? {}).filter(row => !row.ci && row.proof.subject_sha === d.subject_sha && row.proof.scope === report.scope);
-          requireValid(rows.length === report.generation && rows.every(row => row.delivered), "ADOPTION_PRIVATE_PENDING");
-          checkAdoption(adoptionState.rows[report.record.target_digest], runs.find(r => r.id === report.id), true);
-        }
-        for (const action of d.four.actions) {
-          const checks = runs.filter(r => r.name === action.name).sort((a,b) => b.id-a.id), check = checks[0];
-          requireValid(check?.id === action.id && check.app?.id === 15368 && check.conclusion === "success" && check.status === "completed" &&
-            digest(check.output?.summary ?? null) === action.summary_digest, "ADOPTION_MERGE_ACTION_CHANGED");
-        }
+        await verifyMergedFinal({ state: adoptionState, p, expected, subject, now: now(),
+          frontier: adoptionFrontier(state), approval,
+          receipt: envelope.record, pr: await api.get("/pulls/42"),
+          runs: head => listRuns(api, head),
+          action: async action => publicReader(transport).get(`/actions/runs/${action.run_id}`) });
       },
       capture: async () => {
         const job = ledger().jobs[state.adoption_source?.job_key];

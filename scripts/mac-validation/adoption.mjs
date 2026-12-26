@@ -414,3 +414,33 @@ export async function publishWithdrawal(services, invoke, id) {
     run.status === "completed" && run.conclusion === "failure" && run.output?.summary === summary, "ADOPTION_WITHDRAW_UNKNOWN");
   return { check_id: run.id, withdrawn: true };
 }
+
+// Both the protected P adapter and offline role-wiring tests use this exact
+// handoff validator. The adapter verifies the external merge actor's signature.
+export async function verifyMergedFinal(io) {
+  const { state, p, expected, subject, receipt, pr, now } = io, d = state.merge_decision;
+  requireValid(d && digest(d) === expected.merge_decision_digest && d.expected_head === p.nodes[2] &&
+    d.plan_digest === digest(p) && d.source_digest === digest(state.source) && d.revocation_head === io.frontier,
+    "ADOPTION_MERGE_DECISION");
+  exact(receipt, "decision_digest expected_head merge_sha method merged_at");
+  requireValid(receipt.decision_digest === digest(d) && receipt.expected_head === p.nodes[2] && receipt.merge_sha === subject &&
+    receipt.method === "merge" && receipt.merged_at === pr.merged_at && time(receipt.merged_at) >= time(d.issued_at) &&
+    time(receipt.merged_at) < time(d.expires_at), "ADOPTION_MERGE_RECEIPT");
+  requireValid(digest(io.approval(d.subject_sha, "pr")) === d.target_approval_digest, "ADOPTION_MERGE_APPROVAL_CHANGED");
+  const runs = await io.runs(d.subject_sha), reports = readAdoptions(runs, d.subject_sha, "pr", now);
+  requireValid(digest(reports) === digest(d.reports), "ADOPTION_MERGE_REPORTS_CHANGED");
+  for (const report of reports) {
+    const rows = Object.values(state.rows ?? {}).filter(row => !row.ci && row.proof.subject_sha === d.subject_sha && row.proof.scope === report.scope);
+    requireValid(rows.length === report.generation && rows.every(row => row.delivered), "ADOPTION_PRIVATE_PENDING");
+    checkAdoption(state.rows[report.record.target_digest], runs.find(r => r.id === report.id), true);
+  }
+  for (const action of d.four.actions) {
+    const checks = runs.filter(r => r.name === action.name).sort((a,b) => b.id-a.id), check = checks[0];
+    requireValid(check?.id === action.id && check.app?.id === 15368 && check.conclusion === "success" && check.status === "completed" &&
+      digest(check.output?.summary ?? null) === action.summary_digest, "ADOPTION_MERGE_ACTION_CHANGED");
+    const live = await io.action(action);
+    requireValid(live.id === action.run_id && live.run_attempt === action.attempt && live.status === "completed" &&
+      live.conclusion === "success" && live.head_sha === p.nodes[2] && live.event === "pull_request" &&
+      live.repository?.id === repoId, "ADOPTION_MERGE_ACTION_CHANGED");
+  }
+}
