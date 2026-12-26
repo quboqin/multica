@@ -95,7 +95,7 @@ for (const [name, files, selected] of [
 
 test("scheduled and manual runs select every scope without a path-filter result", () => {
   for (const event of ["schedule", "workflow_dispatch"]) {
-    const { quality_only, image_check, installer_os, macos_processtree, ...scopes } = decideScopes(event, {});
+    const { quality_only, image_check, installer_os: _installerOs, macos_processtree: _macosProcesstree, ...scopes } = decideScopes(event, {});
     assert.ok(Object.values(scopes).every((value) => value === "true"));
     assert.equal(image_check, "false", "image_check is PR-only");
     assert.equal(quality_only, "false", "the full frontend build owns quality checks");
@@ -158,9 +158,9 @@ test("independent Mac cutover preserves all other hosted gates and installer cov
 for (const gate of ["frontend", "backend", "ci-gate"]) {
   test(`production ${gate} gate matches every dependency, condition and scope output`, () => {
     const mapping = productionMapping(gate);
-    assert.match(jobs[gate], /^    if: \$\{\{ !cancelled\(\) && \(github.event_name != 'workflow_dispatch' \|\| inputs.target_sha == ''\) \}\}$/m);
-    assert.match(jobs[gate], /^          NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
-    assert.match(jobs[gate], /^        run: node scripts\/ci-scope\.mjs gate$/m);
+    assert.match(jobs[gate], /^ {4}if: \$\{\{ !cancelled\(\) && \(github.event_name != 'workflow_dispatch' \|\| inputs.target_sha == ''\) \}\}$/m);
+    assert.match(jobs[gate], /^ {10}NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}$/m);
+    assert.match(jobs[gate], /^ {8}run: node scripts\/ci-scope\.mjs gate$/m);
     for (const scope of Object.values(mapping)) {
       assert.ok(jobs.changes.includes(`      ${scope}: \${{ steps.decide.outputs.${scope} }}`));
     }
