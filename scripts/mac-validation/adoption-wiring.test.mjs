@@ -14,7 +14,7 @@ import { branch, digest, repo, repoId, scopes, utc } from "./policy.mjs";
 import { ciChallenge } from "../adoption-ci.mjs";
 
 async function wired(t) {
-  const s = fixture(t), secrets = {}, pairs = {}, state = { sessions: {}, heads: {} }, records = {};
+  const s = fixture(t), secrets = {}, pairs = {}, state = { sessions: {}, heads: {}, approvals: {} }, records = {};
   for (const name of ["deployment", "control", "channel", "witness"]) {
     pairs[name] = generateKeyPairSync("ed25519"); secrets[name] = pairs[name].privateKey.export({format:"pem",type:"pkcs8"});
   }

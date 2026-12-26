@@ -32,8 +32,8 @@ export type AdoptedCheckSummary = {
   revocation_head: string, activation_digest: string | null
 }
 export type AdoptionOperation = {
-  operation: "adoption", method: "route" | "verify" | "publish" | "seal" | "ci" | "withdraw"
-  args: { subject?: string, event?: "pr" | "push", run_id?: number }
+  operation: "adoption", method: "route" | "verify" | "publish" | "seal" | "ci" | "withdraw" | "expire" | "observe" | "merge-ready"
+  args: { subject?: string, event?: "pr" | "push", run_id?: number, request?: Request, delivery?: string }
 }
 export type Envelope = { delivery: string, event: string, body: string, signature: string }
 export type Request = {
