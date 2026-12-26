@@ -251,7 +251,7 @@ test("holder F activation rereads the exact privately observed probe IDs and mis
   const ready=await s.call("verifier","merge-ready",{subject,event:"pr"});
   assert.equal(ready.decision.expected_head,s.f);assert.equal(ready.decision.subject_sha,subject);
   assert.deepEqual(ready.decision.reports.map(r=>r.id),s.runs.filter(r=>r.head_sha===subject&&r.app.id===4739483).map(r=>r.id));
-  s.stage(s.f,true);mergedAt=utc(s.now()+1);
+  s.stage(s.f,true);s.advance(800);mergedAt=utc(s.now()).replace(/\.\d{3}Z$/, "Z");
   const receipt={decision_digest:ready.decision_digest,expected_head:s.f,merge_sha:s.p,method:"merge",merged_at:mergedAt};
   s.config.adoption_merge={record:receipt,signature:edSign(null,Buffer.from("adoption-merge\n"+JSON.stringify(receipt)),s.secrets.control).toString("hex")};
   const approved={plan_digest:digest(s.plan),subject_sha:s.p,event:"push",pr_head:s.f,merge_sha:s.p,before:s.base,after:s.p,
